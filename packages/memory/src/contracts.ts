@@ -98,6 +98,8 @@ export interface MemoryFlags {
   readonly disputed: boolean;
   readonly stale: boolean;
   readonly expired: boolean;
+  /** Active status but validFrom lies in the future: not yet a current fact. */
+  readonly notYetValid: boolean;
   readonly historical: boolean;
   readonly userConfirmed: boolean;
 }
@@ -163,6 +165,8 @@ export interface MemoryRecord {
   readonly generatorVersion: string;
   readonly flags: MemoryFlags;
   readonly revisions?: readonly MemoryRevision[] | undefined;
+  /** Adjudications derived from this record's immutable revisions (when revisions were loaded). */
+  readonly conflictAdjudications?: readonly MemoryConflictAdjudication[] | undefined;
 }
 
 export interface MemorySearchQuery {
@@ -174,6 +178,8 @@ export interface MemorySearchQuery {
   /** Sensitivity levels allowed in the candidate set. `secret` is never searchable. */
   readonly sensitivities?: readonly MemorySensitivity[] | undefined;
   readonly includeHistory?: boolean | undefined;
+  /** Optional evaluation instant (ISO) for validity/recorded-time filtering; defaults to the injected clock. */
+  readonly asOf?: string | undefined;
   readonly limit?: number | undefined;
   /** Relation types the bounded graph expansion may traverse. Omit to allow every typed edge. */
   readonly relations?: readonly string[] | undefined;
@@ -289,11 +295,63 @@ export interface RememberInput {
 }
 
 export interface MemoryScopeConflict {
-  readonly code: 'MEMORY_SCOPE_CONFLICT';
+  readonly code: 'MEMORY_SCOPE_CONFLICT' | 'MEMORY_CONFLICT';
   readonly reason: string;
   readonly conflictingIds: readonly string[];
   readonly conflictingScopes: readonly string[];
   readonly resolution: string;
+}
+
+/** Deterministic source-authority classes used by conflict adjudication. */
+export const CONFLICT_SOURCE_CLASSES = ['authoritative_tool', 'user_direct', 'low_trust', 'other'] as const;
+export type ConflictSourceClass = (typeof CONFLICT_SOURCE_CLASSES)[number];
+
+export const CONFLICT_ADJUDICATION_DECISIONS = [
+  'authoritative_update',
+  'dispute',
+  'clarification_requested',
+  'user_correction',
+  'user_resolved_dispute',
+  'cross_scope_dispute',
+] as const;
+export type ConflictAdjudicationDecision = (typeof CONFLICT_ADJUDICATION_DECISIONS)[number];
+
+/** One side of an adjudicated conflict (the existing commitment or the incoming proposal). */
+export interface MemoryConflictParty {
+  readonly commitmentId: string;
+  readonly role: 'existing' | 'incoming';
+  readonly status: MemoryStatus;
+  readonly kind: MemoryKind;
+  readonly sourceTrust: string;
+  readonly sourceClass: ConflictSourceClass;
+  readonly excerpt: string;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly assertedAt: string;
+  readonly recordedAt: string;
+}
+
+/**
+ * Immutable record of one conflict adjudication. Stored inside the revision audit details
+ * (details.adjudication) and exposed through service results, records and the owner console.
+ */
+export interface MemoryConflictAdjudication {
+  readonly id: string;
+  readonly scope: MemoryScope & { readonly label: string };
+  readonly predicate?: string | undefined;
+  readonly policyId: string;
+  readonly policyVersion: string;
+  readonly conflictPolicy: PredicateConflictPolicy;
+  readonly decision: ConflictAdjudicationDecision;
+  readonly reason: string;
+  readonly parties: readonly MemoryConflictParty[];
+  readonly decidedAt: string;
+  readonly actor: string;
+  readonly clarificationRequested: boolean;
+  readonly reviewRequested: boolean;
+  readonly question?: string | undefined;
+  readonly winnerId?: string | undefined;
+  readonly loserIds?: readonly string[] | undefined;
 }
 
 export interface RememberResult {
@@ -303,6 +361,7 @@ export interface RememberResult {
   readonly code?: string | undefined;
   readonly conflict?: MemoryScopeConflict | undefined;
   readonly activation?: AutoActivationDecision | undefined;
+  readonly adjudication?: MemoryConflictAdjudication | undefined;
 }
 
 export interface MemoryMutationResult {
@@ -312,6 +371,7 @@ export interface MemoryMutationResult {
   readonly reason?: string | undefined;
   readonly conflict?: MemoryScopeConflict | undefined;
   readonly previousRecord?: MemoryRecord | undefined;
+  readonly adjudication?: MemoryConflictAdjudication | undefined;
 }
 
 export interface AutoActivationReason {
@@ -363,6 +423,8 @@ export interface CommitmentProposal extends RememberInput {
   readonly salience?: number | undefined;
   readonly validFrom?: string | undefined;
   readonly validTo?: string | undefined;
+  /** When the claim was asserted by its source; defaults to the primary evidence occurredAt or now. */
+  readonly assertedAt?: string | undefined;
   readonly reason?: string | undefined;
   readonly attemptAutoActivate?: boolean | undefined;
 }
@@ -380,6 +442,7 @@ export interface MemoryCorrectionInput {
   readonly salience?: number | undefined;
   readonly evidence?: CommitmentEvidenceInput | undefined;
   readonly generatorVersion?: string | undefined;
+  readonly assertedAt?: string | undefined;
 }
 
 export interface MemoryReviewQuery {

@@ -530,7 +530,13 @@ export function attachLifecycle(
       const caller = runtime.callerFromSession(session, typeof payload.turn === 'number' ? payload.turn : undefined);
       const [result, experiences] = await withDeadline(
         Promise.all([
-          service.search({ query, includeHistory: false, limit: config.recallLimit, scope: visibleScopesFor(caller) }, caller),
+          service.search({
+            query,
+            includeHistory: false,
+            limit: config.recallLimit,
+            statuses: ['active'],
+            scope: visibleScopesFor(caller),
+          }, caller),
           service.searchTaskExperiencesForCaller(query, caller, { scope: 'task', limit: config.recallLimit })
             .catch(() => ({ items: [] as readonly TaskExperienceRecord[], total: 0, notice: '', label: '' })),
         ]),
@@ -538,7 +544,10 @@ export function attachLifecycle(
         payload.signal,
       );
       if (disposed) return decision;
-      const cards = result.items.slice(0, config.recallLimit);
+      // Automatic recall may only inject current, actionable active commitments. Candidates,
+      // disputes and non-current validity windows are review material, never recalled as fact.
+      // Task experiences (ticket 12) are a separately labelled historical layer, not commitments.
+      const cards = result.items.filter((card) => card.actionable && card.status === 'active').slice(0, config.recallLimit);
       const taskExperiences = experiences.items.slice(0, config.recallLimit);
       if (cards.length === 0 && taskExperiences.length === 0) return decision;
       const message = {
