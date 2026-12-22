@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // DB-mechanics/fault-injection fixtures are confined to test-support/db-faults.mjs; behavioral assertions use public contracts.
-import { openRawDb } from '../test-support/db-faults.mjs';
+import { rawLedgerDatabase } from '../test-support/db-faults.mjs';
 import { HarnessError } from '@deepseek-ai/dsh-error';
 import {
   CURRENT_SCHEMA_VERSION, MemoryError, MemoryLedger, SCHEMA_MIGRATIONS,
@@ -25,6 +25,16 @@ function makeLlm(calls, mode = { value: 'ok' }) {
     async *stream(options) {
       calls.push(options);
       if (mode.value === 'throw') throw new Error('host llm unavailable');
+      if (mode.value === 'secret') {
+        yield { type: 'text-delta', index: 0, text: 'sk-consolidationsecret12345' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+        return;
+      }
+      if (mode.value === 'copy') {
+        yield { type: 'text-delta', index: 0, text: 'artifact raw memory marker' };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+        return;
+      }
       const prompt = options.messages.flatMap((message) => message.content).map((block) => block.text).join('\n');
       if (prompt.includes('Draft a review-gated memory skill')) {
         yield { type: 'text-delta', index: 0, text: JSON.stringify({ description: 'LLM described playbook', content: '# LLM drafted playbook\n\nVerify the repository first.' }) };
@@ -35,6 +45,123 @@ function makeLlm(calls, mode = { value: 'ok' }) {
     },
   };
 }
+
+test('F2 consolidation persists bounded staleable derived artifacts, uses LLM output, falls back deterministically and avoids calls when external inference is off', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  try {
+    const calls = [];
+    const mode = { value: 'ok' };
+    const mounted = await mountMemory({
+      config: { embeddingEnabled: false, rerankEnabled: false },
+      extraServices: { llm: makeLlm(calls, mode), agentDefaultModel: defaultModel() },
+    });
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's-artifact', projectId: 'git-artifact' };
+    const seed = await service.rememberCandidate({ kind: 'fact', content: 'artifact raw memory marker', scope: 'user' }, caller);
+    assert.equal(seed.accepted, true);
+    await service.confirm(seed.record.id, 'seed artifact memory', caller, 'user');
+    const session = { id: 's-artifact', header: { cwd: home } };
+    const compaction = (seq, id) => event(seq, 'compaction/summary', {
+      compactionId: id, summary: [{ type: 'text', text: 'COMPACTION_BODY_SHOULD_NOT_BE_SENT' }],
+      shadowedSeqs: [0], shadowedRange: { start: 0, end: 1 },
+    });
+    mounted.ctx.emit('session/event', session, compaction(0, 'cmp-a1'));
+    await service.whenIdle();
+    assert.equal(calls.length, 1);
+    let artifacts = await service.listConsolidationArtifacts();
+    assert.equal(artifacts.length, 1);
+    const llmArtifact = artifacts[0];
+    assert.equal(llmArtifact.sessionId, 's-artifact');
+    assert.equal(llmArtifact.status, 'fresh');
+    assert.match(llmArtifact.generatorVersion, /consolidation-llm-1/);
+    assert.equal(llmArtifact.summary, 'Consolidated candidate reminder for review.');
+    assert.deepEqual(llmArtifact.inputRefs.map((ref) => ref.id), [seed.record.id]);
+    assert.equal(JSON.stringify(llmArtifact).includes('COMPACTION_BODY_SHOULD_NOT_BE_SENT'), false);
+    assert.equal(JSON.stringify(llmArtifact).includes('artifact raw memory marker'), false, 'artifact stores a derived summary, not raw memory text');
+    assert.deepEqual(service.getStatus().consolidation.artifacts, {
+      total: 1, fresh: 1, stale: 0, latestAt: llmArtifact.createdAt,
+    });
+
+    // LLM failure: deterministic bounded local artifact becomes fresh and supersedes the LLM artifact.
+    mode.value = 'throw';
+    mounted.ctx.emit('session/event', session, compaction(1, 'cmp-a2'));
+    await service.whenIdle();
+    artifacts = await service.listConsolidationArtifacts();
+    assert.equal(artifacts.length, 2);
+    const superseded = artifacts.find((entry) => entry.id === llmArtifact.id);
+    const deterministic = artifacts.find((entry) => entry.id !== llmArtifact.id);
+    assert.equal(superseded.status, 'stale');
+    assert.equal(typeof superseded.staleReason, 'string');
+    assert.equal(deterministic.status, 'fresh');
+    assert.match(deterministic.generatorVersion, /consolidation-deterministic-1/);
+    assert.deepEqual(deterministic.inputRefs.map((ref) => ref.id), [seed.record.id]);
+    assert.equal(deterministic.summary.includes('artifact raw memory marker'), false);
+    assert.equal(deterministic.summary.length <= 2000, true);
+
+    // A memory write invalidates fresh derived artifacts; a new compaction rebuilds from current inputs.
+    const second = await service.rememberCandidate({ kind: 'fact', content: 'artifact change invalidation marker', scope: 'user' }, caller);
+    assert.equal(second.accepted, true);
+    assert.deepEqual(service.getStatus().consolidation.artifacts, {
+      total: 2, fresh: 0, stale: 2, latestAt: deterministic.updatedAt,
+    });
+    mode.value = 'ok';
+    const callsBeforeRebuild = calls.length;
+    mounted.ctx.emit('session/event', session, compaction(2, 'cmp-a3'));
+    await service.whenIdle();
+    assert.equal(calls.length, callsBeforeRebuild + 1, 'only the explicit consolidation signal triggers a new host LLM call');
+    artifacts = await service.listConsolidationArtifacts();
+    const rebuilt = artifacts.find((entry) => entry.status === 'fresh');
+    assert.ok(rebuilt);
+    assert.match(rebuilt.generatorVersion, /consolidation-llm-1/);
+    assert.deepEqual(new Set(rebuilt.inputRefs.map((ref) => ref.id)), new Set([seed.record.id, second.record.id]));
+    assert.equal(artifacts.filter((entry) => entry.status === 'fresh').length, 1);
+
+    // Unsafe/raw-copying LLM output is rejected; deterministic fallback is persisted instead.
+    mode.value = 'copy';
+    mounted.ctx.emit('session/event', session, compaction(3, 'cmp-a4'));
+    await service.whenIdle();
+    artifacts = await service.listConsolidationArtifacts();
+    const rawCopyFallback = artifacts.find((entry) => entry.status === 'fresh');
+    assert.match(rawCopyFallback.generatorVersion, /consolidation-deterministic-1/);
+    assert.equal(rawCopyFallback.summary.includes('artifact raw memory marker'), false);
+    assert.equal(JSON.stringify(rawCopyFallback).includes('artifact raw memory marker'), false);
+
+    mode.value = 'secret';
+    mounted.ctx.emit('session/event', session, compaction(4, 'cmp-a5'));
+    await service.whenIdle();
+    artifacts = await service.listConsolidationArtifacts();
+    const secretFallback = artifacts.find((entry) => entry.status === 'fresh');
+    assert.match(secretFallback.generatorVersion, /consolidation-deterministic-1/);
+    assert.equal(JSON.stringify(artifacts).includes('sk-consolidationsecret12345'), false);
+
+    // Derived artifacts are removable derived views; hard deletion clears all of them.
+    const forgotten = await service.forgetForOwnerConsole(seed.record.id);
+    assert.equal(forgotten.ok, true);
+    assert.equal((await service.listConsolidationArtifacts()).length, 0);
+    assert.equal(service.getStatus().consolidation.artifacts.total, 0);
+    await mounted.dispose();
+
+    // External inference disabled: no model call is wasted, but a deterministic artifact is still persisted.
+    const offCalls = [];
+    const offMount = await mountMemory({
+      config: { embeddingEnabled: false, rerankEnabled: false, externalInference: false },
+      extraServices: { llm: makeLlm(offCalls, { value: 'ok' }), agentDefaultModel: defaultModel() },
+    });
+    const offSeed = await offMount.service.rememberCandidate({ kind: 'fact', content: 'off-external artifact marker', scope: 'user' }, caller);
+    await offMount.service.confirm(offSeed.record.id, 'seed off external', caller, 'user');
+    const offSession = { id: 's-artifact-off', header: { cwd: home } };
+    offMount.ctx.emit('session/event', offSession, event(0, 'compaction/summary', { compactionId: 'cmp-off', shadowedSeqs: [] }));
+    await offMount.service.whenIdle();
+    assert.equal(offCalls.length, 0, 'no LLM call when external inference is disabled');
+    const offArtifacts = await offMount.service.listConsolidationArtifacts();
+    assert.equal(offArtifacts.length, 1);
+    assert.match(offArtifacts[0].generatorVersion, /consolidation-deterministic-1/);
+    assert.equal(offArtifacts[0].inputRefs.some((ref) => ref.id === offSeed.record.id), true);
+    assert.equal(offArtifacts[0].summary.includes('off-external artifact marker'), false);
+    await offMount.dispose();
+  } finally { restore(); cleanupHome(home); }
+});
 function defaultModel() { return { currentSelection() { return { provider: 'host-default', model: 'host-model' }; } }; }
 
 test('H3 durable capture job recovers a completed turn after restart from persisted run key and session log', async () => {
@@ -259,7 +386,7 @@ test('F9 export/import restores task experiences and memory skills including act
   } finally { restore(); cleanupHome(home); }
 });
 
-test('F5 F6 F10 F11 public contract hides internals, MemoryError preserves HarnessError code and relations live in schema v7', async () => {
+test('F5 F6 F10 F11 public contract hides internals, MemoryError preserves HarnessError code and derived storage is versioned in schema v8', async () => {
   const error = new MemoryError('MEMORY_INVALID_INPUT', 'safe message');
   assert.equal(error instanceof HarnessError, true, 'host tool pipeline recognizes the stable error class');
   assert.equal(error.code, 'MEMORY_INVALID_INPUT');
@@ -267,6 +394,8 @@ test('F5 F6 F10 F11 public contract hides internals, MemoryError preserves Harne
   for (const internal of ['getLedger(', 'getLedgerForLifecycle', 'currentClock', 'refreshExternalInference', 'whenExternalInferenceSettled']) {
     assert.equal(serviceDts.includes(internal), false, `public declaration must not expose ${internal}`);
   }
+  const ledgerDts = readFileSync(fileURLToPath(new URL('../dist/ledger.d.ts', import.meta.url)), 'utf8');
+  assert.equal(ledgerDts.includes('database('), false, 'public ledger declaration must not expose the low-level SQLite handle');
   const contractsDts = readFileSync(fileURLToPath(new URL('../dist/contracts.d.ts', import.meta.url)), 'utf8');
   assert.equal(/\bledgerFile\b/.test(contractsDts), false, 'status contract does not expose a filesystem path');
   const home = makeTempHome();
@@ -276,18 +405,22 @@ test('F5 F6 F10 F11 public contract hides internals, MemoryError preserves Harne
     for (const removed of ['listTaskExperiences', 'getTaskExperience', 'getTaskExperienceByActivation', 'searchTaskExperiences']) {
       assert.equal(removed in mounted.service, false, `${removed} must not be an unscoped public reader`);
     }
+    assert.equal('getLedger' in mounted.service, false, 'getLedger must not exist on the public runtime service');
+    assert.equal('getLedger' in Object.getPrototypeOf(mounted.service), false);
     assert.equal(typeof mounted.service.searchTaskExperiencesForCaller, 'function');
     await mounted.dispose();
   } finally { restore(); cleanupHome(home); }
 
-  const file = join(home, 'schema-v7.sqlite');
+  const file = join(home, 'schema-v8.sqlite');
   const ledger = new MemoryLedger(file);
   try {
-    assert.equal(CURRENT_SCHEMA_VERSION, 7);
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((entry) => entry.version), [1, 2, 3, 4, 5, 6, 7]);
-    const db = ledger.database();
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+    assert.equal(CURRENT_SCHEMA_VERSION, 8);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((entry) => entry.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+    const db = rawLedgerDatabase(ledger);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 8);
     const relations = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_relations'").get();
     assert.equal(relations?.name, 'memory_relations', 'authoritative relations table is created by the ordered migration');
+    const artifacts = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'consolidation_artifacts'").get();
+    assert.equal(artifacts?.name, 'consolidation_artifacts', 'derived consolidation artifacts use the versioned ledger migration');
   } finally { ledger.close(); cleanupHome(home); }
 });

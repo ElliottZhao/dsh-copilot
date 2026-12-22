@@ -21,12 +21,12 @@
   "workloads": {
     "auto_recall_lexical": {
       "samples": 80,
-      "meanMs": 8.302,
-      "p50Ms": 7.972,
-      "p95Ms": 13.739,
-      "p99Ms": 16.969,
-      "minMs": 4.265,
-      "maxMs": 16.969,
+      "meanMs": 16.322,
+      "p50Ms": 17.337,
+      "p95Ms": 21.641,
+      "p99Ms": 23.574,
+      "minMs": 8.296,
+      "maxMs": 23.574,
       "budgetMs": 800,
       "withinBudgetRate": 1,
       "overBudgetCount": 0,
@@ -37,12 +37,12 @@
     },
     "auto_recall_hybrid": {
       "samples": 80,
-      "meanMs": 39.158,
-      "p50Ms": 37.149,
-      "p95Ms": 65.468,
-      "p99Ms": 79.732,
-      "minMs": 20.885,
-      "maxMs": 79.732,
+      "meanMs": 49.726,
+      "p50Ms": 48.158,
+      "p95Ms": 65.881,
+      "p99Ms": 82.701,
+      "minMs": 32.142,
+      "maxMs": 82.701,
       "budgetMs": 800,
       "withinBudgetRate": 1,
       "overBudgetCount": 0,
@@ -53,12 +53,12 @@
     },
     "deep_search_hybrid": {
       "samples": 80,
-      "meanMs": 29.311,
-      "p50Ms": 28.62,
-      "p95Ms": 39.359,
-      "p99Ms": 44.974,
-      "minMs": 20.218,
-      "maxMs": 44.974,
+      "meanMs": 49.714,
+      "p50Ms": 49.964,
+      "p95Ms": 61.161,
+      "p99Ms": 69.57,
+      "minMs": 30.2,
+      "maxMs": 69.57,
       "budgetMs": 3000,
       "withinBudgetRate": 1,
       "overBudgetCount": 0,
@@ -84,11 +84,11 @@
   "budgetEnforcement": {
     "recallBudgetMs": 120,
     "deepBudgetMs": 150,
-    "recallElapsedMs": 128.643,
+    "recallElapsedMs": 135.798,
     "recallFailOpenNoCard": false,
     "recallLocalFallbackCard": true,
     "recallWithinDeadlineMargin": true,
-    "deepElapsedMs": 168.879,
+    "deepElapsedMs": 167.895,
     "deepReranked": false,
     "deepDegradedReasons": [
       "deep-search-timeout"
@@ -103,9 +103,9 @@
     "defaultsUnchanged": true,
     "recommendation": "retain-provisional-defaults",
     "localP95HeadroomMs": {
-      "autoRecallLexical": 786.261,
-      "autoRecallHybrid": 734.532,
-      "deepSearchHybrid": 2960.641
+      "autoRecallLexical": 778.359,
+      "autoRecallHybrid": 734.119,
+      "deepSearchHybrid": 2938.839
     },
     "note": "Budgets are configurable fail-open deadlines, not hard latency guarantees; offline numbers measure local deterministic doubles only, not real SiliconFlow network RTT."
   },

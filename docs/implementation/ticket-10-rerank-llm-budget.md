@@ -104,8 +104,8 @@
 
 - 真实 SiliconFlow 1024 维质量/限流/延迟未在离线测试中访问；默认 `rerankTimeoutMs=2500`、`rerankMaxRetries=1` 是暂定值，`deepSearchBudgetMs=3000`/`recallBudgetMs=800` 仍应按 #15 多轮基准标定。
 - 深查重排把有界候选片段发给第三方；若部署要求零外发，应设 `externalInference:false` 或把 `session`/`task` 等 scope 加入 `externalInferenceOffScopes`（页面/配置已展示）。
-- 复核修复（2026-12-22）：`BackgroundLlmRuntime.completeForConsolidation` 与 `completeForSkillDraft` 已接入真实生产路径：compaction 调度后台巩固调用宿主 `ctx.llm`（默认 `agentDefaultModel`/所属 turn 路由，显式 `extractionProvider`+`extractionModel` 才覆盖），失败回退本地检查；`draftMemorySkillFromTaskExperience` 调用宿主 LLM 生成受限 JSON 草稿，解析/校验失败回退确定性本地草稿。新增 `test/review-fixes.test.mjs` 验证默认路由、专用路由覆盖、无 LLM/失败回退与内容不含密钥。
+- 复核修复（2026-12-22 + follow-up）：`BackgroundLlmRuntime.completeForConsolidation` 与 `completeForSkillDraft` 已接入真实生产路径：compaction 调度后台巩固调用宿主 `ctx.llm`（默认 `agentDefaultModel`/所属 turn 路由，显式 `extractionProvider`+`extractionModel` 才覆盖），并把有界派生摘要（generatorVersion + inputRefs，schema v8 `consolidation_artifacts`，非证据/非 active commitment、无 raw prompt/evidence/secret）持久化；无安全输入/外部推理关闭不调用模型，LLM 失败或输出含秘密/复制原始证据时回退确定性本地 derivation，修订会使 artifact stale、硬删除清空、下次 compaction 重建。`draftMemorySkillFromTaskExperience` 调用宿主 LLM 生成受限 JSON 草稿，解析/校验失败回退确定性本地草稿。新增 `test/review-fixes.test.mjs` 验证默认路由、专用路由覆盖、无 LLM/失败回退、artifact 生命周期与内容不含密钥。
 - `embeddingMaxInputChars` 截断会改变超长文本的向量语义（一致性优先、边界可控）；向量仍由 `maxExcerptChars` 有界的承诺内容生成。
 - 并发信号量是单 Host 进程内共享（与单写者/单 Host 假设一致），不跨进程协调；`externalMaxConcurrency` 降低时不会取消已获得槽位的调用。
 - 宿主 LLM route 解析只消费公开/文档化字段（assistant message source、session.requestHeader/requestContext、request/header 事件）；宿主变更这些字段时需按 #2 接缝说明复核。
-- 与 #13 的集成：已合并 `21b0c5b`；`service.setBackgroundLlmRuntime`/`getBackgroundLlmRuntime` 是共享入口；#13 当前技能草稿为确定性本地生成（无外部 LLM 调用），后续如接入生成式草稿应使用该 runtime 并保持 scope gate。本分支未修改 #13 工作树。
+- 与 #13 的集成：已合并 `21b0c5b`；`service.setBackgroundLlmRuntime`/`getBackgroundLlmRuntime` 是共享入口；复核后 #13 的 `draftMemorySkillFromTaskExperience` 已走 `completeForSkillDraft`（失败/不安全文本回退确定性本地生成）并保持 scope gate。本分支未修改 #13 原始工作树。

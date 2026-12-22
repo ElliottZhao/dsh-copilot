@@ -912,6 +912,13 @@ export interface MemoryStatusInfo {
     readonly derivedInvalidations: number;
     readonly lastAt: string | null;
     readonly expiredObserved: number;
+    /** Counts/timestamps only; artifact summaries are read through listConsolidationArtifacts(). */
+    readonly artifacts: {
+      readonly total: number;
+      readonly fresh: number;
+      readonly stale: number;
+      readonly latestAt: string | null;
+    };
   };
   readonly retention: {
     readonly candidateRetentionDays: number;
@@ -937,6 +944,29 @@ export interface MemoryStatusInfo {
     readonly credentials: boolean;
     readonly llm: boolean;
   };
+}
+
+/** One commitment revision reference used to derive a consolidation artifact. */
+export interface MemoryConsolidationInputRef {
+  readonly id: string;
+  readonly updatedAt: string;
+}
+
+/**
+ * Bounded derived view produced by compaction consolidation. It is never evidence, never an active
+ * commitment and never contains the compaction/system prompt or raw memory excerpts. It records
+ * its generator version and input references, becomes stale when inputs change, and can be rebuilt.
+ */
+export interface MemoryConsolidationArtifact {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly status: 'fresh' | 'stale';
+  readonly summary: string;
+  readonly generatorVersion: string;
+  readonly inputRefs: readonly MemoryConsolidationInputRef[];
+  readonly staleReason?: string | undefined;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 /** Content-free operational facts about the authoritative SQLite ledger. */

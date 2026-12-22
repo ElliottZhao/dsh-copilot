@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 // DB-mechanics/fault-injection fixtures are confined to test-support/db-faults.mjs; behavioral assertions use public contracts.
-import { openRawDb } from '../test-support/db-faults.mjs';
+import { openRawDb, rawLedgerDatabase, serviceLedger } from '../test-support/db-faults.mjs';
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -314,8 +314,8 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     } finally {
       legacyDb.close();
     }
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7]);
-    assert.equal(CURRENT_SCHEMA_VERSION, 7);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.equal(CURRENT_SCHEMA_VERSION, 8);
     let migrationError;
     try {
       new MemoryLedger(ledgerFile);
@@ -429,7 +429,7 @@ test('write failures and closed/unavailable ledgers yield stable tool codes whil
     assert.equal(service.getStatus().storage.failureCode, null, 'successful commit clears the transient write failure state');
     assert.equal(service.getStatus().degraded.includes('ledger-write-failed'), false);
 
-    const closedLedger = service.getLedger();
+    const closedLedger = serviceLedger(service);
     closedLedger.close();
     await assert.rejects(
       () => tools.get('memory_remember').execute({ kind: 'fact', content: 'CLOSED_LEDGER_WRITE' }, exec),
@@ -624,7 +624,7 @@ test('hot unload clears timers/listeners/database registrations and remount regi
       const fiber = ctx.plugin(memoryPlugin, {});
       await fiber;
       const service = ctx.get('copilotMemory');
-      const ledger = service.getLedger();
+      const ledger = serviceLedger(service);
       assert.ok(liveTimers.size > 0 || liveIntervals.size > 0, 'retention timer should be registered while mounted');
       assert.equal(tools.tools.size, 3);
       assert.equal(skills.providers.size, 1);
@@ -634,7 +634,7 @@ test('hot unload clears timers/listeners/database registrations and remount regi
       assert.equal(skills.providers.size, 0);
       assert.equal([...liveTimers.keys()].filter((handle) => !baselineTimers.has(handle)).length, 0, 'no timers remain after unload');
       assert.equal(liveIntervals.size, 0, 'no intervals remain after unload');
-      assert.throws(() => ledger.database().prepare('SELECT 1'), (error) => error.code === 'MEMORY_LEDGER_UNAVAILABLE');
+      assert.throws(() => rawLedgerDatabase(ledger).prepare('SELECT 1'), (error) => error.code === 'MEMORY_LEDGER_UNAVAILABLE');
       assert.equal(service.getStatus().ready, false);
 
       // Remount on the same host context: one registration each, one listener per emitted event.

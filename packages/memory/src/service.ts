@@ -23,6 +23,8 @@ import {
   type MemoryDerivation,
   type MemoryDeletionAuditEntry,
   type MemoryDeletionResult,
+  type MemoryConsolidationArtifact,
+  type MemoryConsolidationInputRef,
   type MemoryEvidenceRef,
   type MemoryExportCopy,
   type MemoryExportCopyKind,
@@ -96,6 +98,7 @@ import {
 } from './contracts.ts';
 import type {
   CommitmentRow,
+  ConsolidationArtifactRow,
   DeletionAuditRow,
   EvidenceRow,
   ExportCopyRow,
@@ -106,6 +109,7 @@ import type {
   TaskExperienceRow,
 } from './ledger.ts';
 import { CURRENT_SCHEMA_VERSION } from './ledger.ts';
+import { registerMemoryServiceLedger } from './internal-bridge.ts';
 import { SKILL_PROVIDER_NAME, writeMemorySkillFile } from './skill-files.ts';
 import {
   confirmMemorySkillRecord,
@@ -706,6 +710,7 @@ export class MemoryService {
 
   constructor(ledger: MemoryLedger | undefined, config: ResolvedMemoryConfig | (() => ResolvedMemoryConfig), options: MemoryServiceOptions = {}) {
     this.ledger = ledger;
+    registerMemoryServiceLedger(this, ledger);
     this.configSource = typeof config === 'function' ? config : () => config;
     this.clock = options.clock ?? (() => new Date());
     const generator = options.idGenerator ?? (() => randomUUID());
@@ -847,13 +852,12 @@ export class MemoryService {
     return this.ledger;
   }
 
-  /** @internal Fault-injection / host lifecycle access; excluded from the public declaration contract. */
-  getLedger(): MemoryLedger | undefined { return this.ledger; }
   /** @internal Host wiring and lifecycle coordination. */
   detachLedger(): void {
     this.retrievalSyncRequested = false;
     try { this.retrievalSyncController?.abort(); } catch { /* already aborted */ }
     this.ledger = undefined;
+    registerMemoryServiceLedger(this, undefined);
     this.degraded.add('ledger-unavailable');
   }
 
@@ -999,6 +1003,7 @@ export class MemoryService {
         derivedInvalidations: this.derivedInvalidations,
         lastAt: this.consolidationLastAt,
         expiredObserved: this.expiredObserved,
+        artifacts: safe((active) => active.consolidationArtifactStatus(), { total: 0, fresh: 0, stale: 0, latestAt: null }),
       },
       retention: {
         candidateRetentionDays: config.candidateRetentionDays,
@@ -1071,6 +1076,78 @@ export class MemoryService {
         llm: !degraded.has('missing-service:llm'),
       },
     };
+  }
+
+  private toConsolidationArtifact(row: ConsolidationArtifactRow): MemoryConsolidationArtifact {
+    let refs: MemoryConsolidationInputRef[] = [];
+    try {
+      const parsed: unknown = JSON.parse(row.input_refs_json);
+      if (Array.isArray(parsed)) {
+        refs = parsed
+          .filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object' && !Array.isArray(entry))
+          .filter((entry) => typeof entry.id === 'string' && entry.id.length > 0 && typeof entry.updatedAt === 'string')
+          .slice(0, 12)
+          .map((entry) => ({ id: entry.id as string, updatedAt: entry.updatedAt as string }));
+      }
+    } catch { refs = []; }
+    return {
+      id: row.id,
+      sessionId: row.session_id,
+      status: row.status === 'stale' ? 'stale' : 'fresh',
+      summary: row.summary,
+      generatorVersion: row.generator_version,
+      inputRefs: refs,
+      ...(row.stale_reason === null ? {} : { staleReason: row.stale_reason }),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  /** Trusted local owner read of bounded derived consolidation artifacts (never authoritative memory). */
+  async listConsolidationArtifacts(limit = 20): Promise<readonly MemoryConsolidationArtifact[]> {
+    const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 20;
+    return this.requireLedger().listConsolidationArtifacts(bounded).map((row) => this.toConsolidationArtifact(row));
+  }
+
+  /** @internal Host-lifecycle persistence of one bounded derived consolidation artifact. */
+  async recordConsolidationArtifact(input: {
+    readonly sessionId?: string | undefined;
+    readonly summary?: string | undefined;
+    readonly generatorVersion?: string | undefined;
+    readonly inputRefs?: readonly MemoryConsolidationInputRef[] | undefined;
+  }): Promise<MemoryConsolidationArtifact | undefined> {
+    if (input === null || typeof input !== 'object') return undefined;
+    const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+    const generatorVersion = typeof input.generatorVersion === 'string' ? input.generatorVersion.trim() : '';
+    const rawSummary = typeof input.summary === 'string' ? input.summary.trim() : '';
+    if (sessionId.length === 0 || sessionId.length > 128 || generatorVersion.length === 0 || generatorVersion.length > 128 || rawSummary.length === 0) return undefined;
+    const summary = boundedText(rawSummary, 2_000);
+    if (containsSecretLikeText(summary)) return undefined;
+    const seen = new Set<string>();
+    const refs: MemoryConsolidationInputRef[] = [];
+    if (Array.isArray(input.inputRefs)) {
+      for (const ref of input.inputRefs) {
+        if (refs.length >= 12) break;
+        if (ref === null || typeof ref !== 'object' || typeof ref.id !== 'string' || typeof ref.updatedAt !== 'string') continue;
+        const id = ref.id.trim();
+        const updatedAt = ref.updatedAt.trim();
+        if (id.length === 0 || id.length > 128 || updatedAt.length === 0 || updatedAt.length > 64 || seen.has(id)) continue;
+        seen.add(id);
+        refs.push({ id, updatedAt });
+      }
+    }
+    const ledger = this.requireLedger();
+    const now = nowIso(this.clock);
+    const id = this.newId('cons');
+    ledger.transaction(() => {
+      ledger.markConsolidationArtifactsStale(sessionId, 'superseded', now);
+      ledger.insertConsolidationArtifact({
+        id, session_id: sessionId, status: 'fresh', summary, generator_version: generatorVersion,
+        input_refs_json: JSON.stringify(refs), stale_reason: null, created_at: now, updated_at: now,
+      });
+    });
+    const row = ledger.getConsolidationArtifact(id);
+    return row === undefined ? undefined : this.toConsolidationArtifact(row);
   }
 
   /** @internal Host-wiring hook: the runtime reconciles config/credential changes with the embedding provider. */
@@ -1686,6 +1763,9 @@ export class MemoryService {
       decision_code: options.decisionCode ?? null,
       details_json: options.details === undefined ? null : JSON.stringify(options.details),
     });
+    // Consolidated artifacts are derived views over the current ledger; any commitment/revision
+    // change makes them stale until the next compaction or explicit rebuild generates a fresh one.
+    ledger.markConsolidationArtifactsStale(null, 'inputs-changed', at);
   }
 
   private createCommitment(input: {

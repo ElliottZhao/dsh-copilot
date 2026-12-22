@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { MemoryError, type MemoryKind, type MemoryStatus } from './contracts.ts';
 import { safeErrorCode } from './diagnostics.ts';
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 
 export interface MemoryLedgerOptions {
@@ -315,6 +315,25 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_capture_jobs_recovery ON capture_jobs(status, updated_at);
     `,
   },
+  {
+    version: 8,
+    name: 'derived-consolidation-artifacts',
+    sql: `
+      CREATE TABLE IF NOT EXISTS consolidation_artifacts (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'fresh',
+        summary TEXT NOT NULL,
+        generator_version TEXT NOT NULL,
+        input_refs_json TEXT NOT NULL DEFAULT '[]',
+        stale_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_consolidation_artifacts_session ON consolidation_artifacts(session_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_consolidation_artifacts_status ON consolidation_artifacts(status, updated_at);
+    `,
+  },
 ];
 
 /** Public, ordered migration manifest (versions must be contiguous). */
@@ -500,6 +519,19 @@ export interface CaptureJobRow {
   readonly updated_at: string;
 }
 
+/** Bounded derived consolidation artifact; never evidence or active commitment content. */
+export interface ConsolidationArtifactRow {
+  readonly id: string;
+  readonly session_id: string;
+  readonly status: string;
+  readonly summary: string;
+  readonly generator_version: string;
+  readonly input_refs_json: string;
+  readonly stale_reason: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
 export class MemoryLedger {
   readonly file: string;
   private readonly rawDb: DatabaseSync;
@@ -654,7 +686,7 @@ export class MemoryLedger {
     };
   }
 
-  /** Internal low-level handle for derived-index modules; not exposed to plugin callers. */
+  /** @internal Low-level handle for derived-index modules; not exposed to plugin callers. */
   database(): DatabaseSync {
     return this.db;
   }
@@ -894,6 +926,50 @@ export class MemoryLedger {
       WHERE status IN ('pending', 'active', 'failed') AND attempts < 20
       ORDER BY updated_at ASC, job_key ASC LIMIT ?
     `).all(bounded) as unknown as CaptureJobRow[];
+  }
+
+  // ---- bounded derived consolidation artifacts (staleable, rebuildable, never evidence) ----
+
+  markConsolidationArtifactsStale(sessionId: string | null, reason: string | null, now: string): number {
+    const result = sessionId === null
+      ? this.db.prepare("UPDATE consolidation_artifacts SET status = 'stale', stale_reason = ?, updated_at = ? WHERE status = 'fresh'").run(reason, now)
+      : this.db.prepare("UPDATE consolidation_artifacts SET status = 'stale', stale_reason = ?, updated_at = ? WHERE status = 'fresh' AND session_id = ?").run(reason, now, sessionId);
+    return Number(result.changes);
+  }
+
+  insertConsolidationArtifact(row: ConsolidationArtifactRow): void {
+    this.db.prepare(`
+      INSERT INTO consolidation_artifacts(
+        id, session_id, status, summary, generator_version, input_refs_json, stale_reason, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.id, row.session_id, row.status, row.summary, row.generator_version, row.input_refs_json,
+      row.stale_reason, row.created_at, row.updated_at,
+    );
+  }
+
+  getConsolidationArtifact(id: string): ConsolidationArtifactRow | undefined {
+    return this.db.prepare('SELECT * FROM consolidation_artifacts WHERE id = ?').get(id) as ConsolidationArtifactRow | undefined;
+  }
+
+  listConsolidationArtifacts(limit = 20): ConsolidationArtifactRow[] {
+    const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 20;
+    return this.db.prepare('SELECT * FROM consolidation_artifacts ORDER BY created_at DESC, id ASC LIMIT ?')
+      .all(bounded) as unknown as ConsolidationArtifactRow[];
+  }
+
+  consolidationArtifactStatus(): { readonly total: number; readonly fresh: number; readonly stale: number; readonly latestAt: string | null } {
+    const counts = this.db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'fresh' THEN 1 ELSE 0 END), 0) AS fresh, COALESCE(SUM(CASE WHEN status = 'stale' THEN 1 ELSE 0 END), 0) AS stale, COUNT(*) AS total, MAX(created_at) AS latest_at FROM consolidation_artifacts").get() as {
+      fresh?: number | bigint; stale?: number | bigint; total?: number | bigint; latest_at?: string | null;
+    };
+    return {
+      total: Number(counts.total ?? 0), fresh: Number(counts.fresh ?? 0), stale: Number(counts.stale ?? 0),
+      latestAt: typeof counts.latest_at === 'string' ? counts.latest_at : null,
+    };
+  }
+
+  clearConsolidationArtifacts(): number {
+    return Number(this.db.prepare('DELETE FROM consolidation_artifacts').run().changes);
   }
 
   insertTaskExperience(row: TaskExperienceRow): boolean {
