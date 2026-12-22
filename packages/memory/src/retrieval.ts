@@ -277,6 +277,32 @@ export class RetrievalIndex {
     try { this.graphIndex.removeCommitment(id); } catch { /* rebuilt later */ }
   }
 
+  /**
+   * Hard-delete helper used inside the caller's single transaction. Removes the commitment from
+   * FTS5, vec0 + vector metadata and the typed-edge graph (including edges for deleted evidence).
+   * Failures in one derived path are reported as warnings so the authoritative delete can proceed.
+   */
+  purgeCommitment(commitmentId: string, evidenceIds: readonly string[] = []): {
+    fts: number; vectorEntries: number; vectorRows: number; graphEdges: number; relations: number; warnings: string[];
+  } {
+    const warnings: string[] = [];
+    let fts = 0;
+    try {
+      this.db.exec(FTS_SCHEMA_SQL);
+      this.ftsAvailable = true;
+      fts = Number(this.db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(commitmentId).changes);
+    } catch {
+      warnings.push('fts-purge-failed');
+      this.ftsAvailable = false;
+    }
+    const vector = this.vectorIndex.purgeCommitment(commitmentId);
+    const graph = this.graphIndex.purgeCommitment(commitmentId, evidenceIds);
+    warnings.push(...vector.warnings, ...graph.warnings);
+    return {
+      fts, vectorEntries: vector.entries, vectorRows: vector.rows, graphEdges: graph.edges, relations: graph.relations, warnings,
+    };
+  }
+
   private hardFilter(input: HardFilterInput): { clauses: readonly string[]; params: readonly (string | number)[]; empty: boolean } {
     return buildHardFilterSql(input);
   }

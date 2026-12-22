@@ -103,6 +103,28 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
   const lifecycle = attachLifecycle(ctx, service, resolved, { scopeRuntime });
   ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
 
+  // Retention is deterministic on the injected clock in MemoryService.runRetention(). The Host wires
+  // a coarse, unref'd periodic sweep so configured candidate/evidence TTLs take effect on their own;
+  // every timer is owned by this effect and cleared on unload/hot reload.
+  ctx.effect(() => {
+    let disposed = false;
+    const sweep = (): void => {
+      if (disposed) return;
+      try {
+        void service.runRetention().catch(() => { /* background maintenance is fail-open */ });
+      } catch { /* background maintenance is fail-open */ }
+    };
+    const first = setTimeout(sweep, 60_000);
+    const interval = setInterval(sweep, 6 * 60 * 60 * 1000);
+    first.unref?.();
+    interval.unref?.();
+    return () => {
+      disposed = true;
+      clearTimeout(first);
+      clearInterval(interval);
+    };
+  }, 'dsh-copilot-memory: retention sweep');
+
   ctx.effect(() => ctx.provide('copilotMemory', service), 'dsh-copilot-memory: service');
 
   // Optional Host services may activate after this plugin during profile composition, so each is

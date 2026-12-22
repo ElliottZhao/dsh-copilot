@@ -333,4 +333,37 @@ export class VectorIndex {
       for (const entry of entries) this.deleteEntryRow(Number(entry.rowid), Number(entry.dimension));
     });
   }
+
+  /**
+   * Hard-delete helper: remove vec0 rows (when loaded) and always remove vector metadata rows.
+   * Runs inside the caller's transaction; no nested transaction is started here.
+   */
+  purgeCommitment(commitmentId: string): { entries: number; rows: number; warnings: string[] } {
+    const warnings: string[] = [];
+    let entries = 0;
+    let rows = 0;
+    let records: { rowid: number; dimension: number }[] = [];
+    try {
+      records = this.db.prepare('SELECT rowid, dimension FROM vector_entries WHERE commitment_id = ?')
+        .all(commitmentId) as unknown as { rowid: number; dimension: number }[];
+    } catch { /* derived metadata table is absent */ }
+    if (this.ready) {
+      for (const record of records) {
+        try {
+          const table = this.ensureVecTable(Number(record.dimension));
+          // node:sqlite requires a BigInt parameter for vec0 integer rowids.
+          this.db.prepare(`DELETE FROM ${table} WHERE rowid = ?`).run(BigInt(record.rowid));
+          rows += 1;
+        } catch {
+          warnings.push('vec-row-purge-failed');
+        }
+      }
+    } else if (records.length > 0) {
+      warnings.push('vec-unavailable-rows-not-purged');
+    }
+    try {
+      entries = Number(this.db.prepare('DELETE FROM vector_entries WHERE commitment_id = ?').run(commitmentId).changes);
+    } catch { /* derived metadata table is absent */ }
+    return { entries, rows, warnings };
+  }
 }
