@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import {
   SiliconFlowEmbeddingProvider,
   resolveMemoryConfig,
@@ -67,6 +70,29 @@ function vectorForText(text, dimension = 2) {
     if (text.includes('gamma')) return [0.5, 0.5];
   }
   return Array.from({ length: dimension }, (_, index) => (text.length % 7 + index) / 100);
+}
+
+
+function mutateLedger(home, sql, params = []) {
+  const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
+  try {
+    db.exec('PRAGMA busy_timeout = 2000');
+    db.prepare(sql).run(...params);
+  } finally {
+    db.close();
+  }
+}
+
+function sha256(text) { return createHash('sha256').update(text).digest('hex'); }
+
+function hangingFetch() {
+  return async (_url, init) => await new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      reject(error);
+    });
+  });
 }
 
 function installEmbeddingFetch(handler) {
@@ -584,6 +610,246 @@ test('credential presence events activate and deactivate the embedding provider 
     const lexical = await service.search({ query: 'gamma', scope: 'user' }, caller);
     assert.equal(lexical.items.some((item) => item.id === written.record.id), true);
     assert.equal(fetchSpy.calls.length, 1);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('per-scope externalInference off blocks every external request for that scope while other scopes keep embeddings', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  const fetchSpy = installEmbeddingFetch();
+  const mounted = await mountWithKey({ config: { externalInferenceOffScopes: ['session:s-off', 'task'] } });
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's-off', taskId: 't-off', projectId: 'git-p1' };
+    const session = await service.rememberCandidate({ kind: 'fact', content: 'session zeta local only', scope: 'session' }, caller);
+    const task = await service.rememberCandidate({ kind: 'fact', content: 'task eta local only', scope: 'task' }, caller);
+    assert.equal(session.accepted, true);
+    assert.equal(task.accepted, true);
+    assert.equal(fetchSpy.calls.length, 0, 'off-scope writes never leave the host');
+    assert.equal(service.getRetrievalStatus().vectors.pending, 0, 'policy-blocked rows are not retryable pending work');
+    assert.equal(service.listVectorMetadata().length, 0);
+    const user = await service.rememberCandidate({ kind: 'fact', content: 'user theta embedded', scope: 'user' }, caller);
+    assert.equal(user.accepted, true);
+    assert.equal(fetchSpy.calls.length, 1);
+    assert.deepEqual(fetchSpy.calls[0].body.input, ['user theta embedded']);
+    const sessionSearch = await service.search({ query: 'zeta local only', scope: 'session' }, caller);
+    assert.equal(sessionSearch.items.some((item) => item.id === session.record.id), true);
+    assert.equal(fetchSpy.calls.length, 1, 'an off-scope search sends neither query nor document text');
+    const userSearch = await service.search({ query: 'probe theta', scope: 'user', limit: 2 }, caller);
+    assert.equal(fetchSpy.calls.length, 2);
+    assert.deepEqual(fetchSpy.calls[1].body.input, ['probe theta']);
+    assert.equal(userSearch.items.some((item) => item.id === user.record.id), true);
+    const otherTask = await service.rememberCandidate({ kind: 'fact', content: 'task iota local only', scope: 'task' }, { ...caller, taskId: 't-other' });
+    assert.equal(otherTask.accepted, true);
+    assert.equal(fetchSpy.calls.length, 2, 'a type-level off entry blocks every scope id of that type');
+    assert.equal(service.listVectorMetadata().length, 1);
+    const ownerSearch = await service.searchForOwnerConsole({ query: 'probe theta', limit: 5 });
+    assert.equal(ownerSearch.items.some((item) => item.id === user.record.id), true);
+    assert.equal(fetchSpy.calls.length, 2, 'unscoped owner search skips query embedding while any scope is off');
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('global externalInference false keeps every embedding local even with a configured key', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  const fetchSpy = installEmbeddingFetch();
+  const mounted = await mountWithKey({ config: { externalInference: false } });
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    assert.equal(service.getRetrievalStatus().vectors.active, null);
+    assert.equal(service.config.externalInference, false);
+    const record = await service.rememberCandidate({ kind: 'fact', content: 'global off alpha fact', scope: 'user' }, caller);
+    assert.equal(record.accepted, true);
+    const found = await service.search({ query: 'global off alpha', scope: 'user' }, caller);
+    assert.equal(found.items.some((item) => item.id === record.record.id), true);
+    assert.equal(fetchSpy.calls.length, 0);
+    assert.equal(service.listVectorMetadata().length, 0);
+    assert.equal(mounted.credentials.resolves, 0);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('secret sensitivity and credential-shaped content are never stored or externalized, including queries', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  const fetchSpy = installEmbeddingFetch();
+  const credentials = makeFakeCredentialService(undefined);
+  const mounted = await mountMemory({
+    config: { embeddingDimension: 2, embeddingTimeoutMs: 500, embeddingMaxRetries: 0 },
+    tools: makeFakeTools(),
+    skills: makeFakeSkills(),
+    credentials: credentials.service,
+  });
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const blocked = await service.rememberCandidate({ kind: 'fact', content: 'the API key is api_key = ABCDEF123456', scope: 'user' }, caller);
+    assert.equal(blocked.accepted, false);
+    assert.equal(blocked.code, 'MEMORY_CONTENT_BLOCKED');
+    const secretProposal = await service.proposeCommitment({ kind: 'fact', content: 'secret marked conclusion', scope: 'user', sensitivity: 'secret' }, caller);
+    assert.equal(secretProposal.accepted, false);
+    const tokenProposal = await service.proposeCommitment({ kind: 'fact', content: 'use token: ghp_ABCDEFGHIJKLMNOPQRST123456', scope: 'user' }, caller);
+    assert.equal(tokenProposal.accepted, false);
+    assert.equal(fetchSpy.calls.length, 0);
+    const pub = await service.rememberCandidate({ kind: 'fact', content: 'alpha public fact', scope: 'user' }, caller);
+    const hidden = await service.rememberCandidate({ kind: 'fact', content: 'omega hidden fact', scope: 'user' }, caller);
+    const patterned = await service.rememberCandidate({ kind: 'fact', content: 'pattern sample fact', scope: 'user' }, caller);
+    assert.equal([pub, hidden, patterned].every((entry) => entry.accepted), true);
+    assert.equal(fetchSpy.calls.length, 0, 'without a key nothing is externalized');
+    mutateLedger(home, 'UPDATE evidence SET sensitivity = ? WHERE id = (SELECT evidence_id FROM commitments WHERE id = ?)', ['secret', hidden.record.id]);
+    const patternedText = 'stored api_key = ABCDEF123456';
+    mutateLedger(home, 'UPDATE commitments SET content = ?, content_hash = ? WHERE id = ?', [patternedText, sha256(patternedText), patterned.record.id]);
+    credentials.state.key = KEY;
+    mounted.fiber.ctx.emit('credentials/reference-updated', 'SILICONFLOW_API_KEY');
+    await service.whenExternalEmbeddingsSettled();
+    const status = service.getRetrievalStatus();
+    assert.equal(status.vectors.fresh, 1);
+    assert.equal(status.vectors.pending, 0);
+    const allInputs = fetchSpy.calls.flatMap((request) => request.body?.input ?? []);
+    assert.deepEqual(allInputs, ['alpha public fact'], 'secret-sensitivity and credential-shaped rows are filtered before the adapter');
+    assert.equal(fetchSpy.calls.some((request) => JSON.stringify(request.body).includes('omega hidden fact')), false);
+    assert.equal(fetchSpy.calls.some((request) => JSON.stringify(request.body).includes('ABCDEF123456')), false);
+    const metadata = service.listVectorMetadata();
+    assert.equal(metadata.length, 1);
+    assert.equal(metadata[0].commitmentId, pub.record.id);
+    const callsBefore = fetchSpy.calls.length;
+    await service.search({ query: 'token: ghp_ABCDEFGHIJKLMNOPQRST123456', scope: 'user' }, caller);
+    assert.equal(fetchSpy.calls.length, callsBefore, 'credential-shaped query text is never sent');
+    const visible = await service.search({ query: 'omega hidden fact', scope: 'user' }, caller);
+    assert.equal(visible.items.some((item) => item.id === hidden.record.id), false);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('write-side 429 keeps retryable pending state and a later retry yields consistent vector metadata', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  let mode = '429';
+  const fetchSpy = installEmbeddingFetch(({ body }) => {
+    if (mode === '429') return jsonResponse({ error: 'rate limited' }, 429);
+    return jsonResponse({ object: 'list', data: body.input.map((text, index) => ({ index, embedding: vectorForText(text, 2) })), model: body.model });
+  });
+  const mounted = await mountWithKey({ config: { embeddingMaxRetries: 2, embeddingTimeoutMs: 100 } });
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const written = await service.rememberCandidate({ kind: 'fact', content: 'pending write fact', scope: 'user' }, caller);
+    assert.equal(written.accepted, true);
+    assert.equal(fetchSpy.calls.length, 3, '429 retries per configured maxRetries');
+    let status = service.getRetrievalStatus();
+    assert.equal(status.vectors.fresh, 0);
+    assert.equal(status.vectors.pending, 1);
+    assert.match(String(status.vectors.error), /429/);
+    assert.equal(String(status.vectors.error).includes(KEY), false);
+    assert.equal(service.listVectorMetadata().length, 0);
+    mode = 'success';
+    const recovered = await service.search({ query: 'zeta pending probe', scope: 'user' }, caller);
+    assert.equal(recovered.items.some((item) => item.id === written.record.id), true);
+    assert.equal(fetchSpy.calls.length, 5, 'pending retry and query embedding each succeed once');
+    status = service.getRetrievalStatus();
+    assert.equal(status.vectors.fresh, 1);
+    assert.equal(status.vectors.pending, 0);
+    assert.equal(status.vectors.error, undefined);
+    const entries = service.listVectorMetadata();
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].commitmentId, written.record.id);
+    assert.equal(entries[0].contentHash, sha256('pending write fact'));
+    assert.equal(entries[0].model, 'BAAI/bge-m3');
+    assert.equal(entries[0].dimension, 2);
+    assert.equal(entries[0].textVersion, 'commitment.content.v1');
+    assert.equal(entries[0].stale, false);
+    assert.match(entries[0].generation, /^gen_/);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('401/400 are not retried while 5xx, timeout, network and invalid responses fail over to local FTS and stay retryable', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  let mode = '401';
+  const fetchSpy = installEmbeddingFetch(({ init, body }) => {
+    if (mode === '401') return jsonResponse({ error: 'unauthorized' }, 401);
+    if (mode === '400') return jsonResponse({ error: 'bad request' }, 400);
+    if (mode === '500') return jsonResponse({ error: 'server failed' }, 503);
+    if (mode === 'timeout') return hangingFetch()('https://api.siliconflow.cn/v1/embeddings', init);
+    if (mode === 'network') throw new TypeError('socket failure');
+    if (mode === 'invalid') return jsonResponse({ data: [] });
+    return jsonResponse({ object: 'list', data: body.input.map((text, index) => ({ index, embedding: vectorForText(text, 2) })), model: body.model });
+  });
+  const mounted = await mountWithKey({ config: { embeddingMaxRetries: 3, embeddingTimeoutMs: 40 } });
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const writeWithMode = async (currentMode, content, kind = 'fact') => {
+      mode = currentMode;
+      const result = await service.rememberCandidate({ kind, content, scope: 'user' }, caller);
+      assert.equal(result.accepted, true, 'write must not throw or fail because embedding failed');
+      return result;
+    };
+
+    const before401 = fetchSpy.calls.length;
+    const unauthorized = await writeWithMode('401', 'unauthorized zebra fact');
+    assert.equal(fetchSpy.calls.length - before401, 1, 'HTTP 401 must not be retried even when maxRetries is 3');
+    assert.equal(service.getRetrievalStatus().vectors.pending, 1);
+    assert.match(String(service.getRetrievalStatus().vectors.error), /401/);
+    const before400 = fetchSpy.calls.length;
+    await writeWithMode('400', 'bad parameter zebra fact');
+    assert.equal(fetchSpy.calls.length - before400, 1, 'HTTP 400 must not be retried');
+
+    // Lower retries through the volatile config path so each failure-mode attempt is quick.
+    volatileUpdate(mounted, { embeddingMaxRetries: 0, embeddingTimeoutMs: 40 });
+    await service.whenExternalEmbeddingsSettled();
+    assert.equal(service.config.embeddingMaxRetries, 0);
+
+    const fallbackRecords = [];
+    for (const currentMode of ['500', 'timeout', 'network', 'invalid']) {
+      const record = await writeWithMode(currentMode, 'zebra ' + currentMode + ' fallback fact');
+      fallbackRecords.push(record);
+      const found = await service.search({ query: 'zebra', scope: 'user', limit: 10 }, caller);
+      assert.equal(found.items.some((item) => item.id === record.record.id), true, currentMode + ' search must fall back to FTS instead of throwing');
+      const retrieval = service.getRetrievalStatus();
+      assert.equal(retrieval.vectors.pending, 2 + fallbackRecords.length, 'failed rows stay pending without being lost');
+      assert.equal(String(retrieval.vectors.error).includes(KEY), false);
+      assert.equal(String(retrieval.vectors.error).includes('zebra'), false);
+    }
+    const before401Search = fetchSpy.calls.length;
+    mode = '401';
+    const stillFound = await service.search({ query: 'unauthorized zebra', scope: 'user' }, caller);
+    assert.equal(stillFound.items.some((item) => item.id === unauthorized.record.id), true);
+    assert.equal(fetchSpy.calls.length - before401Search, 2, 'pending sync and query embedding each make one non-retried 401 attempt');
+
+    mode = 'success';
+    await service.recomputeVectors();
+    const recovered = service.getRetrievalStatus();
+    assert.equal(recovered.vectors.pending, 0);
+    assert.equal(recovered.vectors.fresh, 6);
+    assert.equal(recovered.vectors.error, undefined);
+    assert.equal(service.listVectorMetadata().length, 6);
+    assert.equal(fetchSpy.calls.every((request) => JSON.stringify(request.body).includes(KEY) === false), true);
+    assert.equal(fetchSpy.calls.every((request) => { const keys = Object.keys(request.body).sort(); return keys.length === 2 && keys[0] === 'input' && keys[1] === 'model'; }), true);
   } finally {
     await mounted.dispose();
     fetchSpy.restore();
