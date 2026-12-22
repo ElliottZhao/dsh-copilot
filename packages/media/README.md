@@ -2,7 +2,7 @@
 
 DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-copilot-media`，插件行 `copilot-media`）。它登记用户明确给出的本地媒体、产生不可变结构证据与逐流覆盖，按需对查询范围运行本地 Whisper 分段转写，按采样计划用 ffmpeg/ffprobe 抽帧并在当前会话模型支持图像时以宿主图像块交付，并提供原生 Settings 模型/运行时管理页（#26）。
 
-> 当前进度：五个固定工具 `media_open` / `media_overview` / `media_search` / `media_read` / `media_inspect` 均已实现并提供真实宿主验收记录（#19/#20/#21/#22）；#23 已加入可注入本地说话人分离、匿名 speaker turn 证据、独立时间重叠 alignment 证据、按匿名说话人过滤与读/概览中的说话人注解；#26 模型配置页/硬件自适应模型管理、下载、校验、安装与最小运行时 smoke test 已接通。真实 sherpa-onnx-node 运行时包不随包下载，需要操作员外部提供；缺省诚实降级，不影响转写/检索。
+> 当前进度：五个固定工具 `media_open` / `media_overview` / `media_read` / `media_inspect` 已实现（#19/#20/#22），`media_search` 已实现（#21：由媒体证据派生、可重建的 SQLite FTS5 转写全文索引与带覆盖说明的有界命中；#25 增加可选本地 CLAP q8 向量索引与 `lexical`/`hybrid`/`semantic` 排序及显式词法降级）；#23 已加入可注入本地说话人分离、匿名 speaker turn 证据、独立时间重叠 alignment 证据、按匿名说话人过滤与读/概览中的说话人注解；#26 模型配置页/硬件自适应模型管理、下载、校验、安装与最小运行时 smoke test 已接通。本地语义检索（schema v5）已接入可注入本地 CLAP q8 适配器；真实 sherpa-onnx-node 运行时包与 CLAP 运行时/完整模型 repo 不随包下载，需要操作员外部提供，缺省诚实降级，不影响转写/检索。
 >
 > `media_open` 只做来源授权、内容哈希、ffprobe 探测与 ffmpeg 轻量结构分析，不加载模型、不跑 ASR。`media_read` 或带范围/确认的 `media_overview` 对尚未覆盖的语音窗口触发有界本地转写：小窗口可自动完成；整片索引或超过自动阈值的工作先返回成本/覆盖估算并要求 `confirm: true`。本地语音分析器来自 (a) 显式注入/环境覆盖，或 (b) #26 已安装并校验的固定 Whisper 制品；缺模型时不伪造能力，语音覆盖保持 unknown。`media_search` 只检索已经存在的转写证据并返回确定性排序的短引文、时间区间、evidence ID、来源分析器/模型/版本与显式覆盖；它从不触发转写。索引缺失、过期或损坏时自动从权威媒体证据重建；重建失败只返回安全的 `MEDIA_SEARCH_INDEX_UNAVAILABLE`，不改写证据。
 
@@ -11,20 +11,20 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 | 文件 | 作用 |
 | --- | --- |
 | `model-manifest.json` | 固定清单：阶段 0A/0B 选定模型/运行时的精确来源 URL、版本、字节数、SHA-256、许可证、观测显存/磁盘估计、可选/未验证标记与 NO-GO 排除项。 |
-| `src/contracts.ts` | 版本化公共契约：媒体资产/流/证据/覆盖/语音任务/读取/搜索/采样计划/检查请求-交付/说话人轮次与对齐 DTO、硬件与模型管理 DTO、稳定错误、可注入的 `MediaSpeechAnalyzer`/`MediaDiarizationAnalyzer`/`MediaFrameExtractor` 与 fetch/hardware/runtime/timer 接缝。 |
-| `src/store.ts` | 单文件 SQLite（`<DSH_HOME>/data/dsh-copilot-media/media.sqlite`）：显式 `user_version` + 有序迁移 v1→v4（v2 语音任务/请求 hash；v3 派生 FTS5 转写索引/索引元数据 + `sampling_plans` 模态/执行标记 + `media_inspect_frames` 帧缓存元数据；v4 `media_diarization_jobs` 匿名说话人分离任务；随媒体删除级联清理）、WAL、外键、证据不可变触发器。 |
+| `src/contracts.ts` | 版本化公共契约：媒体资产/流/证据/覆盖/语音任务/读取/搜索/采样计划/检查请求-交付/说话人轮次与对齐/embedding DTO、硬件与模型管理 DTO、稳定错误、可注入的 `MediaSpeechAnalyzer`/`MediaDiarizationAnalyzer`/`MediaFrameExtractor`/`MediaEmbeddingAdapter` 与 fetch/hardware/runtime/timer 接缝。 |
+| `src/store.ts` | 单文件 SQLite（`<DSH_HOME>/data/dsh-copilot-media/media.sqlite`）：显式 `user_version` + 有序迁移 v1→v5（v2 语音任务/请求 hash；v3 派生 FTS5 转写索引/索引元数据 + `sampling_plans` 模态/执行标记 + `media_inspect_frames` 帧缓存元数据；v4 `media_diarization_jobs` 匿名说话人分离任务；v5 派生向量索引表 `media_embedding_index_meta`/`media_embedding_vectors`；均随媒体删除级联清理）、WAL、外键、证据不可变触发器。 |
 | `src/speakers.ts` / `src/diarization.ts` / `src/diarization-worker.ts` | #23：匿名标签规范化、时间重叠对齐纯函数；真实 sherpa-onnx-node 2.0.4 CPU 适配器（外部受控 libRoot/ONNX 模型，ffmpeg 抽 16 kHz f32le，独立 worker 进程，超时/取消清理进程树）。 |
-| `src/service.ts` | `MediaService`（`ctx.copilotMedia`）：来源授权、去重、探测、结构证据/覆盖、overview、后台语音任务（队列/进度/取消/检查点续跑/幂等去重）、不可变转写证据、`media_read`、`media_search`（有界排序命中、覆盖说明、索引校验/自动重建与维护 API）、`media_inspect`（参数/预算/裁剪、采样计划、不可变 frame 证据、requested/delivered、缓存复用、图像能力门控、临时清理）、匿名说话人分离/对齐/过滤、重跑、删除、状态与配置页 Remote 意图。 |
+| `src/service.ts` | `MediaService`（`ctx.copilotMedia`）：来源授权、去重、探测、结构证据/覆盖、overview、后台语音任务（队列/进度/取消/检查点续跑/幂等去重）、不可变转写证据、`media_read`、`media_search`（词法 + 可选本地语义/混合排序、覆盖说明、FTS/向量索引校验/自动重建与维护 API、显式词法降级、按说话人/标签过滤）、`media_inspect`（参数/预算/裁剪、采样计划、不可变 frame 证据、requested/delivered、缓存复用、图像能力门控、临时清理）、匿名说话人分离/对齐/过滤、重跑、删除、状态与配置页 Remote 意图。 |
 | `src/inspect.ts` | 生产 `MediaFrameExtractor`：ffprobe 读取真实帧 PTS（流 timebase/startPts），按采样目标选择真实帧后用 ffmpeg `select` 按精确 PTS 抽取、先源像素 crop 再 scale；绝对路径、argv 数组、`windowsHide`、无 shell、超时/取消进程树清理、临时目录 finally 清理；从 JPEG/PNG 字节验证实际尺寸。 |
 | `src/search.ts` | 确定性的转写全文分词/排序/短引文/索引签名：汉字单字+相邻二元组、拉丁标识符整体/分隔片段/camelCase/字母数字分段、NFKC+小写；固定词法评分公式与稳定平局规则；无 I/O。 |
 | `src/speech.ts` | 默认语音分析器：阶段 0A 选定的官方 whisper.cpp v1.9.2 CUDA 12.4 `whisper-cli.exe` + Whisper large-v3-turbo ggml Q5_0。ffmpeg 只抽请求窗口（16 kHz mono WAV）；绝对可执行路径 + argv 数组、`windowsHide`、`shell:false`；AbortSignal/超时 + `taskkill /T /F` 进程树清理；跨进程 GPU 锁目录。解析 `-oj` 段级 offsets（无词级时间戳承诺）。 |
 | `src/tools.ts` | 固定五个 `media_*` 工具的 schema、参数校验、结构化错误、纯 `render`；`media_read`/`media_overview` 接受显式 `confirm` 并诚实声明会调度分析；`media_search` 成功/错误 schema 与渲染包含命中、分数/匹配原因、时间、evidence ID、来源、覆盖缺口和索引版本；`media_inspect` 仅在宿主路由报告 supported 且图像成功保存为附件时返回带时间/evidenceId 的图片 caption + host image 内容块，否则纯文字降级；并发安全为 false。 |
 | `src/host.ts` | 薄 Host 适配：当前 turn 直接用户消息/DSH 文件附件授权；`ctx.llm.resolveModelInfo` 图像能力。 |
-| `src/index.ts` | `apply(ctx, config, runtimeOptions)`：初始化服务、提供 `ctx.copilotMedia`、注册五个工具；按 dataDir/环境装配默认语音分析器与 ffmpeg 帧提取器；工具层把交付帧保存进宿主 attachment store 生成 image content blocks，缺少附件服务时将图像能力降级为 unknown；卸载/热重载释放。 |
+| `src/index.ts` | `apply(ctx, config, runtimeOptions)`：初始化服务、提供 `ctx.copilotMedia`、注册五个工具；按 dataDir/环境装配默认语音分析器、本地 embedding 适配器与 ffmpeg 帧提取器；工具层把交付帧保存进宿主 attachment store 生成 image content blocks，缺少附件服务时将图像能力降级为 unknown；卸载/热重载释放（含 adapter/frameExtractor dispose）。
 | `src/probe.ts` / `src/analyzers.ts` / `src/hardware.ts` | ffprobe/ffmpeg 轻量适配与只读硬件探测。 |
 | `src/manifest.ts` / `src/downloader.ts` / `src/models.ts` / `src/runtime.ts` | #26：清单严格校验、流式下载 + SHA-256 校验、安全 ZIP 解压与清理、确认门控的下载/取消/重试/档位/运行时切换/清理/最小 smoke test、GPU 串行运行时监督者与空闲 TTL。 |
 | `client.js` / `locale/*.json` | 原生 `settings.section` `copilot-media`：只读状态 + 动态显示是否配置本地语音分析器；#26 模型管理页（硬件、档位、进度/确认、清理、smoke test）。 |
-| `test/` | 仅经 `MediaService` 公共契约 / `apply(ctx, config)` 接缝的 `node:test`；`search.test.mjs`/`search-host.test.mjs` 覆盖中英混合固定夹具、排序/过滤、无命中覆盖措辞、缺/坏索引重建、版本保留、限量截断与真实工具接线；speech adapter 导出纯函数与真实子进程清理测试；模型下载/运行时测试使用假 fetch/假 spawn 与真临时目录。 |
+| `test/` | 仅经 `MediaService` 公共契约 / `apply(ctx, config)` 接缝的 `node:test`；`search.test.mjs`/`search-host.test.mjs` 覆盖中英混合固定夹具、排序/过滤、无命中覆盖措辞、缺/坏索引重建、版本保留、限量截断与真实工具接线；speech adapter 导出纯函数与真实子进程清理测试；模型下载/运行时测试使用假 fetch/假 spawn 与真临时目录；`embedding.test.mjs`/`embedding-host.test.mjs` 覆盖 #25 语义/混合排序、结构化过滤、去重/限额、重建/损坏恢复、模型与后端切换、降级与工具接线（确定性假 embedder，无网络/真实模型）。 |
 
 ## 模型与运行时清单（#26）
 
@@ -76,6 +76,7 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 - **真实适配器**：`createSherpaOnnxDiarizationAnalyzer({libRoot,segmentationModelPath,embeddingModelPath,workDir,ffmpegPath?,threads?,threshold?,numClusters?,minDurationOn?,minDurationOff?})` 包装阶段 0A 选定的 sherpa-onnx-node@2.0.4 CPU OfflineSpeakerDiarization + pyannote segmentation 3.0 ONNX + 3D-Speaker ERes2Net base zh-cn ONNX。worker 独立子进程（通过 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 可由 Electron-as-Node 运行），ffmpeg/worker 都使用绝对路径 + argv 数组 + `shell:false`，超时/取消/关闭经已有 `runToolProcess` 清理进程树；临时目录 finally 清理。**限制**：`sherpa-onnx-node` 运行包不在本包依赖/lockfile/下载清单内，需要操作员提供外部受控的 `DSH_MEDIA_DIARIZATION_LIB_ROOT`（或插件 node_modules 可解析）与两个已下载/校验的 ONNX 组件（`DSH_MEDIA_DIARIZATION_SEGMENTATION_MODEL`/`..._EMBEDDING_MODEL` 或 #26 安装到 `dataDir/artifacts/component/...` 的固定文件名）；缺项时诚实 `configured:false`，绝不自动下载运行包。真实 sherpa 不返回分数 → turn confidence=0 且 `confidenceProvided:false`；标签不保证跨 version/params 的生物身份一致。
 - **测试/验收**：`test/speakers.test.mjs`（MediaService 主接缝）与 `test/speakers-host.test.mjs`（apply 工具接缝）用确定性假 diarizer 覆盖 assigned/conflict/unassigned/low-confidence/no-overlap、无语音、2→3 说话人数变化、版本重跑旧证据保留、同版本幂等、取消、失败降级、speakerId/modality 过滤、无命中覆盖措辞、宿主渲染与五个工具/无 memory 访问。真实固定样本验收见 `docs/implementation/media/ticket-23-speakers-alignment.md` 与 `ticket-23-speakers-alignment-evidence.json` / `ticket-23-speakers-alignment-truth-speech-evidence.json`；入口 `node packages/media/eval/ticket-23-speakers-alignment.mjs --speech real|truth --report ...`。
 - **配置（起始值，非 SLA）**：`speakerEnabled=true`、`speakerAutoConfirmMs=15000`、`speakerMaxDurationMsPerRequest=600000`、`speakerMaxCallsPerRequest=20`、`speakerMaxCallsTotal=500`、`speakerMaxWallMsPerRequest=300000`、`speakerMaxWallMsPerJob=300000`、`speakerMaxConcurrency=1`、`speakerMaxDecodedBytesPerRequest=64MiB`、`speakerDecodedBytesPerMs=32`、`speakerEstimatedLoadMs=1000`、`speakerEstimatedRtf=0.2`、`speakerMaxCostPerRequestUsd=1`、`speakerMinAlignmentConfidence=0.25`、`speakerMinOverlapMs=100`。
+- **显式降级**：结果新增 `retrieval`（`requestedMode`/`effectiveMode`/`degraded`/`degradedReasons`/`queryEmbedded`/候选计数/权重/阈值/embedding/embeddingIndex/note）与 `embeddingIndex`。无 adapter（`embedding_not_configured`）、`embeddingEnabled:false`（`embedding_disabled`）、单次 `embeddingMaxDocsPerSearch` 超限（`embedding_budget_exceeded`）、嵌入阶段超 `embeddingSearchTimeoutMs`/`embedding_timeout`、prepare/embed/query 失败、无效向量或身份变化都会返回原有词法命中与旧评分（`effectiveMode:'lexical'`），不改证据、无假成功、下一次检索/显式重建自动重试。索引缺失/损坏/模型切换的自动重建同样发生在检索或显式维护调用中（同步、按需，无后台 embedding 作业）。
 
 ## 默认语音路线与预算边界（#20）
 
@@ -90,6 +91,7 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 ## 配置项（起始值，不是 SLA）
 
 - 媒体/语音：`sourceMaxBytes=8 GiB`、`toolTimeoutMs=120000`、`probeTimeoutMs=15000`、`structuralTimeoutMs=60000`、`hardwareProbeTimeoutMs=2000`、`overviewDefaultItems=8`、`overviewMaxItems=20` 及上述 speech 预算字段。抽帧：`inspectDefaultFps=1`、`inspectMaxFrames=8`、`inspectMaxDurationMs=30000`、`inspectMaxFramePixels=2073600`、`inspectMaxTotalPixels=16588800`、`inspectMaxFrameBytes=2000000`、`inspectAudioMaxDurationMs=15000`、`inspectTimeoutMs=45000`。
+- #25 embedding：`embeddingEnabled=true`、`embeddingSemanticWeight=0.35`、`embeddingMinCosine=0.30`、`embeddingMaxDocsPerSearch=500`、`embeddingBatchSize=4`、`embeddingSearchTimeoutMs=60000`。
 - #26：`smokeTimeoutMs=30000`、`downloadTimeoutMs=1800000`、`idleTtlMs=300000`、`vramSafetyMarginBytes=536870912`、`minFreeDiskBytes=1073741824`。均可在宿主配置中覆盖；`vramEstimate` 来自阶段 0 单次整卡观测增量，含桌面噪声且可能漏尖峰。
 
 ## 测试与验收
@@ -99,13 +101,22 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 ```sh
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json        # build
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
-node --test packages/media/test/*.test.mjs                                  # 81 pass / 0 fail（#21+#22+#23 合并后，含真实 ffmpeg 抽帧，不含真实模型）
-node packages/media/eval/ticket-23-speakers-alignment.mjs --speech real --report docs/implementation/media/ticket-23-speakers-alignment-evidence.json
-node packages/media/eval/ticket-23-speakers-alignment.mjs --speech truth --report docs/implementation/media/ticket-23-speakers-alignment-truth-speech-evidence.json
+node --test packages/media/test/*.test.mjs                                  # 87 pass / 0 fail（#21 + #22 + #23 + #25 合并后，含真实 ffmpeg 抽帧，不含真实模型）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json
 node packages/media/eval/ticket-21-fts-search.mjs --report docs/implementation/media/ticket-21-fts-search-evidence.json
 node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json
+node packages/media/eval/ticket-23-speakers-alignment.mjs --speech real --report docs/implementation/media/ticket-23-speakers-alignment-evidence.json
+node packages/media/eval/ticket-23-speakers-alignment.mjs --speech truth --report docs/implementation/media/ticket-23-speakers-alignment-truth-speech-evidence.json
+node packages/media/eval/ticket-25-embedding.mjs --report docs/implementation/media/ticket-25-semantic-embedding-evidence.json
+```
+
+`real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-21-fts-search.mjs`（#21 真实本地 Whisper 转写后的 FTS 检索/覆盖/缺索引重建，36/36 检查，真实 CUDA Q5_0）、`ticket-22-media-inspect.mjs`（#22 干净 profile 的真实宿主图像路由门控 + 真实 ffmpeg 小视频抽帧/裁剪/缩放/缓存复用，31/31 检查）、`ticket-23-speakers-alignment.mjs`（#23 真实 sherpa-onnx CPU 分离器 + Whisper 固定样本，44/44 检查；`--speech truth` 仅分离器 38/38）、`ticket-25-embedding.mjs`（#25 真实本地 CLAP 组合 q8 固定样本适配器验收，20/20 检查，DirectML deviceId 1；非 DSH profile 脚本）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 用于生成 WAV/小视频的离线探测、结构分析、抽帧与裁剪（#22 真实小视频夹具）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-21-fts-search.md](../../docs/implementation/media/ticket-21-fts-search.md)、[ticket-22-media-inspect.md](../../docs/implementation/media/ticket-22-media-inspect.md)、[ticket-23-speakers-alignment.md](../../docs/implementation/media/ticket-23-speakers-alignment.md)、[ticket-25-semantic-embedding.md](../../docs/implementation/media/ticket-25-semantic-embedding.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)。
+node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json
+node packages/media/eval/ticket-21-fts-search.mjs --report docs/implementation/media/ticket-21-fts-search-evidence.json
+node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json
+node packages/media/eval/ticket-25-embedding.mjs --report docs/implementation/media/ticket-25-semantic-embedding-evidence.json  # #25 真实 CLAP q8 适配器 + 固定样本（手动，需既有本地 cache/modules）
 ```
 
 独立克隆中也可用 `pnpm --filter dsh-copilot-media build|typecheck|test` 与根 `pnpm build|typecheck|test`。真实 DSH 验收均为手动、干净隔离 profile、非 CI：
 `real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-21-fts-search.mjs`（#21 真实本地 Whisper 转写后的 FTS 检索/覆盖/缺索引重建，36/36 检查，真实 CUDA Q5_0）、`ticket-22-media-inspect.mjs`（#22 干净 profile 的真实宿主图像路由门控 + 真实 ffmpeg 小视频抽帧/裁剪/缩放/缓存复用，31/31 检查）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）、`ticket-23-speakers-alignment.mjs`（#23 真实 sherpa-onnx CPU 分离器 + Whisper 固定样本，44/44 检查；`--speech truth` 仅分离器 38/38）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 用于生成 WAV/小视频的离线探测、结构分析、抽帧与裁剪（#22 真实小视频夹具）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-21-fts-search.md](../../docs/implementation/media/ticket-21-fts-search.md)、[ticket-22-media-inspect.md](../../docs/implementation/media/ticket-22-media-inspect.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)、[ticket-23-speakers-alignment.md](../../docs/implementation/media/ticket-23-speakers-alignment.md)。
+`real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-21-fts-search.mjs`（#21 真实本地 Whisper 转写后的 FTS 检索/覆盖/缺索引重建，36/36 检查，真实 CUDA Q5_0）、`ticket-22-media-inspect.mjs`（#22 干净 profile 的真实宿主图像路由门控 + 真实 ffmpeg 小视频抽帧/裁剪/缩放/缓存复用，31/31 检查）、`ticket-25-embedding.mjs`（#25 真实本地 CLAP 组合 q8 固定样本适配器验收，20/20 检查，DirectML deviceId 1；非 DSH profile 脚本）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 用于生成 WAV/小视频的离线探测、结构分析、抽帧与裁剪（#22 真实小视频夹具）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-21-fts-search.md](../../docs/implementation/media/ticket-21-fts-search.md)、[ticket-22-media-inspect.md](../../docs/implementation/media/ticket-22-media-inspect.md)、[ticket-25-semantic-embedding.md](../../docs/implementation/media/ticket-25-semantic-embedding.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)。

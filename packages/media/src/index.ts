@@ -30,6 +30,7 @@ import { createManagedSpeechAnalyzer } from './speech.ts';
 import { createManagedDiarizationAnalyzer } from './diarization.ts';
 import { createFfmpegFrameExtractor } from './inspect.ts';
 import type { MediaInspectImageUpload } from './tools.ts';
+import { createManagedEmbeddingAdapter } from './embedding.ts';
 
 export const name = 'dsh-copilot-media';
 
@@ -47,6 +48,11 @@ export {
   MEDIA_SEARCH_MAX_ITEMS,
   MEDIA_SEARCH_NOTICE,
   MEDIA_SEARCH_TOKENIZER_ID,
+  MEDIA_EMBEDDING_DEFAULT_MODE,
+  MEDIA_EMBEDDING_INDEX_ID,
+  MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION,
+  MEDIA_EMBEDDING_INDEX_SCOPE,
+  MEDIA_EMBEDDING_INDEX_VERSION,
   MEDIA_TOOL_NAMES,
   MEDIA_UNIMPLEMENTED_NOTICE,
   MediaError,
@@ -72,6 +78,30 @@ export type { MediaRuntimeLaunchSpec, MediaRuntimeLease, MediaRuntimeRunResult, 
 export { assertOwnedArtifactPath, defaultMediaFetch, downloadPinnedFile, findVerifiedExtractedEntry, hashFile, removeOwnedArtifactPath, safeExtractZip, safeExtractZipAsync } from './downloader.ts';
 export { authorizationFromExec, createImageCapabilityResolver, extractPathCandidates } from './host.ts';
 export { CURRENT_MEDIA_SCHEMA_VERSION, MEDIA_SCHEMA_MIGRATIONS } from './store.ts';
+export {
+  MEDIA_EMBEDDING_ADAPTER_ID,
+  MEDIA_EMBEDDING_ADAPTER_VERSION,
+  MEDIA_EMBEDDING_DIMENSION,
+  MEDIA_EMBEDDING_DTYPE,
+  MEDIA_EMBEDDING_MODEL_ID,
+  MEDIA_EMBEDDING_MODEL_REVISION,
+  MEDIA_EMBEDDING_MODEL_SHA256,
+  MEDIA_EMBEDDING_PROVIDER,
+  MEDIA_EMBEDDING_ROUTE_POLICY,
+  MEDIA_EMBEDDING_TEXT_VERSION,
+  createLocalClapEmbeddingAdapter,
+  createManagedEmbeddingAdapter,
+  mediaEmbeddingCosine,
+  mediaEmbeddingIdentityKey,
+  mediaEmbeddingInputHash,
+  mediaEmbeddingSignature,
+  mediaEmbeddingTextFromPayload,
+  mediaEmbeddingVectorJson,
+  normalizeMediaEmbeddingVector,
+  parseMediaEmbeddingVector,
+  toMediaEmbeddingIndexModelInfo,
+} from './embedding.ts';
+export type { LocalClapEmbeddingAdapterOptions } from './embedding.ts';
 
 /** Optional dependencies supplied by deterministic tests/evaluation (production passes none and uses real adapters). */
 export interface MediaRuntimeOptions {
@@ -122,6 +152,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
     speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
+    embeddingAdapter: injected.embeddingAdapter ?? createManagedEmbeddingAdapter(dataDir),
     diarizationAnalyzer: injected.diarizationAnalyzer ?? createManagedDiarizationAnalyzer(dataDir),
     frameExtractor: injected.frameExtractor ?? createFfmpegFrameExtractor(),
   };

@@ -2,7 +2,7 @@
   "name": "dsh-copilot-media",
   "version": "0.0.0",
   "private": true,
-  "description": "DeepSeek Harness 副驾驶的本地媒体证据子插件：媒体资产、轻量结构证据、覆盖目录、按需本地转写、可重建的转写全文检索与取证工具。",
+  "description": "DeepSeek Harness 副驾驶的本地媒体证据子插件：媒体资产、轻量结构证据、覆盖目录、按需本地转写、可重建的全文与可选向量检索、混合排序与取证工具。",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -44,6 +44,7 @@
     "verify:host": "node eval/real-dsh.mjs",
     "verify:host:20": "node eval/ticket-20-asr-read.mjs",
     "verify:host:21": "node eval/ticket-21-fts-search.mjs",
+    "verify:host:25": "node eval/ticket-25-embedding.mjs",
     "verify:host:22": "node eval/ticket-22-media-inspect.mjs"
   },
   "devDependencies": {

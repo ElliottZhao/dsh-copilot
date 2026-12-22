@@ -22,6 +22,11 @@ import {
   MEDIA_SEARCH_DEFAULT_ITEMS,
   MEDIA_SEARCH_DEFAULT_MAX_CHARS,
   MEDIA_SEARCH_EXCERPT_MAX_CHARS,
+  MEDIA_EMBEDDING_DEFAULT_MODE,
+  MEDIA_EMBEDDING_INDEX_ID,
+  MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION,
+  MEDIA_EMBEDDING_INDEX_VERSION,
+  MEDIA_SEARCH_MODES,
   MEDIA_SEARCH_INDEX_ID,
   MEDIA_SEARCH_INDEX_SCHEMA_VERSION,
   MEDIA_SEARCH_INDEX_SCOPE,
@@ -56,6 +61,15 @@ import {
   type MediaCoverageCatalog,
   type MediaCoverageSegment,
   type MediaDependencies,
+  type MediaEmbeddingAdapter,
+  type MediaEmbeddingAdapterInfo,
+  type MediaEmbeddingIndexDropResult,
+  type MediaEmbeddingIndexInfo,
+  type MediaEmbeddingIndexModelInfo,
+  type MediaEmbeddingIndexState,
+  type MediaEmbeddingIndexStatus,
+  type MediaEmbeddingModelInfo,
+  type MediaEmbeddingRebuildReason,
   type MediaErrorCode,
   type MediaEvidenceRecord,
   type MediaHardwareSnapshot,
@@ -99,6 +113,9 @@ import {
   type MediaRuntimeStatus,
   type MediaModelManifest,
   type MediaSearchInput,
+  type MediaSearchDegradedReason,
+  type MediaSearchMode,
+  type MediaSearchRetrieval,
   type MediaSearchCoverage,
   type MediaSearchCoverageGap,
   type MediaSearchCoverageStream,
@@ -145,6 +162,9 @@ import {
   type MediaEvidenceRow,
   type MediaInspectFrameRow,
   type MediaRequestRow,
+  type MediaEmbeddingIndexMetaRow,
+  type MediaEmbeddingVectorRow,
+  type MediaEmbeddingVectorWrite,
   type MediaSamplingPlanRow,
   type MediaSearchIndexDocRow,
   type MediaSearchIndexMetaRow,
@@ -169,6 +189,17 @@ import {
   type MediaSearchIndexDoc,
   type MediaSearchQueryInfo,
 } from './search.ts';
+import {
+  mediaEmbeddingCosine,
+  mediaEmbeddingIdentityKey,
+  mediaEmbeddingInputHash,
+  mediaEmbeddingSignature,
+  mediaEmbeddingTextFromPayload,
+  mediaEmbeddingVectorJson,
+  normalizeMediaEmbeddingVector,
+  parseMediaEmbeddingVector,
+  toMediaEmbeddingIndexModelInfo,
+} from './embedding.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Small generic helpers
@@ -189,6 +220,19 @@ function freezeDeep<T>(value: T): T {
 
 function sha256Text(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function roundSix(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+function boundedSemanticExcerpt(text: string): { readonly excerpt: string; readonly excerptTruncated: boolean } {
+  const max = MEDIA_SEARCH_EXCERPT_MAX_CHARS;
+  if (text.length <= max) return { excerpt: text, excerptTruncated: false };
+  let end = max - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xD800 && last <= 0xDBFF && end > 1) end -= 1;
+  return { excerpt: text.slice(0, end) + '…', excerptTruncated: true };
 }
 
 function stableJson(value: unknown): string {
@@ -366,6 +410,7 @@ async function sha256File(path: string, signal?: AbortSignal): Promise<string> {
 interface OperationGate {
   check(): void;
   overBudget(): boolean;
+  remainingMs(): number | undefined;
 }
 
 function createGate(clock: () => Date, options: MediaOperationOptions): OperationGate {
@@ -375,6 +420,7 @@ function createGate(clock: () => Date, options: MediaOperationOptions): Operatio
   const overBudget = (): boolean => deadline !== undefined && clock().getTime() >= deadline;
   return {
     overBudget,
+    remainingMs(): number | undefined { return deadline === undefined ? undefined : Math.max(0, deadline - clock().getTime()); },
     check(): void {
       if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
       if (overBudget()) throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'media operation exceeded its time budget');
@@ -425,6 +471,58 @@ interface SearchIndexStateInspection {
   readonly meta: MediaSearchIndexMetaRow | undefined;
   readonly storedDocs: readonly MediaSearchIndexDocRow[];
 }
+
+interface EmbeddingExpectedDoc {
+  readonly evidenceId: string;
+  readonly text: string;
+  readonly inputHash: string;
+}
+
+interface EmbeddingIndexInspection {
+  readonly state: 'ready' | 'missing' | 'stale' | 'corrupt' | 'model_changed';
+  readonly reason: string | null;
+  readonly meta: MediaEmbeddingIndexMetaRow | undefined;
+  readonly storedModel: MediaEmbeddingIndexModelInfo | null;
+  /** Valid stored vectors for the current embedding key and dimension, parsed as numbers. */
+  readonly vectorMap: ReadonlyMap<string, readonly number[]>;
+  readonly storedEntries: readonly MediaEmbeddingSignatureEntry[];
+  readonly missingDocs: readonly EmbeddingExpectedDoc[];
+  /** true when none of the stored vectors may be reused (missing, stale, corrupt or another vector space). */
+  readonly fullRebuild: boolean;
+  readonly storedCount: number;
+  readonly storedEvidenceIds: readonly string[];
+}
+
+interface MediaEmbeddingSignatureEntry {
+  readonly evidenceId: string;
+  readonly inputHash: string;
+  readonly vectorJson: string;
+}
+
+/** Internal control-flow signal for semantic-stage degradation; never escapes the public contract. */
+class EmbeddingStageFailure extends Error {
+  readonly reason: MediaSearchDegradedReason;
+  constructor(reason: MediaSearchDegradedReason) {
+    super(reason);
+    this.name = 'EmbeddingStageFailure';
+    this.reason = reason;
+  }
+}
+
+interface SemanticStageSuccess {
+  readonly ok: true;
+  readonly indexInfo: MediaEmbeddingIndexInfo;
+  readonly vectors: ReadonlyMap<string, readonly number[]>;
+  readonly queryVector: readonly number[];
+}
+
+interface SemanticStageFailure {
+  readonly ok: false;
+  readonly reason: MediaSearchDegradedReason;
+  readonly indexInfo: MediaEmbeddingIndexInfo | null;
+}
+
+type SemanticStageOutcome = SemanticStageSuccess | SemanticStageFailure;
 
 interface ReadCursorPayload {
   readonly v: 1;
@@ -538,6 +636,7 @@ export class MediaService {
   private readonly failureCode: MediaError['code'] | undefined;
   private readonly degraded = new Set<string>();
   private speechAnalyzer: MediaSpeechAnalyzer | undefined;
+  private readonly embeddingAdapter: MediaEmbeddingAdapter | undefined;
   private readonly diarizationAnalyzer: MediaDiarizationAnalyzer | undefined;
   private readonly speechJobPromises = new Map<string, Promise<void>>();
   private readonly speechJobControllers = new Map<string, AbortController>();
@@ -561,6 +660,7 @@ export class MediaService {
     this.config = resolveMediaConfig(mergedConfig);
     this.clock = this.dependencies.clock ?? (() => new Date());
     this.speechAnalyzer = this.dependencies.speechAnalyzer;
+    this.embeddingAdapter = this.dependencies.embeddingAdapter;
     this.diarizationAnalyzer = this.dependencies.diarizationAnalyzer;
     const sourceIds = this.dependencies.ids ?? (() => randomUUID());
     this.ids = (prefix: string) => {
@@ -634,7 +734,9 @@ export class MediaService {
       try { this.store?.close(); } catch { /* already closed */ }
       try { rmSync(join(this.dataDir, 'cache', 'inspect', 'tmp'), { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); } catch { /* best effort temp cleanup */ }
       try { await this.dependencies.frameExtractor?.dispose?.(); } catch { /* adapter cleanup is best effort */ }
-      await this.modelManager.dispose();
+      const modelDisposal = this.modelManager.dispose();
+      const embeddingDisposal = Promise.resolve().then(() => this.embeddingAdapter?.dispose?.()).catch(() => undefined);
+      await Promise.allSettled([modelDisposal, embeddingDisposal]);
     })();
     return this.closePromise;
   }
@@ -1015,6 +1117,11 @@ export class MediaService {
     const { startMs, endMs } = validateRangeArgs(input.startMs, input.endMs);
     const queryInfo = prepareMediaSearchQuery(input.query);
     if (queryInfo.terms.length === 0) throw invalid('query contains no searchable terms');
+    let requestedMode: MediaSearchMode = MEDIA_EMBEDDING_DEFAULT_MODE;
+    if (input.mode !== undefined) {
+      if (typeof input.mode !== 'string' || !(MEDIA_SEARCH_MODES as readonly string[]).includes(input.mode)) throw invalid('mode must be one of lexical, hybrid or semantic');
+      requestedMode = input.mode as MediaSearchMode;
+    }
     let modalities: readonly MediaModality[] | null = null;
     let requireSpeaker = false;
     if (input.modalities !== undefined) {
@@ -1059,6 +1166,7 @@ export class MediaService {
     const streamsById = new Map(streams.map((stream) => [stream.streamId, stream]));
     const coverageRows = store.listCoverage(mediaId);
     const allEvidence = store.listEvidence(mediaId);
+    const evidenceById = new Map(allEvidence.map((row) => [row.evidence_id, row]));
     const searchableRows: { readonly row: MediaEvidenceRow; readonly doc: MediaSearchSearchableDoc }[] = [];
     for (const row of allEvidence) {
       const doc = this.searchableDocFromEvidence(row);
@@ -1084,36 +1192,170 @@ export class MediaService {
     }
     const searchableById = new Map(searchableRows.map((entry) => [entry.row.evidence_id, entry]));
     const speakerAnnotations = this.latestSpeakerAnnotations(mediaId, store.listEvidenceByInsertion(mediaId));
-    const scored: MediaSearchHit[] = [];
+
+    // Structured filters (time, modality; speaker/label where present in the evidence index) are applied
+    // to a row BEFORE any lexical scoring or semantic cosine ranking.
+    const inStructuredScope = (row: MediaEvidenceRow): boolean => {
+      if (row.timing_kind !== 'interval' || row.start_ms === null || row.end_ms === null) return false;
+      if (!(row.start_ms < range.endMs && row.end_ms > range.startMs)) return false;
+      // The searchable evidence here is transcripts: an explicit 'speaker' modality filter means
+      // "transcripts with a non-conflicting anonymous speaker annotation", not a different row modality.
+      if (modalities !== null && !modalities.includes('speech') && !modalities.includes('speaker')) return false;
+      if (row.modality === 'speech' && row.kind !== 'transcript') return false;
+      if (requireSpeaker) {
+        const annotation = speakerAnnotations.get(row.evidence_id) ?? this.notAnalyzedSpeakerAnnotation();
+        if (annotation.status !== 'assigned') return false;
+        if (input.speakerId !== undefined && annotation.speakerId !== input.speakerId) return false;
+      }
+      return true;
+    };
+
+    // Lexical candidates (unchanged deterministic scoring). Semantic matching is fused below and never
+    // changes these lexical values for a lexical-only/fallback result.
+    const lexicalHits = new Map<string, MediaSearchHit>();
     for (const evidenceId of candidateIds) {
       const entry = searchableById.get(evidenceId);
       if (entry === undefined) continue;
       const { row, doc } = entry;
+      if (!inStructuredScope(row)) continue;
+      if (row.modality !== 'speech' || row.kind !== 'transcript') continue;
       const rowStart = row.start_ms;
       const rowEnd = row.end_ms;
       if (rowStart === null || rowEnd === null) continue;
-      if (!(rowStart < range.endMs && rowEnd > range.startMs)) continue;
-      if (row.modality !== 'speech' || row.kind !== 'transcript') continue;
       const stream = streamsById.get(row.stream_id);
       if (stream === undefined) continue;
-      const annotation = speakerAnnotations.get(row.evidence_id) ?? this.notAnalyzedSpeakerAnnotation();
-      if (requireSpeaker) {
-        if (annotation.status !== 'assigned') continue;
-        if (input.speakerId !== undefined && annotation.speakerId !== input.speakerId) continue;
-      }
       const scoredText = scoreMediaSearchText(doc.text, queryInfo);
       if (scoredText === undefined || scoredText.matchedTermCount === 0) continue;
       const provenance = { id: row.analyzer_id, version: row.analyzer_version, model: row.analyzer_model, runId: row.run_id, paramsHash: row.params_hash };
-      scored.push({
+      lexicalHits.set(evidenceId, {
         evidenceId: row.evidence_id, streamId: row.stream_id, streamIndex: stream.streamIndex, modality: 'speech', kind: row.kind,
         textType: readTextType(row), timing: 'interval', interval: { startMs: rowStart, endMs: rowEnd }, startMs: rowStart, endMs: rowEnd,
         excerpt: scoredText.excerpt, excerptTruncated: scoredText.excerptTruncated, score: scoredText.score, matchReason: scoredText.matchReason,
         matchedTerms: scoredText.matchedTerms, matchedTermCount: scoredText.matchedTermCount, phraseMatch: scoredText.phraseMatch,
+        lexicalScore: scoredText.score, semanticScore: null, semanticCosine: null,
         basis: row.basis === 'inferred' ? 'inferred' : 'observed', confidence: row.confidence, provenance, createdAt: row.created_at,
-        speaker: annotation,
+        speaker: speakerAnnotations.get(row.evidence_id) ?? this.notAnalyzedSpeakerAnnotation(),
       });
     }
-    scored.sort(compareMediaSearchHits);
+    const lexicalCandidates = lexicalHits.size;
+
+    let effectiveMode: MediaSearchMode = requestedMode;
+    const degradedReasons: MediaSearchDegradedReason[] = [];
+    let embeddingIdentity: MediaEmbeddingIndexModelInfo | null = null;
+    let embeddingIndexInfo: MediaEmbeddingIndexInfo | null = null;
+    let embeddingDocsForSearch: readonly EmbeddingExpectedDoc[] | null = null;
+    let semanticVectors: ReadonlyMap<string, readonly number[]> | null = null;
+    let queryVector: readonly number[] | null = null;
+    let semanticCandidates = 0;
+    if (requestedMode !== 'lexical') {
+      if (!this.config.embeddingEnabled) {
+        effectiveMode = 'lexical';
+        degradedReasons.push('embedding_disabled');
+      } else if (this.embeddingAdapter === undefined) {
+        effectiveMode = 'lexical';
+        degradedReasons.push('embedding_not_configured');
+      } else {
+        const adapter = this.embeddingAdapter;
+        try {
+          try { await adapter.prepare?.(); }
+          catch (error) {
+            if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+            throw new EmbeddingStageFailure(this.classifyEmbeddingError(error, 'embedding_prepare_failed'));
+          }
+          if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+          const identity = this.readEmbeddingIdentity(adapter);
+          if (identity === undefined) throw new EmbeddingStageFailure('embedding_invalid_output');
+          embeddingIdentity = identity;
+          embeddingDocsForSearch = this.expectedEmbeddingDocs(mediaId);
+          const outcome = await this.runSemanticStage({ mediaId, query: input.query, expectedDocs: embeddingDocsForSearch, identity, adapter, options, gate });
+          embeddingIndexInfo = outcome.indexInfo;
+          if (outcome.ok) {
+            semanticVectors = outcome.vectors;
+            queryVector = outcome.queryVector;
+          } else {
+            effectiveMode = 'lexical';
+            degradedReasons.push(outcome.reason);
+          }
+        } catch (error) {
+          if (error instanceof MediaError && (error.code === 'MEDIA_CANCELLED' || options.signal?.aborted === true)) throw error;
+          effectiveMode = 'lexical';
+          degradedReasons.push(error instanceof EmbeddingStageFailure ? error.reason : this.classifyEmbeddingError(error, 'embedding_failed'));
+        }
+      }
+    }
+
+    let scored: MediaSearchHit[];
+    const semanticActive = effectiveMode !== 'lexical' && semanticVectors !== null && queryVector !== null && degradedReasons.length === 0;
+    if (semanticActive) {
+      const minCosine = this.config.embeddingMinCosine;
+      const semanticWeight = this.config.embeddingSemanticWeight;
+      const lexicalWeight = 1 - semanticWeight;
+      const semanticScored = new Map<string, { readonly cosine: number; readonly normalized: number }>();
+      for (const doc of embeddingDocsForSearch ?? []) {
+        const row = evidenceById.get(doc.evidenceId);
+        if (row === undefined || !inStructuredScope(row)) continue;
+        const vector = semanticVectors!.get(doc.evidenceId);
+        if (vector === undefined) continue;
+        const cosine = mediaEmbeddingCosine(queryVector!, vector);
+        if (!Number.isFinite(cosine) || cosine < minCosine) continue;
+        const normalized = Math.max(0, Math.min(1, (cosine + 1) / 2));
+        semanticScored.set(doc.evidenceId, { cosine, normalized });
+      }
+      semanticCandidates = semanticScored.size;
+      const merged = new Map<string, MediaSearchHit>();
+      if (effectiveMode === 'hybrid') for (const [evidenceId, hit] of lexicalHits) merged.set(evidenceId, hit);
+      for (const [evidenceId, semantic] of semanticScored) {
+        const row = evidenceById.get(evidenceId);
+        if (row === undefined) continue;
+        const stream = streamsById.get(row.stream_id);
+        if (stream === undefined || row.start_ms === null || row.end_ms === null) continue;
+        const annotation = speakerAnnotations.get(evidenceId) ?? this.notAnalyzedSpeakerAnnotation();
+        if (requireSpeaker) {
+          if (annotation.status !== 'assigned') continue;
+          if (input.speakerId !== undefined && annotation.speakerId !== input.speakerId) continue;
+        }
+        const lexical = lexicalHits.get(evidenceId);
+        const doc = this.embeddingDocFromEvidence(row);
+        if (doc === undefined) continue;
+        const base = lexical ?? this.buildSemanticBaseHit(row, stream, doc.text, annotation);
+        const semanticScore = roundSix(semantic.normalized);
+        const semanticCosine = roundSix(semantic.cosine);
+        let score: number;
+        let matchReason: string;
+        if (effectiveMode === 'semantic') {
+          score = semanticScore;
+          matchReason = 'semantic similarity; cosine ' + semanticCosine.toFixed(6) + ' (threshold ' + minCosine + ')';
+          if (lexical !== undefined) matchReason += '; also lexical ' + lexical.matchReason;
+        } else {
+          score = roundSix(lexicalWeight * (lexical?.score ?? 0) + semanticWeight * semantic.normalized);
+          matchReason = lexical !== undefined
+            ? 'hybrid; lexical ' + lexical.matchReason + '; semantic cosine ' + semanticCosine.toFixed(6)
+            : 'hybrid semantic only; cosine ' + semanticCosine.toFixed(6) + ' (no lexical term match)';
+        }
+        merged.set(evidenceId, {
+          ...base,
+          excerpt: lexical?.excerpt ?? base.excerpt,
+          excerptTruncated: lexical?.excerptTruncated ?? base.excerptTruncated,
+          score, matchReason,
+          matchedTerms: lexical?.matchedTerms ?? [], matchedTermCount: lexical?.matchedTermCount ?? 0, phraseMatch: lexical?.phraseMatch ?? false,
+          lexicalScore: lexical?.score ?? null, semanticScore, semanticCosine, speaker: annotation,
+        });
+      }
+      if (effectiveMode === 'hybrid') {
+        // A lexical hit whose cosine did not clear the threshold keeps its lexical evidence but receives no semantic credit.
+        for (const [evidenceId, hit] of lexicalHits) {
+          if (semanticScored.has(evidenceId)) continue;
+          merged.set(evidenceId, {
+            ...hit, score: roundSix(lexicalWeight * hit.score),
+            matchReason: 'hybrid; lexical ' + hit.matchReason + '; semantic below threshold or no vector contribution',
+            lexicalScore: hit.score, semanticScore: null, semanticCosine: null,
+          });
+        }
+      }
+      scored = [...merged.values()].sort(compareMediaSearchHits);
+    } else {
+      scored = [...lexicalHits.values()].sort(compareMediaSearchHits);
+    }
     const total = scored.length;
     const hits: MediaSearchHit[] = [];
     let usedChars = 0;
@@ -1121,11 +1363,10 @@ export class MediaService {
       if (hits.length >= limit) break;
       const remaining = maxChars - usedChars;
       if (remaining <= 0) break;
-      let excerpt = hit.excerpt;
-      let excerptTruncated = hit.excerptTruncated;
+      const excerpt = hit.excerpt;
       if (excerpt.length > remaining) break;
       if (excerpt.length === 0) break;
-      hits.push({ ...hit, excerpt, excerptTruncated });
+      hits.push(hit);
       usedChars += excerpt.length;
     }
     const truncated = hits.length < total;
@@ -1147,27 +1388,501 @@ export class MediaService {
       }
     }
     const hasAudio = streams.some((stream) => stream.kind === 'audio');
+    const rankingLabel = effectiveMode === 'hybrid' ? 'lexical+semantic' : effectiveMode === 'semantic' ? 'semantic' : 'lexical';
     let coverageStatement: string;
     if (hits.length === 0) {
       if (!hasAudio) coverageStatement = 'No hits in indexed scope. This media has no audio stream with speech coverage to search; no claim is made about other modalities.';
       else if (!coverage.complete) coverageStatement = 'No hits in indexed scope. Coverage of the requested range is incomplete: uncovered ranges remain unknown; this is not evidence that nothing occurred.';
-      else coverageStatement = 'No hits in indexed scope. Coverage of the requested range is complete for speech analysis; this is only a lexical result over indexed transcript text, not proof that a topic was never mentioned.';
+      else if (effectiveMode === 'lexical') coverageStatement = 'No hits in indexed scope. Coverage of the requested range is complete for speech analysis; this is only a lexical result over indexed transcript text, not proof that a topic was never mentioned.';
+      else coverageStatement = 'No hits in indexed scope. Coverage of the requested range is complete for speech analysis; this is only a ' + rankingLabel + ' result over indexed evidence, not proof that a topic was never mentioned.';
     } else if (!coverage.complete) {
-      coverageStatement = 'Returned ' + hits.length + ' of ' + total + ' matching indexed transcript item(s). Coverage of the requested range is incomplete; uncovered ranges remain unknown.';
+      coverageStatement = effectiveMode === 'lexical'
+        ? 'Returned ' + hits.length + ' of ' + total + ' matching indexed transcript item(s). Coverage of the requested range is incomplete; uncovered ranges remain unknown.'
+        : 'Returned ' + hits.length + ' of ' + total + ' matching indexed evidence item(s) using ' + rankingLabel + ' ranking. Coverage of the requested range is incomplete; uncovered ranges remain unknown.';
     } else {
-      coverageStatement = 'Returned ' + hits.length + ' of ' + total + ' matching indexed transcript item(s). Coverage of the requested range is complete for speech analysis.';
+      coverageStatement = effectiveMode === 'lexical'
+        ? 'Returned ' + hits.length + ' of ' + total + ' matching indexed transcript item(s). Coverage of the requested range is complete for speech analysis.'
+        : 'Returned ' + hits.length + ' of ' + total + ' matching indexed evidence item(s) using ' + rankingLabel + ' ranking. Coverage of the requested range is complete for speech analysis.';
     }
-    const requested: MediaSearchRequested = { mediaId, query: input.query, range, modalities, speakerId: input.speakerId ?? null, label: null, limit, maxChars };
+    const weights = semanticActive
+      ? (effectiveMode === 'semantic' ? { lexical: 0, semantic: 1 } : { lexical: 1 - this.config.embeddingSemanticWeight, semantic: this.config.embeddingSemanticWeight })
+      : null;
+    const degraded = degradedReasons.length > 0;
+    const retrieval: MediaSearchRetrieval = {
+      requestedMode, effectiveMode, degraded, degradedReasons,
+      queryEmbedded: queryVector !== null && semanticActive,
+      lexicalCandidates, semanticCandidates: semanticActive ? semanticCandidates : 0, mergedCandidates: scored.length,
+      weights, minCosine: semanticActive ? this.config.embeddingMinCosine : null,
+      embedding: embeddingIdentity, embeddingIndex: embeddingIndexInfo,
+      note: degraded
+        ? 'Semantic ranking was unavailable (' + degradedReasons.join(', ') + '); existing lexical search was retained and this result is lexical-only.'
+        : requestedMode === 'lexical'
+          ? 'Lexical ranking requested; the embedding index was not consulted.'
+          : 'Local semantic similarity was combined with lexical matches using the recorded weights and threshold; no query or evidence text left the machine.',
+    };
+    const requested: MediaSearchRequested = { mediaId, query: input.query, range, modalities, speakerId: input.speakerId ?? null, label: null, limit, maxChars, mode: requestedMode };
     const result: MediaSearchResult = {
       contractVersion: MEDIA_CONTRACT_VERSION, ok: true, tool: 'media_search', status: hits.length === 0 ? 'no_hits' : 'ok',
       mediaId, durationMs, range, hits, total, returned: hits.length, truncated,
       continuation: truncated ? 'Result is bounded to ' + hits.length + ' of ' + total + ' matching hit(s). Narrow startMs/endMs or raise limit/maxChars to see more; hits are ranked by score, not by time.' : null,
       limits: { items: limit, defaultItems: MEDIA_SEARCH_DEFAULT_ITEMS, maxItems: MEDIA_SEARCH_MAX_ITEMS, maxChars, usedChars, excerptMaxChars: MEDIA_SEARCH_EXCERPT_MAX_CHARS },
       requested, coverage, coverageStatement, coverageUnknown: !coverage.complete || (speakerCoverage !== null && !speakerCoverage.complete),
-      speakerCoverage, speakerCoverageStatement, index: indexInfo, notice: MEDIA_SEARCH_NOTICE,
+      speakerCoverage, speakerCoverageStatement, index: indexInfo,
+      retrieval, embeddingIndex: embeddingIndexInfo, notice: MEDIA_SEARCH_NOTICE,
     };
-    gate.check();
+    if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+    // If the optional embedding stage consumed the whole budget and degraded to lexical, keep the
+    // already-computed lexical result rather than turning a graceful fallback into a budget error.
+    if (gate.overBudget() && !(degraded && effectiveMode === 'lexical')) gate.check();
     return freezeDeep(result);
+  }
+
+  // ---- Derived embedding index, semantic ranking and explicit maintenance ----
+
+  private normalizeEmbeddingAdapterInfo(raw: unknown): MediaEmbeddingIndexModelInfo | undefined {
+    if (!isRecord(raw)) return undefined;
+    const readString = (key: string, max = 256): string | undefined => {
+      const value = raw[key];
+      return typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined;
+    };
+    const id = readString('id'); const version = readString('version'); const model = readString('model'); const modelVersion = readString('modelVersion');
+    const textVersion = readString('textVersion'); const dtype = readString('dtype'); const provider = readString('provider'); const backend = readString('backend');
+    if (id === undefined || version === undefined || model === undefined || modelVersion === undefined
+      || textVersion === undefined || dtype === undefined || provider === undefined || backend === undefined) return undefined;
+    const dimension = raw.dimension;
+    if (!isInt(dimension) || dimension < 1 || dimension > 16_384) return undefined;
+    const batchSize = raw.batchSize;
+    if (!isInt(batchSize) || batchSize < 1 || batchSize > 1024) return undefined;
+    const sha = raw.modelSha256 === undefined ? null : raw.modelSha256;
+    if (!(sha === null || (typeof sha === 'string' && /^[0-9a-f]{64}$/u.test(sha)))) return undefined;
+    const info: MediaEmbeddingAdapterInfo = {
+      id, version, model, modelVersion, modelSha256: sha, dimension, textVersion, dtype, provider, backend, batchSize,
+    };
+    return toMediaEmbeddingIndexModelInfo(info);
+  }
+
+  private readEmbeddingIdentity(adapter: MediaEmbeddingAdapter): MediaEmbeddingIndexModelInfo | undefined {
+    try { return this.normalizeEmbeddingAdapterInfo(adapter.info); }
+    catch { return undefined; }
+  }
+
+  private embeddingDocFromEvidence(row: MediaEvidenceRow): EmbeddingExpectedDoc | undefined {
+    if (row.timing_kind !== 'interval' || row.start_ms === null || row.end_ms === null || row.end_ms <= row.start_ms) return undefined;
+    if (row.modality !== 'speech' && row.modality !== 'audio_event' && row.modality !== 'music') return undefined;
+    const payload = this.parseJsonRecord(row.payload_json);
+    const text = mediaEmbeddingTextFromPayload(payload);
+    if (text === undefined || text.trim().length === 0) return undefined;
+    return { evidenceId: row.evidence_id, text, inputHash: mediaEmbeddingInputHash(text) };
+  }
+
+  private expectedEmbeddingDocs(mediaId: string): EmbeddingExpectedDoc[] {
+    const docs: EmbeddingExpectedDoc[] = [];
+    for (const row of this.requireStore().listEvidence(mediaId)) {
+      const doc = this.embeddingDocFromEvidence(row);
+      if (doc !== undefined) docs.push(doc);
+    }
+    docs.sort((a, b) => (a.evidenceId < b.evidenceId ? -1 : (a.evidenceId > b.evidenceId ? 1 : 0)));
+    return docs;
+  }
+
+  private parseStoredEmbeddingModel(meta: MediaEmbeddingIndexMetaRow): MediaEmbeddingIndexModelInfo | null {
+    try {
+      const parsed: unknown = JSON.parse(meta.model_json);
+      const normalized = this.normalizeEmbeddingAdapterInfo(parsed);
+      if (normalized === undefined) return null;
+      return { ...normalized, embeddingKey: meta.embedding_key };
+    } catch { return null; }
+  }
+
+  private storedEmbeddingSummary(mediaId: string): { count: number; ids: string[]; storedModel: MediaEmbeddingIndexModelInfo | null; builtAt: string | null; meta: MediaEmbeddingIndexMetaRow | undefined } {
+    const store = this.store;
+    if (store === undefined) return { count: 0, ids: [], storedModel: null, builtAt: null, meta: undefined };
+    try {
+      const meta = store.getEmbeddingIndexMeta(mediaId);
+      if (meta === undefined) return { count: 0, ids: [], storedModel: null, builtAt: null, meta: undefined };
+      const rows = store.listEmbeddingVectors(mediaId);
+      return { count: rows.length, ids: rows.map((row) => row.evidence_id).sort(), storedModel: this.parseStoredEmbeddingModel(meta), builtAt: meta.built_at, meta };
+    } catch { return { count: 0, ids: [], storedModel: null, builtAt: null, meta: undefined }; }
+  }
+
+  /**
+   * Inspect the derived vector index against authoritative evidence + the current embedding identity.
+   * Missing indices are rebuilt; model/dtype/backend changes never mix vector spaces. Corrupt derived
+   * state is reported and fully rebuilt; authoritative evidence is never read-modified here.
+   */
+  private inspectEmbeddingIndex(mediaId: string, docs: readonly EmbeddingExpectedDoc[], identity: MediaEmbeddingIndexModelInfo): EmbeddingIndexInspection {
+    const store = this.store;
+    const empty = { vectorMap: new Map() as ReadonlyMap<string, readonly number[]>, storedEntries: [] as MediaEmbeddingSignatureEntry[], storedCount: 0, storedEvidenceIds: [] as string[] };
+    if (store === undefined) return { ...empty, state: 'corrupt', reason: 'store-unavailable', meta: undefined, storedModel: null, missingDocs: docs, fullRebuild: true };
+    let meta: MediaEmbeddingIndexMetaRow | undefined;
+    try { meta = store.getEmbeddingIndexMeta(mediaId); }
+    catch { return { ...empty, state: 'corrupt', reason: 'embedding-index-metadata-unreadable', meta: undefined, storedModel: null, missingDocs: docs, fullRebuild: true }; }
+    if (meta === undefined) return { ...empty, state: 'missing', reason: 'no-embedding-index-for-media', meta: undefined, storedModel: null, missingDocs: docs, fullRebuild: true };
+    const storedModel = this.parseStoredEmbeddingModel(meta);
+    if (meta.index_id !== MEDIA_EMBEDDING_INDEX_ID || meta.index_version !== MEDIA_EMBEDDING_INDEX_VERSION || meta.schema_version !== MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION) {
+      return { ...empty, state: 'stale', reason: 'embedding-index-version-mismatch', meta, storedModel, missingDocs: docs, fullRebuild: true };
+    }
+    if (meta.embedding_key !== identity.embeddingKey) {
+      return { ...empty, state: 'model_changed', reason: 'embedding-model-changed', meta, storedModel, missingDocs: docs, fullRebuild: true };
+    }
+    if (meta.dimension !== identity.dimension || meta.text_version !== identity.textVersion || meta.dtype !== identity.dtype
+      || meta.provider !== identity.provider || meta.backend !== identity.backend) {
+      return { ...empty, state: 'stale', reason: 'embedding-index-identity-metadata-mismatch', meta, storedModel, missingDocs: docs, fullRebuild: true };
+    }
+    let rows: MediaEmbeddingVectorRow[];
+    try { rows = store.listEmbeddingVectors(mediaId); }
+    catch { return { ...empty, state: 'corrupt', reason: 'embedding-vectors-unreadable', meta, storedModel, missingDocs: docs, fullRebuild: true }; }
+    const expectedMap = new Map(docs.map((doc) => [doc.evidenceId, doc]));
+    const vectorMap = new Map<string, readonly number[]>();
+    const storedEntries: MediaEmbeddingSignatureEntry[] = [];
+    for (const row of rows) {
+      if (row.embedding_key !== identity.embeddingKey) {
+        return { ...empty, state: 'model_changed', reason: 'mixed-embedding-vector-spaces', meta, storedModel, missingDocs: docs, fullRebuild: true };
+      }
+      const expected = expectedMap.get(row.evidence_id);
+      if (expected === undefined) {
+        return { ...empty, state: 'stale', reason: 'embedding-vector-references-unknown-evidence', meta, storedModel, missingDocs: docs, fullRebuild: true };
+      }
+      if (row.input_kind !== 'text' || row.input_hash !== expected.inputHash || row.text_version !== identity.textVersion || row.dimension !== identity.dimension) {
+        return { ...empty, state: 'corrupt', reason: 'embedding-vector-input-mismatch', meta, storedModel, missingDocs: docs, fullRebuild: true };
+      }
+      const vector = parseMediaEmbeddingVector(row.vector_json, identity.dimension);
+      if (vector === undefined) {
+        return { ...empty, state: 'corrupt', reason: 'embedding-vector-content-invalid', meta, storedModel, missingDocs: docs, fullRebuild: true };
+      }
+      vectorMap.set(row.evidence_id, vector);
+      storedEntries.push({ evidenceId: row.evidence_id, inputHash: row.input_hash, vectorJson: row.vector_json });
+    }
+    const existingSignature = mediaEmbeddingSignature(storedEntries);
+    const existingComplete = storedEntries.length === docs.length && docs.every((doc) => vectorMap.has(doc.evidenceId));
+    if (existingComplete) {
+      if (meta.document_count !== docs.length || meta.signature !== existingSignature) {
+        return { vectorMap: new Map() as ReadonlyMap<string, readonly number[]>, state: 'corrupt', reason: 'embedding-index-metadata-mismatch', meta, storedModel, missingDocs: [], fullRebuild: true, storedEntries, storedCount: storedEntries.length, storedEvidenceIds: storedEntries.map((entry) => entry.evidenceId) };
+      }
+      return { state: 'ready', reason: null, meta, storedModel, vectorMap, storedEntries, missingDocs: [], fullRebuild: false, storedCount: storedEntries.length, storedEvidenceIds: storedEntries.map((entry) => entry.evidenceId) };
+    }
+    if (storedEntries.length > docs.length) {
+      return { ...empty, state: 'corrupt', reason: 'embedding-index-document-set-mismatch', meta, storedModel, missingDocs: docs, fullRebuild: true };
+    }
+    const missingDocs = docs.filter((doc) => !vectorMap.has(doc.evidenceId));
+    if (meta.document_count !== storedEntries.length || meta.signature !== existingSignature) {
+      return { vectorMap: new Map() as ReadonlyMap<string, readonly number[]>, state: 'corrupt', reason: 'embedding-index-metadata-mismatch', meta, storedModel, missingDocs, fullRebuild: true, storedEntries, storedCount: storedEntries.length, storedEvidenceIds: storedEntries.map((entry) => entry.evidenceId) };
+    }
+    return { state: 'stale', reason: 'missing-embedding-documents', meta, storedModel, vectorMap, storedEntries, missingDocs, fullRebuild: false, storedCount: storedEntries.length, storedEvidenceIds: storedEntries.map((entry) => entry.evidenceId) };
+  }
+
+  private embeddingMetaRow(
+    mediaId: string, docs: readonly EmbeddingExpectedDoc[], entries: readonly MediaEmbeddingSignatureEntry[],
+    identity: MediaEmbeddingIndexModelInfo, builtAt: string,
+  ): MediaEmbeddingIndexMetaRow {
+    return {
+      media_id: mediaId, index_id: MEDIA_EMBEDDING_INDEX_ID, index_version: MEDIA_EMBEDDING_INDEX_VERSION,
+      schema_version: MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION, embedding_key: identity.embeddingKey,
+      model_json: JSON.stringify(identity), dimension: identity.dimension, text_version: identity.textVersion,
+      dtype: identity.dtype, provider: identity.provider, backend: identity.backend, batch_size: identity.batchSize,
+      document_count: docs.length, signature: mediaEmbeddingSignature(entries), built_at: builtAt,
+    };
+  }
+
+  private buildEmbeddingIndexInfo(args: {
+    readonly state: 'ready' | 'rebuilt' | 'unavailable';
+    readonly rebuilt: boolean;
+    readonly rebuildReason: MediaEmbeddingRebuildReason | null;
+    readonly expectedDocuments: number;
+    readonly indexedDocuments: number;
+    readonly embeddedNow: number;
+    readonly reusedDocuments: number;
+    readonly batchSize: number | null;
+    readonly builtAt: string | null;
+    readonly model: MediaEmbeddingIndexModelInfo | null;
+  }): MediaEmbeddingIndexInfo {
+    return {
+      indexId: MEDIA_EMBEDDING_INDEX_ID, indexVersion: MEDIA_EMBEDDING_INDEX_VERSION, schemaVersion: MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION,
+      embeddingKey: args.model?.embeddingKey ?? '', state: args.state, rebuilt: args.rebuilt, rebuildReason: args.rebuildReason,
+      expectedDocuments: args.expectedDocuments, indexedDocuments: args.indexedDocuments, embeddedNow: args.embeddedNow,
+      reusedDocuments: args.reusedDocuments, batchSize: args.batchSize, builtAt: args.builtAt, model: args.model,
+    };
+  }
+
+  private classifyEmbeddingError(error: unknown, fallback: MediaSearchDegradedReason): MediaSearchDegradedReason {
+    if (error instanceof EmbeddingStageFailure) return error.reason;
+    if (error instanceof MediaError) {
+      if (error.code === 'MEDIA_TIMEOUT') return 'embedding_timeout';
+      if (error.code === 'MEDIA_BUDGET_EXCEEDED') return 'embedding_budget_exceeded';
+    }
+    return fallback;
+  }
+
+  private async embedTextsChecked(
+    adapter: MediaEmbeddingAdapter, docs: readonly EmbeddingExpectedDoc[], identity: MediaEmbeddingIndexModelInfo, options: MediaOperationOptions,
+  ): Promise<{ readonly vectors: readonly (readonly number[])[]; readonly batchSizes: readonly number[] | undefined }> {
+    let raw: unknown;
+    try {
+      raw = await adapter.embedText({ texts: docs.map((doc) => doc.text), ...(options.signal === undefined ? {} : { signal: options.signal }) });
+    } catch (error) {
+      if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+      throw new EmbeddingStageFailure(this.classifyEmbeddingError(error, 'embedding_failed'));
+    }
+    if (!isRecord(raw) || !Array.isArray(raw.vectors) || raw.vectors.length !== docs.length) throw new EmbeddingStageFailure('embedding_invalid_output');
+    const vectors: number[][] = [];
+    for (const item of raw.vectors) {
+      const normalized = normalizeMediaEmbeddingVector(item, identity.dimension);
+      if (normalized === undefined) throw new EmbeddingStageFailure('embedding_invalid_output');
+      vectors.push(normalized);
+    }
+    let batchSizes: readonly number[] | undefined;
+    if (Array.isArray(raw.batchSizes) && raw.batchSizes.length > 0 && raw.batchSizes.every((n) => isInt(n) && n > 0)) {
+      batchSizes = raw.batchSizes as number[];
+    }
+    return { vectors, batchSizes };
+  }
+
+  /**
+   * Build or incrementally extend the derived vector index (current model only), then embed the query.
+   * Any failure returns a degradation reason; old-model vectors are never used for ranking.
+   */
+  private async runSemanticStage(args: {
+    readonly mediaId: string; readonly query: string; readonly expectedDocs: readonly EmbeddingExpectedDoc[];
+    readonly identity: MediaEmbeddingIndexModelInfo; readonly adapter: MediaEmbeddingAdapter;
+    readonly options: MediaOperationOptions; readonly gate: OperationGate;
+  }): Promise<SemanticStageOutcome> {
+    const { mediaId, query, expectedDocs, identity, adapter, options, gate } = args;
+    const remaining = gate.remainingMs();
+    const budgetMs = Math.max(1, Math.min(this.config.embeddingSearchTimeoutMs, remaining === undefined ? this.config.embeddingSearchTimeoutMs : remaining));
+    const deadline = this.clock().getTime() + budgetMs;
+    const overallBinding = remaining !== undefined && remaining <= this.config.embeddingSearchTimeoutMs;
+    const checkDeadline = (): void => {
+      if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+      if (this.clock().getTime() > deadline) throw new EmbeddingStageFailure(overallBinding ? 'embedding_budget_exceeded' : 'embedding_timeout');
+    };
+    let indexInfo: MediaEmbeddingIndexInfo | null = null;
+    const expectedDocuments = expectedDocs.length;
+    try {
+      const store = this.requireStore();
+      const inspection = this.inspectEmbeddingIndex(mediaId, expectedDocs, identity);
+      const fullRebuild = inspection.fullRebuild;
+      const needed = fullRebuild ? expectedDocs : inspection.missingDocs;
+      const reusedDocuments = fullRebuild ? 0 : inspection.vectorMap.size;
+      if (needed.length > this.config.embeddingMaxDocsPerSearch) throw new EmbeddingStageFailure('embedding_budget_exceeded');
+      const vectorMap = new Map<string, readonly number[]>(fullRebuild ? [] : inspection.vectorMap);
+      let storedEntries: MediaEmbeddingSignatureEntry[] = fullRebuild ? [] : inspection.storedEntries.slice();
+      let embeddedNow = 0;
+      let builtAt = fullRebuild ? null : inspection.meta?.built_at ?? null;
+      if (needed.length > 0) {
+        checkDeadline();
+        const embedded = await this.embedTextsChecked(adapter, needed, identity, options);
+        checkDeadline();
+        const currentIdentity = this.readEmbeddingIdentity(adapter);
+        if (currentIdentity === undefined || currentIdentity.embeddingKey !== identity.embeddingKey) throw new EmbeddingStageFailure('embedding_identity_changed');
+        const now = this.nowIso();
+        const rowBatchSizes: number[] = [];
+        if (embedded.batchSizes !== undefined) {
+          for (const size of embedded.batchSizes) {
+            for (let offset = 0; offset < size && rowBatchSizes.length < needed.length; offset += 1) rowBatchSizes.push(size);
+          }
+        }
+        while (rowBatchSizes.length < needed.length) rowBatchSizes.push(identity.batchSize);
+        const writes: MediaEmbeddingVectorWrite[] = [];
+        for (let index = 0; index < needed.length; index += 1) {
+          const doc = needed[index] as EmbeddingExpectedDoc;
+          const vector = embedded.vectors[index] as readonly number[];
+          const vectorJson = mediaEmbeddingVectorJson(vector);
+          vectorMap.set(doc.evidenceId, vector);
+          storedEntries.push({ evidenceId: doc.evidenceId, inputHash: doc.inputHash, vectorJson });
+          writes.push({
+            evidenceId: doc.evidenceId, embeddingKey: identity.embeddingKey, inputKind: 'text', inputHash: doc.inputHash,
+            textVersion: identity.textVersion, dimension: identity.dimension, batchSize: rowBatchSizes[index] ?? identity.batchSize,
+            vectorJson, createdAt: now,
+          });
+        }
+        const meta = this.embeddingMetaRow(mediaId, expectedDocs, storedEntries, identity, now);
+        try {
+          if (fullRebuild) {
+            try { store.replaceEmbeddingIndexForMedia(mediaId, writes, meta); }
+            catch {
+              try { store.resetEmbeddingIndexTables(); store.replaceEmbeddingIndexForMedia(mediaId, writes, meta); }
+              catch { throw new EmbeddingStageFailure('embedding_index_unavailable'); }
+            }
+          } else {
+            try { store.upsertEmbeddingVectorsForMedia(mediaId, writes, meta); }
+            catch { throw new EmbeddingStageFailure('embedding_index_unavailable'); }
+          }
+        } catch (error) {
+          if (error instanceof EmbeddingStageFailure) throw error;
+          throw new EmbeddingStageFailure('embedding_index_unavailable');
+        }
+        embeddedNow = needed.length;
+        builtAt = now;
+        const rebuildReason: MediaEmbeddingRebuildReason | null = fullRebuild
+          ? (inspection.state === 'missing' ? 'missing' : inspection.state === 'model_changed' ? 'model_changed' : inspection.state === 'corrupt' ? 'corrupt' : 'stale')
+          : 'stale';
+        indexInfo = this.buildEmbeddingIndexInfo({
+          state: 'rebuilt', rebuilt: true, rebuildReason, expectedDocuments, indexedDocuments: vectorMap.size,
+          embeddedNow, reusedDocuments, batchSize: identity.batchSize, builtAt, model: identity,
+        });
+      } else {
+        if (inspection.state !== 'ready') throw new EmbeddingStageFailure('embedding_index_unavailable');
+        indexInfo = this.buildEmbeddingIndexInfo({
+          state: 'ready', rebuilt: false, rebuildReason: null, expectedDocuments, indexedDocuments: vectorMap.size,
+          embeddedNow: 0, reusedDocuments: vectorMap.size, batchSize: inspection.meta?.batch_size ?? identity.batchSize, builtAt, model: identity,
+        });
+      }
+      const beforeQuery = this.readEmbeddingIdentity(adapter);
+      if (beforeQuery === undefined || beforeQuery.embeddingKey !== identity.embeddingKey) throw new EmbeddingStageFailure('embedding_identity_changed');
+      checkDeadline();
+      let queryRaw: unknown;
+      try {
+        queryRaw = await adapter.embedText({ texts: [query], ...(options.signal === undefined ? {} : { signal: options.signal }) });
+      } catch (error) {
+        if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+        throw new EmbeddingStageFailure(this.classifyEmbeddingError(error, 'embedding_query_failed'));
+      }
+      const queryVector = isRecord(queryRaw) && Array.isArray(queryRaw.vectors) && queryRaw.vectors.length === 1
+        ? normalizeMediaEmbeddingVector(queryRaw.vectors[0], identity.dimension) : undefined;
+      if (queryVector === undefined) throw new EmbeddingStageFailure('embedding_invalid_output');
+      checkDeadline();
+      const afterQuery = this.readEmbeddingIdentity(adapter);
+      if (afterQuery === undefined || afterQuery.embeddingKey !== identity.embeddingKey) throw new EmbeddingStageFailure('embedding_identity_changed');
+      return { ok: true, indexInfo, vectors: vectorMap, queryVector };
+    } catch (error) {
+      if (error instanceof MediaError && (error.code === 'MEDIA_CANCELLED' || options.signal?.aborted === true)) throw error;
+      const reason = error instanceof EmbeddingStageFailure ? error.reason : this.classifyEmbeddingError(error, 'embedding_failed');
+      return { ok: false, reason, indexInfo };
+    }
+  }
+
+  private buildSemanticBaseHit(row: MediaEvidenceRow, stream: MediaStreamInfo, text: string, speaker: MediaSpeakerAnnotation): MediaSearchHit {
+    const startMs = row.start_ms ?? 0;
+    const endMs = row.end_ms ?? startMs;
+    const excerpt = boundedSemanticExcerpt(text);
+    const provenance = { id: row.analyzer_id, version: row.analyzer_version, model: row.analyzer_model, runId: row.run_id, paramsHash: row.params_hash };
+    return {
+      evidenceId: row.evidence_id, streamId: row.stream_id, streamIndex: stream.streamIndex, modality: row.modality as MediaModality, kind: row.kind,
+      textType: readTextType(row), timing: 'interval', interval: { startMs, endMs }, startMs, endMs,
+      excerpt: excerpt.excerpt, excerptTruncated: excerpt.excerptTruncated, score: 0, matchReason: 'semantic similarity',
+      matchedTerms: [], matchedTermCount: 0, phraseMatch: false, lexicalScore: null, semanticScore: null, semanticCosine: null,
+      basis: row.basis === 'inferred' ? 'inferred' : 'observed', confidence: row.confidence, provenance, createdAt: row.created_at,
+      speaker,
+    };
+  }
+
+  /** Inspect the derived vector index without modifying it. Never loads a model or touches evidence. */
+  async getEmbeddingIndexStatus(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaEmbeddingIndexStatus> {
+    createGate(this.clock, options).check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const docs = this.expectedEmbeddingDocs(id);
+    const adapter = this.embeddingAdapter;
+    const identity = adapter === undefined ? undefined : this.readEmbeddingIdentity(adapter);
+    if (!this.config.embeddingEnabled || adapter === undefined || identity === undefined) {
+      const summary = this.storedEmbeddingSummary(id);
+      const state: MediaEmbeddingIndexState = !this.config.embeddingEnabled ? 'disabled' : 'unconfigured';
+      const reason = !this.config.embeddingEnabled ? 'embedding-disabled' : adapter === undefined ? 'no-embedding-adapter' : 'embedding-adapter-invalid';
+      return freezeDeep({
+        contractVersion: MEDIA_CONTRACT_VERSION, ok: true as const, mediaId: id, state, ready: false, rebuildRequired: true, rebuilt: false, reason,
+        expectedDocuments: docs.length, indexedDocuments: summary.count, indexedEvidenceIds: summary.ids,
+        embeddedNow: 0, reusedDocuments: 0, batchSize: summary.meta?.batch_size ?? null, model: identity ?? null, storedModel: summary.storedModel,
+        builtAt: summary.builtAt, embeddingEnabled: this.config.embeddingEnabled, configured: adapter !== undefined && identity !== undefined,
+        note: 'Embedding search is unavailable in this configuration; media_search retains lexical ranking and reports the degradation explicitly.',
+      });
+    }
+    const inspection = this.inspectEmbeddingIndex(id, docs, identity);
+    return freezeDeep({
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true as const, mediaId: id, state: inspection.state, ready: inspection.state === 'ready',
+      rebuildRequired: inspection.state !== 'ready', rebuilt: false, reason: inspection.reason,
+      expectedDocuments: docs.length, indexedDocuments: inspection.storedCount, indexedEvidenceIds: inspection.storedEvidenceIds,
+      embeddedNow: 0, reusedDocuments: 0, batchSize: inspection.meta?.batch_size ?? null, model: identity, storedModel: inspection.storedModel,
+      builtAt: inspection.meta?.built_at ?? null, embeddingEnabled: true, configured: true,
+      note: inspection.state === 'model_changed'
+        ? 'The stored vectors belong to a different model/backend/dtype/text version and are NOT used for retrieval. The next semantic or hybrid search, or rebuildEmbeddingIndex, re-embeds all eligible evidence in the current vector space.'
+        : inspection.state === 'ready'
+          ? 'The derived embedding index is ready for the current embedding identity. It references authoritative evidence ids and can be dropped or rebuilt without changing evidence.'
+          : 'The derived embedding index needs a ' + (inspection.fullRebuild ? 'full rebuild' : 'incremental re-embedding') + '; the next semantic or hybrid search or rebuildEmbeddingIndex will arrange it. Authoritative evidence is unchanged.',
+    });
+  }
+
+  /** Explicit full re-embedding of one asset with the currently configured local model. Evidence is never modified. */
+  async rebuildEmbeddingIndex(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaEmbeddingIndexStatus> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const adapter = this.embeddingAdapter;
+    if (!this.config.embeddingEnabled || adapter === undefined) throw new MediaError('MEDIA_UNAVAILABLE', 'embedding index rebuild requires an enabled local embedding adapter');
+    try { await adapter.prepare?.(); }
+    catch (error) {
+      if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
+      if (error instanceof MediaError) throw error;
+      throw new MediaError('MEDIA_UNAVAILABLE', 'local embedding adapter could not be prepared');
+    }
+    gate.check();
+    const identity = this.readEmbeddingIdentity(adapter);
+    if (identity === undefined) throw new MediaError('MEDIA_UNAVAILABLE', 'embedding adapter reported an invalid identity');
+    const docs = this.expectedEmbeddingDocs(id);
+    let vectors: readonly (readonly number[])[] = [];
+    let batchSizes: readonly number[] | undefined;
+    if (docs.length > 0) {
+      try {
+        const embedded = await this.embedTextsChecked(adapter, docs, identity, options);
+        vectors = embedded.vectors; batchSizes = embedded.batchSizes;
+      } catch (error) {
+        if (error instanceof MediaError) throw error;
+        if (error instanceof EmbeddingStageFailure) {
+          const code: MediaErrorCode = error.reason === 'embedding_budget_exceeded' ? 'MEDIA_BUDGET_EXCEEDED' : error.reason === 'embedding_timeout' ? 'MEDIA_TIMEOUT' : 'MEDIA_ANALYSIS_FAILED';
+          throw new MediaError(code, 'local embedding rebuild failed; authoritative media evidence is unchanged');
+        }
+        throw new MediaError('MEDIA_ANALYSIS_FAILED', 'local embedding rebuild failed; authoritative media evidence is unchanged');
+      }
+    }
+    gate.check();
+    const afterEmbed = this.readEmbeddingIdentity(adapter);
+    if (afterEmbed === undefined || afterEmbed.embeddingKey !== identity.embeddingKey) throw new MediaError('MEDIA_UNAVAILABLE', 'embedding identity changed during rebuild; no vectors were stored');
+    const now = this.nowIso();
+    const rowBatchSizes: number[] = [];
+    if (batchSizes !== undefined) {
+      for (const size of batchSizes) for (let offset = 0; offset < size && rowBatchSizes.length < docs.length; offset += 1) rowBatchSizes.push(size);
+    }
+    while (rowBatchSizes.length < docs.length) rowBatchSizes.push(identity.batchSize);
+    const entries: MediaEmbeddingSignatureEntry[] = [];
+    const writes: MediaEmbeddingVectorWrite[] = [];
+    for (let index = 0; index < docs.length; index += 1) {
+      const doc = docs[index] as EmbeddingExpectedDoc;
+      const vector = vectors[index] as readonly number[];
+      const vectorJson = mediaEmbeddingVectorJson(vector);
+      entries.push({ evidenceId: doc.evidenceId, inputHash: doc.inputHash, vectorJson });
+      writes.push({
+        evidenceId: doc.evidenceId, embeddingKey: identity.embeddingKey, inputKind: 'text', inputHash: doc.inputHash,
+        textVersion: identity.textVersion, dimension: identity.dimension, batchSize: rowBatchSizes[index] ?? identity.batchSize,
+        vectorJson, createdAt: now,
+      });
+    }
+    const meta = this.embeddingMetaRow(id, docs, entries, identity, now);
+    try { store.replaceEmbeddingIndexForMedia(id, writes, meta); }
+    catch {
+      try { store.resetEmbeddingIndexTables(); store.replaceEmbeddingIndexForMedia(id, writes, meta); }
+      catch { throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'the derived embedding index could not be rebuilt; authoritative media evidence is unchanged'); }
+    }
+    gate.check();
+    const status = await this.getEmbeddingIndexStatus(id, options);
+    return freezeDeep({ ...status, rebuilt: true, embeddedNow: docs.length, reusedDocuments: 0 });
+  }
+
+  /** Drop only the derived vector index for one asset; authoritative evidence, coverage and the original file stay intact. */
+  async dropEmbeddingIndex(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaEmbeddingIndexDropResult> {
+    createGate(this.clock, options).check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    let dropped = false;
+    try { dropped = store.deleteEmbeddingIndexForMedia(id); }
+    catch {
+      try { store.resetEmbeddingIndexTables(); dropped = true; }
+      catch { throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'the derived embedding index could not be dropped; authoritative media evidence is unchanged'); }
+    }
+    createGate(this.clock, options).check();
+    return freezeDeep({ contractVersion: MEDIA_CONTRACT_VERSION, ok: true as const, mediaId: id, dropped });
   }
 
   /** Inspect the derived index state without modifying it; authoritative evidence is never changed by index maintenance. */
@@ -2254,7 +2969,11 @@ export class MediaService {
       ready: this.store !== undefined,
       degraded: [...degraded].sort(),
       ...modelFields,
-      capabilities: { ...modelFields.capabilities, speechRecognition: this.speechConfigured() },
+      capabilities: {
+        ...modelFields.capabilities,
+        speechRecognition: this.speechConfigured(),
+        semanticSearch: this.config.embeddingEnabled && this.embeddingAdapter !== undefined,
+      },
       speech: this.speechStatus(),
       diarization: this.diarizationStatus(),
       notice: 'Hardware facts are read-only runtime probes. Models and runtimes are only stored under the plugin data directory after explicit confirmation, and are verified against pinned SHA-256 values before use. No media content or credential is shown here.',

@@ -140,15 +140,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: 'Action failed. Refresh the status and try again.',
       policyLine: 'Policy: VRAM safety margin {vram} · keep {disk} free disk · idle unload {ttl}',
       capabilitiesHeading: 'Capabilities in this build',
-      capabilitiesLine: 'Available: light probing, structural overview, lexical transcript search over already indexed speech evidence, bounded frame inspection (ffmpeg/ffprobe; host image blocks only when the current session model accepts images), pinned model/runtime download and verification, tier/runtime selection, cleanup and minimal runtime smoke test. Anonymous speaker-turn annotations and speakerId transcript filtering are available when an optional local diarizer is configured. Not available: speech recognition without a configured analyzer, semantic embedding search, sound-label/music indexing.',
-      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows, lexical transcript full-text search with evidence coverage, bounded frame inspection with host image gating, pinned model/runtime download and verification, cleanup and minimal runtime smoke test. Anonymous speaker-turn annotations and speakerId filtering are available when an optional local diarizer is configured. Not available: semantic embedding search, sound-label/music indexing.',
+      capabilitiesLine: 'Available: light probing, structural overview, lexical transcript search over already indexed speech evidence, optional local semantic ranking when a local embedding adapter is configured, bounded frame inspection (ffmpeg/ffprobe; host image blocks only when the current session model accepts images), pinned model/runtime download and verification, tier/runtime selection, cleanup and minimal runtime smoke test. Anonymous speaker-turn annotations and speakerId transcript filtering are available when an optional local diarizer is configured. Not available: speech recognition without a configured analyzer, semantic embedding search without a configured local adapter, sound-label/music indexing.',
+      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows, lexical transcript full-text search with evidence coverage, optional local semantic ranking when a local embedding adapter is configured, bounded frame inspection with host image gating, pinned model/runtime download and verification, cleanup and minimal runtime smoke test. Anonymous speaker-turn annotations and speakerId filtering are available when an optional local diarizer is configured. Not available: semantic embedding search without a configured local adapter, sound-label/music indexing.',
       speechConfiguredLine: 'Local speech analyzer configured: {analyzer} (model {model}). No cloud audio API is used.',
       speechUnconfiguredLine: 'No local speech analyzer is configured; speech coverage remains unknown.',
       statusLine: 'Contract v{contract} · schema v{schema} · {ready}',
       ready: 'ready',
       degraded: 'degraded',
       degradedLine: 'Degraded: {reasons}',
-      readyNote: 'The light tier is built in. A verified local speech analyzer, when configured, runs only on demand for bounded windows; indexed transcript evidence is searchable lexically with explicit coverage. Anonymous speaker turns/alignment and speakerId transcript filtering are available when a local diarizer is configured. Frame inspection uses local ffmpeg/ffprobe and the current session image-capable model route; unsupported or unknown routes receive explicit text-only degradation. Semantic embedding search and sound-label/music indexing are not implemented.',
+      readyNote: 'The light tier is built in. A verified local speech analyzer, when configured, runs only on demand for bounded windows; indexed transcript evidence is searchable lexically with explicit coverage. An explicitly configured local embedding adapter adds thresholded hybrid/semantic ranking and falls back to lexical with a degraded status. Anonymous speaker turns/alignment and speakerId transcript filtering are available when a local diarizer is configured. Frame inspection uses local ffmpeg/ffprobe and the current session image-capable model route; unsupported or unknown routes receive explicit text-only degradation. Sound-label/music indexing is not implemented.',
       privacy: 'Only read-only hardware facts, pinned manifest metadata and model/runtime state are shown. This page never renders media content, filesystem paths or credentials. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
     };
     var zh = {
@@ -286,15 +286,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: '操作失败。请刷新状态后重试。',
       policyLine: '策略：显存安全余量 {vram} · 保留空闲磁盘 {disk} · 空闲卸载 {ttl}',
       capabilitiesHeading: '本构建的能力',
-      capabilitiesLine: '可用：轻量探测、结构概览、对已索引语音证据的转写全文检索、有界抽帧查看（ffmpeg/ffprobe；仅当当前会话模型支持图像输入时返回宿主图像块）、固定模型/运行时下载与校验、档位/运行时切换、清理、最小运行时 smoke test。配置可选本地说话人分离器后可用匿名说话人轮次注解与 speakerId 转写过滤。不可用：未配置本地分析器时的语音识别、语义向量检索、声音/音乐标签索引。',
-      capabilitiesLineSpeech: '可用：轻量探测、结构概览、对有限窗口按需本地语音转写、带证据覆盖说明的转写全文检索、受图像能力门控的有界抽帧查看、固定模型/运行时下载与校验、清理、最小运行时 smoke test。配置可选本地说话人分离器后可用匿名说话人轮次注解与 speakerId 过滤。不可用：语义向量检索、声音/音乐标签索引。',
+      capabilitiesLine: '可用：轻量探测、结构概览、对已索引语音证据的转写全文检索、配置本地 embedding 适配器后的可选本地语义排序、有界抽帧查看（ffmpeg/ffprobe；仅当当前会话模型支持图像输入时返回宿主图像块）、固定模型/运行时下载与校验、档位/运行时切换、清理、最小运行时 smoke test。配置可选本地说话人分离器后可用匿名说话人轮次注解与 speakerId 转写过滤。不可用：未配置本地分析器时的语音识别、未配置本地适配器时的语义向量检索、声音/音乐标签索引。',
+      capabilitiesLineSpeech: '可用：轻量探测、结构概览、对有限窗口按需本地语音转写、带证据覆盖说明的转写全文检索、配置本地 embedding 适配器后的可选本地语义排序、受图像能力门控的有界抽帧查看、固定模型/运行时下载与校验、清理、最小运行时 smoke test。配置可选本地说话人分离器后可用匿名说话人轮次注解与 speakerId 过滤。不可用：未配置本地适配器时的语义向量检索、声音/音乐标签索引。',
       speechConfiguredLine: '已配置本地语音分析器：{analyzer}（模型 {model}）。不使用云端音频 API。',
       speechUnconfiguredLine: '未配置本地语音分析器；语音覆盖保持未知。',
       statusLine: '契约 v{contract} · schema v{schema} · {ready}',
       ready: '就绪',
       degraded: '降级',
       degradedLine: '降级原因：{reasons}',
-      readyNote: '轻量档为内置能力。已配置并通过校验的本地语音分析器只在需要时对有限窗口运行；已索引的转写证据可按词法检索并带明确覆盖说明。配置本地说话人分离器后可使用匿名说话人轮次/对齐与 speakerId 转写过滤。抽帧查看使用本地 ffmpeg/ffprobe 与当前会话的 image-capable 模型路由；不支持或未知的图像能力返回明确的纯文字降级。语义向量检索与声音/音乐标签索引仍未实现。',
+      readyNote: '轻量档为内置能力。已配置并通过校验的本地语音分析器只在需要时对有限窗口运行；已索引的转写证据可按词法检索并带明确覆盖说明。显式配置本地 embedding 适配器后增加带阈值的混合/语义排序，不可用时显式降级为词法检索。配置本地说话人分离器后可使用匿名说话人轮次/对齐与 speakerId 转写过滤。抽帧查看使用本地 ffmpeg/ffprobe 与当前会话的 image-capable 模型路由；不支持或未知的图像能力返回明确的纯文字降级。声音/音乐标签索引仍未实现。',
       privacy: '仅显示只读硬件事实、固定清单元数据与模型/运行时状态。此页从不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
     };
     function strictCodec(typeSymbol) {
