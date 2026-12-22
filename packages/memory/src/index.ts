@@ -29,6 +29,7 @@ export interface MemoryRuntimeOptions {
 export const name = 'dsh-copilot-memory';
 
 export type { MemoryConfig } from './contracts.ts';
+export type { SqliteBackendName } from './sqlite-backend.ts';
 export {
   Config,
   DEFAULT_MEMORY_CONFIG,
@@ -51,7 +52,14 @@ export {
   listPredicatePolicyVersions,
 } from './policy.ts';
 export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
-export { CURRENT_SCHEMA_VERSION, DEFAULT_BUSY_TIMEOUT_MS, MemoryLedger, SCHEMA_MIGRATIONS } from './ledger.ts';
+export {
+  CHECKPOINT_BUSY_TIMEOUT_MS,
+  CURRENT_SCHEMA_VERSION,
+  DEFAULT_BUSY_TIMEOUT_MS,
+  MemoryLedger,
+  SCHEMA_MIGRATIONS,
+  WAL_AUTOCHECKPOINT_PAGES,
+} from './ledger.ts';
 export { EMBEDDING_TEXT_VERSION } from './vector-index.ts';
 export { MAX_GRAPH_DEPTH } from './graph-index.ts';
 export {

@@ -1,0 +1,278 @@
+{
+  "workload": {
+    "commitments": 2000,
+    "dimension": 1024,
+    "relations": 6000,
+    "queries": 24,
+    "warmupQueries": 4,
+    "note": "Synthetic deterministic local workloads; timings include SQLite FTS5/vec0/graph and JS embedding-vector generation. No real network or model inference."
+  },
+  "runtime": {
+    "platform": "win32",
+    "arch": "x64",
+    "nodeVersion": "v26.14.0",
+    "memoryUsageStart": {
+      "rssBytes": 67354624,
+      "heapUsedBytes": 12410720,
+      "heapTotalBytes": 15216640,
+      "externalBytes": 5130502,
+      "arrayBuffersBytes": 631947
+    },
+    "maxRssKb": 361936,
+    "memoryUsageEnd": {
+      "rssBytes": 266407936,
+      "heapUsedBytes": 51014968,
+      "heapTotalBytes": 137404416,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    }
+  },
+  "correctness": {
+    "sourceConsistent": true,
+    "importRoundtrip": true,
+    "coldReopen": true,
+    "vectorsComplete": true,
+    "rebuildComplete": true,
+    "maintenanceCompacted": true,
+    "ok": true
+  },
+  "seeding": {
+    "candidateWrite": {
+      "totalMs": 18900.922,
+      "samples": 2000,
+      "meanMs": 9.448,
+      "p50Ms": 10.113,
+      "p95Ms": 16.627,
+      "p99Ms": 23.517,
+      "minMs": 0.657,
+      "maxMs": 32.833
+    },
+    "confirm": {
+      "totalMs": 35130.973,
+      "samples": 2000,
+      "meanMs": 17.564,
+      "p50Ms": 15.319,
+      "p95Ms": 24.589,
+      "p99Ms": 28.486,
+      "minMs": 12.338,
+      "maxMs": 430.871
+    },
+    "sizesAfterSeed": {
+      "databaseBytes": 7647232,
+      "walBytes": 2245432,
+      "shmBytes": 32768,
+      "totalBytes": 9925432
+    },
+    "memoryAfterSeed": {
+      "rssBytes": 150671360,
+      "heapUsedBytes": 29969016,
+      "heapTotalBytes": 88096768,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    }
+  },
+  "graph": {
+    "explicitRelations": 6000,
+    "relationWriteMs": 26863.833,
+    "derivedEdges": 10000,
+    "sizesAfterRelations": {
+      "databaseBytes": 13963264,
+      "walBytes": 2245432,
+      "shmBytes": 32768,
+      "totalBytes": 16241464
+    }
+  },
+  "vectors": {
+    "initialSyncMs": 2288.835,
+    "embeddingBatches": 63,
+    "fresh": 2000,
+    "pending": 0,
+    "stale": 0,
+    "sizesAfterSync": {
+      "databaseBytes": 23457792,
+      "walBytes": 4717432,
+      "shmBytes": 32768,
+      "totalBytes": 28207992
+    }
+  },
+  "fullRebuild": {
+    "totalMs": 2661.143,
+    "embeddingBatches": 126,
+    "ftsOk": true,
+    "ftsIndexed": 2000,
+    "graphOk": true,
+    "graphEdges": 10000,
+    "vectorsOk": true,
+    "vectorsIndexed": 2000,
+    "ledgerIntact": true,
+    "sizesAfterRebuild": {
+      "databaseBytes": 23457792,
+      "walBytes": 9587272,
+      "shmBytes": 32768,
+      "totalBytes": 33077832
+    },
+    "memoryAfterRebuild": {
+      "rssBytes": 283635712,
+      "heapUsedBytes": 77313584,
+      "heapTotalBytes": 124219392,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    }
+  },
+  "search": {
+    "lexicalLocal": {
+      "samples": 24,
+      "meanMs": 44.353,
+      "p50Ms": 43.415,
+      "p95Ms": 60.751,
+      "p99Ms": 60.911,
+      "minMs": 34.412,
+      "maxMs": 60.911
+    },
+    "hybridWithVector": {
+      "samples": 24,
+      "meanMs": 47.015,
+      "p50Ms": 42.072,
+      "p95Ms": 58.646,
+      "p99Ms": 61.884,
+      "minMs": 34.74,
+      "maxMs": 61.884
+    },
+    "embeddingBatchesDuringQueries": 182,
+    "memoryAfterQueries": {
+      "rssBytes": 288935936,
+      "heapUsedBytes": 84741648,
+      "heapTotalBytes": 127365120,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    }
+  },
+  "export": {
+    "elapsedMs": 48.073,
+    "jsonBytes": 7934962,
+    "commitments": 2000,
+    "evidence": 2000,
+    "revisions": 4000,
+    "relations": 6000,
+    "sizesAfterExport": {
+      "databaseBytes": 23457792,
+      "walBytes": 9587272,
+      "shmBytes": 32768,
+      "totalBytes": 33077832
+    },
+    "memoryAfterExport": {
+      "rssBytes": 297426944,
+      "heapUsedBytes": 88857040,
+      "heapTotalBytes": 135303168,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    }
+  },
+  "maintenance": {
+    "compacted": true,
+    "busy": false,
+    "durationMs": 174.863,
+    "databaseBytesBefore": 23457792,
+    "databaseBytesAfter": 22908928,
+    "walBytesBefore": 9587272,
+    "walBytesAfter": 0,
+    "totalBytesBefore": 33045064,
+    "totalBytesAfter": 22908928,
+    "freelistPagesBefore": 3,
+    "freelistPagesAfter": 0,
+    "warnings": [],
+    "sizesAfterMaintenance": {
+      "databaseBytes": 22908928,
+      "walBytes": 0,
+      "shmBytes": 65536,
+      "totalBytes": 22974464
+    }
+  },
+  "sourceConsistency": {
+    "ok": true,
+    "issues": [],
+    "verifyMs": 50.124
+  },
+  "sourceClosedSizes": {
+    "databaseBytes": 22908928,
+    "walBytes": 0,
+    "shmBytes": 0,
+    "totalBytes": 22908928
+  },
+  "import": {
+    "elapsedMs": 323.547,
+    "ok": true,
+    "code": "MEMORY_IMPORT_OK",
+    "imported": {
+      "commitments": 2000,
+      "evidence": 2000,
+      "revisions": 4000,
+      "relations": 6000,
+      "taskExperiences": 0,
+      "memorySkills": 0
+    },
+    "sourceSchemaVersion": 8,
+    "ftsIndexedAfter": 2000,
+    "graphEdgesAfter": 10000,
+    "totalAfter": 2000,
+    "sizesAfterImport": {
+      "databaseBytes": 13737984,
+      "walBytes": 9418352,
+      "shmBytes": 32768,
+      "totalBytes": 23189104
+    },
+    "memoryAfterImport": {
+      "rssBytes": 265043968,
+      "heapUsedBytes": 56677256,
+      "heapTotalBytes": 137502720,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    },
+    "consistencyOk": true,
+    "consistencyIssues": []
+  },
+  "coldReopen": {
+    "mountMs": 8.416,
+    "firstLexicalSearchMs": 16.588,
+    "setProviderMs": 21.251,
+    "firstHybridSearchMs": 34.956,
+    "verifyMs": 47.299,
+    "counts": {
+      "active": 2000,
+      "candidate": 0,
+      "total": 2000
+    },
+    "ftsIndexed": 2000,
+    "vectorsFresh": 2000,
+    "vectorsActive": {
+      "model": "storage-bench-embed-v1-1024",
+      "dimension": 1024,
+      "textVersion": "commitment.content.v1",
+      "generation": "gen_00000000-0000-4000-8000-000000000065"
+    },
+    "graphEdges": 10000,
+    "lexicalHasItems": true,
+    "hybridHasItems": true,
+    "consistencyOk": true,
+    "consistencyIssues": [],
+    "sizes": {
+      "databaseBytes": 22908928,
+      "walBytes": 0,
+      "shmBytes": 32768,
+      "totalBytes": 22941696
+    },
+    "memoryAfterColdReopen": {
+      "rssBytes": 266612736,
+      "heapUsedBytes": 50823568,
+      "heapTotalBytes": 137404416,
+      "externalBytes": 4711769,
+      "arrayBuffersBytes": 212595
+    }
+  },
+  "offline": {
+    "networkAttempts": 0
+  },
+  "privacy": {
+    "contentFree": true
+  }
+}

@@ -197,5 +197,9 @@ export function purgeCommitment(
       counts_json: JSON.stringify(counts),
     });
   });
+  // The delete transaction is committed and authoritative; WAL checkpointing is bounded and
+  // fail-open so concurrent readers can delay truncation but never turn deletion into failure.
+  const checkpoint = ledger.checkpoint('TRUNCATE');
+  if (!checkpoint.ok) warnings.push(checkpoint.busy ? 'wal-checkpoint-busy' : 'wal-checkpoint-failed');
   return { auditId, counts, warnings, deletedEvidenceIds };
 }
