@@ -377,3 +377,54 @@ test('getEnvelope and listEnvelopes are host-visible only and scope evidence thr
     assert.equal(foreignUserCitation.code, 'MEMORY_INVALID_INPUT');
   } finally { h.dispose(); }
 });
+
+test('existing envelope state changes stay scoped: invisible and missing ids yield the same not-found result', async () => {
+  const h = makeService();
+  try {
+    assert.equal(typeof h.service.markEnvelopeStale, 'function');
+    const projectEnv = await h.service.ingestEnvelope(pageInput({
+      sourceId: 'stale-project-env', sourceLocator: 'https://example.test/stale-project',
+      scope: 'project', scopeConfirmed: true,
+    }), caller);
+    const userEnv = await h.service.ingestEnvelope(pageInput({
+      sourceId: 'stale-user-env', sourceLocator: 'https://example.test/stale-user',
+      scope: 'user', scopeConfirmed: true,
+    }), caller);
+    assert.equal(projectEnv.ok, true, JSON.stringify(projectEnv));
+    assert.equal(userEnv.ok, true, JSON.stringify(userEnv));
+    const projectId = projectEnv.envelope.id;
+    const userId = userEnv.envelope.id;
+    const missingForOther = await h.service.markEnvelopeStale('env-does-not-exist', 'source_removed', otherProject);
+    assert.equal(missingForOther.ok, false);
+    assert.equal(missingForOther.code, 'MEMORY_NOT_FOUND');
+    for (const who of [otherProject, otherUser]) {
+      const invisible = await h.service.markEnvelopeStale(projectId, 'source_removed', who);
+      assert.equal(invisible.ok, false);
+      assert.equal(invisible.code, 'MEMORY_NOT_FOUND');
+      assert.equal(invisible.envelope, undefined);
+      assert.equal(invisible.reason, missingForOther.reason, 'an invisible project envelope is indistinguishable from a missing id');
+      const missing = await h.service.markEnvelopeStale('env-does-not-exist', 'source_removed', who);
+      assert.equal(missing.ok, false);
+      assert.equal(missing.code, 'MEMORY_NOT_FOUND');
+      assert.equal(invisible.reason, missing.reason);
+    }
+    const invisibleUser = await h.service.markEnvelopeStale(userId, 'source_removed', otherUserSameProject);
+    assert.equal(invisibleUser.ok, false);
+    assert.equal(invisibleUser.code, 'MEMORY_NOT_FOUND');
+    assert.equal(invisibleUser.envelope, undefined);
+    const missingUser = await h.service.markEnvelopeStale('env-does-not-exist', 'source_removed', otherUserSameProject);
+    assert.equal(invisibleUser.reason, missingUser.reason);
+    assert.equal((await h.service.getEnvelope(projectId, caller)).stale, false, 'off-scope stale attempts never mutate');
+    assert.equal((await h.service.getEnvelope(userId, caller)).stale, false);
+
+    const marked = await h.service.markEnvelopeStale(projectId, 'source_removed', sameProjectOtherSession);
+    assert.equal(marked.ok, true, JSON.stringify(marked));
+    assert.equal(marked.changed, true);
+    assert.equal(marked.stale, true);
+    assert.equal((await h.service.getEnvelope(projectId, caller)).stale, true, 'a caller sharing the visible project scope sees the state change');
+    const afterStale = await h.service.markEnvelopeStale(projectId, 'source_removed', otherProject);
+    assert.equal(afterStale.ok, false);
+    assert.equal(afterStale.code, 'MEMORY_NOT_FOUND');
+    assert.equal(afterStale.reason, missingForOther.reason, 'a stale envelope stays invisible to off-scope callers');
+  } finally { h.dispose(); }
+});
