@@ -274,7 +274,7 @@ export class RetrievalIndex {
       try { this.db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(id); } catch { this.ftsAvailable = false; }
     }
     try { this.vectorIndex.removeCommitment(id); } catch { /* derived vector cleanup is best effort */ }
-    try { this.graphIndex.syncIfNeeded(); } catch { /* rebuilt later */ }
+    try { this.graphIndex.removeCommitment(id); } catch { /* rebuilt later */ }
   }
 
   private hardFilter(input: HardFilterInput): { clauses: readonly string[]; params: readonly (string | number)[]; empty: boolean } {
@@ -601,7 +601,9 @@ export class RetrievalIndex {
     const before = this.ledgerSnapshot();
     let fts: RetrievalRebuildReport['fts'] = { ok: false, indexed: 0 };
     try {
-      this.ensureFtsReady();
+      // A rebuild recreates the derived FTS5 table even if it was dropped or corrupted.
+      this.db.exec(FTS_SCHEMA_SQL);
+      this.ftsAvailable = true;
       this.rebuildFts();
       fts = { ok: true, indexed: this.count('SELECT COUNT(*) AS n FROM commitment_fts') };
     } catch (error) {

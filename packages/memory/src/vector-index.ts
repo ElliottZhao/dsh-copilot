@@ -113,7 +113,6 @@ export class VectorIndex {
   private readonly db: DatabaseSync;
   private ready = false;
   private loadError: string | undefined;
-  private readonly createdDimensions = new Set<number>();
 
   constructor(ledger: MemoryLedger) {
     this.ledger = ledger;
@@ -143,10 +142,8 @@ export class VectorIndex {
 
   private ensureVecTable(dimension: number): string {
     const name = vecTableName(dimension);
-    if (!this.createdDimensions.has(dimension)) {
-      this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${name} USING vec0(embedding float[${dimension}])`);
-      this.createdDimensions.add(dimension);
-    }
+    // IF NOT EXISTS is idempotent and also recreates a derived vec0 table dropped externally.
+    this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${name} USING vec0(embedding float[${dimension}])`);
     return name;
   }
 

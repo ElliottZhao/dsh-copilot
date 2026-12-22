@@ -24,7 +24,7 @@ export interface FusionResult {
 export const RRF_K = 60;
 export const FTS_WEIGHT = 1;
 export const VECTOR_WEIGHT = 1;
-export const GRAPH_WEIGHT = 0.45;
+export const GRAPH_WEIGHT = 0.9;
 
 /** Source-trust calibration: explicit user/authoritative/tool sources outrank model guesses. */
 export function sourceTrustFactor(sourceTrust: string, userConfirmed: boolean): number {
@@ -88,12 +88,13 @@ export function fuseCandidates(candidates: readonly FusionCandidateInput[], now:
     });
   }
   results.sort((left, right) => right.score - left.score
-    || bestRank(left) - bestRank(right)
+    || directRank(left) - directRank(right)
+    || (left.graphDepth ?? Number.MAX_SAFE_INTEGER) - (right.graphDepth ?? Number.MAX_SAFE_INTEGER)
     || right.row.updated_at.localeCompare(left.row.updated_at)
     || left.id.localeCompare(right.id));
   return results;
 }
 
-function bestRank(result: FusionResult): number {
-  return Math.min(result.ftsRank ?? Number.MAX_SAFE_INTEGER, result.vectorRank ?? Number.MAX_SAFE_INTEGER, result.graphDepth ?? Number.MAX_SAFE_INTEGER);
+function directRank(result: FusionResult): number {
+  return Math.min(result.ftsRank ?? Number.MAX_SAFE_INTEGER, result.vectorRank ?? Number.MAX_SAFE_INTEGER);
 }

@@ -198,6 +198,20 @@ export class GraphIndex {
     }));
   }
 
+  /**
+   * Remove one commitment's incident explicit relations and derived edges. The ledger-owned
+   * `memory_relations` rows are authoritative metadata, so a physical delete must also clear them.
+   */
+  removeCommitment(commitmentId: string): void {
+    if (!this.ready) return;
+    this.ledger.transaction(() => {
+      this.db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(commitmentId, commitmentId);
+      this.db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(commitmentId, commitmentId);
+      this.db.prepare("INSERT INTO graph_meta(key, value) VALUES ('signature', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(this.signature());
+    });
+  }
+
   /** Bounded breadth-first expansion with relation filter, depth budget and visited-set cycle detection. */
   expand(seeds: readonly string[], options: GraphExpandOptions): GraphExpansionHit[] {
     if (!this.ready || options.maxDepth < 1) return [];
