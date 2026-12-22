@@ -667,24 +667,100 @@ export interface TaskExperiencePromotionResult extends MemoryMutationResult {
   readonly taskExperience?: TaskExperienceRecord | undefined;
 }
 
-export interface MemorySkillInput {
-  readonly name: string;
-  readonly description: string;
-  readonly content: string;
-  /** New memory skills default to explicit user invocation only. */
-  readonly disableModelInvocation?: boolean | undefined;
+export const MEMORY_SKILL_STATUSES = ['candidate', 'active', 'rejected', 'retracted'] as const;
+export type MemorySkillStatus = (typeof MEMORY_SKILL_STATUSES)[number];
+export type MemorySkillScopeType = 'user' | 'project' | 'task';
+export type MemorySkillAuditAction =
+  | 'drafted'
+  | 'confirmed'
+  | 'updated'
+  | 'model_invocation_approved'
+  | 'model_invocation_revoked'
+  | 'rejected'
+  | 'retracted'
+  | 'migrated_legacy_candidate';
+
+/** Audience/provenance metadata shown alongside a memory skill. It never controls secrets or trust. */
+export interface MemorySkillScope {
+  readonly type: MemorySkillScopeType;
+  readonly id: string;
+  readonly label: string;
 }
 
+/** Where a skill came from. Auto-drafted skills reference a task experience and never embed its text. */
+export interface MemorySkillSource {
+  readonly kind: 'task_experience' | 'owner_authored' | 'legacy_migration';
+  readonly taskExperienceId?: string | undefined;
+  readonly taskId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly sessionId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly evidenceRefs?: readonly string[] | undefined;
+  readonly generatorVersion: string;
+}
+
+/** Reviewable memory skill metadata. Only an active record with a SKILL.md file is loadable. */
 export interface MemorySkillSummary {
+  readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly status: MemorySkillStatus;
+  /** Published definition version: 0 for an unconfirmed candidate, 1 at confirmation, +1 per published change. */
   readonly version: number;
-  readonly updatedAt: string;
+  /** Every audited record mutation, independent from the published definition version. */
+  readonly revision: number;
+  readonly scope: MemorySkillScope;
+  readonly source: MemorySkillSource;
   readonly disableModelInvocation: boolean;
+  readonly modelInvocable: boolean;
+  readonly filePath?: string | undefined;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly confirmedAt?: string | undefined;
+  readonly confirmedBy?: string | undefined;
+  readonly rejectedAt?: string | undefined;
+  readonly retractedAt?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly candidate: boolean;
+  readonly loadable: boolean;
 }
 
 export interface MemorySkillRecord extends MemorySkillSummary {
   readonly content: string;
+  readonly audit: readonly MemorySkillAuditEntry[];
+}
+
+export interface MemorySkillAuditEntry {
+  readonly id: number;
+  readonly skillId: string;
+  readonly revision: number;
+  readonly version: number;
+  readonly action: MemorySkillAuditAction;
+  readonly fromStatus: MemorySkillStatus | null;
+  readonly toStatus: MemorySkillStatus;
+  readonly actor: 'user' | 'system';
+  readonly reason: string;
+  readonly at: string;
+}
+
+export interface MemorySkillDraftInput {
+  readonly taskExperienceId: string;
+  /** Optional explicit kebab-case host skill name; omitted means a deterministic unique task playbook name. */
+  readonly name?: string | undefined;
+  /** Defaults to project when the task experience has a project, otherwise task. */
+  readonly scope?: MemorySkillScopeType | undefined;
+}
+
+export interface MemorySkillUpdateInput {
+  readonly description?: string | undefined;
+  readonly content?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface MemorySkillConfirmOptions {
+  readonly reason?: string | undefined;
+  /** Only an explicit true on the confirmation call allows model auto-load; the default stays user-only. */
+  readonly approveModelInvocation?: boolean | undefined;
 }
 
 /** Non-sensitive view of the configured external embedding adapter and its inference gates. */
@@ -767,7 +843,15 @@ export interface MemoryStatusInfo {
     readonly recallEnabled: boolean;
     readonly captureEnabled: boolean;
   };
-  readonly skills: { readonly provider: string | null; readonly count: number };
+  readonly skills: {
+    readonly provider: string | null;
+    readonly count: number;
+    readonly total: number;
+    readonly candidate: number;
+    readonly active: number;
+    readonly rejected: number;
+    readonly retracted: number;
+  };
   readonly background: { readonly pending: number; readonly completed: number; readonly failed: number };
   readonly subagents: { readonly active: number; readonly completed: number };
   readonly taskExperiences: { readonly total: number; readonly candidate: number; readonly promoted: number };
@@ -1144,6 +1228,7 @@ export type MemoryErrorCode =
   | 'MEMORY_SCOPE_UNAVAILABLE'
   | 'MEMORY_SCOPE_CONFLICT'
   | 'MEMORY_SKILL_INVALID'
+  | 'MEMORY_SKILL_IO_FAILED'
   | 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'
   | 'MEMORY_CONTENT_BLOCKED';
 

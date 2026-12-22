@@ -2,7 +2,7 @@
 
 - 状态：已实现；离线契约/集成测试、类型检查与构建通过（2026-12-22）。
 - 对应工单：GitHub #10；规格 #1。
-- 分支/工作树：`ticket/10-rerank-llm-budget` / `dsh-copilot-worktrees/ticket-10`。实现开始时先合入当时集成分支 tip `9af3392`（#11/#9）；收尾前按要求再次合并最新集成分支 tip 并回归（见末节）。
+- 分支/工作树：`ticket/10-rerank-llm-budget` / `dsh-copilot-worktrees/ticket-10`。实现开始时先合入当时集成分支 tip `9af3392`（#11/#9）；收尾前按 lead 通知合并最新集成分支 tip `21b0c5b`（含 #13 记忆技能），仅 `src/service.ts` 构造器冲突（同时保留 `externalInferenceMonitor` 初始化与 #13 `skillsDir` 初始化），无其它冲突；合并后全量回归通过。
 - 主要新增/修改：`src/external-rerank.ts`（SiliconFlow `/v1/rerank` 适配器与运行时）、`src/external-inference.ts`（外部调用 gate、共享并发闸门与内容无关观测计数器）、`src/background-llm.ts`（宿主 `ctx.llm` 后台路由/预算/限额/指标网关）、`src/external-embeddings.ts`（共享 monitor、并发/超时/abort、`embeddingMaxInputChars`）、`src/service.ts`（仅显式 deep 重排、预算与 deadline abort、状态/指标）、`src/retrieval.ts`（signal 传递）、`src/llm-extraction.ts` + `src/lifecycle.ts`（抽取改走 BackgroundLlmRuntime、召回 deadline abort、按作用域 gate）、`src/tools.ts`（`memory_search` deep 与诊断字段）、`src/index.ts`（rerank/embedding runtime 与事件热刷新）、`client.js`（只读“深查重排”与“外部调用、成本与降级观测”区）、`test/rerank-llm-budget.test.mjs`（新增 10 项离线测试）、`packages/memory/README.md`。
 
 ## 1. 显式深查与 rerank 契约
@@ -74,7 +74,7 @@
 9. `per-scope external inference off suppresses lifecycle ctx.llm requests...`：真实插件生命周期：关闭 scope 的 turn/end 不调用 `ctx.llm` 仍本地 deterministic 捕获；允许 scope 只调用一次且路由来自 `requestHeader`，指标计数器/`skipped` 正确；全局 `externalInference:false` 下 embedding/rerank/LLM 都零请求且 ledger 仍本地捕获。
 10. `rerank switch, endpoint and deep-search budget are volatile hot config without remount`：`loader/volatile-update` 热关/开 rerank、切换 endpoint 并更新深查预算（120ms），不 remount，请求 URL 更新，热预算约束挂起重排。
 
-命令结果：`pnpm --filter dsh-copilot-memory typecheck` 通过；`pnpm --filter dsh-copilot-memory build` 通过；`pnpm --filter dsh-copilot-memory test` 共 **96 tests / 96 pass / 0 fail**（含既有 86 项回归与新增 10 项；含 #9 external-embeddings、#11 retention/deletion/export、client 等）。根 `pnpm build` 亦通过。真实 DSH 页面验证见下节。
+命令结果（合并最终 tip `21b0c5b` 后）：`pnpm typecheck`（根 + memory）通过；`pnpm build` 通过；`pnpm test` 共 **102 tests / 102 pass / 0 fail**（含 #9 external-embeddings、#11 retention/deletion/export、#13 memory-skills、client 与新增 10 项）。真实 DSH 页面验证见下节。
 
 ## 8. 验收映射
 
@@ -104,8 +104,8 @@
 
 - 真实 SiliconFlow 1024 维质量/限流/延迟未在离线测试中访问；默认 `rerankTimeoutMs=2500`、`rerankMaxRetries=1` 是暂定值，`deepSearchBudgetMs=3000`/`recallBudgetMs=800` 仍应按 #15 多轮基准标定。
 - 深查重排把有界候选片段发给第三方；若部署要求零外发，应设 `externalInference:false` 或把 `session`/`task` 等 scope 加入 `externalInferenceOffScopes`（页面/配置已展示）。
-- `BackgroundLlmRuntime.completeForConsolidation` / `completeForSkillDraft` 提供路由/预算/指标/门控入口，但当前 #5/#6 的 consolidation 仍是确定性检查、#13 的技能草稿在并行工单实现；后续接入应直接调用该 runtime 并传宿主解析 `scopeKeys`，避免新增旁路 LLM 调用。
+- `BackgroundLlmRuntime.completeForConsolidation` / `completeForSkillDraft` 提供路由/预算/指标/门控入口，但当前 #5/#6 的 consolidation 与已合并的 #13 `draftMemorySkillFromTaskExperience` 仍是确定性本地逻辑（不发 LLM 请求，因此不需要额外凭据也满足默认宿主路由语义）；后续若为巩固/技能草稿加入生成式 LLM，应直接调用该 runtime 并传宿主解析 `scopeKeys`，避免新增旁路 LLM 调用。
 - `embeddingMaxInputChars` 截断会改变超长文本的向量语义（一致性优先、边界可控）；向量仍由 `maxExcerptChars` 有界的承诺内容生成。
 - 并发信号量是单 Host 进程内共享（与单写者/单 Host 假设一致），不跨进程协调；`externalMaxConcurrency` 降低时不会取消已获得槽位的调用。
 - 宿主 LLM route 解析只消费公开/文档化字段（assistant message source、session.requestHeader/requestContext、request/header 事件）；宿主变更这些字段时需按 #2 接缝说明复核。
-- 与 #13 的集成：`service.setBackgroundLlmRuntime`/`getBackgroundLlmRuntime` 是共享入口；合并后若 #13 有技能草稿 LLM 逻辑，应改为调用该 runtime 并保持 scope gate；本分支未修改 #13 工作树。
+- 与 #13 的集成：已合并 `21b0c5b`；`service.setBackgroundLlmRuntime`/`getBackgroundLlmRuntime` 是共享入口；#13 当前技能草稿为确定性本地生成（无外部 LLM 调用），后续如接入生成式草稿应使用该 runtime 并保持 scope gate。本分支未修改 #13 工作树。

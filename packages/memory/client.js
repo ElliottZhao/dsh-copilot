@@ -159,7 +159,62 @@ window.__ModuleLoader__.load({
       searchSensitivity: 'Sensitivity: {sensitivity}',
       searchEvidence: 'Evidence: {id} · {source}',
       searchOpen: 'open',
-      searchOpen: 'open',
+      skillHeading: 'Memory skill review',
+      skillHint: 'Draft reusable procedures from successful local subagent task experiences. A draft is never loadable; confirming writes a plugin-owned SKILL.md. New skills stay /name-only until you explicitly approve model auto-load. Rejecting or retracting a skill never changes saved commitments.',
+      skillLoading: 'Loading memory skills…',
+      skillEmpty: 'No memory skill drafts yet. Draft one from a successful task experience below.',
+      skillUnavailable: 'The memory skill review service is not available yet.',
+      skillRefresh: 'Refresh',
+      skillStatusCandidate: 'Draft — not loadable',
+      skillStatusActive: 'Published',
+      skillStatusRejected: 'Rejected — not loadable',
+      skillStatusRetracted: 'Retracted — not loadable',
+      skillVersion: 'Version {version} · revision {revision}',
+      skillScope: 'Scope: {scope}',
+      skillSource: 'Source: {kind}{reference}',
+      skillPolicyUserOnly: 'Invocation: /name only (model auto-load not approved)',
+      skillPolicyModel: 'Invocation: /name and model auto-load approved',
+      skillFile: 'Skill file: {path}',
+      skillDraft: 'Draft memory skill',
+      skillDrafting: 'Drafting…',
+      skillDrafted: 'Skill draft created for review. It is not loadable until confirmed.',
+      skillConfirm: 'Confirm and publish',
+      skillConfirming: 'Publishing…',
+      skillConfirmed: 'Skill published as user-only. Model auto-load can be approved separately.',
+      skillReject: 'Reject draft',
+      skillRejecting: 'Rejecting…',
+      skillRejected: 'Skill rejected. It cannot be loaded.',
+      skillRetract: 'Retract skill',
+      skillRetracting: 'Retracting…',
+      skillRetracted: 'Skill retracted and its file removed.',
+      skillApproveModel: 'Approve model auto-load',
+      skillRevokeModel: 'Revoke model auto-load',
+      skillModelUpdating: 'Updating invocation…',
+      skillModelUpdated: 'Model invocation policy updated in the host skill catalog.',
+      skillEdit: 'Edit',
+      skillSaveEdit: 'Save changes',
+      skillSavingEdit: 'Saving…',
+      skillCancelEdit: 'Cancel',
+      skillUpdated: 'Skill updated and the host catalog invalidated.',
+      skillAuditHeading: 'Skill audit',
+      skillAuditLine: '#{revision} {action} · {from} → {to} · {reason} · {actor} · {at}',
+      skillActionFailed: 'The memory skill change failed. Refresh and try again.',
+      skillDescriptionLabel: 'Description',
+      skillContentLabel: 'Skill body (trusted instructions)',
+      skillEditHint: 'Owner-authored edits become trusted instructions after saving. Never paste credentials or unreviewed external text.',
+      skillReasonLabel: 'Reason (optional)',
+      skillReasonPlaceholder: 'Why is this skill being changed or reviewed?',
+      experienceHeading: 'Task experience review',
+      experienceHint: 'Successful local subagent activations appear here. Drafting a memory skill copies only generated wording and safe tool categories — never raw transcript, tool output or external text. Task experiences stay candidate/history evidence.',
+      experienceLoading: 'Loading task experiences…',
+      experienceEmpty: 'No task experiences captured yet.',
+      experienceUnavailable: 'Task experience review is not available yet.',
+      experienceSummary: 'Summary: {summary}',
+      experienceMeta: 'Task: {task} · child: {child} · run: {run} · recorded: {time}',
+      experienceCounts: 'Recorded observations: {count} · failure modes: {count2}',
+      experienceOutcome: 'Outcome: {outcome} · status: {status}',
+      experienceDraftFailed: 'Could not draft a skill from this task experience.',
+
       memoryForget: 'Forget',
       memoryForgetting: 'Deleting…',
       memoryForgetFailed: 'Permanent deletion failed. Refresh and try again.',
@@ -356,7 +411,62 @@ window.__ModuleLoader__.load({
       searchSensitivity: '敏感级：{sensitivity}',
       searchEvidence: '证据：{id} · {source}',
       searchOpen: '开放',
-      searchOpen: '开放',
+      skillHeading: '记忆技能审阅',
+      skillHint: '可从成功的本地子任务经验起草可复用流程。草稿尚不可加载；确认后才会写入插件自有的 SKILL.md。新技能默认仅支持 /name 显式调用，只有明确批准后才允许模型自动加载。拒绝或撤回技能不会改变已保存的有效承诺。',
+      skillLoading: '正在加载记忆技能…',
+      skillEmpty: '还没有记忆技能草稿。可在下方从成功的任务经验起草。',
+      skillUnavailable: '记忆技能审阅服务暂不可用。',
+      skillRefresh: '刷新',
+      skillStatusCandidate: '草稿 — 不可加载',
+      skillStatusActive: '已发布',
+      skillStatusRejected: '已拒绝 — 不可加载',
+      skillStatusRetracted: '已撤回 — 不可加载',
+      skillVersion: '版本 {version} · 修订 {revision}',
+      skillScope: '适用范围：{scope}',
+      skillSource: '来源：{kind}{reference}',
+      skillPolicyUserOnly: '调用策略：仅 /name（未批准模型自动加载）',
+      skillPolicyModel: '调用策略：/name 与模型自动加载均已批准',
+      skillFile: '技能文件：{path}',
+      skillDraft: '从任务经验起草技能',
+      skillDrafting: '正在起草…',
+      skillDrafted: '已创建待审阅技能草稿。确认前不可加载。',
+      skillConfirm: '确认并发布',
+      skillConfirming: '正在发布…',
+      skillConfirmed: '技能已发布，默认仅用户显式调用。模型自动加载可另行审阅批准。',
+      skillReject: '拒绝草稿',
+      skillRejecting: '正在拒绝…',
+      skillRejected: '技能已拒绝，不可加载。',
+      skillRetract: '撤回技能',
+      skillRetracting: '正在撤回…',
+      skillRetracted: '技能已撤回，技能文件已删除。',
+      skillApproveModel: '批准模型自动加载',
+      skillRevokeModel: '撤销模型自动加载',
+      skillModelUpdating: '正在更新调用策略…',
+      skillModelUpdated: '宿主技能目录中的调用策略已更新。',
+      skillEdit: '编辑',
+      skillSaveEdit: '保存修改',
+      skillSavingEdit: '正在保存…',
+      skillCancelEdit: '取消',
+      skillUpdated: '技能已更新，宿主技能目录已失效重建。',
+      skillAuditHeading: '技能审计',
+      skillAuditLine: '#{revision} {action} · {from} → {to} · {reason} · {actor} · {at}',
+      skillActionFailed: '记忆技能变更失败，请刷新后重试。',
+      skillDescriptionLabel: '描述',
+      skillContentLabel: '技能正文（受信任指令）',
+      skillEditHint: '用户编辑保存后将成为受信任指令。请勿粘贴凭据或未经审核的外部文本。',
+      skillReasonLabel: '理由（可选）',
+      skillReasonPlaceholder: '为什么审阅或修改该技能？',
+      experienceHeading: '任务经验审阅',
+      experienceHint: '这里列出成功的本地子任务激活记录。起草记忆技能只使用生成的措辞与安全的工具类别，不复制原始转录、工具输出或外部文本。任务经验仍只是候选/历史证据。',
+      experienceLoading: '正在加载任务经验…',
+      experienceEmpty: '还没有捕获到任务经验。',
+      experienceUnavailable: '任务经验审阅服务暂不可用。',
+      experienceSummary: '摘要：{summary}',
+      experienceMeta: '任务：{task} · 子会话：{child} · 运行：{run} · 记录时间：{time}',
+      experienceCounts: '已记录观察：{count} · 失败模式：{count2}',
+      experienceOutcome: '结果：{outcome} · 状态：{status}',
+      experienceDraftFailed: '无法从该任务经验起草技能。',
+
       memoryForget: '遗忘',
       memoryForgetting: '正在删除…',
       memoryForgetFailed: '彻底删除失败，请刷新后重试。',
@@ -426,6 +536,15 @@ window.__ModuleLoader__.load({
       endpoint('correctMemory', [['id', 'string'], ['content', 'string'], ['reason', 'string']]),
       endpoint('retractMemory', [['id', 'string'], ['reason', 'string']]),
       endpoint('searchMemories', [['query', 'string'], ['kind', 'string'], ['scope', 'string'], ['includeHistory', 'boolean'], ['limit', 'number']]),
+      endpoint('listTaskExperiencesForReview', [['limit', 'number']]),
+      endpoint('listSkillsForReview', [['limit', 'number']]),
+      endpoint('draftSkillFromTaskExperience', [['taskExperienceId', 'string'], ['name', 'string'], ['scopeType', 'string']]),
+      endpoint('confirmSkill', [['id', 'string'], ['reason', 'string'], ['approveModelInvocation', 'boolean']]),
+      endpoint('updateSkill', [['id', 'string'], ['description', 'string'], ['content', 'string'], ['reason', 'string']]),
+      endpoint('rejectSkill', [['id', 'string'], ['reason', 'string']]),
+      endpoint('retractSkill', [['id', 'string'], ['reason', 'string']]),
+      endpoint('setSkillModelInvocable', [['id', 'string'], ['allowed', 'boolean'], ['reason', 'string']]),
+      endpoint('getSkillAudit', [['id', 'string']]),
       endpoint('forgetMemory', [['id', 'string'], ['reason', 'string']]),
       endpoint('exportMemoriesForPage', []),
       endpoint('importMemoriesForPage', [['json', 'string']]),
@@ -541,6 +660,145 @@ window.__ModuleLoader__.load({
         var searchState = React.useState({ loading: false, error: '', result: null });
         var search = searchState[0];
         var setSearch = searchState[1];
+        var skillQueueState = React.useState({ loading: true, error: '', records: [] });
+        var skillQueue = skillQueueState[0];
+        var setSkillQueue = skillQueueState[1];
+        var taskExperienceState = React.useState({ loading: true, error: '', records: [] });
+        var taskExperiences = taskExperienceState[0];
+        var setTaskExperiences = taskExperienceState[1];
+        var skillBusyState = React.useState('');
+        var skillBusy = skillBusyState[0];
+        var setSkillBusy = skillBusyState[1];
+        var skillMessageState = React.useState('');
+        var skillMessage = skillMessageState[0];
+        var setSkillMessage = skillMessageState[1];
+        var skillErrorState = React.useState('');
+        var skillError = skillErrorState[0];
+        var setSkillError = skillErrorState[1];
+        var editingSkillState = React.useState('');
+        var editingSkillId = editingSkillState[0];
+        var setEditingSkillId = editingSkillState[1];
+        var editDescriptionState = React.useState('');
+        var editDescription = editDescriptionState[0];
+        var setEditDescription = editDescriptionState[1];
+        var editContentState = React.useState('');
+        var editContent = editContentState[0];
+        var setEditContent = editContentState[1];
+        var skillReasonState = React.useState('');
+        var skillReason = skillReasonState[0];
+        var setSkillReason = skillReasonState[1];
+        function reloadTaskExperiences() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listTaskExperiencesForReview !== 'function') {
+            setTaskExperiences({ loading: false, error: 'unavailable', records: [] });
+            return Promise.resolve();
+          }
+          setTaskExperiences(function (previous) { return { loading: true, error: '', records: previous.records }; });
+          return Promise.resolve(service.listTaskExperiencesForReview(20)).then(function (result) {
+            if (result && result.ok === true) {
+              setTaskExperiences({ loading: false, error: '', records: Array.isArray(result.value) ? result.value : [] });
+            } else {
+              setTaskExperiences({ loading: false, error: 'failed', records: [] });
+            }
+          }, function () { setTaskExperiences({ loading: false, error: 'failed', records: [] }); });
+        }
+        function reloadSkills() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listSkillsForReview !== 'function') {
+            setSkillQueue({ loading: false, error: 'unavailable', records: [] });
+            return Promise.resolve();
+          }
+          setSkillQueue(function (previous) { return { loading: true, error: '', records: previous.records }; });
+          return Promise.resolve(service.listSkillsForReview(100)).then(function (result) {
+            if (result && result.ok === true) {
+              setSkillQueue({ loading: false, error: '', records: Array.isArray(result.value) ? result.value : [] });
+            } else {
+              setSkillQueue({ loading: false, error: 'failed', records: [] });
+            }
+          }, function () { setSkillQueue({ loading: false, error: 'failed', records: [] }); });
+        }
+        function afterSkillAction(messageKey) {
+          setSkillBusy('');
+          setSkillMessage(t(messageKey));
+          return Promise.all([reloadSkills(), reloadTaskExperiences(), reloadStatus()]);
+        }
+        function skillActionFailed(messageKey) {
+          setSkillBusy('');
+          setSkillError(t(messageKey || 'skillActionFailed'));
+        }
+        function draftSkillFromExperience(experienceId) {
+          if (skillBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.draftSkillFromTaskExperience !== 'function') { setSkillError(t('skillUnavailable')); return; }
+          setSkillError(''); setSkillMessage(''); setSkillBusy(experienceId + ':draft');
+          Promise.resolve(service.draftSkillFromTaskExperience(experienceId, '', '')).then(function (result) {
+            if (result && result.ok === true) return afterSkillAction('skillDrafted');
+            skillActionFailed('experienceDraftFailed');
+          }, function () { skillActionFailed('experienceDraftFailed'); });
+        }
+        function confirmSkillRecord(record) {
+          if (skillBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.confirmSkill !== 'function') { setSkillError(t('skillUnavailable')); return; }
+          setSkillError(''); setSkillMessage(''); setSkillBusy(record.id + ':confirm');
+          Promise.resolve(service.confirmSkill(record.id, 'confirmed via settings page', false)).then(function (result) {
+            if (result && result.ok === true) return afterSkillAction('skillConfirmed');
+            skillActionFailed('skillActionFailed');
+          }, function () { skillActionFailed('skillActionFailed'); });
+        }
+        function setSkillModelPolicy(record, allowed) {
+          if (skillBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.setSkillModelInvocable !== 'function') { setSkillError(t('skillUnavailable')); return; }
+          setSkillError(''); setSkillMessage(''); setSkillBusy(record.id + ':model');
+          Promise.resolve(service.setSkillModelInvocable(record.id, allowed, allowed ? 'model auto-load approved via settings page' : 'model auto-load revoked via settings page')).then(function (result) {
+            if (result && result.ok === true) return afterSkillAction('skillModelUpdated');
+            skillActionFailed('skillActionFailed');
+          }, function () { skillActionFailed('skillActionFailed'); });
+        }
+        function rejectSkillRecord(record) {
+          if (skillBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.rejectSkill !== 'function') { setSkillError(t('skillUnavailable')); return; }
+          setSkillError(''); setSkillMessage(''); setSkillBusy(record.id + ':reject');
+          Promise.resolve(service.rejectSkill(record.id, 'rejected via settings page')).then(function (result) {
+            if (result && result.ok === true) return afterSkillAction('skillRejected');
+            skillActionFailed('skillActionFailed');
+          }, function () { skillActionFailed('skillActionFailed'); });
+        }
+        function retractSkillRecord(record) {
+          if (skillBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.retractSkill !== 'function') { setSkillError(t('skillUnavailable')); return; }
+          setSkillError(''); setSkillMessage(''); setSkillBusy(record.id + ':retract');
+          Promise.resolve(service.retractSkill(record.id, 'retracted via settings page')).then(function (result) {
+            if (result && result.ok === true) return afterSkillAction('skillRetracted');
+            skillActionFailed('skillActionFailed');
+          }, function () { skillActionFailed('skillActionFailed'); });
+        }
+        function startEditSkill(record) {
+          setSkillError(''); setSkillMessage('');
+          setEditingSkillId(record.id);
+          setEditDescription(record.description || '');
+          setEditContent(record.content || '');
+          setSkillReason('');
+        }
+        function cancelEditSkill() {
+          setEditingSkillId('');
+          setEditDescription('');
+          setEditContent('');
+          setSkillReason('');
+        }
+        function saveEditSkill(record) {
+          if (skillBusy.length > 0 || editingSkillId !== record.id || String(editContent || '').trim().length === 0 || String(editDescription || '').trim().length === 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.updateSkill !== 'function') { setSkillError(t('skillUnavailable')); return; }
+          setSkillError(''); setSkillMessage(''); setSkillBusy(record.id + ':edit');
+          Promise.resolve(service.updateSkill(record.id, editDescription, editContent, skillReason.trim().length > 0 ? skillReason : 'edited via settings page')).then(function (result) {
+            if (result && result.ok === true) { cancelEditSkill(); return afterSkillAction('skillUpdated'); }
+            skillActionFailed('skillActionFailed');
+          }, function () { skillActionFailed('skillActionFailed'); });
+        }
         var forgetIdState = React.useState('');
         var forgetId = forgetIdState[0];
         var setForgetId = forgetIdState[1];
@@ -607,6 +865,8 @@ window.__ModuleLoader__.load({
           reloadCredential();
           reloadStatus();
           reloadList();
+          reloadTaskExperiences();
+          reloadSkills();
           reloadCopies();
           reloadAudit();
           var disposeCredentialEvent;
@@ -1285,6 +1545,162 @@ window.__ModuleLoader__.load({
           if (actionMessage.length > 0) children.push(h('p', { key: 'action-message', style: style.ok, role: 'status' }, actionMessage));
           return h('section', { style: style.section, 'aria-label': t('memoryHeading') }, children);
         }
+        function skillStatusLabel(value) {
+          var key = 'skillStatus' + String(value || 'candidate').charAt(0).toUpperCase() + String(value || 'candidate').slice(1);
+          return t(key);
+        }
+        function renderSkillItem(record) {
+          var busy = skillBusy.indexOf(record.id + ':') === 0;
+          var busyAction = busy ? skillBusy.slice(record.id.length + 1) : '';
+          var source = record.source || {};
+          var sourceReference = source.taskExperienceId ? ' · ' + source.taskExperienceId : '';
+          var rows = [];
+          rows.push(h('div', { key: 'tags', style: style.row }, [
+            h('span', { key: 'status', style: style.tag }, skillStatusLabel(record.status)),
+            h('span', { key: 'scope', style: style.tag }, t('skillScope', { scope: (record.scope && record.scope.label) || '-' })),
+            h('span', { key: 'version', style: style.tag }, t('skillVersion', { version: record.version, revision: record.revision })),
+            h('span', { key: 'policy', style: style.tag, 'data-skill-policy': record.modelInvocable ? 'model' : 'user-only' }, record.modelInvocable ? t('skillPolicyModel') : t('skillPolicyUserOnly')),
+          ]));
+          rows.push(h('h3', { key: 'name', style: style.heading }, record.name));
+          rows.push(h('p', { key: 'description', style: style.content }, record.description));
+          rows.push(h('p', { key: 'script-source', style: style.meta }, t('skillSource', { kind: source.kind || '-', reference: sourceReference })));
+          if (record.filePath) rows.push(h('p', { key: 'file', style: style.meta, 'data-skill-file': record.id }, t('skillFile', { path: record.filePath })));
+          rows.push(h('p', { key: 'body', style: Object.assign({}, style.meta, { whiteSpace: 'pre-wrap' }), 'data-skill-content': record.id }, record.content));
+          var audit = Array.isArray(record.audit) ? record.audit : [];
+          if (audit.length > 0) {
+            rows.push(h('p', { key: 'audit-heading', style: style.meta }, t('skillAuditHeading')));
+            rows.push(h('div', { key: 'audit', style: { display: 'grid', gap: '2px' }, 'data-skill-audit': record.id }, audit.map(function (entry) {
+              return h('p', { key: 'audit-' + entry.id, style: style.meta, 'data-skill-audit-action': entry.action }, t('skillAuditLine', {
+                revision: entry.revision,
+                action: entry.action,
+                from: entry.fromStatus === null || entry.fromStatus === undefined ? 'new' : entry.fromStatus,
+                to: entry.toStatus,
+                reason: entry.reason,
+                actor: entry.actor,
+                at: entry.at,
+              }));
+            })));
+          }
+          if (record.status === 'candidate') {
+            rows.push(h('div', { key: 'actions', style: style.row }, [
+              h('button', { key: 'confirm', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-confirm': record.id, onClick: function () { confirmSkillRecord(record); } },
+                busy && busyAction === 'confirm' ? t('skillConfirming') : t('skillConfirm')),
+              h('button', { key: 'reject', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-reject': record.id, onClick: function () { rejectSkillRecord(record); } },
+                busy && busyAction === 'reject' ? t('skillRejecting') : t('skillReject')),
+              h('button', { key: 'edit', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-edit': record.id, onClick: function () { startEditSkill(record); } }, t('skillEdit')),
+            ]));
+          } else if (record.status === 'active') {
+            rows.push(h('div', { key: 'actions', style: style.row }, [
+              record.modelInvocable
+                ? h('button', { key: 'revoke-model', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-revoke-model': record.id, onClick: function () { setSkillModelPolicy(record, false); } },
+                  busy && busyAction === 'model' ? t('skillModelUpdating') : t('skillRevokeModel'))
+                : h('button', { key: 'approve-model', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-approve-model': record.id, onClick: function () { setSkillModelPolicy(record, true); } },
+                  busy && busyAction === 'model' ? t('skillModelUpdating') : t('skillApproveModel')),
+              h('button', { key: 'edit', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-edit': record.id, onClick: function () { startEditSkill(record); } }, t('skillEdit')),
+              h('button', { key: 'retract', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-retract': record.id, onClick: function () { retractSkillRecord(record); } },
+                busy && busyAction === 'retract' ? t('skillRetracting') : t('skillRetract')),
+            ]));
+          }
+          if (editingSkillId === record.id) {
+            rows.push(h('div', { key: 'edit-form', style: { display: 'grid', gap: '6px', width: '100%' } }, [
+              h('p', { key: 'edit-hint', style: style.hint }, t('skillEditHint')),
+              h('input', {
+                key: 'edit-description', type: 'text', value: editDescription, 'aria-label': t('skillDescriptionLabel'), placeholder: t('skillDescriptionLabel'), style: style.input,
+                'data-skill-edit-description': record.id, onChange: function (event) { setEditDescription(event.target.value); },
+              }),
+              h('textarea', {
+                key: 'edit-content', value: editContent, rows: 6, 'aria-label': t('skillContentLabel'), placeholder: t('skillContentLabel'),
+                style: Object.assign({}, style.input, { height: 'auto', padding: '6px 10px', font: 'inherit' }),
+                'data-skill-edit-content': record.id, onChange: function (event) { setEditContent(event.target.value); },
+              }),
+              h('input', {
+                key: 'edit-reason', type: 'text', value: skillReason, 'aria-label': t('skillReasonLabel'), placeholder: t('skillReasonPlaceholder'), style: style.input,
+                'data-skill-edit-reason': record.id, onChange: function (event) { setSkillReason(event.target.value); },
+              }),
+              h('div', { key: 'edit-actions', style: style.row }, [
+                h('button', { key: 'save', type: 'button', style: style.button, disabled: skillBusy.length > 0 || editContent.trim().length === 0 || editDescription.trim().length === 0, 'data-skill-save-edit': record.id, onClick: function () { saveEditSkill(record); } },
+                  busy && busyAction === 'edit' ? t('skillSavingEdit') : t('skillSaveEdit')),
+                h('button', { key: 'cancel', type: 'button', style: style.button, disabled: skillBusy.length > 0, onClick: cancelEditSkill }, t('skillCancelEdit')),
+              ]),
+            ]));
+          }
+          return h('article', {
+            key: record.id, style: style.item,
+            'data-skill-id': record.id, 'data-skill-name': record.name, 'data-skill-status': record.status,
+            'data-skill-model-invocable': record.modelInvocable ? 'true' : 'false',
+          }, rows);
+        }
+        function renderSkills() {
+          var children = [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } }, [
+              h('h2', { key: 'heading', style: style.heading }, t('skillHeading')),
+              h('button', { key: 'refresh', type: 'button', style: style.button, onClick: function () { reloadSkills(); reloadTaskExperiences(); reloadStatus(); } }, t('skillRefresh')),
+            ]),
+            h('p', { key: 'hint', style: style.hint }, t('skillHint')),
+          ];
+          if (skillQueue.error === 'unavailable') {
+            children.push(h('p', { key: 'unavailable', style: style.error }, t('skillUnavailable')));
+          } else if (skillQueue.error) {
+            children.push(h('p', { key: 'load-error', style: style.error }, t('skillActionFailed')));
+          } else if (skillQueue.loading && skillQueue.records.length === 0) {
+            children.push(h('p', { key: 'loading', style: style.hint }, t('skillLoading')));
+          } else if (skillQueue.records.length === 0) {
+            children.push(h('p', { key: 'empty', style: style.hint, 'data-skill-empty': 'true' }, t('skillEmpty')));
+          } else {
+            children.push(h('div', { key: 'items', style: { display: 'grid', gap: '8px' }, 'data-skill-list': String(skillQueue.records.length) }, skillQueue.records.map(renderSkillItem)));
+          }
+          if (skillError.length > 0) children.push(h('p', { key: 'skill-error', style: style.error, role: 'alert' }, skillError));
+          if (skillMessage.length > 0) children.push(h('p', { key: 'skill-message', style: style.ok, role: 'status' }, skillMessage));
+          return h('section', { style: style.section, 'aria-label': t('skillHeading'), 'data-memory-skills': 'true' }, children);
+        }
+        function renderTaskExperienceItem(experience) {
+          var rows = [];
+          rows.push(h('div', { key: 'tags', style: style.row }, [
+            h('span', { key: 'status', style: style.tag }, experience.status),
+            h('span', { key: 'outcome', style: style.tag }, experience.outcome),
+            h('span', { key: 'date', style: style.tag }, experience.recordedAt),
+          ]));
+          rows.push(h('p', { key: 'summary', style: style.content }, experience.resultSummary || ''));
+          rows.push(h('p', { key: 'counts', style: style.meta }, t('experienceCounts', {
+            count: Array.isArray(experience.validatedFindings) ? experience.validatedFindings.length : 0,
+            count2: Array.isArray(experience.failureModes) ? experience.failureModes.length : 0,
+          })));
+          rows.push(h('p', { key: 'meta', style: style.meta }, t('experienceMeta', {
+            task: experience.taskId, child: experience.childSessionId, run: experience.runId, time: experience.recordedAt,
+          })));
+          if (experience.outcome === 'success') {
+            rows.push(h('div', { key: 'actions', style: style.row }, [
+              h('button', { key: 'draft', type: 'button', style: style.button, disabled: skillBusy.length > 0, 'data-skill-draft': experience.id, onClick: function () { draftSkillFromExperience(experience.id); } },
+                skillBusy === experience.id + ':draft' ? t('skillDrafting') : t('skillDraft')),
+            ]));
+          }
+          return h('article', {
+            key: experience.id, style: style.item, 'data-task-experience-id': experience.id,
+            'data-task-experience-outcome': experience.outcome, 'data-task-experience-status': experience.status,
+          }, rows);
+        }
+        function renderTaskExperiences() {
+          var children = [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } }, [
+              h('h2', { key: 'heading', style: style.heading }, t('experienceHeading')),
+              h('button', { key: 'refresh', type: 'button', style: style.button, onClick: function () { reloadTaskExperiences(); reloadSkills(); } }, t('skillRefresh')),
+            ]),
+            h('p', { key: 'hint', style: style.hint }, t('experienceHint')),
+          ];
+          if (taskExperiences.error === 'unavailable') {
+            children.push(h('p', { key: 'unavailable', style: style.error }, t('experienceUnavailable')));
+          } else if (taskExperiences.error) {
+            children.push(h('p', { key: 'load-error', style: style.error }, t('skillActionFailed')));
+          } else if (taskExperiences.loading && taskExperiences.records.length === 0) {
+            children.push(h('p', { key: 'loading', style: style.hint }, t('experienceLoading')));
+          } else if (taskExperiences.records.length === 0) {
+            children.push(h('p', { key: 'empty', style: style.hint, 'data-task-experience-empty': 'true' }, t('experienceEmpty')));
+          } else {
+            children.push(h('div', { key: 'items', style: { display: 'grid', gap: '8px' }, 'data-task-experience-list': String(taskExperiences.records.length) }, taskExperiences.records.map(renderTaskExperienceItem)));
+          }
+          return h('section', { style: style.section, 'aria-label': t('experienceHeading'), 'data-task-experiences': 'true' }, children);
+        }
+
         function renderDataControls() {
           var children = [
             h('h2', { key: 'heading', style: style.heading }, t('dataHeading')),
@@ -1357,6 +1773,8 @@ window.__ModuleLoader__.load({
           h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
           h('div', { key: 'search', style: { display: 'contents' } }, renderSearch()),
           h('div', { key: 'memory', style: { display: 'contents' } }, renderMemory()),
+          h('div', { key: 'task-experiences', style: { display: 'contents' } }, renderTaskExperiences()),
+          h('div', { key: 'skills', style: { display: 'contents' } }, renderSkills()),
           h('div', { key: 'data', style: { display: 'contents' } }, renderDataControls()),
         ]);
       }

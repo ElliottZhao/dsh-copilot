@@ -117,6 +117,15 @@ export function resolveLedgerFile(env: NodeJS.ProcessEnv = process.env): string 
   return join(resolveDshHome(env), 'data', 'dsh-copilot-memory', 'memory.sqlite');
 }
 
+/** Plugin-owned writable data directory for memory skill files (never a user/project skills root). */
+export function resolveMemoryDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveDshHome(env), 'data', 'dsh-copilot-memory');
+}
+
+export function resolveSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveMemoryDataDir(env), 'skills');
+}
+
 interface HostLogger {
   warn?(message: string): void;
 }
@@ -267,7 +276,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
       let control: { invalidate(): void } | undefined;
       const dispose = skills.registerProvider((registered) => {
         control = registered;
-        return createMemorySkillProvider(service);
+        return createMemorySkillProvider({ skillsDir: resolveSkillsDir() });
       });
       service.setSkillsProvider(SKILL_PROVIDER_NAME, () => { control?.invalidate(); });
       service.removeDegraded('missing-service:skills');
