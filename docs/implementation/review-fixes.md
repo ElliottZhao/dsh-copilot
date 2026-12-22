@@ -31,12 +31,12 @@
 
 | ID | 处置 |
 | --- | --- |
-| J1 | 部分：不进行 4.6k 行 `MemoryService` 大拆分（高风险、非行为缺陷、本任务其余修复需稳定 diff）；公共 handle/内部 HTTP/legacy aliases 已收窄，保留为后续独立重构。 |
+| J1 | FIXED（follow-up `followup-refactor-service`）：4.9k 行 `MemoryService` 拆为薄 facade（`service.ts` ~1.4k 行）+ 内聚协作模块（governance / commitment-records / retrieval / task-experience / skill / portability / retention / turn-ingest / scope / scope-authorization / service-utils / host seam）；公共方法与 Typert Remote wrappers 保留签名并逐项委托，`getLedger` 移除与 WeakMap bridge 保留，结构/回归测试见 `test/service-decomposition.test.mjs`。 |
 | J2 | FIXED：共享 `allowsExternalScope/scopeKeysBlocked` 用于 embedding/rerank/background LLM，统一 undefined/空 keys 语义。 |
 | J3 | 部分/有意不做：embedding/rerank runtime/provider 完整泛化需大改且当前协议差异/错误码；共享 scope gate 与文档已处理，保留为后续重构。 |
 | J4 | 部分/有意不做：lifecycle 拆分（recall/task coordinators）留作独立重构；H2/H3/H4/F2 行为已修复并有测试。 |
 | J5 | FIXED：`HISTORICAL_MEMORY_STATUSES` + `isHistoricalStatus`，SQL 参数化并替换 JS OR 链。 |
-| J6 | 有意不做：scope 授权前导重复规模较小，引入新公开 ScopeKey 抽象有回归风险；现有 scope 测试覆盖全部 mutation，留作后续。 |
+| J6 | FIXED（follow-up `followup-refactor-service`）：新增 typed `ScopeKey`（`scopeKeyOf`/`scopeKeyOfRow`/`isScopeKey`，`scopeLabel` 返回 `ScopeKey`）与 `scope-authorization.ts` 的 `authorizeScopedCommitment`/`resolveAuthorizedScope`/`isRowInAuthorizedScope`；confirm/reject/retract/archive/correct 与 forget 的审计兜底路径统一走授权 helper，raw `type:id` 模板替换为 typed key，缺失/越权仍返回 `MEMORY_NOT_FOUND`。 |
 | J7 | FIXED：retention 的候选/证据 SQL 移入 `MemoryLedger.expireCandidateRetention/listActiveEvidenceExcerpts/expireEvidenceExcerpt/listCommitmentsByEvidence`。 |
 | J8 | 有意不做：超时 race 助手差异在错误码/消息/abort 语义，统一重构风险大于收益；H1/H2/F2 路径已有独立确定性超时测试。 |
 | J9 | FIXED：rerank `twoStart` → `startedAt`。 |
@@ -63,3 +63,13 @@
 - F2 深化：新增 schema v8 `consolidation_artifacts` 表、`MemoryConsolidationArtifact` 公共读取契约、状态计数、LLM 输出验证/确定性回退、修订 stale 化与删除级联清理；新增 artifact 生命周期测试。
 - F5 深化：移除运行期 `MemoryService.getLedger`；将测试私有 handle 获取移到 `src/internal-bridge.ts`（WeakMap，非包公开导出），所有 raw SQLite handle/SQLite 构造保留在 `test-support/db-faults.mjs` 内并由测试显式导入。
 - 文档修正：不再把未修改的 `index.ts` 列入变更文件。
+
+## 后续独立重构：followup-refactor-service（J1/J6）
+
+- 分支/工作树：`followup-refactor-service`（worktree `.agents/worktrees/followup-refactor-service`），基于 `feat/dsh-copilot-memory-v1`；不推送、不合并集成分支。
+- J1 FIXED：`packages/memory/src/service.ts` 从 4907 行降为约 1422 行，保留为状态/生命周期协调、status/capture-job、owner-console Remote 与公共契约委托 facade；拆出的内部协作模块为 `scope.ts`、`scope-authorization.ts`、`service-utils.ts`、`memory-service-host.ts`、`commitment-records.ts`、`memory-governance.ts`、`memory-retrieval-service.ts`、`memory-task-experience-service.ts`、`memory-skill-service.ts`、`memory-portability-service.ts`、`memory-retention-service.ts`、`memory-turn-ingest.ts`。89 个公共/内部方法按原方法体机械迁移（`this`→`host`、模块内/跨模块调用改为传 `host` 的直接函数调用），公共方法签名与返回类型保持不变并委托给协作函数。
+- J1 seam：新增 `memory-service-host.ts`（`MemoryServiceHost`）作为 facade 与协作模块的窄内部接缝；共享字段/状态在 `MemoryService` 上以 `@internal` 暴露，`stripInternal` 使其不出现在 `dist/service.d.ts`；`getLedger` 仍从运行期公共类彻底移除，`internal-bridge.ts` WeakMap bridge 未改，公共导出（`visibleScopesFor` 等）继续由 `service.ts` re-export。
+- J6 FIXED：`scope.ts` 新增 `ScopeKey`（模板字面量类型 `${MemoryScopeType}:${string}`）与 `scopeKeyOf`/`scopeKeyOfRow`/`isScopeKey`，`contracts.ts` 的 `scopeLabel` 返回类型收紧为 `ScopeKey`；`service.ts` 与协作模块的 raw `type:id` 模板拼接全部替换为 typed key helper。新增 `scope-authorization.ts`：`resolveAuthorizedScope`、`isRowInAuthorizedScope`、`authorizeScopedCommitment`。`confirm`/`reject`/`retract`/`archive`/`correct` 统一走 `authorizeScopedCommitment`；`forget` 因保留 deletion-audit 兜底，复用 `resolveAuthorizedScope` + `isRowInAuthorizedScope`。所有错误码/错误消息/返回形状与原先一致（含 `forget` 非法 id 的无 `commitmentId` 形状与越权 `MEMORY_NOT_FOUND`）。
+- 新增测试 `packages/memory/test/service-decomposition.test.mjs`：结构断言（facade 行数、协作模块文件存在、raw scope key 模板清零、公共方法仍在原型上且无 `getLedger`、WeakMap bridge 仍可解析私有 ledger）；`ScopeKey` 语义（含带冒号 id、非法 key 拒绝）；公共 API 回归（confirm/reject/retract/archive/correct/forget 对越权、错误 scope filter、非法 id 的 fail-closed 结果，以及授权成功路径与审计兜底）。
+- 验证（合并最新集成分支 tip 后）：`pnpm --filter dsh-copilot-memory typecheck`、`pnpm --filter dsh-copilot-memory test`（131/131）、根 `pnpm typecheck`、`pnpm test`、`pnpm build` 均通过；无推送、无合并到集成分支、未关闭 issue。
+- 风险：抽取为机械移动，行为测试与公共契约保持一致；长期风险是协作模块当前通过 `MemoryServiceHost` 仍可访问共享状态，后续可进一步把时间/ID/ledger 访问收窄为显式依赖对象。`memory-governance.ts` 仍约 1067 行，是后续可按 review/adjudication 再拆的下一候选。

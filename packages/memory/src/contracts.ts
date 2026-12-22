@@ -1,4 +1,5 @@
 /** Public contracts of the dsh-copilot-memory domain and host services. */
+import type { ScopeKey } from './scope.ts';
 import Schema from '@deepseek-ai/schemastery';
 import { createRequire } from 'node:module';
 import { HarnessError as PackageHarnessError } from '@deepseek-ai/dsh-error';
@@ -1628,6 +1629,6 @@ export interface MemoryExtractionInput {
   readonly maxTokens?: number | undefined;
 }
 
-export function scopeLabel(scope: MemoryScope): string {
+export function scopeLabel(scope: MemoryScope): ScopeKey {
   return `${scope.type}:${scope.id}`;
 }
