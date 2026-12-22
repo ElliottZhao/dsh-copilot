@@ -67,7 +67,7 @@
 
 ### 6.1 自动测试
 
-- `pnpm --filter dsh-copilot-memory test`：**72/72 通过**（含新增 `test/retention-deletion-export.test.mjs` 7 项与 `test/client.test.mjs` 新增 1 项；原有 64 项全部保持通过，2 处 boot schema 断言更新为 5）。
+- `pnpm --filter dsh-copilot-memory test`：合并 `b4b2bae`（#12 竞态修复新增 2 项子代理测试）后 **74/74 通过**（含新增 `test/retention-deletion-export.test.mjs` 7 项与 `test/client.test.mjs` 新增 1 项；原有 64 项全部保持通过，2 处 boot schema 断言更新为 5）。
 - `pnpm --filter dsh-copilot-memory typecheck` / 根 `pnpm typecheck` 通过；`pnpm --filter dsh-copilot-memory build` / 根 `pnpm build` 通过。
 - 新测试覆盖（均经 `ctx.copilotMemory` / `MemoryService` 与真实临时 SQLite + FTS5/sqlite-vec 公共契约，不访问真实网络/LLM）：
   1. 可控时钟：14 天候选过期边界、30 天证据摘录清除、`active` 400 天仍可用、重复清扫幂等、`candidateRetentionDays/evidenceRetentionDays` 配置生效与 status 呈现。
