@@ -55,9 +55,10 @@ const FLAGS_SCHEMA = {
     disputed: { type: 'boolean' },
     stale: { type: 'boolean' },
     expired: { type: 'boolean' },
+    notYetValid: { type: 'boolean' },
     historical: { type: 'boolean' },
   },
-  required: ['candidate', 'disputed', 'stale', 'expired', 'historical'],
+  required: ['candidate', 'disputed', 'stale', 'expired', 'notYetValid', 'historical'],
 } as const;
 
 const CARD_SCHEMA = {
@@ -93,6 +94,7 @@ function flagsOf(record: MemoryRecord): Record<string, boolean> {
     disputed: record.flags.disputed,
     stale: record.flags.stale,
     expired: record.flags.expired,
+    notYetValid: record.flags.notYetValid,
     historical: record.flags.historical,
   };
 }
@@ -128,7 +130,7 @@ function cardLine(card: Record<string, unknown>): string {
   const confirmed = card.userConfirmed === true ? 'user-confirmed' : 'unconfirmed';
   const source = String(card.sourceRef ?? 'manual') || 'manual';
   const flags = (card.flags ?? {}) as Record<string, unknown>;
-  const activeFlags = ['disputed', 'expired', 'stale', 'historical'].filter((flag) => flags[flag] === true);
+  const activeFlags = ['disputed', 'expired', 'notYetValid', 'stale', 'historical'].filter((flag) => flags[flag] === true);
   const flagText = activeFlags.length > 0 ? ` · flags ${activeFlags.join(', ')}` : '';
   const validity = `valid ${String(card.validFrom || 'open')}..${String(card.validTo || 'open')}`;
   return `- [${String(card.id)}] ${String(card.kind)} · ${marker} · ${actionable} · scope ${String(card.scope)} · ${confirmed} · source ${source} · trust ${String(card.sourceTrust ?? '')} · recorded ${String(card.recordedAt)} · asserted ${String(card.assertedAt ?? '')} · ${validity}${flagText}\n  excerpt: ${boundedText(String(card.excerpt ?? ''), 240)}`;
@@ -385,6 +387,10 @@ export function createMemoryTools(
                   required: ['revision', 'fromStatus', 'toStatus', 'reason', 'actor', 'at', 'policyVersion', 'generatorVersion', 'policyId', 'decisionCode'],
                 },
               },
+              adjudications: {
+                type: 'array',
+                items: { type: 'object', additionalProperties: true },
+              },
             },
             required: [
               'id', 'kind', 'status', 'scope', 'content', 'excerpt', 'sourceRef', 'sourceTrust',
@@ -413,6 +419,16 @@ export function createMemoryTools(
         const revisions = card.revisions as readonly Record<string, unknown>[];
         if (revisions.length > 0) {
           lines.push(`  revisions: ${revisions.map((rev) => `#${rev.revision} ${rev.fromStatus ?? 'new'}→${rev.toStatus} (${rev.reason})`).join('; ')}`);
+        }
+        const adjudications = Array.isArray(card.adjudications) ? card.adjudications as readonly Record<string, unknown>[] : [];
+        for (const adjudication of adjudications) {
+          const parties = Array.isArray(adjudication.parties)
+            ? (adjudication.parties as readonly Record<string, unknown>[]).map((party) => String(party.commitmentId ?? '')).join(', ')
+            : '';
+          lines.push(`  conflict: ${String(adjudication.decision ?? '')} · policy ${String(adjudication.policyId ?? '')}@${String(adjudication.policyVersion ?? '')} (${String(adjudication.conflictPolicy ?? '')}) · ${String(adjudication.reason ?? '')} · parties ${parties} · ${String(adjudication.decidedAt ?? '')}`);
+          if (typeof adjudication.question === 'string' && adjudication.question.length > 0) {
+            lines.push(`  clarification: ${adjudication.question}`);
+          }
         }
         return [{ type: 'text', text: lines.join('\n') }];
       },
@@ -472,6 +488,7 @@ export function createMemoryTools(
             policyId: rev.policyId ?? '',
             decisionCode: rev.decisionCode ?? '',
           })),
+          adjudications: record.conflictAdjudications ?? [],
         };
         return { notice: MEMORY_NOTICE, found: true, card };
       } catch (error) {

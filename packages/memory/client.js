@@ -66,6 +66,9 @@ window.__ModuleLoader__.load({
       memoryReject: 'Reject',
       memoryRejecting: 'Rejecting…',
       memoryRejectFailed: 'Rejection failed. Refresh and try again.',
+      memoryRetract: 'Retract',
+      memoryRetracting: 'Retracting…',
+      memoryRetractFailed: 'Retraction failed. Refresh and try again.',
       memoryCorrect: 'Correct',
       memoryCorrectSave: 'Save correction',
       memoryCorrectCancel: 'Cancel',
@@ -93,6 +96,15 @@ window.__ModuleLoader__.load({
       memorySensitivitySecret: 'secret',
       memoryRevisionsHeading: 'Audit history',
       memoryRevisionLine: '#{revision} {from} → {to} · {reason} · {actor} · policy {policy} · generator {generator} · {at}',
+      memoryValidity: 'Validity: {from} → {to}',
+      memoryAsserted: 'Asserted: {time}',
+      memoryConflictHeading: 'Conflict adjudication',
+      memoryConflictLine: 'Decision: {decision} · policy {policy}@{version} · conflict policy {conflictPolicy} · {at}',
+      memoryConflictReason: 'Reason: {reason}',
+      memoryConflictParties: 'Parties: {parties}',
+      memoryConflictParty: '{id} ({role}, {status}, {sourceClass}, trust {trust}) — {excerpt}',
+      memoryConflictClarification: 'Clarification requested: {question}',
+      memoryConflictReview: 'Review requested',
       memoryRetentionActive: 'active',
       loadMore: 'Showing up to {limit} most recently updated memories.',
       searchHeading: 'Search memories',
@@ -179,6 +191,9 @@ window.__ModuleLoader__.load({
       memoryReject: '拒绝',
       memoryRejecting: '拒绝中…',
       memoryRejectFailed: '拒绝失败，请刷新后重试。',
+      memoryRetract: '撤回',
+      memoryRetracting: '正在撤回…',
+      memoryRetractFailed: '撤回失败，请刷新后重试。',
       memoryCorrect: '纠正',
       memoryCorrectSave: '保存纠正',
       memoryCorrectCancel: '取消',
@@ -206,6 +221,15 @@ window.__ModuleLoader__.load({
       memorySensitivitySecret: '秘密',
       memoryRevisionsHeading: '审计历史',
       memoryRevisionLine: '#{revision} {from} → {to} · {reason} · {actor} · 策略 {policy} · 生成器 {generator} · {at}',
+      memoryValidity: '有效期：{from} → {to}',
+      memoryAsserted: '断言时间：{time}',
+      memoryConflictHeading: '冲突裁决',
+      memoryConflictLine: '裁决：{decision} · 策略 {policy}@{version} · 冲突政策 {conflictPolicy} · {at}',
+      memoryConflictReason: '理由：{reason}',
+      memoryConflictParties: '冲突双方：{parties}',
+      memoryConflictParty: '{id}（{role}，{status}，{sourceClass}，来源可信度 {trust}）— {excerpt}',
+      memoryConflictClarification: '请求澄清：{question}',
+      memoryConflictReview: '已请求审阅',
       memoryRetentionActive: '有效',
       loadMore: '最多显示 {limit} 条最近更新的记忆。',
       searchHeading: '搜索记忆',
@@ -256,6 +280,7 @@ window.__ModuleLoader__.load({
       endpoint('confirmMemory', [['id', 'string'], ['reason', 'string']]),
       endpoint('rejectMemory', [['id', 'string'], ['reason', 'string']]),
       endpoint('correctMemory', [['id', 'string'], ['content', 'string'], ['reason', 'string']]),
+      endpoint('retractMemory', [['id', 'string'], ['reason', 'string']]),
       endpoint('searchMemories', [['query', 'string'], ['kind', 'string'], ['scope', 'string'], ['includeHistory', 'boolean'], ['limit', 'number']]),
     ];
     var style = {
@@ -493,6 +518,17 @@ window.__ModuleLoader__.load({
             setActionError(t('memoryRejectFailed'));
           }, function () { endAction(); setActionError(t('memoryRejectFailed')); });
         }
+        function retractMemory(id) {
+          if (busyId.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.retractMemory !== 'function') { setActionError(t('memoryRemoteUnavailable')); return; }
+          beginAction(id, 'retract');
+          Promise.resolve(service.retractMemory(id, 'retracted via settings page')).then(function (result) {
+            endAction();
+            if (result && result.ok === true && result.value && result.value.ok === true) return afterAction();
+            setActionError(t('memoryRetractFailed'));
+          }, function () { endAction(); setActionError(t('memoryRetractFailed')); });
+        }
         function startCorrect(record) {
           setActionError('');
           setActionMessage('');
@@ -541,6 +577,7 @@ window.__ModuleLoader__.load({
           if (flags.candidate) names.push('candidate');
           if (flags.disputed) names.push('disputed');
           if (flags.expired) names.push('expired');
+          if (flags.notYetValid) names.push('notYetValid');
           if (flags.stale) names.push('stale');
           if (flags.historical) names.push('historical');
           return names;
@@ -714,6 +751,10 @@ window.__ModuleLoader__.load({
           rows.push(h('p', { key: 'policy', style: style.meta }, record.predicate
             ? t('memoryPolicy', { predicate: record.predicate, policy: record.policyVersion || '-', generator: record.generatorVersion || '-' })
             : t('memoryPolicyNone') + ' · ' + t('memoryPolicy', { predicate: '-', policy: record.policyVersion || '-', generator: record.generatorVersion || '-' })));
+          rows.push(h('p', { key: 'validity', style: style.meta }, t('memoryValidity', {
+            from: record.validFrom || t('searchOpen'),
+            to: record.validTo || t('searchOpen'),
+          }) + ' · ' + t('memoryAsserted', { time: record.assertedAt || '-' })));
           if (Array.isArray(record.revisions) && record.revisions.length > 0) {
             rows.push(h('p', { key: 'revisions-heading', style: style.meta }, t('memoryRevisionsHeading')));
             rows.push(h('div', { key: 'revisions', style: { display: 'grid', gap: '2px' } }, record.revisions.map(function (rev) {
@@ -729,6 +770,45 @@ window.__ModuleLoader__.load({
               }));
             })));
           }
+          var adjudications = Array.isArray(record.conflictAdjudications) ? record.conflictAdjudications : [];
+          if (adjudications.length > 0) {
+            rows.push(h('p', { key: 'conflicts-heading', style: style.meta }, t('memoryConflictHeading')));
+            adjudications.forEach(function (adjudication) {
+              var parties = Array.isArray(adjudication.parties)
+                ? adjudication.parties.map(function (party) {
+                  return t('memoryConflictParty', {
+                    id: party.commitmentId,
+                    role: party.role,
+                    status: party.status,
+                    sourceClass: party.sourceClass || '-',
+                    trust: party.sourceTrust || '-',
+                    excerpt: party.excerpt || '',
+                  });
+                }).join(' | ')
+                : '';
+              var conflictRows = [
+                h('p', { key: 'line', style: style.meta }, t('memoryConflictLine', {
+                  decision: adjudication.decision,
+                  policy: adjudication.policyId,
+                  version: adjudication.policyVersion,
+                  conflictPolicy: adjudication.conflictPolicy,
+                  at: adjudication.decidedAt,
+                })),
+                h('p', { key: 'reason', style: style.meta }, t('memoryConflictReason', { reason: adjudication.reason })),
+                h('p', { key: 'parties', style: style.meta }, t('memoryConflictParties', { parties: parties })),
+              ];
+              if (adjudication.clarificationRequested === true) {
+                conflictRows.push(h('p', { key: 'clarification', style: style.meta }, t('memoryConflictClarification', { question: adjudication.question || '' })));
+              }
+              if (adjudication.reviewRequested === true) {
+                conflictRows.push(h('p', { key: 'review', style: style.meta }, t('memoryConflictReview')));
+              }
+              rows.push(h('div', {
+                key: 'conflict-' + adjudication.id, style: style.item,
+                'data-memory-conflict': adjudication.decision,
+              }, conflictRows));
+            });
+          }
           if (record.status === 'candidate' || record.status === 'disputed') {
             rows.push(h('div', { key: 'actions', style: style.row }, [
               h('button', { key: 'confirm', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { confirmMemory(record.id); } },
@@ -737,6 +817,13 @@ window.__ModuleLoader__.load({
                 busy && busyAction === 'reject' ? t('memoryRejecting') : t('memoryReject')),
               h('button', { key: 'correct', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { startCorrect(record); } },
                 t('memoryCorrect')),
+              h('button', { key: 'retract', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { retractMemory(record.id); } },
+                busy && busyAction === 'retract' ? t('memoryRetracting') : t('memoryRetract')),
+            ]));
+          } else if (record.status === 'active') {
+            rows.push(h('div', { key: 'actions', style: style.row }, [
+              h('button', { key: 'retract', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { retractMemory(record.id); } },
+                busy && busyAction === 'retract' ? t('memoryRetracting') : t('memoryRetract')),
             ]));
           }
           if (correctingId === record.id) {

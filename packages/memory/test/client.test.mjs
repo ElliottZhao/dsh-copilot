@@ -93,7 +93,8 @@ test('browser client registers one settings.section page and mounts only its own
   const descriptors = mountCalls[0].descriptors;
   assert.deepEqual(Array.from(descriptors, (descriptor) => descriptor.namespace + '/' + descriptor.method), [
     'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/listReviewQueue', 'copilotMemory/getMemory',
-    'copilotMemory/confirmMemory', 'copilotMemory/rejectMemory', 'copilotMemory/correctMemory', 'copilotMemory/searchMemories',
+    'copilotMemory/confirmMemory', 'copilotMemory/rejectMemory', 'copilotMemory/correctMemory', 'copilotMemory/retractMemory',
+    'copilotMemory/searchMemories',
   ]);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.service, 'copilotMemory');
@@ -110,7 +111,8 @@ test('browser client registers one settings.section page and mounts only its own
   assert.deepEqual(Array.from(descriptors[4].parameters, (parameter) => parameter.wire), ['id', 'reason']);
   assert.deepEqual(Array.from(descriptors[5].parameters, (parameter) => parameter.wire), ['id', 'reason']);
   assert.deepEqual(Array.from(descriptors[6].parameters, (parameter) => parameter.wire), ['id', 'content', 'reason']);
-  assert.deepEqual(Array.from(descriptors[7].parameters, (parameter) => parameter.wire), ['query', 'kind', 'scope', 'includeHistory', 'limit']);
+  assert.deepEqual(Array.from(descriptors[7].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[8].parameters, (parameter) => parameter.wire), ['query', 'kind', 'scope', 'includeHistory', 'limit']);
   for (const language of ['en', 'zh']) {
     for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading', 'searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory']) {
       assert.equal(typeof localeDictionaries[language][key], 'string', language + ' dictionary must define ' + key);
@@ -229,4 +231,69 @@ test('native settings page renders a memory search entry and shows returned evid
   assert.match(cardText, /user:owner/);
   const results = find(tree, (node) => node.props && node.props['data-memory-search-results'] === '1');
   assert.ok(results);
+});
+
+test('native settings page shows disputed adjudication details and retract is operable', async () => {
+  const definition = loadClient();
+  const calls = [];
+  const disputedRecord = {
+    id: 'mem_disputed_1', kind: 'fact', status: 'disputed', scope: { label: 'project:git-demo' },
+    content: '这个仓库的包管理器是 npm。', excerpt: '这个仓库的包管理器是 npm。',
+    assertedAt: '2026-01-10T12:00:00.000Z', recordedAt: '2026-01-10T12:00:00.000Z',
+    validFrom: '2026-01-10T12:00:00.000Z', validTo: undefined,
+    sourceTrust: 'user_direct', sensitivity: 'normal', userConfirmed: false,
+    flags: { candidate: false, disputed: true, stale: false, expired: false, historical: false },
+    evidence: { id: 'ev_1', sourceKind: 'user_statement', sourceRef: 'session:s1#seq:2', sourceTrust: 'user_direct', occurredAt: '2026-01-10T11:59:00.000Z', recordedAt: '2026-01-10T12:00:00.000Z', excerpt: '包管理器 npm', sensitivity: 'normal', retentionStatus: 'active' },
+    predicate: 'project.package_manager', policyVersion: '2', generatorVersion: 'governance-1',
+    revisions: [{ revision: 1, fromStatus: null, toStatus: 'disputed', reason: 'same_priority_conflict_requires_clarification', actor: 'system', policyVersion: '2', generatorVersion: 'governance-1', at: '2026-01-10T12:00:00.000Z' }],
+    conflictAdjudications: [{
+      id: 'adj_1', decision: 'clarification_requested', policyId: 'project.package_manager', policyVersion: '2',
+      conflictPolicy: 'authoritative-update', reason: 'same_priority_conflict_requires_clarification',
+      decidedAt: '2026-01-10T12:00:00.000Z', clarificationRequested: true, reviewRequested: true,
+      question: '请澄清哪一条是当前状态：pnpm 还是 npm？',
+      parties: [
+        { commitmentId: 'mem_old', role: 'existing', status: 'active', sourceClass: 'user_direct', sourceTrust: 'user_direct', excerpt: '这个仓库的包管理器是 pnpm。' },
+        { commitmentId: 'mem_disputed_1', role: 'incoming', status: 'disputed', sourceClass: 'user_direct', sourceTrust: 'user_direct', excerpt: '这个仓库的包管理器是 npm。' },
+      ],
+    }],
+  };
+  const fakeService = {
+    async listMemories() { return { ok: true, value: [disputedRecord] }; },
+    async status() { return { ok: true, value: { ready: true, counts: { active: 0, candidate: 0, total: 1 } } }; },
+    async retractMemory(id, reason) {
+      calls.push([id, reason]);
+      return { ok: true, value: { ok: true, record: { ...disputedRecord, status: 'retracted' } } };
+    },
+  };
+  const { render, find, text } = renderSearchTree(definition, fakeService);
+  let tree = render();
+  const refresh = find(tree, (node) => node.type === 'button' && Array.isArray(node.children) && node.children[0] === 'memoryRefresh');
+  assert.ok(refresh, 'review queue refresh button must render');
+  refresh.props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  tree = render();
+  const card = find(tree, (node) => node.props && node.props['data-memory-id'] === 'mem_disputed_1');
+  assert.ok(card, 'disputed review record must render');
+  const cardText = text(card);
+  assert.match(cardText, /memoryStatusDisputed/);
+  assert.match(cardText, /memoryConflictHeading/);
+  assert.match(cardText, /clarification_requested/);
+  assert.match(cardText, /memoryConflictLine/);
+  assert.match(cardText, /project\.package_manager/);
+  assert.match(cardText, /authoritative-update/);
+  assert.match(cardText, /same_priority_conflict_requires_clarification/);
+  assert.match(cardText, /mem_old/);
+  assert.match(cardText, /mem_disputed_1/);
+  assert.match(cardText, /2026-01-10T12:00:00\.000Z/);
+  assert.match(cardText, /memoryConflictClarification/);
+  assert.match(cardText, /memoryConflictReview/);
+  assert.match(cardText, /memoryValidity/);
+  assert.match(cardText, /memoryAsserted/);
+  const retract = find(card, (node) => node.type === 'button' && Array.isArray(node.children) && node.children[0] === 'memoryRetract');
+  assert.ok(retract, 'retract button must render for a disputed record');
+  retract.props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [['mem_disputed_1', 'retracted via settings page']]);
 });

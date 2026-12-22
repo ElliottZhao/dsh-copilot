@@ -387,12 +387,20 @@ export function attachLifecycle(
       if (query.length === 0) return decision;
       const caller = runtime.callerFromSession(session, turn);
       const result = await withDeadline(
-        service.search({ query, includeHistory: false, limit: config.recallLimit, scope: visibleScopesFor(caller) }, caller),
+        service.search({
+          query,
+          includeHistory: false,
+          limit: config.recallLimit,
+          statuses: ['active'],
+          scope: visibleScopesFor(caller),
+        }, caller),
         config.recallBudgetMs,
         payload.signal,
       );
       if (disposed || result.items.length === 0) return decision;
-      const cards = result.items.slice(0, config.recallLimit);
+      // Automatic recall may only inject current, actionable active commitments. Candidates,
+      // disputes and non-current validity windows are review material, never recalled as fact.
+      const cards = result.items.filter((card) => card.actionable && card.status === 'active').slice(0, config.recallLimit);
       if (cards.length === 0) return decision;
       const message = {
         id: randomUUID(),

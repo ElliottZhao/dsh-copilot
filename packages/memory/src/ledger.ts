@@ -350,6 +350,13 @@ export class MemoryLedger {
     ).run('superseded', supersededById, updatedAt, id);
   }
 
+  /** Close the validity interval of a temporal update without rewriting its content or status. */
+  closeCommitmentValidity(id: string, validTo: string, updatedAt: string): void {
+    this.db.prepare(
+      'UPDATE commitments SET valid_to = ?, updated_at = ? WHERE id = ?',
+    ).run(validTo, updatedAt, id);
+  }
+
   insertCommitmentEvidence(commitmentId: string, evidenceId: string, relation: string, linkedAt: string): void {
     this.db.prepare(`
       INSERT OR IGNORE INTO commitment_evidence(commitment_id, evidence_id, relation, linked_at)

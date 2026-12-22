@@ -214,6 +214,10 @@ export class RetrievalIndex {
       clauses.push('(c.valid_from IS NULL OR c.valid_from <= ?)');
       params.push(input.now);
     }
+    clauses.push('c.recorded_at <= ?');
+    params.push(input.now);
+    clauses.push('c.asserted_at <= ?');
+    params.push(input.now);
     clauses.push("COALESCE(e.sensitivity, 'normal') <> 'secret'");
     if (input.sensitivities !== undefined) {
       const sensitivities = [...input.sensitivities].filter((sensitivity) => sensitivity !== 'secret');

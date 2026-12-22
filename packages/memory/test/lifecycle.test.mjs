@@ -43,6 +43,11 @@ test('agent/pre-step injects one bounded untrusted memory card on the first step
     const second = await service.rememberCandidate({ kind: 'preference', content: '回复保持简洁。', scope: 'user' }, caller);
     const third = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。补充：中文标点。', scope: 'user' }, caller);
     assert.equal(first.accepted && second.accepted && third.accepted, true);
+    for (const record of [first, second, third]) {
+      const confirmed = await service.confirm(record.record.id, 'confirmed for actionable recall', caller, 'user');
+      assert.equal(confirmed.ok, true);
+      assert.equal(confirmed.record.actionable, true);
+    }
 
     const session = { id: 'session-a', header: { cwd: projectDir } };
     const agent = { id: 'session-a', session };
@@ -215,6 +220,15 @@ test('session/event enqueues idempotently and completed turns produce candidates
     assert.equal(service.getStatus().counts.total, 1);
 
     // The captured candidate is recalled on the next direct turn with its stable source/id.
+    // Automatic recall only injects actionable active memories, so the user first confirms it.
+    const confirmedCandidate = await service.confirm(
+      candidate.id,
+      'confirmed for actionable recall',
+      { userId: 'owner', sessionId: 'session-capture' },
+      'session',
+    );
+    assert.equal(confirmedCandidate.ok, true);
+    assert.equal(confirmedCandidate.record.actionable, true);
     const agent = { id: 'session-capture', session };
     const userInput = message('next', '我们继续处理测试');
     const decision = await preStep(ctx, {
