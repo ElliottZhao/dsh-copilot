@@ -293,9 +293,9 @@ export function appendRevision(host: MemoryServiceHost,
     decision_code: options.decisionCode ?? null,
     details_json: options.details === undefined ? null : JSON.stringify(options.details),
   });
-  // Consolidated artifacts are derived views over the current ledger; any commitment/revision
-  // change makes them stale until the next compaction or explicit rebuild generates a fresh one.
-  ledger.markConsolidationArtifactsStale(null, 'inputs-changed', at);
+  // Consolidated artifacts are derived views over the current ledger; only artifacts whose
+  // recorded inputRefs overlap this changed commitment/revision become stale (unrelated sessions stay fresh).
+  ledger.markConsolidationArtifactsStaleForInput(row.id, 'inputs-changed', at);
 }
 
 export function createCommitment(host: MemoryServiceHost, input: {
@@ -512,7 +512,7 @@ export function adjudicateWrite(host: MemoryServiceHost, input: ConflictResoluti
     recordedAt: input.now,
   });
   const incomingClass = classifySourceClass(input.sourceTrust, input.origin);
-  const crossScope = findCrossScopeConflict(host, 
+  const crossScope = findCrossScopeConflict(host,
     input.ledger,
     input.kind,
     input.content,

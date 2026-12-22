@@ -512,7 +512,7 @@ export function applyConfirm(host: MemoryServiceHost,
     return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: `cannot confirm a ${current} memory` };
   }
   const targetScope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
-  const conflict = findCrossScopeConflict(host, 
+  const conflict = findCrossScopeConflict(host,
     ledger,
     normalizeKind(row.kind),
     row.content,
@@ -571,7 +571,7 @@ export function applyConfirm(host: MemoryServiceHost,
   }
   const now = nowIso(host.clock);
   const safeReason = boundedText(reason, 200) || 'user_confirmed';
-  const sameScope = findSameScopeConflicts(host, 
+  const sameScope = findSameScopeConflicts(host,
     ledger,
     normalizeKind(row.kind),
     row.content,

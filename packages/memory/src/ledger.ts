@@ -7,6 +7,8 @@ import { safeErrorCode } from './diagnostics.ts';
 
 export const CURRENT_SCHEMA_VERSION = 8;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
+/** Hard table-wide bound for bounded derived consolidation artifacts (oldest are pruned first). */
+export const MAX_CONSOLIDATION_ARTIFACTS = 200;
 
 export interface MemoryLedgerOptions {
   readonly busyTimeoutMs?: number | undefined;
@@ -937,6 +939,27 @@ export class MemoryLedger {
     return Number(result.changes);
   }
 
+  /**
+   * Invalidate only fresh derived artifacts that recorded the changed commitment/revision id in
+   * their inputRefs. Unrelated sessions and artifacts without overlapping inputs stay fresh.
+   */
+  markConsolidationArtifactsStaleForInput(inputId: string, reason: string | null, now: string): number {
+    if (typeof inputId !== 'string' || inputId.length === 0) return 0;
+    const fresh = this.db.prepare("SELECT id, input_refs_json FROM consolidation_artifacts WHERE status = 'fresh'").all() as unknown as { readonly id: string; readonly input_refs_json: string }[];
+    const update = this.db.prepare("UPDATE consolidation_artifacts SET status = 'stale', stale_reason = ?, updated_at = ? WHERE id = ? AND status = 'fresh'");
+    let changed = 0;
+    for (const row of fresh) {
+      let refs: unknown;
+      try { refs = JSON.parse(row.input_refs_json); } catch { continue; }
+      if (!Array.isArray(refs)) continue;
+      const overlaps = refs.some((entry) => entry !== null && typeof entry === 'object'
+        && (entry as { readonly id?: unknown }).id === inputId);
+      if (!overlaps) continue;
+      changed += Number(update.run(reason, now, row.id).changes);
+    }
+    return changed;
+  }
+
   insertConsolidationArtifact(row: ConsolidationArtifactRow): void {
     this.db.prepare(`
       INSERT INTO consolidation_artifacts(
@@ -970,6 +993,34 @@ export class MemoryLedger {
 
   clearConsolidationArtifacts(): number {
     return Number(this.db.prepare('DELETE FROM consolidation_artifacts').run().changes);
+  }
+
+  /**
+   * Bounded retention for derived consolidation artifacts: keep the newest rows per session and
+   * never let the table exceed the hard total bound. Newest is determined by created_at, then by
+   * insertion order (rowid) so same-millisecond artifacts still retain the latest insert.
+   */
+  pruneConsolidationArtifacts(keepPerSession: number, totalLimit: number): number {
+    const keep = Number.isFinite(keepPerSession) ? Math.max(1, Math.trunc(keepPerSession)) : 8;
+    const limit = Number.isFinite(totalLimit) ? Math.max(keep, Math.trunc(totalLimit)) : 200;
+    const perSession = Number(this.db.prepare(`
+      DELETE FROM consolidation_artifacts
+      WHERE id NOT IN (
+        SELECT id FROM (
+          SELECT id, ROW_NUMBER() OVER (
+            PARTITION BY session_id ORDER BY created_at DESC, rowid DESC
+          ) AS position
+          FROM consolidation_artifacts
+        ) WHERE position <= ?
+      )
+    `).run(keep).changes);
+    const global = Number(this.db.prepare(`
+      DELETE FROM consolidation_artifacts
+      WHERE id NOT IN (
+        SELECT id FROM consolidation_artifacts ORDER BY created_at DESC, rowid DESC LIMIT ?
+      )
+    `).run(limit).changes);
+    return perSession + global;
   }
 
   insertTaskExperience(row: TaskExperienceRow): boolean {
