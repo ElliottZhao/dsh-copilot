@@ -72,6 +72,12 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 - **来源失效**：`getSourceState(mediaId)` 读已存状态；`refreshSourceState(mediaId)` / `refreshSourceStates({mediaId?})` 对比原文件（存在性、mtime/size、内容哈希）与可注入的 `MediaAttachmentAvailabilityProbe`（DSH 附件过期），把来源/资产标为 `stale` 或 `missing` 并给出原因码（`source_missing`/`source_replaced`/`attachment_expired`/`source_unreadable`）；旧 evidence/coverage 保留为审计信息（`getEvidence` 仍可读，`historicalEvidenceRetained:true`），但 overview/search/read/inspect 先刷新来源状态并以 `MEDIA_SOURCE_NOT_FILE` 拒绝把旧覆盖当作当前观测；每个结果自带 `sourceState`，`coverage.current/staleReason` 明示是否当前。重新打开新路径同内容只新增 source reference（同一资产恢复 available），内容不同（替换）产生新 mediaId/新证据且旧资产保持 stale——绝不静默改写旧证据。打开新内容时同 locator 的旧资产来源立即被标 `source_replaced`。
 - **迁移与一致性**：`CURRENT_MEDIA_SCHEMA_VERSION = 6`，`MEDIA_SCHEMA_MIGRATIONS` 是顺序、连续版本号的冻结清单（v6 `media-retention-cleanup-v6`）。迁移在单事务内顺序执行，失败整体回滚 -> `MEDIA_MIGRATION_FAILED`，服务 `degraded:['store-migration-failed']`，所有后续读写拒绝；`getMigrationStatus()` 给出 `state:'failed'`、`failedMigration{version,name,message}`、`pendingMigrations`、`writeBlocked`。`checkConsistency({mediaId?})` 只读检查 SQLite integrity/foreign_key、FTS/embedding 派生索引状态（复用现有 inspection）、孤儿索引行、frame 缓存缺失/孤儿、source 可用性；`repairConsistency({mediaId?})` 从权威 media_evidence 全量重建 FTS（及已配置的 embedding）索引、删孤儿派生行与孤儿缓存目录/文件，并用 final report 复核。逐资产 `rebuildSearchIndex`/`rebuildEmbeddingIndex`/`dropSearchIndex`/`dropEmbeddingIndex` 既有接口不变。
 
+## 安全、预算与失败模式验收（#28）
+
+- 合规矩阵与逐项证据：[ticket-28-security-budget-failures.md](../../docs/implementation/media/ticket-28-security-budget-failures.md)；真实验收记录 `docs/implementation/media/ticket-28-security-budget-failures-evidence.json`（干净 DSH profile 24/24）。
+- 本轮加固（均有回归）：render 的 untrustedInline 转义（换行不能伪造记录行，F1）+ stream metadata untrusted notice；`service.close()` 把 in-flight speech/diarization 任务落为 partial/cancelled 的 `MEDIA_CANCELLED` 终态并等待收尾（F2）；speech GPU 准入不足显存→`MEDIA_INSUFFICIENT_VRAM`（F3）；SQLite busy→`MEDIA_BUSY` retryable（F4）；`media_search` 因 lazy 派生索引写回改为 `isConcurrencySafe:false`（F5）。
+- 验收测试：`packages/media/test/security-budget-failures.test.mjs` 6 项（提示注入只作带来源数据、路径/工具面授权、硬上限与 invalid/越界/超预算稳定错误、超时取消传播与无网络/无静默换模型、低显存/OOM/缺 analyzer/busy DB、卸载 in-flight 收尾）；真实 DSH 脚本 `packages/media/eval/ticket-28-security-budget-failures.mjs`。
+
 ## 配置项（起始值，不是 SLA）
 
 - 媒体/语音/抽帧/标签：`sourceMaxBytes=8 GiB`、`toolTimeoutMs=120000`、`probeTimeoutMs=15000`、`structuralTimeoutMs=60000`、`hardwareProbeTimeoutMs=2000`、`overviewDefaultItems=8`、`overviewMaxItems=20`、上述 speech 预算字段、`inspectDefaultFps=1`、`inspectMaxFrames=8`、`inspectMaxDurationMs=30000`、`inspectMaxFramePixels=2073600`、`inspectMaxTotalPixels=16588800`、`inspectMaxFrameBytes=2000000`、`inspectAudioMaxDurationMs=15000`、`inspectTimeoutMs=45000`，以及 `tagEnabled:true`、`tagWindowMs:10240`、`tagAutoConfirmMs:15000`、`tagMaxDurationMsPerRequest:600000`、`tagMaxWindowsPerRequest:60`、`tagWindowTimeoutMs:120000`、`tagMinFreeVramBytes:1 GiB`。
@@ -86,7 +92,7 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 ```sh
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json        # build
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
-node --test packages/media/test/*.test.mjs                                  # 107 pass / 0 fail（含 #27 retention.test.mjs 8 项；含 tags/embedding/speakers/inspect/speech 与真实 ffmpeg 小夹具，不含真实模型推理）
+node --test packages/media/test/*.test.mjs                                  # 113 pass / 0 fail（含 #27 retention.test.mjs 8 项与 #28 security-budget-failures.test.mjs 6 项；含 tags/embedding/speakers/inspect/speech 与真实 ffmpeg 小夹具，不含真实模型推理）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json
 node packages/media/eval/ticket-21-fts-search.mjs --report docs/implementation/media/ticket-21-fts-search-evidence.json
 node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json

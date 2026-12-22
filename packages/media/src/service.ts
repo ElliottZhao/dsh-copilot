@@ -815,10 +815,37 @@ export class MediaService {
   removeDegraded(reason: string): void { this.degraded.delete(reason); }
   setToolsRegistered(value: boolean): void { this.toolsRegistered = value; }
 
+  /**
+   * Persist a terminal MEDIA_CANCELLED state for speech/diarization tasks still queued or running when the
+   * plugin is unloaded. Without this a later reopen would see a dead "running" task with no process behind it.
+   */
+  private settleInFlightJobsOnClose(): void {
+    const store = this.store;
+    if (store === undefined) return;
+    const now = this.nowIso();
+    try {
+      for (const job of store.listSpeechJobs(undefined, 500)) {
+        if (job.status !== 'queued' && job.status !== 'running') continue;
+        const windows = this.parseSpeechWindows(job.windows_json);
+        const completed = this.speechCompleted(windows);
+        store.updateSpeechJob(job.job_id, {
+          status: completed > 0 ? 'partial' : 'cancelled',
+          progress: windows.length === 0 ? 0 : completed / windows.length,
+          diagnostic_code: 'MEDIA_CANCELLED', finished_at: now, updated_at: now,
+        });
+      }
+      for (const job of store.listDiarizationJobs(undefined, 500)) {
+        if (job.status !== 'queued' && job.status !== 'running') continue;
+        store.updateDiarizationJob(job.job_id, { status: 'cancelled', progress: 0, diagnostic_code: 'MEDIA_CANCELLED', finished_at: now, updated_at: now });
+      }
+    } catch { /* closing store: best effort */ }
+  }
+
   /** Abort downloads/inspect delegations, release runtime processes, clear timers and close the SQLite handle. Idempotent. */
   close(): Promise<void> {
     if (this.closePromise !== undefined) return this.closePromise;
     this.stopMaintenance();
+    this.settleInFlightJobsOnClose();
     this.closed = true;
     for (const controller of this.inspectControllers) {
       try { controller.abort(); } catch { /* best effort */ }
@@ -832,7 +859,7 @@ export class MediaService {
     }
     this.diarizationJobControllers.clear();
     this.closePromise = (async () => {
-      const pending = [...this.inspectPromises];
+      const pending = [...this.inspectPromises, ...this.speechJobPromises.values(), ...this.diarizationJobPromises.values()];
       if (pending.length > 0) {
         let guard: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
@@ -5713,7 +5740,7 @@ export class MediaService {
               });
               const required = (analyzer.requiredFreeVramBytes ?? 0) + this.config.speechMinFreeVramBytes;
               admitted = snapshot.gpus.some((gpu) => typeof gpu.freeVramBytes === 'number' && gpu.freeVramBytes >= required);
-              if (!admitted) admissionCode = 'MEDIA_UNAVAILABLE';
+              if (!admitted) admissionCode = snapshot.gpus.some((gpu) => typeof gpu.freeVramBytes === 'number') ? 'MEDIA_INSUFFICIENT_VRAM' : 'MEDIA_UNAVAILABLE';
             } catch (error) {
               admissionCode = error instanceof MediaError ? error.code as MediaErrorCode : 'MEDIA_UNAVAILABLE';
               if (controller.signal.aborted || wallTimedOut) admissionCode = wallTimedOut ? 'MEDIA_TIMEOUT' : 'MEDIA_CANCELLED';

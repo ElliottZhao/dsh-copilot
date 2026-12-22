@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "ticket": 28,
+  "spec": 16,
+  "kind": "dsh-copilot-media-security-budget-failure-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-22T17:32:28.680Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/ticket-28-security-budget-failures.mjs"
+  },
+  "realVsSimulated": {
+    "real": [
+      "clean DSH profile install and boot",
+      "real ctx.copilotMedia MediaService contract calls in the running host",
+      "real tool surface: five media tools, all declared non-concurrency-safe after hardening",
+      "real source authorization/unsafe path rejection",
+      "real validation/budget error codes",
+      "real busy-database MEDIA_BUSY mapping",
+      "real ffmpeg frame inspection with cleanup check",
+      "real plugin disable/enable hot reload",
+      "real host stop with process-level cleanup recorded"
+    ],
+    "simulatedOrSkipped": [
+      "No speech model inference, network download or GPU use is involved.",
+      "Adversarial analyzer injection, timeout/cancel propagation, OOM and in-flight unload settlement are covered deterministically in node:test (security-budget-failures.test.mjs)."
+    ]
+  },
+  "checks": {
+    "videoFixtureGenerated": {
+      "passed": true,
+      "bytes": 62367
+    },
+    "cleanProfileInitialized": {
+      "passed": true,
+      "exitStatus": 0
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "package": "dsh-copilot"
+    },
+    "validationProbePluginInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "kind": "validation-only"
+    },
+    "realHostBooted": {
+      "passed": true
+    },
+    "exactlyFiveMediaTools": {
+      "passed": true,
+      "mediaToolCount": 5,
+      "names": [
+        "media_inspect",
+        "media_open",
+        "media_overview",
+        "media_read",
+        "media_search"
+      ]
+    },
+    "allFiveMediaToolsDeclareNotConcurrencySafe": {
+      "passed": true,
+      "concurrency": [
+        {
+          "name": "media_open",
+          "concurrency": false
+        },
+        {
+          "name": "media_overview",
+          "concurrency": false
+        },
+        {
+          "name": "media_search",
+          "concurrency": false
+        },
+        {
+          "name": "media_read",
+          "concurrency": false
+        },
+        {
+          "name": "media_inspect",
+          "concurrency": false
+        }
+      ]
+    },
+    "serviceReadySchemaV6ToolsRegistered": {
+      "passed": true,
+      "schemaVersion": 6,
+      "toolsRegistered": true,
+      "migrationState": "ready"
+    },
+    "unauthorizedFabricatedPathRejected": {
+      "passed": true,
+      "code": "MEDIA_SOURCE_UNAUTHORIZED",
+      "messageHasPath": false
+    },
+    "traversalPathRejected": {
+      "passed": true,
+      "code": "MEDIA_SOURCE_UNSAFE_PATH",
+      "messageHasPath": false
+    },
+    "authorizedOpenThroughRealService": {
+      "passed": true,
+      "ok": true,
+      "streamCount": 1,
+      "jsonHasPath": false,
+      "noticeUntrusted": true
+    },
+    "openResultLeaksNoPathAndAnnotatesUntrustedMetadata": {
+      "passed": true,
+      "jsonHasPath": false,
+      "noticeUntrusted": true
+    },
+    "invalidParamsAndBudgetReturnStableSafeCodes": {
+      "passed": true,
+      "codes": {
+        "overviewLimit": "MEDIA_INVALID_INPUT",
+        "readLimit": "MEDIA_INVALID_INPUT",
+        "readMaxChars": "MEDIA_INVALID_INPUT",
+        "readOutOfRange": "MEDIA_INVALID_INPUT",
+        "queryTooLong": "MEDIA_QUERY_TOO_LONG",
+        "inspectFps": "MEDIA_INVALID_INPUT"
+      }
+    },
+    "invalidCallsLeaveNoDirtyCounts": {
+      "passed": true,
+      "countsBefore": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 20,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      },
+      "countsAfter": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 20,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "missingSpeechAnalyzerDegradesHonestly": {
+      "passed": true,
+      "status": "not_configured",
+      "noteMatch": true,
+      "items": 0,
+      "speechFeature": false
+    },
+    "busyDatabaseMapsToRetryableMediaBusy": {
+      "passed": true,
+      "code": "MEDIA_BUSY",
+      "retryable": true,
+      "assets": 1
+    },
+    "realFfmpegFrameInspectionThroughService": {
+      "passed": true,
+      "frames": 1,
+      "width": 320,
+      "height": 180
+    },
+    "inspectTempDirectoryCleanedAfterExtraction": {
+      "passed": true,
+      "tmpEntries": 0,
+      "tmpDirExists": true
+    },
+    "mediaPluginEntryFound": {
+      "passed": true,
+      "found": true
+    },
+    "hotReloadDisableRemovesToolsAndService": {
+      "passed": true,
+      "mediaToolCountAfterDisable": 0,
+      "servicePresentAfterDisable": false
+    },
+    "hotReloadEnableRestoresToolsAndPersistsData": {
+      "passed": true,
+      "mediaToolCountAfterEnable": 5,
+      "assetsAfterEnable": 2
+    },
+    "noOrphanFfmpegOrFfprobeProcessesAfterHostStop": {
+      "passed": true,
+      "ffmpegBefore": 0,
+      "ffmpegAfter": 0,
+      "ffprobeBefore": 0,
+      "ffprobeAfter": 0
+    },
+    "hostStoppedCleanly": {
+      "passed": true
+    },
+    "inspectTempRemainsCleanAfterHostStop": {
+      "passed": true,
+      "tmpExists": false
+    }
+  },
+  "failures": [],
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 4
+  },
+  "finishedAt": "2026-12-22T17:32:53.966Z",
+  "passed": true
+}

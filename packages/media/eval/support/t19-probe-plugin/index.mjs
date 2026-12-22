@@ -129,6 +129,71 @@ export function apply(ctx) {
             res.end(JSON.stringify({ ok: true, eventCount: events.length, types: events.map((event) => ({ seq: event.seq, type: event.type, data: event.type === 'turn/start' ? event.data : undefined })) }));
             return;
           }
+          if (op === 't28') {
+            const service = ctx.get('copilotMedia');
+            if (!service) { res.statusCode = 404; res.end(JSON.stringify({ ok: false, error: 'no-media-service' })); return; }
+            const action = url.searchParams.get('action') || '';
+            const path = url.searchParams.get('path') || '';
+            const mediaId = url.searchParams.get('mediaId') || '';
+            try {
+              if (action === 'openUnauthorized' || action === 'openTraversal') {
+                try {
+                  const value = await service.openMedia({ path }, { turnId: 't28-acceptance', localPaths: [], attachments: [], cwd: null });
+                  res.end(JSON.stringify({ ok: true, opened: value && value.ok === true }));
+                } catch (error) {
+                  res.end(JSON.stringify({ ok: false, code: error && error.code ? error.code : 'unknown', messageHasPath: String(error && error.message ? error.message : '').includes(path) }));
+                }
+                return;
+              }
+              if (action === 'openAuthorized') {
+                const value = await service.openMedia({ path }, { turnId: 't28-acceptance', localPaths: [path], attachments: [], cwd: null });
+                const serialized = JSON.stringify(value);
+                res.end(JSON.stringify({ ok: true, value: { mediaId: value.mediaId, ok: value.ok, streamCount: value.streams.length, jsonHasPath: serialized.includes(path), noticeUntrusted: /untrusted media data/i.test(String(value.notice)), counts: service.getStatus().counts } }));
+                return;
+              }
+              if (action === 'invalid') {
+                const attempts = [
+                  ['overviewLimit', () => service.getMediaOverview({ mediaId, limit: 21 })],
+                  ['readLimit', () => service.readMedia({ mediaId, limit: 51 })],
+                  ['readMaxChars', () => service.readMedia({ mediaId, maxChars: 99 })],
+                  ['readOutOfRange', () => service.readMedia({ mediaId, startMs: 0, endMs: 999999 })],
+                  ['queryTooLong', () => service.searchMedia({ mediaId, query: 'x'.repeat(501) })],
+                  ['inspectFps', () => service.inspectMedia({ mediaId, startMs: 0, endMs: 600, modalities: ['frames'], fps: 31 })],
+                ];
+                const out = [];
+                for (const [name, call] of attempts) { try { await call(); out.push({ name, code: 'NO_ERROR' }); } catch (error) { out.push({ name, code: error && error.code ? error.code : 'unknown' }); } }
+                res.end(JSON.stringify({ ok: true, value: out, counts: service.getStatus().counts }));
+                return;
+              }
+              if (action === 'notConfigured') {
+                const value = await service.readMedia({ mediaId, startMs: 0, endMs: 600, modalities: ['speech'] });
+                res.end(JSON.stringify({ ok: true, value: { status: value.analysis.status, noteMatch: /speech analyzer is configured/i.test(String(value.analysis.note)), items: value.items.length, speechFeature: service.getStatus().features.speech } }));
+                return;
+              }
+              if (action === 'busy') {
+                const { DatabaseSync } = await import('node:sqlite');
+                const dbPath = process.env.DSH_HOME + '/data/dsh-copilot-media/media.sqlite';
+                const db = new DatabaseSync(dbPath);
+                db.exec('BEGIN IMMEDIATE');
+                try {
+                  await service.openMedia({ path }, { turnId: 't28-busy', localPaths: [path], attachments: [], cwd: null });
+                  res.end(JSON.stringify({ ok: true, code: 'NO_ERROR' }));
+                } catch (error) {
+                  res.end(JSON.stringify({ ok: false, code: error && error.code ? error.code : 'unknown', retryable: error && error.retryable === true, counts: service.getStatus().counts }));
+                } finally { try { db.exec('ROLLBACK'); } catch { /* ignore */ } try { db.close(); } catch { /* ignore */ } }
+                return;
+              }
+              if (action === 'inspectReal') {
+                const value = await service.inspectMedia({ mediaId, startMs: 0, endMs: 1000, modalities: ['frames'] }, { imageCapability: 'supported' });
+                const frame0 = value.frames && value.frames[0];
+                res.end(JSON.stringify({ ok: true, value: { ok: value.ok, status: value.status, frames: value.frames ? value.frames.length : 0, frame0: frame0 ? { evidenceId: frame0.evidenceId, atMs: frame0.atMs, width: frame0.width, height: frame0.height, bytes: frame0.bytes } : null, coverageUnknown: value.coverageUnknown } }));
+                return;
+              }
+              if (action === 'counts') { res.end(JSON.stringify({ ok: true, counts: service.getStatus().counts })); return; }
+              res.statusCode = 400; res.end(JSON.stringify({ ok: false, error: 'unknown-t28-action' }));
+            } catch (error) { res.statusCode = 200; res.end(JSON.stringify({ ok: false, code: error && error.code ? error.code : 't28-probe-failed', message: String(error && error.message ? error.message : error).slice(0, 300) })); }
+            return;
+          }
           res.statusCode = 400;
           res.end(JSON.stringify({ ok: false, error: 'unknown op' }));
         } catch (error) {

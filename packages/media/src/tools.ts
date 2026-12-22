@@ -241,6 +241,20 @@ function mediaTime(ms: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(remSeconds).padStart(2, '0')}.${String(safe % 1000).padStart(3, '0')}`;
 }
 
+/**
+ * Render untrusted media-derived text inside the single physical line of its own evidence record.
+ * Line breaks, tabs and control characters are shown as escapes so that media content (a transcript,
+ * label or excerpt) can never forge an extra record line or boundary in the rendered text block.
+ */
+function untrustedInline(value: unknown, maxChars = 400): string {
+  const raw = typeof value === 'string' ? value : '';
+  const escaped = raw
+    .replace(/\r\n?|\n|\u2028|\u2029/gu, '\\n')
+    .replace(/\t/gu, '\\t')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+  return escaped.length > maxChars ? escaped.slice(0, maxChars) + '…' : escaped;
+}
+
 function renderFailure(value: Record<string, unknown>): string[] {
   const error = isRecord(value.error) ? value.error : {};
   const tool = text(value.tool, 'media');
@@ -313,7 +327,7 @@ function renderOverview(value: Record<string, unknown>): string[] {
     let when = 'time unknown';
     if (raw.timing === 'interval' && isRecord(raw.interval)) when = `interval ${rangeText(raw.interval)} (${mediaTime(Number(raw.interval.startMs))}–${mediaTime(Number(raw.interval.endMs))})`;
     else if (raw.timing === 'point' && isRecord(raw.at)) when = `point ${numberText(raw.at.ms)}ms (${mediaTime(Number(raw.at.ms))})${raw.at.pts === null || raw.at.pts === undefined ? '' : ` pts ${numberText(raw.at.pts)}`}${raw.at.frameIndex === null || raw.at.frameIndex === undefined ? '' : ` frame ${numberText(raw.at.frameIndex)}`}`;
-    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · ${text(raw.kind, '?')} · ${text(raw.summary, '')} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')} · ${text(raw.basis, 'observed')} · analyzer ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')} · confidence ${numberText(raw.confidence)}`);
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · ${text(raw.kind, '?')} · ${untrustedInline(raw.summary, 400)} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')} · ${text(raw.basis, 'observed')} · analyzer ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')} · confidence ${numberText(raw.confidence)}`);
   }
   if (structural.truncated === true) lines.push(`Truncated: ${numberText(structural.total)} matching items exist; only ${items.length} returned. ${text(value.continuation, 'Narrow the range to see more.')}`);
   const coverage = isRecord(value.coverage) ? value.coverage : {};
@@ -335,8 +349,7 @@ function renderOverview(value: Record<string, unknown>): string[] {
   for (const raw of speechItems) {
     if (!isRecord(raw)) continue;
     const when = typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown';
-    const fullText = text(raw.text, '');
-    const shortText = fullText.length > 400 ? fullText.slice(0, 400) + '…' : fullText;
+    const shortText = untrustedInline(raw.text, 400);
     lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.kind, 'transcript')} · ${text(raw.basis, 'observed')} · ${shortText}`);
   }
   for (const [key, titleText] of [['soundLabels', 'Sound label entries'], ['music', 'Music label entries']] as const) {
@@ -347,8 +360,7 @@ function renderOverview(value: Record<string, unknown>): string[] {
     for (const raw of tagItems) {
       if (!isRecord(raw)) continue;
       const when = typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `window [${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown';
-      const fullText = text(raw.text, '');
-      const shortText = fullText.length > 400 ? fullText.slice(0, 400) + '…' : fullText;
+      const shortText = untrustedInline(raw.text, 400);
       lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${text(raw.basis, 'inferred')} · analyzer score ${numberText(raw.confidence)} · ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')} · ${shortText}`);
     }
   }
@@ -359,13 +371,13 @@ function renderOverview(value: Record<string, unknown>): string[] {
   for (const raw of speakers) {
     if (!isRecord(raw)) continue;
     const when = typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown';
-    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.speakerId, 'anonymous')} · ${text(raw.text, 'anonymous speaker turn')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')}`);
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.speakerId, 'anonymous')} · ${untrustedInline(raw.text, 200) || 'anonymous speaker turn'} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')}`);
   }
   lines.push(`Speaker annotations on transcripts in range: ${numberText(semantic.speakerConflicts)} conflict(s), ${numberText(semantic.speakerUnassigned)} unassigned, ${numberText(semantic.speakerNotAnalyzed)} not analyzed. Conflicts and unassigned transcripts are never attributed.`);
   const speakerAlignments = Array.isArray(semantic.speakerAlignments) ? semantic.speakerAlignments as unknown[] : [];
   for (const raw of speakerAlignments.slice(0, 8)) {
     if (!isRecord(raw)) continue;
-    lines.push(`- alignment [${text(raw.evidenceId, '?')}] ${text(raw.text, 'speaker alignment')} · ${typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown'} · ${text(raw.basis, 'inferred')} · confidence ${numberText(raw.confidence)}`);
+    lines.push(`- alignment [${text(raw.evidenceId, '?')}] ${untrustedInline(raw.text, 200) || 'speaker alignment'} · ${typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown'} · ${text(raw.basis, 'inferred')} · confidence ${numberText(raw.confidence)}`);
   }
   if (speakerAlignments.length > 8) lines.push(`... ${speakerAlignments.length - 8} more alignment item(s) in this bounded overview; use media_read to page them.`);
   const speechCoverage = isRecord(value.speechCoverage) ? value.speechCoverage : {};
@@ -419,7 +431,7 @@ function renderRead(value: Record<string, unknown>): string[] {
     const textType = text(raw.textType, 'observation');
     const provenance = isRecord(raw.provenance) ? raw.provenance : {};
     const annotation = speakerAnnotation(raw.speaker);
-    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${textType} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')}${annotation.length > 0 ? ` · ${annotation}` : ''} · ${text(raw.text, '')}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${textType} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')}${annotation.length > 0 ? ` · ${annotation}` : ''} · ${untrustedInline(raw.text, 20000)}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
   }
   if (typeof value.nextCursor === 'string') lines.push(`Truncated: call media_read again with the same mediaId, startMs, endMs and modalities plus cursor="${value.nextCursor}".`);
   const coverage = isRecord(value.coverage) ? value.coverage : {};
@@ -508,7 +520,7 @@ function renderInspect(value: Record<string, unknown>): MediaToolContentBlock[] 
     if (!isRecord(raw)) continue;
     const when = raw.timing === 'interval' && isRecord(raw.interval) ? `interval ${rangeText(raw.interval)}` : (raw.timing === 'point' && isRecord(raw.at) ? `point ${numberText(raw.at.ms)}ms` : 'time unknown');
     const provenance = isRecord(raw.provenance) ? raw.provenance : {};
-    tail.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} · ${raw.reused === true ? 'reused evidence' : 'new evidence'} · ${text(raw.text, '')}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
+    tail.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} · ${raw.reused === true ? 'reused evidence' : 'new evidence'} · ${untrustedInline(raw.text, 20000)}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
   }
   const analysis = isRecord(value.analysis) ? value.analysis : {};
   tail.push(`Audio analysis: ${text(analysis.status, 'unknown')} — ${text(analysis.note, '')}`);
@@ -562,7 +574,7 @@ function renderSearch(value: Record<string, unknown>): string[] {
           : (annotation.status === 'unassigned'
             ? ` · speaker UNASSIGNED (${text(annotation.reason, 'no_overlap')}; not attributed; alignment ${alignmentEvidence.join(',') || 'none'})`
             : ' · speaker not analyzed (no alignment evidence)'));
-      lines.push(`- [${text(raw.evidenceId, '?')}] interval ${rangeText(interval)} (${mediaTime(Number(interval.startMs))}–${mediaTime(Number(interval.endMs))}) · score ${numberText(raw.score)}${semanticBreakdown} · ${text(raw.matchReason, 'match')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')}${speakerText} · excerpt: ${text(raw.excerpt, '')}${raw.excerptTruncated === true ? ' …[excerpt truncated]' : ''}`);
+      lines.push(`- [${text(raw.evidenceId, '?')}] interval ${rangeText(interval)} (${mediaTime(Number(interval.startMs))}–${mediaTime(Number(interval.endMs))}) · score ${numberText(raw.score)}${semanticBreakdown} · ${text(raw.matchReason, 'match')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')}${speakerText} · excerpt: ${untrustedInline(raw.excerpt, 400)}${raw.excerptTruncated === true ? ' …[excerpt truncated]' : ''}`);
     }
     if (typeof value.coverageStatement === 'string' && value.coverageStatement.length > 0) lines.push(value.coverageStatement);
   }
@@ -727,7 +739,8 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
       required: ['mediaId', 'query'],
     },
     host: 'independent',
-    isConcurrencySafe: () => true,
+    // media_search may lazily rebuild its derived FTS/embedding index (a write), so it is not a pure read-only call.
+    isConcurrencySafe: () => false,
     output: { schema: { oneOf: [SEARCH_SUCCESS_SCHEMA, errorBranch('media_search', ['error'])] } as unknown as Record<string, unknown>, render(_args, raw) { try { if (isRecord(raw) && raw.ok === true) return [{ type: 'text', text: renderSearch(raw).join('\n') }]; return renderUnknown(raw).map((line) => ({ type: 'text' as const, text: line })); } catch { return [{ type: 'text', text: 'media_search result could not be rendered.' }]; } } },
     async execute(args, exec) {
       try {
