@@ -229,7 +229,8 @@ test('media_search supports tag modalities and exact label filters with coverage
     assert.deepEqual(defaultScope.coverage.modalities, ['speech', 'audio_event', 'music']);
     assert.equal(defaultScope.coverage.complete, false, 'speech and tag coverage are both required for default scope completeness');
     await expectCode(service.searchMedia({ mediaId, query: 'speech', modalities: ['speech'], label: 'Speech' }), 'MEDIA_INVALID_INPUT');
-    await expectCode(service.searchMedia({ mediaId, query: 'speech', modalities: ['speaker'] }), 'MEDIA_NOT_IMPLEMENTED');
+    const speakerScope = await service.searchMedia({ mediaId, query: 'speech', modalities: ['speaker'] });
+    assert.equal(speakerScope.status, 'no_hits', 'speaker-filtered search only returns attributed transcripts, never tag evidence');
     await expectCode(service.searchMedia({ mediaId, query: 'speech', modalities: ['embedding'] }), 'MEDIA_NOT_IMPLEMENTED');
     assert.deepEqual(service.getStatus().counts, counts, 'search never changes authoritative rows');
   } finally { service.close(); cleanupDir(w.dir); }
@@ -361,7 +362,7 @@ test('media_overview shows sound/music labels with time and evidence ids without
     assert.equal(overview.tagCoverage.streams[0].coveredMs, 4000);
     assert.equal(overview.tagAnalysis.status, 'confirmation_required');
     assert.match(overview.semantic.note, /automatic window-level analyzer labels/);
-    assert.match(overview.semantic.note, /no speaker analyzer ran/i);
+    assert.match(overview.semantic.note, /anonymous speaker annotations/i);
     assert.equal(JSON.stringify(overview).includes(w.wav), false);
   } finally { service.close(); cleanupDir(w.dir); }
 });

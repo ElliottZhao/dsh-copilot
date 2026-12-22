@@ -54,7 +54,7 @@ test('plugin boots without optional host services: ctx.copilotMedia, one SQLite 
     assert.equal(status.ready, true);
     assert.equal(status.schemaVersion, 4);
     assert.equal(status.features.toolsRegistered, false);
-    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: true, read: true, inspect: true, heavyAnalysis: false, runtimeManagement: true, speech: false, tags: false });
+    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: true, read: true, inspect: true, heavyAnalysis: false, runtimeManagement: true, speech: false, tags: false, speakerDiarization: false });
     for (const reason of ['missing-service:tools', 'missing-service:attachments', 'missing-service:llm']) assert.equal(status.degraded.includes(reason), true, `expected degraded ${reason}`);
     assert.equal(status.storage.singleFile, true);
     assert.equal(status.storage.journalMode, 'wal');

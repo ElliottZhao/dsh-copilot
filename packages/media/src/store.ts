@@ -270,13 +270,40 @@ const V4_SQL = `
   );
   CREATE INDEX idx_media_music_recording_links_media ON media_music_recording_links(media_id);
   CREATE INDEX idx_media_music_recording_links_recording ON media_music_recording_links(recording_id);
+  CREATE TABLE media_diarization_jobs (
+    job_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT NOT NULL REFERENCES media_streams(stream_id) ON DELETE CASCADE,
+    analyzer_id TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    analyzer_model TEXT NOT NULL,
+    params_hash TEXT NOT NULL,
+    spec_hash TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued','running','complete','failed','cancelled')),
+    progress REAL NOT NULL DEFAULT 0 CHECK(progress >= 0 AND progress <= 1),
+    diagnostic_code TEXT,
+    range_start_ms INTEGER NOT NULL,
+    range_end_ms INTEGER NOT NULL,
+    evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+    alignment_ids_json TEXT NOT NULL DEFAULT '[]',
+    calls_made INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    CHECK(range_end_ms > range_start_ms)
+  );
+  CREATE INDEX idx_media_diarization_jobs_media ON media_diarization_jobs(media_id, created_at);
+  CREATE INDEX idx_media_diarization_jobs_status ON media_diarization_jobs(status);
 `;
 
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
   Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
   Object.freeze({ version: 3, name: 'media-search-and-inspect-v3', sql: V3_SQL }),
-  Object.freeze({ version: 4, name: 'media-music-domain-v4', sql: V4_SQL }),
+  Object.freeze({ version: 4, name: 'media-music-and-diarization-v4', sql: V4_SQL }),
 ]);
 
 export interface MediaAssetRow {
@@ -412,6 +439,43 @@ export interface MediaSpeechJobPatch {
   readonly diagnostic_code?: string | null;
   readonly windows_json?: string;
   readonly evidence_ids_json?: string;
+  readonly calls_made?: number;
+  readonly started_at?: string | null;
+  readonly finished_at?: string | null;
+  readonly updated_at?: string;
+}
+
+export interface MediaDiarizationJobRow {
+  readonly job_id: string;
+  readonly media_id: string;
+  readonly stream_id: string;
+  readonly analyzer_id: string;
+  readonly analyzer_version: string;
+  readonly analyzer_model: string;
+  readonly params_hash: string;
+  readonly spec_hash: string;
+  readonly idempotency_key: string;
+  readonly run_id: string;
+  readonly status: string;
+  readonly progress: number;
+  readonly diagnostic_code: string | null;
+  readonly range_start_ms: number;
+  readonly range_end_ms: number;
+  readonly evidence_ids_json: string;
+  readonly alignment_ids_json: string;
+  readonly calls_made: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly started_at: string | null;
+  readonly finished_at: string | null;
+}
+
+export interface MediaDiarizationJobPatch {
+  readonly status?: string;
+  readonly progress?: number;
+  readonly diagnostic_code?: string | null;
+  readonly evidence_ids_json?: string;
+  readonly alignment_ids_json?: string;
   readonly calls_made?: number;
   readonly started_at?: string | null;
   readonly finished_at?: string | null;
@@ -726,6 +790,11 @@ export class MediaStore {
     return this.query(() => this.db.prepare('SELECT * FROM media_evidence WHERE media_id = ? ORDER BY COALESCE(start_ms, at_ms) ASC, evidence_id ASC').all(mediaId) as MediaEvidenceRow[]);
   }
 
+  /** Authoritative evidence in insertion order (used only to pick the most recent alignment/annotation per transcript). */
+  listEvidenceByInsertion(mediaId: string): MediaEvidenceRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_evidence WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as MediaEvidenceRow[]);
+  }
+
   getEvidence(evidenceId: string): MediaEvidenceRow | undefined {
     return this.query(() => this.db.prepare('SELECT * FROM media_evidence WHERE evidence_id = ?').get(evidenceId) as MediaEvidenceRow | undefined);
   }
@@ -750,7 +819,7 @@ export class MediaStore {
   getCounts(): { assets: number; streams: number; evidence: number; coverage: number; tasks: number; requests: number } {
     return this.query(() => {
       const count = (table: string): number => asNumber((this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: unknown } | undefined)?.n, 0);
-      return { assets: count('media_assets'), streams: count('media_streams'), evidence: count('media_evidence'), coverage: count('media_coverage'), tasks: count('media_tasks') + count('media_speech_jobs'), requests: count('media_requests') };
+      return { assets: count('media_assets'), streams: count('media_streams'), evidence: count('media_evidence'), coverage: count('media_coverage'), tasks: count('media_tasks') + count('media_speech_jobs') + count('media_diarization_jobs'), requests: count('media_requests') };
     });
   }
 
@@ -771,6 +840,65 @@ export class MediaStore {
 
   countSpeechCalls(): number {
     return this.query(() => asNumber((this.db.prepare('SELECT COALESCE(SUM(calls_made), 0) AS n FROM media_speech_jobs').get() as { n?: unknown } | undefined)?.n, 0));
+  }
+
+  listDiarizationJobs(mediaId: string | undefined = undefined, limit = 100): MediaDiarizationJobRow[] {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.query(() => mediaId === undefined
+      ? this.db.prepare('SELECT * FROM media_diarization_jobs ORDER BY rowid DESC LIMIT ?').all(bounded) as MediaDiarizationJobRow[]
+      : this.db.prepare('SELECT * FROM media_diarization_jobs WHERE media_id = ? ORDER BY rowid DESC LIMIT ?').all(mediaId, bounded) as MediaDiarizationJobRow[]);
+  }
+
+  getDiarizationJob(jobId: string): MediaDiarizationJobRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_diarization_jobs WHERE job_id = ?').get(jobId) as MediaDiarizationJobRow | undefined);
+  }
+
+  findDiarizationJobByKey(idempotencyKey: string): MediaDiarizationJobRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_diarization_jobs WHERE idempotency_key = ?').get(idempotencyKey) as MediaDiarizationJobRow | undefined);
+  }
+
+  countDiarizationCalls(): number {
+    return this.query(() => asNumber((this.db.prepare('SELECT COALESCE(SUM(calls_made), 0) AS n FROM media_diarization_jobs').get() as { n?: unknown } | undefined)?.n, 0));
+  }
+
+  insertDiarizationJob(row: MediaDiarizationJobRow): void {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO media_diarization_jobs(job_id, media_id, stream_id, analyzer_id, analyzer_version, analyzer_model, params_hash, spec_hash, idempotency_key, run_id, status, progress, diagnostic_code, range_start_ms, range_end_ms, evidence_ids_json, alignment_ids_json, calls_made, created_at, updated_at, started_at, finished_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        row.job_id, row.media_id, row.stream_id, row.analyzer_id, row.analyzer_version, row.analyzer_model, row.params_hash, row.spec_hash, row.idempotency_key, row.run_id, row.status, row.progress, row.diagnostic_code,
+        row.range_start_ms, row.range_end_ms, row.evidence_ids_json, row.alignment_ids_json, row.calls_made, row.created_at, row.updated_at, row.started_at, row.finished_at,
+      );
+    });
+  }
+
+  private applyDiarizationJobPatch(jobId: string, patch: MediaDiarizationJobPatch): void {
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    for (const key of ['status', 'progress', 'diagnostic_code', 'evidence_ids_json', 'alignment_ids_json', 'calls_made', 'started_at', 'finished_at', 'updated_at'] as const) {
+      if (patch[key] === undefined) continue;
+      assignments.push(`${key} = ?`);
+      values.push(patch[key]);
+    }
+    if (assignments.length === 0) return;
+    values.push(jobId);
+    this.db.prepare(`UPDATE media_diarization_jobs SET ${assignments.join(', ')} WHERE job_id = ?`).run(...values);
+  }
+
+  updateDiarizationJob(jobId: string, patch: MediaDiarizationJobPatch): void {
+    this.write(() => { this.applyDiarizationJobPatch(jobId, patch); });
+  }
+
+  /** Atomically append an analyzed range's speaker turns, alignment evidence, coverage and job checkpoint. */
+  appendDiarizationResult(jobId: string, evidence: readonly MediaEvidenceRow[], alignments: readonly MediaEvidenceRow[], coverage: readonly MediaCoverageRow[], patch: MediaDiarizationJobPatch): void {
+    this.write(() => {
+      for (const e of evidence) this.insertEvidenceRow(e);
+      for (const e of alignments) this.insertEvidenceRow(e);
+      for (const c of coverage) {
+        this.db.prepare(`INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, evidence_ids_json, representative_frames_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.coverage_id, c.media_id, c.stream_id, c.coverage_kind, c.modality, c.start_ms, c.end_ms, c.strategy, c.analyzer_id, c.analyzer_version, c.evidence_ids_json, c.representative_frames_json, c.updated_at);
+      }
+      this.applyDiarizationJobPatch(jobId, patch);
+    });
   }
 
   insertSpeechJob(row: MediaSpeechJobRow): void {

@@ -207,6 +207,28 @@ export function makeTagAnalyzer({ id = 'fake-tag', version = '1', model = 'fake-
     },
   };
 }
+/*** Deterministic injectable speaker diarizer. Default: two anonymous clusters split at the middle of the requested range. */
+/*** Deterministic injectable speaker diarizer. Default: two anonymous clusters split at the middle of the requested range. */
+export function makeDiarizationAnalyzer({ id = 'fake-diarization', version = '1', model = 'fake-diarizer', params = { clusteringThreshold: 0.5, clusters: 2 }, resource = 'cpu', calls = [], respond = null, ...rest } = {}) {
+  return {
+    id, version, model, resource, params, ...rest,
+    async analyze(input) {
+      const entry = { id, version, mediaId: input.mediaId, streamIndex: input.streamIndex, range: { ...input.range }, timeoutMs: input.timeoutMs, aborted: input.signal?.aborted === true };
+      calls.push(entry);
+      if (respond) return await respond(input, calls.length - 1, calls);
+      const start = input.range.startMs;
+      const end = input.range.endMs;
+      const mid = start + Math.round((end - start) / 2);
+      return {
+        analyzed: { ...input.range },
+        segments: [
+          { startMs: start, endMs: mid, speakerId: 'raw_a', confidence: 0.8, basis: 'observed' },
+          { startMs: mid, endMs: end, speakerId: 'raw_b', confidence: 0.75, basis: 'observed' },
+        ],
+      };
+    },
+  };
+}
 
 /*** Wait until a predicate holds (real timers). */
 export async function waitUntil(predicate, { timeoutMs = 3000, intervalMs = 10 } = {}) {

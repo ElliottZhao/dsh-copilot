@@ -14,7 +14,7 @@
 | [`package.json`](package.json) | pnpm 包清单，也是 Cordis bundle 清单。 |
 | [`src/`](src/) | 根 bundle 的薄 facade 入口（不承载记忆实现）。 |
 | [`packages/memory/`](packages/memory/) | 独立的 `dsh-copilot-memory` 子包（Host 插件、浏览器页、测试与文档）。 |
-| [`packages/media/`](packages/media/) | 独立的 `dsh-copilot-media` 子包（媒体资产/证据/覆盖、五个媒体工具、硬件自适应模型管理与原生 Settings 配置页、测试与文档）。 |
+| [`packages/media/`](packages/media/) | 独立的 `dsh-copilot-media` 子包（媒体资产/证据/覆盖、按需本地转写与全文检索、匿名说话人轮次/独立对齐与按说话人过滤、五个媒体工具、硬件自适应模型管理与原生 Settings 配置页、测试与文档）。 |
 | [`cordis.patch.yml`](cordis.patch.yml) | Cordis bundle 的 patch，插入 `dsh-copilot` 插件行。 |
 | [`locale/`](locale/) | 插件管理器显示的标题与描述（en / zh）。 |
 | [`icon.svg`](icon.svg) | 插件图标。 |
@@ -40,6 +40,7 @@ Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`read
 - 根 bundle 通过 `cordis.patch.yml` 暴露独立 `dsh-copilot-memory` 与 `dsh-copilot-media` 插件行（依赖声明于根 `package.json`）。先在仓库根运行 `pnpm install && pnpm build`，再在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
 - 独立记忆包实现说明、宿主接缝与实测记录见 [`docs/implementation/ticket-2-host-integration.md`](docs/implementation/ticket-2-host-integration.md)。
 - 媒体子插件基础接线与干净 profile 验收见 [`docs/implementation/media/ticket-19-host-tracer.md`](docs/implementation/media/ticket-19-host-tracer.md)；模型配置页与运行时/模型管理（#26）见 [`docs/implementation/media/ticket-26-model-settings.md`](docs/implementation/media/ticket-26-model-settings.md)；按需本地 Whisper 转写、后台任务、不可变转写证据与 `media_read`（#20）见 [`docs/implementation/media/ticket-20-asr-read.md`](docs/implementation/media/ticket-20-asr-read.md)；可重建的转写全文索引、带覆盖说明的有界命中与 `media_search`（#21）见 [`docs/implementation/media/ticket-21-fts-search.md`](docs/implementation/media/ticket-21-fts-search.md)；帧采样、裁剪/缩放、采样计划、请求—交付与图像能力门控（#22）见 [`docs/implementation/media/ticket-22-media-inspect.md`](docs/implementation/media/ticket-22-media-inspect.md)；本地声音/音乐标签、采样计划覆盖、标签过滤检索与音乐作品/录音/媒体资产契约（#24）见 [`docs/implementation/media/ticket-24-sound-music-labels.md`](docs/implementation/media/ticket-24-sound-music-labels.md)。目前五个固定工具 `media_open`/`media_overview`/`media_search`/`media_read`/`media_inspect` 均已实现并提供真实宿主验收记录。模型下载与配置管理本身不等于已实现语音识别；语音识别与声音/音乐标签需本地分析器可用（已安装的固定制品/受控运行时与模型快照）后才启用；全文/标签检索覆盖已索引的转写与窗口级声音/音乐标签证据；说话人/向量检索尚未实现，自动标签只属于具体媒体片段而非音乐作品属性，不写 memory。抽帧用 ffmpeg/ffprobe 且仅当当前会话模型路由报告支持图像时返回宿主图像块。
+- 媒体子插件基础接线与干净 profile 验收见 [`docs/implementation/media/ticket-19-host-tracer.md`](docs/implementation/media/ticket-19-host-tracer.md)；模型配置页与运行时/模型管理（#26）见 [`docs/implementation/media/ticket-26-model-settings.md`](docs/implementation/media/ticket-26-model-settings.md)；按需本地 Whisper 转写、后台任务、不可变转写证据与 `media_read`（#20）见 [`docs/implementation/media/ticket-20-asr-read.md`](docs/implementation/media/ticket-20-asr-read.md)；可重建的转写全文索引、带覆盖说明的有界命中与 `media_search`（#21）见 [`docs/implementation/media/ticket-21-fts-search.md`](docs/implementation/media/ticket-21-fts-search.md)；帧采样、裁剪/缩放、采样计划、请求—交付与图像能力门控（#22）见 [`docs/implementation/media/ticket-22-media-inspect.md`](docs/implementation/media/ticket-22-media-inspect.md)；匿名说话人轮次、独立时间重叠对齐与按说话人过滤（#23）见 [`docs/implementation/media/ticket-23-speakers-alignment.md`](docs/implementation/media/ticket-23-speakers-alignment.md)。目前五个 `media_*` 工具均已实现并提供真实宿主验收记录。语音识别需本地分析器可用（已安装的固定 Whisper 制品或受控配置）后才启用；全文检索只覆盖已索引的转写证据；#23 的本地匿名说话人分离需要操作员外部提供 `sherpa-onnx-node` 运行时（不随包下载；缺省诚实降级，不影响转写/检索）；抽帧用 ffmpeg/ffprobe 且仅当当前会话模型路由报告支持图像时返回宿主图像块；声音标签/向量检索尚未实现。
 
 ## 开发
 
@@ -54,6 +55,7 @@ pnpm test        # 运行 packages/memory 与 packages/media 的 node:test 契�
 node packages/media/eval/real-dsh.mjs --report docs/implementation/media/ticket-19-host-tracer-evidence.json # 媒体真实 DSH 干净 profile 验收 #19（手动）
 node packages/media/eval/ticket-26-dsh.mjs --report docs/implementation/media/ticket-26-model-settings-evidence.json # 模型配置真实下载/取消/清理验收（手动，访问网络）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json # #20 真实 Whisper 转写/读取验收（手动；需阶段 0A artifacts）
+node packages/media/eval/ticket-23-speakers-alignment.mjs --speech real --report docs/implementation/media/ticket-23-speakers-alignment-evidence.json # #23 真实 sherpa 分离器 + Whisper 固定样本验收（手动；需阶段 0A artifacts）
 node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json # #22 真实宿主图像路由门控与真实 ffmpeg 抽帧验收（手动）
 pnpm eval:memory # 运行固定离线记忆评测夹具（不访问网络/真实模型）
 pnpm bench:memory # 运行多轮自动召回/主动深查离线基准（不访问真实网络）

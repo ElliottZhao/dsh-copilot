@@ -169,24 +169,24 @@ const OPEN_SUCCESS_SCHEMA: Record<string, unknown> = {
 
 const OVERVIEW_SUCCESS_SCHEMA: Record<string, unknown> = {
   type: 'object', additionalProperties: true,
-  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'contentHash', 'durationMs', 'container', 'range', 'level', 'streams', 'structural', 'coverage', 'speechCoverage', 'speechAnalysis', 'tagCoverage', 'tagAnalysis', 'unanalyzedStreams', 'semantic', 'truncated', 'continuation', 'limits', 'notice'],
+  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'contentHash', 'durationMs', 'container', 'range', 'level', 'streams', 'structural', 'coverage', 'speechCoverage', 'speechAnalysis', 'speakerCoverage', 'speakerAnalysis', 'tagCoverage', 'tagAnalysis', 'unanalyzedStreams', 'semantic', 'truncated', 'continuation', 'limits', 'notice'],
   properties: {
     contractVersion: CONTRACT, ok: { type: 'boolean', const: true }, tool: { type: 'string', const: 'media_overview' }, status: { type: 'string', const: 'ok' },
     mediaId: { type: 'string' }, contentHash: { type: 'string' }, durationMs: { type: 'integer' }, container: { type: 'object' },
     range: { type: 'object' }, level: { type: 'string' }, streams: { type: 'array' }, structural: { type: 'object' },
-    coverage: { type: 'object' }, speechCoverage: { type: 'object' }, speechAnalysis: { type: 'object' }, tagCoverage: { type: 'object' }, tagAnalysis: { type: 'object' }, unanalyzedStreams: { type: 'array' }, semantic: { type: 'object' }, truncated: { type: 'boolean' },
+    coverage: { type: 'object' }, speechCoverage: { type: 'object' }, speechAnalysis: { type: 'object' }, tagCoverage: { type: 'object' }, tagAnalysis: { type: 'object' }, speakerCoverage: { type: 'object' }, speakerAnalysis: { type: 'object' }, unanalyzedStreams: { type: 'array' }, semantic: { type: 'object' }, truncated: { type: 'boolean' },
     continuation: { oneOf: [{ type: 'string' }, { type: 'null' }] }, limits: { type: 'object' }, notice: { type: 'string' },
   },
 };
 
 const READ_SUCCESS_SCHEMA: Record<string, unknown> = {
   type: 'object', additionalProperties: true,
-  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'durationMs', 'range', 'items', 'total', 'returned', 'truncated', 'nextCursor', 'continuation', 'coverage', 'speechCoverage', 'analysis', 'tagCoverage', 'tagAnalysis', 'requested', 'delivered', 'requestId', 'reused', 'reusedFromRequestId', 'limits', 'notice'],
+  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'durationMs', 'range', 'items', 'total', 'returned', 'truncated', 'nextCursor', 'continuation', 'coverage', 'speechCoverage', 'speakerCoverage', 'analysis', 'speakerAnalysis', 'tagCoverage', 'tagAnalysis', 'requested', 'delivered', 'requestId', 'reused', 'reusedFromRequestId', 'limits', 'notice'],
   properties: {
     contractVersion: CONTRACT, ok: { type: 'boolean', const: true }, tool: { type: 'string', const: 'media_read' }, status: { type: 'string', enum: ['ok', 'gap'] },
     mediaId: { type: 'string' }, durationMs: { type: 'integer' }, range: { type: 'object' }, items: { type: 'array' }, total: { type: 'integer' }, returned: { type: 'integer' },
     truncated: { type: 'boolean' }, nextCursor: { oneOf: [{ type: 'string' }, { type: 'null' }] }, continuation: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-    coverage: { type: 'object' }, speechCoverage: { type: 'object' }, analysis: { type: 'object' }, tagCoverage: { type: 'object' }, tagAnalysis: { type: 'object' }, requested: { type: 'object' }, delivered: { type: 'object' },
+    coverage: { type: 'object' }, speechCoverage: { type: 'object' }, speakerCoverage: { type: 'object' }, analysis: { type: 'object' }, speakerAnalysis: { type: 'object' }, tagCoverage: { type: 'object' }, tagAnalysis: { type: 'object' }, requested: { type: 'object' }, delivered: { type: 'object' },
     requestId: { type: 'string' }, reused: { type: 'boolean' }, reusedFromRequestId: { oneOf: [{ type: 'string' }, { type: 'null' }] }, limits: { type: 'object' }, notice: { type: 'string' },
   },
 };
@@ -199,6 +199,7 @@ const SEARCH_SUCCESS_SCHEMA: Record<string, unknown> = {
     mediaId: { type: 'string' }, durationMs: { type: 'integer' }, range: { type: 'object' }, hits: { type: 'array' }, total: { type: 'integer' }, returned: { type: 'integer' },
     truncated: { type: 'boolean' }, continuation: { oneOf: [{ type: 'string' }, { type: 'null' }] }, limits: { type: 'object' }, requested: { type: 'object' },
     coverage: { type: 'object' }, coverageStatement: { type: 'string' }, coverageUnknown: { type: 'boolean' }, index: { type: 'object' }, notice: { type: 'string' },
+    speakerCoverage: { oneOf: [{ type: 'object' }, { type: 'null' }] }, speakerCoverageStatement: { oneOf: [{ type: 'string' }, { type: 'null' }] },
   },
 };
 
@@ -350,6 +351,22 @@ function renderOverview(value: Record<string, unknown>): string[] {
       lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${text(raw.basis, 'inferred')} · analyzer score ${numberText(raw.confidence)} · ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')} · ${shortText}`);
     }
   }
+  const speakers = Array.isArray(semantic.speakers) ? semantic.speakers as unknown[] : [];
+  const speakerTotal = typeof semantic.speakerTotal === 'number' ? semantic.speakerTotal : speakers.length;
+  lines.push(`Anonymous speaker turns (showing ${speakers.length} of ${speakerTotal}; cluster labels only, never identities or real names):`);
+  if (speakers.length === 0) lines.push('- no speaker turns in this range; missing speaker coverage is unknown, not evidence that nobody spoke.');
+  for (const raw of speakers) {
+    if (!isRecord(raw)) continue;
+    const when = typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown';
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.speakerId, 'anonymous')} · ${text(raw.text, 'anonymous speaker turn')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(raw.analyzerId, '?')}@${text(raw.analyzerVersion, '?')}`);
+  }
+  lines.push(`Speaker annotations on transcripts in range: ${numberText(semantic.speakerConflicts)} conflict(s), ${numberText(semantic.speakerUnassigned)} unassigned, ${numberText(semantic.speakerNotAnalyzed)} not analyzed. Conflicts and unassigned transcripts are never attributed.`);
+  const speakerAlignments = Array.isArray(semantic.speakerAlignments) ? semantic.speakerAlignments as unknown[] : [];
+  for (const raw of speakerAlignments.slice(0, 8)) {
+    if (!isRecord(raw)) continue;
+    lines.push(`- alignment [${text(raw.evidenceId, '?')}] ${text(raw.text, 'speaker alignment')} · ${typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown'} · ${text(raw.basis, 'inferred')} · confidence ${numberText(raw.confidence)}`);
+  }
+  if (speakerAlignments.length > 8) lines.push(`... ${speakerAlignments.length - 8} more alignment item(s) in this bounded overview; use media_read to page them.`);
   const speechCoverage = isRecord(value.speechCoverage) ? value.speechCoverage : {};
   const speechCoverageStreams = Array.isArray(speechCoverage.streams) ? speechCoverage.streams as unknown[] : [];
   lines.push('Speech coverage (only analyzed speech windows count; other ranges are unknown):');
@@ -366,12 +383,27 @@ function renderOverview(value: Record<string, unknown>): string[] {
   lines.push(`Tag analysis: ${text(tagAnalysis.status, 'unknown')} — ${text(tagAnalysis.note, '')}`);
   const tagPlans = Array.isArray(tagAnalysis.plans) ? tagAnalysis.plans as unknown[] : [];
   if (tagPlans.length > 0) lines.push(`Sampling plans: ${tagPlans.slice(0, 8).map((plan) => isRecord(plan) ? `${text(plan.planId, '?')} ${rangeText(plan.window)}` : '?').join(', ')}${tagPlans.length > 8 ? ` … ${tagPlans.length - 8} more` : ''}`);
+  const speakerAnalysis = isRecord(value.speakerAnalysis) ? value.speakerAnalysis : {};
+  lines.push(`Speaker analysis: ${text(speakerAnalysis.status, 'unknown')}${speakerAnalysis.degraded === true ? ` · DEGRADED (${text(speakerAnalysis.degradedReason, 'speaker attribution unavailable')})` : ''} — ${text(speakerAnalysis.note, '')}`);
   if (typeof value.continuation === 'string' && value.continuation.length > 0) lines.push(`Continuation: ${value.continuation}`);
   lines.push(text(value.notice, ''));
   return lines.filter((line) => line.length > 0);
 }
 
 function renderRead(value: Record<string, unknown>): string[] {
+  const speakerAnnotation = (raw: unknown): string => {
+    if (!isRecord(raw)) return '';
+    const status = text(raw.status, 'not_analyzed');
+    const ids = Array.isArray(raw.alignmentEvidenceIds) ? raw.alignmentEvidenceIds.filter((id): id is string => typeof id === 'string') : [];
+    const alignment = ids.length > 0 ? `alignment ${ids.join(',')}` : 'no alignment evidence';
+    if (status === 'assigned') return `speaker ${text(raw.speakerId, '?')} (anonymous; ${text(raw.method, 'time_overlap_v1')}; score ${numberText(raw.confidence)}; ${alignment})`;
+    if (status === 'conflict') {
+      const conflictIds = Array.isArray(raw.speakerIds) ? raw.speakerIds.filter((id): id is string => typeof id === 'string') : [];
+      return `speaker CONFLICT (overlapping ${conflictIds.join(', ') || 'speakers'}; not attributed; ${alignment})`;
+    }
+    if (status === 'unassigned') return `speaker UNASSIGNED (${text(raw.reason, 'no_overlap')}; not attributed; ${alignment})`;
+    return `speaker not analyzed (${text(raw.reason, 'no alignment evidence')})`;
+  };
   const lines: string[] = [];
   const range = isRecord(value.range) ? value.range : {};
   lines.push(`media_read ${text(value.status, 'ok')} · media_id ${text(value.mediaId, '?')} · range ${rangeText(range)} · returned ${numberText(value.returned)} of ${numberText(value.total)} pending row(s)`);
@@ -385,7 +417,8 @@ function renderRead(value: Record<string, unknown>): string[] {
     else if (raw.timing === 'point' && isRecord(raw.at)) when = `point ${numberText(raw.at.ms)}ms`;
     const textType = text(raw.textType, 'observation');
     const provenance = isRecord(raw.provenance) ? raw.provenance : {};
-    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${textType} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')} · ${text(raw.text, '')}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
+    const annotation = speakerAnnotation(raw.speaker);
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${textType} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')}${annotation.length > 0 ? ` · ${annotation}` : ''} · ${text(raw.text, '')}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
   }
   if (typeof value.nextCursor === 'string') lines.push(`Truncated: call media_read again with the same mediaId, startMs, endMs and modalities plus cursor="${value.nextCursor}".`);
   const coverage = isRecord(value.coverage) ? value.coverage : {};
@@ -409,6 +442,9 @@ function renderRead(value: Record<string, unknown>): string[] {
   if (tagEstimate !== null) lines.push(`Tag estimate: ${numberText(tagEstimate.durationMs)} ms uncovered in ${numberText(tagEstimate.windows)} window(s); confirmation required: ${tagEstimate.requiresConfirmation === true ? 'yes' : 'no'}.`);
   const tagPlans = Array.isArray(tagAnalysis.plans) ? tagAnalysis.plans as unknown[] : [];
   if (tagPlans.length > 0) lines.push(`Sampling plans: ${tagPlans.slice(0, 8).map((plan) => isRecord(plan) ? `${text(plan.planId, '?')} ${rangeText(plan.window)}` : '?').join(', ')}${tagPlans.length > 8 ? ` … ${tagPlans.length - 8} more` : ''}`);
+  const speakerAnalysis = isRecord(value.speakerAnalysis) ? value.speakerAnalysis : {};
+  lines.push(`Speaker analysis: ${text(speakerAnalysis.status, 'unknown')}${speakerAnalysis.degraded === true ? ` · DEGRADED (${text(speakerAnalysis.degradedReason, 'speaker attribution unavailable')})` : ''} — ${text(speakerAnalysis.note, '')}`);
+  if (typeof speakerAnalysis.diagnosticCode === 'string') lines.push(`Speaker diagnostic: ${speakerAnalysis.diagnosticCode}`);
   const estimate = isRecord(analysis.estimate) ? analysis.estimate : null;
   if (estimate !== null) lines.push(`Speech estimate: ${numberText(estimate.durationMs)} ms uncovered in ${numberText(estimate.windows)} window(s), ~${numberText(estimate.estimatedWallMs)} ms wall, ${numberText(estimate.decodedBytes)} decoded bytes, ${numberText(estimate.estimatedCostUsd)} USD; confirmation required: ${estimate.requiresConfirmation === true ? 'yes' : 'no'}.`);
   const jobs = Array.isArray(analysis.jobs) ? analysis.jobs as unknown[] : [];
@@ -514,10 +550,21 @@ function renderSearch(value: Record<string, unknown>): string[] {
       if (!isRecord(raw)) continue;
       const interval = isRecord(raw.interval) ? raw.interval : {};
       const provenance = isRecord(raw.provenance) ? raw.provenance : {};
-      lines.push(`- [${text(raw.evidenceId, '?')}] interval ${rangeText(interval)} (${mediaTime(Number(interval.startMs))}–${mediaTime(Number(interval.endMs))}) · score ${numberText(raw.score)} · ${text(raw.matchReason, 'match')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')} · excerpt: ${text(raw.excerpt, '')}${raw.excerptTruncated === true ? ' …[excerpt truncated]' : ''}`);
+      const annotation = isRecord(raw.speaker) ? raw.speaker : {};
+      const speakerIds = Array.isArray(annotation.speakerIds) ? annotation.speakerIds.filter((id): id is string => typeof id === 'string') : [];
+      const alignmentEvidence = Array.isArray(annotation.alignmentEvidenceIds) ? annotation.alignmentEvidenceIds.filter((id): id is string => typeof id === 'string') : [];
+      const speakerText = annotation.status === 'assigned'
+        ? ` · speaker ${text(annotation.speakerId, '?')} (anonymous; score ${numberText(annotation.confidence)}; alignment ${alignmentEvidence.join(',') || 'none'})`
+        : (annotation.status === 'conflict'
+          ? ` · speaker CONFLICT (overlapping ${speakerIds.join(', ') || 'speakers'}; not attributed; alignment ${alignmentEvidence.join(',') || 'none'})`
+          : (annotation.status === 'unassigned'
+            ? ` · speaker UNASSIGNED (${text(annotation.reason, 'no_overlap')}; not attributed; alignment ${alignmentEvidence.join(',') || 'none'})`
+            : ' · speaker not analyzed (no alignment evidence)'));
+      lines.push(`- [${text(raw.evidenceId, '?')}] interval ${rangeText(interval)} (${mediaTime(Number(interval.startMs))}–${mediaTime(Number(interval.endMs))}) · score ${numberText(raw.score)} · ${text(raw.matchReason, 'match')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')}${speakerText} · excerpt: ${text(raw.excerpt, '')}${raw.excerptTruncated === true ? ' …[excerpt truncated]' : ''}`);
     }
     if (typeof value.coverageStatement === 'string' && value.coverageStatement.length > 0) lines.push(value.coverageStatement);
   }
+  if (typeof value.speakerCoverageStatement === 'string' && value.speakerCoverageStatement.length > 0) lines.push(`Speaker filter coverage: ${value.speakerCoverageStatement}`);
   if (typeof value.continuation === 'string' && value.continuation.length > 0) lines.push(`Continuation: ${value.continuation}`);
   const coverage = isRecord(value.coverage) ? value.coverage : {};
   lines.push(`Search coverage (status ${text(coverage.status, 'unknown')}, complete ${coverage.complete === true ? 'yes' : 'no'}; only the searched indexed modalities are covered):`);
@@ -599,7 +646,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const overviewTool: ToolDefinitionLike = {
     name: 'media_overview',
-    description: 'Summarize an opened media asset: streams, structural observations, speech transcripts and sound/music labels with per-stream coverage/gaps. Bounded uncovered windows may trigger local transcription or tagging; full-media/high-cost work requires confirm=true. Labels are window-level analyzer output, not verbatim text or precise boundaries; gaps are unknown.',
+    description: 'Summarize an opened media asset: streams, structural observations, speech/speaker coverage, transcripts with anonymous speaker annotations, sound/music labels and gaps. Small uncovered ranges may trigger speech/diarization/tagging; full-media or high-cost work needs confirm=true. Labels are window-level uncalibrated output, not verbatim text or precise boundaries; gaps are unknown.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -649,7 +696,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const searchTool: ToolDefinitionLike = {
     name: 'media_search',
-    description: 'Search indexed speech transcripts and automatic sound/music labels. Filter by modalities (speech/transcript, audio_event, music) and label; results are ranked bounded excerpts with time, evidence id, provenance and coverage. Labels are window-level scores, not calibrated probabilities. No hits means only no hits in indexed scope; gaps stay unknown. Never runs models.',
+    description: 'Search indexed transcripts and automatic sound/music labels. Filter by modalities (speech/transcript, speaker, audio_event, music), anonymous speakerId or exact label. Returns bounded ranked excerpts with time, evidence id, speaker annotation and coverage. Labels are window-level uncalibrated scores. Conflicts/unassigned speakers are never attributed. No hits means only no hits in indexed scope.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -657,9 +704,9 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         query: { type: 'string', minLength: 1, maxLength: 500, description: 'Search query text (at most 500 characters). Chinese and Latin text are tokenized deterministically.' },
         startMs: { type: 'integer', minimum: 0, description: 'Optional range start in canonical milliseconds (inclusive).' },
         endMs: { type: 'integer', minimum: 1, description: 'Optional range end in canonical milliseconds (exclusive).' },
-        modalities: { type: 'array', items: { type: 'string', enum: ['speech', 'transcript', 'speaker', 'audio_event', 'music', 'embedding'] }, description: 'Optional modality filters. speech/transcript, audio_event and music are indexed; speaker and embedding return an honest unsupported error. Omit to search transcripts and labels.' },
-        speakerId: { type: 'string', maxLength: 128, description: 'Reserved anonymous speaker filter; not available in this build (honest error).' },
-        label: { type: 'string', maxLength: 128, description: 'Exact automatic sound/music label filter (NFKC, case-insensitive; underscores/hyphens/whitespace normalized), e.g. Speech or Sine wave. Restricts scope to audio_event/music label evidence.' },
+        modalities: { type: 'array', items: { type: 'string', enum: ['speech', 'transcript', 'speaker', 'audio_event', 'music', 'embedding'] }, description: 'Optional modality filters: speech/transcript, speaker (requires assigned non-conflicting anonymous alignment), audio_event and music (automatic labels) are supported; embedding returns an honest unsupported error. Omit to search transcripts and any indexed labels.' },
+        speakerId: { type: 'string', maxLength: 128, description: 'Optional anonymous speaker cluster label from speaker evidence, e.g. SPEAKER_01. Never a real name or identity; only assigned, non-conflicting transcript alignments match.' },
+        label: { type: 'string', maxLength: 128, description: 'Exact automatic sound/music label filter (NFKC, case-insensitive; underscores/hyphens/whitespace normalized), e.g. Speech or Sine wave. Restricts scope to audio_event/music label evidence; structured filter applies before ranking.' },
         limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum hits to return (default 8).' },
         maxChars: { type: 'integer', minimum: 120, maximum: 4000, description: 'Maximum total excerpt characters across returned hits (default 1600).' },
       },
@@ -695,14 +742,14 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const readTool: ToolDefinitionLike = {
     name: 'media_read',
-    description: 'Read time-sorted evidence in [startMs,endMs): verbatim transcripts, window-level sound/music labels, observations and gaps with ids and coverage. Small uncovered windows may trigger speech or requested tagging (audio_event/music); full or high-cost work needs confirm=true. Labels are uncalibrated analyzer scores, not verbatim transcripts. Truncation returns nextCursor; gaps are not absence.',
+    description: 'Read time-sorted evidence for [startMs,endMs): transcripts with anonymous speaker annotations/turns/alignments, window-level sound/music labels, observations and gaps. Small uncovered windows may trigger speech, diarization or tagging (audio_event/music); full-media/high-cost work needs confirm=true. Labels are uncalibrated analyzer scores, not verbatim transcripts. Truncation returns nextCursor.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
         mediaId: { type: 'string', minLength: 1, maxLength: 128, description: 'Opaque media_id returned by media_open.' },
         startMs: { type: 'integer', minimum: 0, description: 'Range start in canonical milliseconds (inclusive).' },
         endMs: { type: 'integer', minimum: 1, description: 'Range end in canonical milliseconds (exclusive).' },
-        modalities: { type: 'array', items: { type: 'string', enum: ['speech', 'audio_event', 'music', 'visual', 'ocr', 'av', 'transcript'] }, description: 'Optional modality filters.' },
+        modalities: { type: 'array', items: { type: 'string', enum: ['speech', 'speaker', 'alignment', 'audio_event', 'music', 'visual', 'ocr', 'av', 'transcript'] }, description: 'Optional modality filters; speaker selects anonymous turns, alignment selects independent alignment evidence.' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum evidence rows.' },
         maxChars: { type: 'integer', minimum: 100, maximum: 20000, description: 'Maximum text characters.' },
         cursor: { type: 'string', maxLength: 2048, description: 'Opaque continuation cursor from a prior result.' },
@@ -720,7 +767,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         const startMs = optionalInt(raw.startMs, 'startMs', 0, Number.MAX_SAFE_INTEGER);
         const endMs = optionalInt(raw.endMs, 'endMs', 1, Number.MAX_SAFE_INTEGER);
         if (startMs !== undefined && endMs !== undefined && startMs >= endMs) throw new MediaError('MEDIA_INVALID_INPUT', 'startMs must be less than endMs (half-open interval)');
-        const modalities = optionalStringArray(raw.modalities, 'modalities', ['speech', 'audio_event', 'music', 'visual', 'ocr', 'av', 'transcript'], 8);
+        const modalities = optionalStringArray(raw.modalities, 'modalities', ['speech', 'speaker', 'alignment', 'audio_event', 'music', 'visual', 'ocr', 'av', 'transcript'], 9);
         const limit = optionalInt(raw.limit, 'limit', 1, 50);
         const maxChars = optionalInt(raw.maxChars, 'maxChars', 100, 20000);
         if (raw.cursor !== undefined && (typeof raw.cursor !== 'string' || raw.cursor.length === 0 || raw.cursor.length > 2048)) throw new MediaError('MEDIA_INVALID_INPUT', 'cursor must be a non-empty string of at most 2048 characters');
@@ -737,7 +784,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const inspectTool: ToolDefinitionLike = {
     name: 'media_inspect',
-    description: 'Inspect a bounded [startMs,endMs) range for frames and/or audio. Returns requested vs delivered sampling with times, evidence ids and missing notes. Frames become host image blocks only when the current session model accepts images; audio returns local transcript/sound-label text only. Identical requests reuse cached evidence (marked reused); changed params create new evidence. Unsupported or truncated parts stay coverage unknown.',
+    description: 'Inspect [startMs,endMs) for frames and/or audio. Returns requested vs delivered sampling, times, evidence ids and missing notes. Frames become host image blocks only when the current session model accepts images; audio returns local transcript/label text only. Identical requests reuse cached evidence; changed params create new evidence. Missing/truncated parts stay coverage unknown.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
