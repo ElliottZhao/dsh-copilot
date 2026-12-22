@@ -221,7 +221,7 @@ try {
   check('toolConcurrencyDeclarationIsHonest', (tools.mediaTools ?? []).every((tool) => tool.host === 'independent' && tool.concurrency === (tool.name === 'media_search' || tool.name === 'media_inspect')), {});
 
   const serviceProbe = await client.probe('op=service');
-  check('mediaServiceReadyWithSearchFeatures', serviceProbe.ok === true && serviceProbe.present === true && serviceProbe.status?.ready === true && serviceProbe.status?.schemaVersion === 4 && serviceProbe.status?.features?.toolsRegistered === true && serviceProbe.status?.features?.search === true && serviceProbe.status?.features?.read === true && serviceProbe.status?.features?.speech === true, {
+  check('mediaServiceReadyWithSearchFeatures', serviceProbe.ok === true && serviceProbe.present === true && serviceProbe.status?.ready === true && serviceProbe.status?.schemaVersion === 5 && serviceProbe.status?.features?.toolsRegistered === true && serviceProbe.status?.features?.search === true && serviceProbe.status?.features?.read === true && serviceProbe.status?.features?.speech === true, {
     ready: serviceProbe.status?.ready, schemaVersion: serviceProbe.status?.schemaVersion, features: serviceProbe.status?.features, counts: serviceProbe.status?.counts,
   });
   const statusRpc = await client.rpc('copilotMedia/status');

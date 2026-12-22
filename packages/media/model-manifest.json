@@ -145,7 +145,7 @@
         "fileName": "segmentation-3.0.onnx",
         "installedBytes": 5992913
       },
-      "notes": "Phase 0A optional CPU diarization component; anonymous speaker turns only. Not part of a selectable tier in this build; runtime package provisioning and inference wiring are not claimed. Downloading only stores and verifies the pinned model file."
+      "notes": "Phase 0A optional CPU diarization component; anonymous speaker turns only. Not part of a selectable tier in this build. The #23 local diarization adapter can use this verified ONNX file together with the embedding component when the operator externally supplies the unpinned sherpa-onnx-node runtime package (DSH_MEDIA_DIARIZATION_LIB_ROOT); this plugin neither bundles nor downloads that runtime package. Downloading only stores and verifies this pinned model file."
     },
     {
       "id": "diarization-embedding-3dspeaker",
@@ -167,7 +167,7 @@
         "fileName": "3dspeaker_eres2net_base_zh-cn.onnx",
         "installedBytes": 39593762
       },
-      "notes": "Phase 0A optional CPU speaker-embedding component used with segmentation for anonymous diarization. Not part of a selectable tier in this build; runtime package provisioning and inference wiring are not claimed. Source URL is pinned by the recorded full SHA-256 rather than a repository revision. Downloading only stores and verifies the pinned model file."
+      "notes": "Phase 0A optional CPU speaker-embedding component used with segmentation for anonymous diarization. Not part of a selectable tier in this build. The #23 local diarization adapter can use this verified ONNX file together with the segmentation component when the operator externally supplies the unpinned sherpa-onnx-node runtime package; this plugin neither bundles nor downloads that runtime package. Source URL is pinned by the recorded full SHA-256 rather than a repository revision. Downloading only stores and verifies this pinned model file."
     }
   ],
   "runtimes": [
@@ -312,5 +312,5 @@
       "evidence": "phase0a-decision.md sections 1, 4.1 and 5.1"
     }
   ],
-  "notice": "Model and runtime source URLs, versions, byte sizes, SHA-256 pins, licenses and observed phase-0 estimates are captured from the committed phase0A/phase0B decisions and evidence. Optional components are outside selectable tiers in this build and inference wiring is not yet delivered. No artifact is downloaded until the Settings client sends an explicit confirmation for a known artifact ID; the Remote API never accepts a URL or path parameter."
+  "notice": "Model and runtime source URLs, versions, byte sizes, SHA-256 pins, licenses and observed phase-0 estimates are captured from the committed phase0A/phase0B decisions and evidence. Optional components are outside selectable tiers in this build. Anonymous speaker diarization inference (#23) is wired only when the operator supplies the unpinned sherpa-onnx-node runtime package externally plus verified diarization component files; label/embedding inference remains not wired. No artifact is downloaded until the Settings client sends an explicit confirmation for a known artifact ID; the Remote API never accepts a URL or path parameter."
 }

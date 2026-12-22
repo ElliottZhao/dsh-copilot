@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MediaService, MediaError } from '../dist/index.js';
 import {
-  cleanupDir, makeTempDir, makeWavFile, makeIds, makeClock, audioProbeResult, makeFakeProbe, makeAudioAnalyzer, makeSpeechAnalyzer,
+  cleanupDir, makeTempDir, makeWavFile, makeIds, makeClock, audioProbeResult, makeFakeProbe, makeAudioAnalyzer, makeSpeechAnalyzer, makeDiarizationAnalyzer,
 } from '../test-support/harness.mjs';
 
 const EMB_SEGMENTS = Object.freeze([
@@ -104,12 +104,13 @@ const MAIN_VECTORS = [
 ];
 const MAIN_DIMENSION = 6;
 
-function makeEmbService({ dataDir, speechAnalyzer, adapter, config = {}, clock = makeClock(), ids = makeIds() }) {
+function makeEmbService({ dataDir, speechAnalyzer, adapter, diarizationAnalyzer, config = {}, clock = makeClock(), ids = makeIds() }) {
   const dependencies = {
     clock: clock.clock, ids, probe: makeFakeProbe(audioProbeResult({ durationMs: 6000 })), analyzers: [makeAudioAnalyzer()],
   };
   if (speechAnalyzer !== undefined) dependencies.speechAnalyzer = speechAnalyzer;
   if (adapter !== undefined) dependencies.embeddingAdapter = adapter;
+  if (diarizationAnalyzer !== undefined) dependencies.diarizationAnalyzer = diarizationAnalyzer;
   return new MediaService({ dataDir, config: { speechAutoConfirmMs: 120000, speechWindowMs: 120000, ...config }, dependencies });
 }
 
@@ -671,4 +672,81 @@ test('missing adapter, disabled embedding, over-budget embedding and embedding e
       assert.equal(fallback.hits[0].score, 0.92);
     } finally { await service4.close(); }
   } finally { await service3.close(); cleanupDir(w3.dir); }
+});
+
+
+test('hybrid and semantic search apply merged #23 anonymous speaker filters BEFORE ranking and return speaker annotations and coverage', async () => {
+  const w = workspace();
+  const fake = makeFakeEmbeddingAdapter({ vectors: MAIN_VECTORS, dimension: MAIN_DIMENSION });
+  const turns = [
+    { startMs: 0, endMs: 1000, speakerId: 'raw_a', confidence: 0.9, basis: 'observed' },
+    { startMs: 1000, endMs: 2000, speakerId: 'raw_b', confidence: 0.9, basis: 'observed' },
+    { startMs: 2000, endMs: 3000, speakerId: 'raw_a', confidence: 0.9, basis: 'observed' },
+    { startMs: 3000, endMs: 4000, speakerId: 'raw_b', confidence: 0.9, basis: 'observed' },
+  ];
+  const diarizationAnalyzer = makeDiarizationAnalyzer({ respond: async (input) => ({ analyzed: { ...input.range }, segments: turns.filter((turn) => turn.startMs >= input.range.startMs && turn.endMs <= input.range.endMs).map((turn) => ({ ...turn })) }) });
+  const service = makeEmbService({
+    dataDir: w.dataDir, adapter: fake.adapter, diarizationAnalyzer,
+    speechAnalyzer: makeSpeechAnalyzer({ respond: fixtureResponder(EMB_SEGMENTS) }),
+  });
+  try {
+    const opened = await service.openMedia({ path: w.wav }, auth([w.wav]));
+    const mediaId = opened.mediaId;
+    const read = await service.readMedia({ mediaId, modalities: ['speech'], confirm: true });
+    const transcripts = read.items.filter((item) => item.kind === 'transcript');
+    assert.equal(transcripts.length, 6);
+    const byStart = new Map(transcripts.map((item) => [item.startMs, item]));
+    assert.equal(byStart.get(0).speaker.speakerId, 'SPEAKER_01');
+    assert.equal(byStart.get(1000).speaker.speakerId, 'SPEAKER_02');
+    assert.equal(byStart.get(2000).speaker.speakerId, 'SPEAKER_01');
+    assert.equal(byStart.get(3000).speaker.speakerId, 'SPEAKER_02');
+    assert.equal(byStart.get(4000).speaker.status, 'unassigned');
+    assert.equal(read.speakerAnalysis.degraded, false);
+
+    // Semantic candidates for 'Apollo' are the two high-cosine rows at 1000ms and 3000ms, both SPEAKER_02.
+    const filteredBySpeaker = await service.searchMedia({ mediaId, query: 'Apollo', speakerId: 'SPEAKER_01' });
+    assert.equal(filteredBySpeaker.status, 'no_hits');
+    assert.equal(filteredBySpeaker.returned, 0);
+    assert.equal(filteredBySpeaker.retrieval.degraded, false);
+    assert.equal(filteredBySpeaker.retrieval.effectiveMode, 'hybrid');
+    assert.equal(filteredBySpeaker.retrieval.semanticCandidates, 0, 'speaker filter is applied before semantic ranking');
+    assert.equal(filteredBySpeaker.requested.speakerId, 'SPEAKER_01');
+    assert.notEqual(filteredBySpeaker.speakerCoverage, null);
+    assert.equal(filteredBySpeaker.speakerCoverage.complete, true);
+    assert.match(filteredBySpeaker.speakerCoverageStatement, /No hits for this anonymous-speaker filter/);
+    assert.match(filteredBySpeaker.coverageStatement, /No hits in indexed scope/);
+    // The semantic index itself is still built for all transcripts; a speaker filter does not mutate evidence/vectors.
+    assert.equal(filteredBySpeaker.embeddingIndex.indexedDocuments, 6);
+    assert.equal(fake.controls.calls[0].texts.length, 6, 'speaker filters do not reduce or alter the evidence embedding set');
+
+    // SPEAKER_02 receives both semantically strong rows with their speaker annotations preserved.
+    const speaker2 = await service.searchMedia({ mediaId, query: 'Apollo', speakerId: 'SPEAKER_02' });
+    assert.deepEqual(speaker2.hits.map((hit) => hit.evidenceId), [byStart.get(3000).evidenceId, byStart.get(1000).evidenceId]);
+    assert.ok(speaker2.hits.every((hit) => hit.speaker.status === 'assigned' && hit.speaker.speakerId === 'SPEAKER_02'));
+    assert.equal(speaker2.hits[0].lexicalScore, 0.92);
+    assert.equal(typeof speaker2.hits[0].semanticScore, 'number');
+    assert.equal(speaker2.retrieval.effectiveMode, 'hybrid');
+    assert.equal(speaker2.retrieval.degraded, false);
+
+    // The anonymous 'speaker' modality filter means assigned transcripts only; unassigned rows are excluded before ranking.
+    const speakerModality = await service.searchMedia({ mediaId, query: 'watering houseplants', modalities: ['speaker'], mode: 'semantic' });
+    assert.deepEqual(speakerModality.hits.map((hit) => hit.evidenceId), [byStart.get(0).evidenceId]);
+    assert.equal(speakerModality.hits[0].speaker.speakerId, 'SPEAKER_01');
+    assert.deepEqual(speakerModality.requested.modalities, ['speaker']);
+    assert.equal(speakerModality.retrieval.effectiveMode, 'semantic');
+    assert.equal(speakerModality.retrieval.degraded, false);
+    assert.notEqual(speakerModality.speakerCoverage, null);
+    const combined = await service.searchMedia({ mediaId, query: 'Apollo', modalities: ['transcript', 'speaker'], speakerId: 'SPEAKER_02' });
+    assert.deepEqual(combined.hits.map((hit) => hit.evidenceId), [byStart.get(3000).evidenceId, byStart.get(1000).evidenceId]);
+    assert.deepEqual(combined.requested.modalities, ['speech', 'speaker']);
+    // Unassigned/conflict rows can never be attributed by a speaker filter, even when their vectors are strong matches.
+    const unknown = await service.searchMedia({ mediaId, query: 'Apollo', speakerId: 'SPEAKER_09' });
+    assert.equal(unknown.status, 'no_hits');
+    assert.equal(unknown.hits.length, 0);
+    assert.equal(unknown.retrieval.degraded, false);
+    await expectCode(service.searchMedia({ mediaId, query: 'Apollo', speakerId: 'Alice' }), 'MEDIA_INVALID_INPUT');
+  } finally {
+    await service.close();
+    cleanupDir(w.dir);
+  }
 });
