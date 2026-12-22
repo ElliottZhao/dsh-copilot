@@ -34,6 +34,8 @@ import type { MemoryServiceHost } from './memory-service-host.ts';
 import { appendRevision } from './commitment-records.ts';
 import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
 import { sweepMemoryRecordRetention } from './memory-record-service.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
+import { purgeConflictCasesReferencing, sweepOrphanEntities } from './entities-service.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -113,6 +115,16 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     // even when the config was lowered without a following compaction.
     ledger.pruneConsolidationArtifacts(host.config.consolidationArtifactRetention, MAX_CONSOLIDATION_ARTIFACTS);
     recordSweep = sweepMemoryRecordRetention(host, ledger, ranAt);
+    // T11 retention: conflict cases whose claim refs were expired are derived and removed; orphan
+    // entities (no surviving memory link) are pruned with their aliases; never extends evidence life.
+    try {
+      const db = getLedgerDatabase(ledger);
+      const expiredVersionIds = (db.prepare("SELECT version_id FROM memory_record_versions WHERE retention_status = 'expired'").all() as unknown as { readonly version_id: string }[]).map((row) => row.version_id);
+      if (expiredVersionIds.length > 0) purgeConflictCasesReferencing(db, expiredVersionIds);
+      // Entity mentions linked to expired record versions are derived metadata and expire with their source.
+      db.prepare("DELETE FROM memory_entities WHERE memory_kind = 'record' AND memory_id IN (SELECT logical_id FROM memory_record_versions WHERE retention_status = 'expired')").run();
+      sweepOrphanEntities(host, now);
+    } catch { /* derived cleanup is fail-open */ }
   });
   // Expired excerpts are cleared in-page by secure_delete; a bounded checkpoint also drops old
   // WAL frames that still hold the pre-expiry excerpt. Busy readers are reported in storage status.

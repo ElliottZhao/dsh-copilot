@@ -38,6 +38,18 @@ import {
   type VerificationEvidenceResult,
 } from './promotion-policy-contracts.ts';
 import { nowIso } from './service-utils.ts';
+import {
+  CONFLICT_POLICY_ENGINE_WRITER,
+  CONFLICT_POLICY_VERSION,
+  type ConflictCase,
+  type ConflictCaseListOptions,
+  type ConflictResolution,
+  type ConflictType,
+  type ConflictOutcome,
+  type ConflictRelation,
+  type PolicyConflictRecordInput,
+  type PolicyConflictRecordResult,
+} from './entities-conflicts-contracts.ts';
 
 /** Host seam used by the promotion policy collaborators (MemoryService satisfies it structurally). */
 export interface PromotionPolicyHost {
@@ -319,6 +331,7 @@ function persistPolicyVersion(
   db: ReturnType<typeof getLedgerDatabase>,
   prev: MemoryRecordVersionRow,
   next: { readonly evidenceTier: MemoryEvidenceTier; readonly governance: MemoryGovernance; readonly validity: MemoryValidity },
+  applicabilityOverride?: unknown,
 ): MemoryRecordVersionRow {
   const now = nowIso(host.clock);
   const nextVersion = prev.version + 1;
@@ -333,7 +346,7 @@ function persistPolicyVersion(
     mergedFrom: Array.isArray(prevProvenance.mergedFrom) ? prevProvenance.mergedFrom : [],
   };
   const context = parseJson<unknown>(prev.context_json, {});
-  const applicability = parseJson<unknown>(prev.applicability_json, {});
+  const applicability = applicabilityOverride !== undefined ? applicabilityOverride : parseJson<unknown>(prev.applicability_json, {});
   const evidenceRefs = parseJson<unknown>(prev.evidence_refs_json, []);
   const verificationRefs = parseJson<unknown>(prev.verification_refs_json, []);
   const outcomeRefs = parseJson<unknown>(prev.outcome_refs_json, []);
@@ -354,6 +367,7 @@ function persistPolicyVersion(
     evidence_tier: next.evidenceTier,
     governance: next.governance,
     validity: next.validity,
+    applicability_json: JSON.stringify(applicability),
     provenance_json: JSON.stringify(provenance),
     content_hash: contentHash,
     created_at: now,
@@ -728,4 +742,169 @@ export function migrateLegacyPolicyState(host: PromotionPolicyHost): LegacyPolic
       audits: listLegacyPolicyAudits(host),
     };
   });
+}
+// ---- T11 (#48): typed conflict cases. This is the ONLY writer of conflict_cases; the policy engine
+// applies adjudication outcomes to MemoryRecords as new immutable versions plus policy_decisions. ----
+
+export interface ConflictCaseRow {
+  readonly id: string;
+  readonly scope_type: string;
+  readonly scope_id: string;
+  readonly task_id: string | null;
+  readonly type: string;
+  readonly claim_refs_json: string;
+  readonly evidence_refs_json: string;
+  readonly authority_classes_json: string;
+  readonly relation: string;
+  readonly outcome: string;
+  readonly policy_version: string;
+  readonly resolution_json: string;
+  readonly residual_risk: string;
+  readonly experiment_ref: string | null;
+  readonly created_by: string;
+  readonly created_at: string;
+}
+
+function parseStringArrayJson(value: string): readonly string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.filter((entry): entry is string => typeof entry === 'string');
+  } catch { /* malformed audit json */ }
+  return [];
+}
+
+export function conflictCaseRowToRecord(row: ConflictCaseRow): ConflictCase {
+  let resolution: ConflictResolution;
+  try {
+    resolution = JSON.parse(row.resolution_json) as ConflictResolution;
+  } catch {
+    resolution = {
+      rule: 'unreadable_resolution', winnerRef: null, loserRef: null, retainedRefs: [], closedValidTo: null,
+      reason: 'unreadable resolution payload', criteria: [], blocksHighImpact: true, modelInvocableBlocked: false,
+    };
+  }
+  return {
+    id: row.id,
+    scope: { type: row.scope_type as MemoryScope['type'], id: row.scope_id },
+    taskId: row.task_id,
+    type: row.type as ConflictType,
+    claimRefs: parseStringArrayJson(row.claim_refs_json),
+    evidenceRefs: parseStringArrayJson(row.evidence_refs_json),
+    authorityClasses: parseStringArrayJson(row.authority_classes_json),
+    relation: row.relation as ConflictRelation,
+    outcome: row.outcome as ConflictOutcome,
+    policyVersion: row.policy_version,
+    resolution,
+    residualRisk: row.residual_risk,
+    experimentRef: row.experiment_ref,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * Persist one adjudication: the conflict case itself plus (optionally) one immutable MemoryRecord
+ * version per affected record and the matching policy_decisions audit rows. All in one transaction.
+ */
+export function recordConflictDecision(host: PromotionPolicyHost, input: PolicyConflictRecordInput): PolicyConflictRecordResult {
+  if (input === null || typeof input !== 'object' || !Array.isArray(input.claimRefs) || input.claimRefs.length < 2) {
+    throw new MemoryError('MEMORY_INVALID_INPUT', 'a conflict record requires at least two claim refs');
+  }
+  const ledger = host.requireLedger();
+  const db = getLedgerDatabase(ledger);
+  const now = nowIso(host.clock);
+  const scope = input.scope;
+  const conflictId = host.newId('ccase');
+  return ledger.transaction(() => {
+    db.prepare(`INSERT INTO conflict_cases(
+      id, scope_type, scope_id, task_id, type, claim_refs_json, evidence_refs_json, authority_classes_json,
+      relation, outcome, policy_version, resolution_json, residual_risk, experiment_ref, created_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      conflictId, scope.type, scope.id, input.taskId ?? null, input.type, JSON.stringify(input.claimRefs),
+      JSON.stringify(input.evidenceRefs ?? []), JSON.stringify(input.authorityClasses ?? []), input.relation, input.outcome,
+      CONFLICT_POLICY_VERSION, JSON.stringify(input.resolution), input.residualRisk, input.experimentRef ?? null,
+      CONFLICT_POLICY_ENGINE_WRITER, now,
+    );
+    const row = db.prepare('SELECT * FROM conflict_cases WHERE id = ?').get(conflictId) as unknown as ConflictCaseRow;
+    const conflictCase = conflictCaseRowToRecord(row);
+    const decisions: PolicyDecision[] = [];
+    for (const transition of input.transitions ?? []) {
+      if (typeof transition.memoryVersionId !== 'string' || transition.memoryVersionId.length === 0) continue;
+      const found = getRecordVersionRow(db, transition.memoryVersionId);
+      if (found === undefined) throw new MemoryError('MEMORY_NOT_FOUND', 'conflict transition target memory version not found');
+      const header = getRecordHeader(db, found.logical_id);
+      if (header === undefined) throw new MemoryError('MEMORY_NOT_FOUND', 'conflict transition target memory record not found');
+      const prevRow = getRecordVersionRow(db, header.latest_version_id) ?? found;
+      const before = recordRowToContextRecord(prevRow, now);
+      const beforeApplicability = parseJson<Record<string, unknown>>(prevRow.applicability_json, {});
+      let applicabilityOverride: Record<string, unknown> | undefined;
+      if (transition.validTo !== undefined) {
+        applicabilityOverride = { ...beforeApplicability, validTo: transition.validTo };
+        if (transition.validTo === null) delete applicabilityOverride.validTo;
+      }
+      const nextRow = persistPolicyVersion(host, db, prevRow, {
+        evidenceTier: before.evidenceTier,
+        governance: transition.governance,
+        validity: transition.validity,
+      }, applicabilityOverride);
+      const decision = insertPolicyDecision(host, {
+        kind: transition.decisionKind,
+        decisionCode: transition.decisionCode,
+        applied: true,
+        policyVersion: CONFLICT_POLICY_VERSION,
+        logicalId: prevRow.logical_id,
+        memoryVersionId: prevRow.version_id,
+        fromVersionId: prevRow.version_id,
+        toVersionId: nextRow.version_id,
+        fromEvidenceTier: before.evidenceTier,
+        toEvidenceTier: nextRow.evidence_tier as MemoryEvidenceTier,
+        fromGovernance: before.governance,
+        toGovernance: nextRow.governance as MemoryGovernance,
+        fromValidity: before.validity,
+        toValidity: nextRow.validity as MemoryValidity,
+        triggerKind: 'conflict_adjudication',
+        triggerRef: conflictId,
+        evidenceRefs: input.evidenceRefs ?? [],
+        reason: transition.reason,
+        pinnedProtected: before.pinned,
+        scope,
+      });
+      decisions.push(decision);
+    }
+    return { conflictCase, decisions };
+  });
+}
+
+/** Read conflict cases with optional scope/type/outcome filtering. Scope filtering happens in SQL. */
+export function listConflictCaseRows(
+  host: PromotionPolicyHost,
+  options: ConflictCaseListOptions & { readonly scopeKeys?: readonly string[] | undefined } = {},
+): readonly ConflictCase[] {
+  const db = getLedgerDatabase(host.requireLedger());
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (options.scopeKeys !== undefined) {
+    if (options.scopeKeys.length === 0) return [];
+    where.push('(scope_type || \':\' || scope_id) IN (' + options.scopeKeys.map(() => '?').join(', ') + ')');
+    args.push(...options.scopeKeys);
+  } else if (options.scope !== undefined) {
+    const list = Array.isArray(options.scope) ? options.scope : [options.scope];
+    const clauses: string[] = [];
+    for (const entry of list) {
+      if (typeof entry === 'string') { clauses.push('scope_type = ?'); args.push(entry); }
+      else if (entry !== null && typeof entry === 'object' && typeof entry.type === 'string') {
+        clauses.push('scope_type = ?'); args.push(entry.type);
+        if (typeof entry.id === 'string' && entry.id.length > 0 && entry.id !== '*') { clauses.push('scope_id = ?'); args.push(entry.id); }
+      }
+    }
+    if (clauses.length === 0) return [];
+    where.push('(' + clauses.join(' OR ') + ')');
+  }
+  if (options.type !== undefined) { where.push('type = ?'); args.push(options.type); }
+  if (options.outcome !== undefined) { where.push('outcome = ?'); args.push(options.outcome); }
+  if (options.taskId !== undefined) { where.push('task_id = ?'); args.push(options.taskId); }
+  const limit = typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0 ? Math.min(1000, Math.trunc(options.limit)) : 200;
+  const clause = where.length === 0 ? '' : ' WHERE ' + where.join(' AND ');
+  const rows = db.prepare('SELECT * FROM conflict_cases' + clause + ' ORDER BY created_at DESC, rowid DESC LIMIT ?').all(...args, limit) as unknown as ConflictCaseRow[];
+  return rows.map(conflictCaseRowToRecord);
 }

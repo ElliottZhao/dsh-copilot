@@ -171,7 +171,7 @@ async function runAcceptance(fn, config = ACCEPT_CONFIG) {
 test('acceptance fixture: five source kinds, reuse, corroboration, version chain, explicit stale and bounded truncation', async () => {
   await runAcceptance(async ({ mounted, clock }) => {
     const { service } = mounted;
-    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
+    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined, 'no model-facing ingest tool is added');
     assert.equal(service.getStatus().schemaVersion, 10);
     assert.equal(service.getStatus().counts.total, 0);
@@ -729,7 +729,7 @@ test('acceptance fixture: session_log adapter is idempotent, filtered and adds n
 
     let mounted = run.mounted;
     let service = mounted.service;
-    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
+    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined);
     for (const item of turnOneEvents) mounted.ctx.emit('session/event', session, item);
     await service.whenIdle();
@@ -875,7 +875,7 @@ test('acceptance fixture: session_log adapter is idempotent, filtered and adds n
     // Cold remount on the same ledger + exact replay stays idempotent and keeps the host tool surface unchanged.
     mounted = await run.remount();
     service = mounted.service;
-    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
+    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined);
     const beforeRemountReplay = await service.listEnvelopes(caller, { sourceKind: 'session_log' });
     assert.equal(beforeRemountReplay.length, 2);

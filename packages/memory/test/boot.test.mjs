@@ -49,10 +49,10 @@ test('registers four independent tools and one visible skill provider, and remov
     assert.equal(status.features.toolsRegistered, true);
     assert.equal(status.features.skillsProviderRegistered, true);
     assert.equal(status.skills.provider, 'copilot-memory-skills');
-    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
+    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(skills.providers.size, 1);
     assert.ok(skills.providers.has('copilot-memory-skills'));
-    for (const name of ['memory_search', 'memory_get', 'memory_reflect', 'memory_remember', 'memory_list_observations', 'memory_get_observation', 'memory_page']) {
+    for (const name of ['memory_search', 'memory_get', 'memory_reflect', 'memory_remember', 'memory_list_entities', 'memory_list_observations', 'memory_get_observation', 'memory_page']) {
       assert.equal(tools.get(name).host, 'independent');
     }
     assert.equal(tools.get('memory_search').isConcurrencySafe({}), true);
@@ -63,7 +63,7 @@ test('registers four independent tools and one visible skill provider, and remov
     assert.equal(tools.tools.size, 0);
     assert.equal(skills.providers.size, 0);
     const remounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
-    assert.equal(tools.tools.size, 11);
+    assert.equal(tools.tools.size, 12);
     assert.equal(skills.providers.size, 1);
     assert.equal(remounted.service.getStatus().schemaVersion, 10);
     await remounted.dispose();

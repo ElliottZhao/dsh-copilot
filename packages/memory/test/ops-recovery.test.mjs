@@ -626,7 +626,7 @@ test('hot unload clears timers/listeners/database registrations and remount regi
       const service = ctx.get('copilotMemory');
       const ledger = serviceLedger(service);
       assert.ok(liveTimers.size > 0 || liveIntervals.size > 0, 'retention timer should be registered while mounted');
-      assert.equal(tools.tools.size, 11);
+      assert.equal(tools.tools.size, 12);
       assert.equal(skills.providers.size, 1);
       await fiber.dispose();
       assert.equal(ledger.isClosed, true, 'database handle closed on unload');
@@ -641,7 +641,7 @@ test('hot unload clears timers/listeners/database registrations and remount regi
       const remountFiber = ctx.plugin(memoryPlugin, {});
       await remountFiber;
       const remounted = ctx.get('copilotMemory');
-      assert.equal(tools.tools.size, 11);
+      assert.equal(tools.tools.size, 12);
       assert.equal(skills.providers.size, 1);
       const session = { id: 'session-remount', header: { cwd: home } };
       const before = remounted.getStatus().counts.total;

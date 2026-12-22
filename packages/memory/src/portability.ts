@@ -1,4 +1,7 @@
 /** Content-only export/import of the authoritative ledger, with secret exclusion and validation. */
+import { exportEntityRows } from './entities-service.ts';
+import { exportWorldExperimentRows } from './world-experiment-service.ts';
+import { conflictCaseRowToRecord } from './promotion-policy-service.ts';
 import {
   MEMORY_EXPORT_FORMAT,
   MEMORY_EXPORT_FORMAT_VERSION,
@@ -367,6 +370,15 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     memoryRecords.push(record);
   }
 
+  const entityArtifacts = exportEntityRows(ledger);
+  const entities = entityArtifacts.entities.filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+  const entityAliases = entityArtifacts.aliases.filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+  const memoryEntities = entityArtifacts.memoryEntities.filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+  const conflictCases = (db.prepare('SELECT * FROM conflict_cases ORDER BY created_at ASC, id ASC').all() as unknown as import('./promotion-policy-service.ts').ConflictCaseRow[])
+    .map(conflictCaseRowToRecord)
+    .filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+  const worldExperiments = exportWorldExperimentRows(ledger).filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+
   return {
     format: MEMORY_EXPORT_FORMAT,
     formatVersion: MEMORY_EXPORT_FORMAT_VERSION,
@@ -380,6 +392,11 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     taskExperiences,
     memorySkills,
     memoryRecords,
+    entities,
+    entityAliases,
+    memoryEntities,
+    conflictCases,
+    worldExperiments,
     summary: {
       commitments: commitments.length,
       evidence: evidence.length,
@@ -388,6 +405,9 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
       taskExperiences: taskExperiences.length,
       memorySkills: memorySkills.length,
       memoryRecords: memoryRecords.length,
+      ...(entities.length > 0 ? { entities: entities.length } : {}),
+      ...(conflictCases.length > 0 ? { conflictCases: conflictCases.length } : {}),
+      ...(worldExperiments.length > 0 ? { worldExperiments: worldExperiments.length } : {}),
       excludedSecretSensitivity,
       excludedSecretLikeContent,
     },
@@ -876,6 +896,87 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   return { ok: true, data: { payload, sourceSchemaVersion: schemaVersion as number } };
 }
 
+interface ExtraRewriteContext {
+  readonly commitmentId: string | null;
+  readonly logicalId: string | null;
+  readonly removedEvidence: ReadonlySet<string>;
+}
+
+/** Scrub T11 entity/conflict/experiment extras from any plugin-owned export or backup copy. */
+function rewriteExportExtras(payload: MemoryExportPayload, ctx: ExtraRewriteContext): {
+  readonly changed: boolean;
+  readonly patch: Record<string, unknown>;
+  readonly summaryPatch: Record<string, number>;
+} {
+  const extras = payload as unknown as Record<string, unknown>;
+  if (!Array.isArray(extras.memoryEntities) && !Array.isArray(extras.conflictCases) && !Array.isArray(extras.worldExperiments)) {
+    return { changed: false, patch: {}, summaryPatch: {} };
+  }
+  let changed = false;
+  const memoryEntities = Array.isArray(extras.memoryEntities) ? extras.memoryEntities as Record<string, unknown>[] : undefined;
+  const matchMemoryEntity = (entry: Record<string, unknown>): boolean =>
+    (ctx.commitmentId !== null && entry.memoryId === ctx.commitmentId)
+    || (ctx.logicalId !== null && entry.memoryId === ctx.logicalId)
+    || (typeof entry.evidenceId === 'string' && ctx.removedEvidence.has(entry.evidenceId));
+  let keptMemoryEntities = memoryEntities;
+  const touchedEntityIds = new Set<string>();
+  if (memoryEntities !== undefined) {
+    keptMemoryEntities = memoryEntities.filter((entry) => {
+      if (matchMemoryEntity(entry)) { touchedEntityIds.add(String(entry.entityId)); return false; }
+      return true;
+    });
+    if (keptMemoryEntities.length !== memoryEntities.length) changed = true;
+  }
+  const stillReferenced = new Set((keptMemoryEntities ?? []).map((entry) => String(entry.entityId)));
+  let entities = Array.isArray(extras.entities) ? extras.entities as Record<string, unknown>[] : undefined;
+  if (entities !== undefined && touchedEntityIds.size > 0) {
+    const filtered = entities.filter((entry) => !(touchedEntityIds.has(String(entry.id)) && !stillReferenced.has(String(entry.id))));
+    if (filtered.length !== entities.length) { changed = true; entities = filtered; }
+  }
+  let entityAliases = Array.isArray(extras.entityAliases) ? extras.entityAliases as Record<string, unknown>[] : undefined;
+  if (entityAliases !== undefined && entities !== undefined) {
+    const ids = new Set(entities.map((entry) => String(entry.id)));
+    const filtered = entityAliases.filter((entry) => ids.has(String(entry.entityId)));
+    if (filtered.length !== entityAliases.length) { changed = true; entityAliases = filtered; }
+  }
+  let conflictCases = Array.isArray(extras.conflictCases) ? extras.conflictCases as Record<string, unknown>[] : undefined;
+  if (conflictCases !== undefined) {
+    const filtered = conflictCases.filter((entry) => {
+      const claimRefs = Array.isArray(entry.claimRefs) ? entry.claimRefs as unknown[] : [];
+      const evidenceRefs = Array.isArray(entry.evidenceRefs) ? entry.evidenceRefs as unknown[] : [];
+      if (ctx.commitmentId !== null && claimRefs.includes(ctx.commitmentId)) return false;
+      if (ctx.logicalId !== null && claimRefs.includes(ctx.logicalId)) return false;
+      if (evidenceRefs.some((ref) => typeof ref === 'string' && ctx.removedEvidence.has(ref))) return false;
+      const serialized = JSON.stringify(entry);
+      if (ctx.commitmentId !== null && serialized.includes(ctx.commitmentId)) return false;
+      if (ctx.logicalId !== null && serialized.includes(ctx.logicalId)) return false;
+      return true;
+    });
+    if (filtered.length !== conflictCases.length) { changed = true; conflictCases = filtered; }
+  }
+  let worldExperiments = Array.isArray(extras.worldExperiments) ? extras.worldExperiments as Record<string, unknown>[] : undefined;
+  if (worldExperiments !== undefined) {
+    const filtered = worldExperiments.filter((entry) => {
+      const refs = Array.isArray(entry.hypothesisRefs) ? entry.hypothesisRefs as unknown[] : [];
+      if (ctx.commitmentId !== null && refs.includes(ctx.commitmentId)) return false;
+      if (ctx.logicalId !== null && refs.includes(ctx.logicalId)) return false;
+      const serialized = JSON.stringify(entry);
+      for (const id of ctx.removedEvidence) if (serialized.includes(id)) return false;
+      return true;
+    });
+    if (filtered.length !== worldExperiments.length) { changed = true; worldExperiments = filtered; }
+  }
+  if (!changed) return { changed: false, patch: {}, summaryPatch: {} };
+  const patch: Record<string, unknown> = {};
+  const summaryPatch: Record<string, number> = {};
+  if (keptMemoryEntities !== undefined) patch.memoryEntities = keptMemoryEntities;
+  if (entities !== undefined) { patch.entities = entities; summaryPatch.entities = entities.length; }
+  if (entityAliases !== undefined) patch.entityAliases = entityAliases;
+  if (conflictCases !== undefined) { patch.conflictCases = conflictCases; summaryPatch.conflictCases = conflictCases.length; }
+  if (worldExperiments !== undefined) { patch.worldExperiments = worldExperiments; summaryPatch.worldExperiments = worldExperiments.length; }
+  return { changed: true, patch, summaryPatch };
+}
+
 /** Rewrite one plugin-owned export/backup copy so a hard-deleted memory has no residual copy content. */
 export function rewriteExportPayloadForDeletion(
   payload: MemoryExportPayload,
@@ -925,6 +1026,8 @@ export function rewriteExportPayloadForDeletion(
     const filtered = memoryRecords.filter((record) => !record.evidenceRefs.some((ref) => removedEvidence.has(ref.evidenceId)));
     if (filtered.length !== memoryRecords.length) { changed = true; memoryRecords = filtered; }
   }
+  const extras = rewriteExportExtras(payload, { commitmentId, logicalId: null, removedEvidence });
+  if (extras.changed) changed = true;
   if (!changed) return { payload, changed: false };
   const summary = {
     ...payload.summary,
@@ -933,10 +1036,11 @@ export function rewriteExportPayloadForDeletion(
     revisions: revisions.length,
     relations: relations.length,
     ...(memoryRecords === undefined ? {} : { memoryRecords: memoryRecords.length }),
+    ...extras.summaryPatch,
   };
   return {
     payload: {
-      ...payload, commitments, evidence, revisions, relations, summary,
+      ...payload, commitments, evidence, revisions, relations, ...extras.patch, summary,
       ...(memoryRecords === undefined ? {} : { memoryRecords }),
     },
     changed: true,
@@ -948,16 +1052,26 @@ export function rewriteExportPayloadForRecordDeletion(
   payload: MemoryExportPayload,
   logicalId: string,
 ): { readonly payload: MemoryExportPayload; readonly changed: boolean } {
-  if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.memoryRecords)) {
-    return { payload, changed: false };
+  if (payload === null || typeof payload !== 'object') return { payload, changed: false };
+  const extras = rewriteExportExtras(payload, { commitmentId: null, logicalId, removedEvidence: new Set<string>() });
+  let memoryRecords = payload.memoryRecords;
+  let memoryChanged = false;
+  if (Array.isArray(memoryRecords)) {
+    const filtered = memoryRecords.filter((record) => record.logicalId !== logicalId);
+    if (filtered.length !== memoryRecords.length) { memoryChanged = true; memoryRecords = filtered; }
   }
-  const memoryRecords = payload.memoryRecords.filter((record) => record.logicalId !== logicalId);
-  if (memoryRecords.length === payload.memoryRecords.length) return { payload, changed: false };
+  if (!memoryChanged && !extras.changed) return { payload, changed: false };
+  const summary = {
+    ...payload.summary,
+    ...(memoryRecords === undefined ? {} : { memoryRecords: memoryRecords.length }),
+    ...extras.summaryPatch,
+  };
   return {
     payload: {
       ...payload,
-      memoryRecords,
-      summary: { ...payload.summary, memoryRecords: memoryRecords.length },
+      ...(memoryRecords === undefined ? {} : { memoryRecords }),
+      ...extras.patch,
+      summary,
     },
     changed: true,
   };

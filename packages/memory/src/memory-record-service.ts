@@ -31,6 +31,8 @@ import {
   type MemoryRecordHeaderRow, type MemoryRecordVersionRow, type PrivacyAuditRow, type TaskStateRow,
 } from './memory-record-store.ts';
 import { rewriteExportPayloadForRecordDeletion } from './portability.ts';
+import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
+import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
 import { createHash } from 'node:crypto';
 import { cascadeMemoryForget, evidenceIdsForForgottenVersions } from './correct-forget-cascade.ts';
 import { safeErrorCode } from './diagnostics.ts';
@@ -1153,6 +1155,18 @@ export async function forgetMemoryRecord(
       const evidenceIds = evidenceIdsForForgottenVersions(versionRows);
       db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
       cascadeCounts = cascadeMemoryForget(db, logicalId as string, versionRows.map((row) => row.version_id), evidenceIds, now);
+      // T11: entity mentions/aliases, conflict cases and world experiments cascade in the same transaction.
+      const entityPurge = purgeMemoryEntitiesForMemory(db, 'record', logicalId as string);
+      const conflictCases = purgeConflictCasesReferencing(db, [logicalId as string, ...versionRows.map((row) => row.version_id)], evidenceIds);
+      const worldExperiments = purgeWorldExperimentsForMemory(db, logicalId as string, evidenceIds);
+      cascadeCounts = {
+        ...cascadeCounts,
+        ...(entityPurge.mentions > 0 ? { entityMentions: entityPurge.mentions } : {}),
+        ...(entityPurge.entities > 0 ? { entities: entityPurge.entities } : {}),
+        ...(entityPurge.aliases > 0 ? { entityAliases: entityPurge.aliases } : {}),
+        ...(conflictCases > 0 ? { conflictCases } : {}),
+        ...(worldExperiments > 0 ? { worldExperiments } : {}),
+      };
       nonzeroCascade = Object.fromEntries(Object.entries(cascadeCounts).filter(([, value]) => value > 0));
       db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId);
       db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId);
@@ -1223,6 +1237,9 @@ export function purgeMemoryRecordsForEvidence(
     const header = getRecordHeader(db, logicalId);
     if (header === undefined) continue;
     db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
+    purgeMemoryEntitiesForMemory(db, 'record', logicalId);
+    purgeConflictCasesReferencing(db, [logicalId, ...rows.map((row) => row.version_id)], evidenceIds);
+    purgeWorldExperimentsForMemory(db, logicalId, evidenceIds);
     const removedVersions = Number(db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId).changes);
     const removedRecords = Number(db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId).changes);
     if (removedRecords > 0) {

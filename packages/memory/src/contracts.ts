@@ -275,6 +275,11 @@ export interface MemoryEnvelopeForgetCounts {
   readonly exportCopiesRewritten: number;
   readonly exportCopiesDeleted: number;
   readonly consolidationArtifacts: number;
+  readonly entityMentions?: number | undefined;
+  readonly entities?: number | undefined;
+  readonly entityAliases?: number | undefined;
+  readonly conflictCases?: number | undefined;
+  readonly worldExperiments?: number | undefined;
 }
 
 export interface MemoryEnvelopeForgetResult {
@@ -382,8 +387,16 @@ export interface MemorySearchQuery {
   /** Sensitivity levels allowed in the candidate set. `secret` is never searchable. */
   readonly sensitivities?: readonly MemorySensitivity[] | undefined;
   readonly includeHistory?: boolean | undefined;
-  /** Optional evaluation instant (ISO) for validity/recorded-time filtering; defaults to the injected clock. */
+  /** Optional evaluation instant (ISO, may carry any timezone offset) for validity/recorded-time filtering; defaults to the injected clock. */
   readonly asOf?: string | undefined;
+  /** Temporal intent: current (valid at asOf), past (ended/historical before asOf), upcoming (validFrom after asOf). */
+  readonly intent?: import('./entities-conflicts-contracts.ts').TemporalIntent | undefined;
+  /** Alias of intent for callers that name the temporal intent explicitly. */
+  readonly temporalIntent?: import('./entities-conflicts-contracts.ts').TemporalIntent | undefined;
+  /** Half-open validity window intersection [from, to]; records without validity times use asserted time. */
+  readonly timeRange?: import('./entities-conflicts-contracts.ts').MemoryTimeRange | undefined;
+  /** Entity names/aliases to constrain results to (scope-local, merge-aware, never translated). */
+  readonly entities?: readonly string[] | undefined;
   readonly limit?: number | undefined;
   /** Relation types the bounded graph expansion may traverse. Omit to allow every typed edge. */
   readonly relations?: readonly string[] | undefined;
@@ -1352,6 +1365,9 @@ export interface MemoryExportSummary {
   readonly taskExperiences: number;
   readonly memorySkills: number;
   readonly memoryRecords?: number | undefined;
+  readonly entities?: number | undefined;
+  readonly conflictCases?: number | undefined;
+  readonly worldExperiments?: number | undefined;
   readonly excludedSecretSensitivity: number;
   readonly excludedSecretLikeContent: number;
 }
@@ -1401,6 +1417,14 @@ export interface MemoryExportPayload {
   readonly memorySkills: readonly MemorySkillRecord[];
   /** Immutable version chain of context-rich records (v2); read-only views/task states are not exported. */
   readonly memoryRecords?: readonly import('./record-contracts.ts').ContextMemoryRecord[] | undefined;
+  /** T11 derived entity index, aliases and memory links (scope-scoped, secret-like content excluded). */
+  readonly entities?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly entityAliases?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  readonly memoryEntities?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  /** T11 typed conflict adjudication records (policy-engine written, no secret-like content). */
+  readonly conflictCases?: readonly import('./entities-conflicts-contracts.ts').ConflictCase[] | undefined;
+  /** T11 command/budget-only world experiments and their verification result refs. */
+  readonly worldExperiments?: readonly Readonly<Record<string, unknown>>[] | undefined;
   readonly summary: MemoryExportSummary;
 }
 
@@ -1465,6 +1489,13 @@ export interface MemoryDeletionCounts {
   /** Context MemoryRecord logical records cascaded because all their evidence was deleted. */
   readonly memoryRecords?: number | undefined;
   readonly memoryRecordVersions?: number | undefined;
+  /** T11 entity mentions/entities/aliases cascaded by this delete. */
+  readonly entityMentions?: number | undefined;
+  readonly entities?: number | undefined;
+  readonly entityAliases?: number | undefined;
+  /** T11 conflict cases removed because they referenced the deleted memory/evidence. */
+  readonly conflictCases?: number | undefined;
+  readonly worldExperiments?: number | undefined;
 }
 
 export interface MemoryDeletionAuditEntry {

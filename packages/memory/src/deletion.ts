@@ -7,6 +7,8 @@ import type { RetrievalIndex } from './retrieval.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import type { SqliteDatabase } from './sqlite-backend.ts';
 import { countMemoryRecordEvidenceReferences, purgeMemoryRecordsForEvidence } from './memory-record-service.ts';
+import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
+import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
 
 export interface PurgeCommitmentOptions {
   readonly actor: string;
@@ -233,6 +235,10 @@ export function purgeCommitment(
       } catch { warnings.push('graph-purge-unavailable'); }
     }
 
+    // T11: entity mentions/aliases/entities and conflict cases/world experiments tied to the deleted memory.
+    const entityPurge = purgeMemoryEntitiesForMemory(db, 'commitment', row.id, deletedEvidenceIds);
+    const conflictCases = purgeConflictCasesReferencing(db, [row.id], deletedEvidenceIds);
+    const worldExperiments = purgeWorldExperimentsForMemory(db, row.id, deletedEvidenceIds);
     const commitmentEvidence = Number(db.prepare('DELETE FROM commitment_evidence WHERE commitment_id = ?').run(row.id).changes);
     // Consolidation artifacts are derived summaries that may synthesize deleted content; purge all
     // of them on any hard delete so no residual derived-text copy survives. They rebuild on compaction.
@@ -261,6 +267,11 @@ export function purgeCommitment(
       fts, vectorEntries, vectorRows, graphEdges, relations, exportCopiesRewritten, exportCopiesDeleted,
       envelopeBlocks, envelopes,
       ...(purgedRecords.records > 0 ? { memoryRecords: purgedRecords.records, memoryRecordVersions: purgedRecords.versions } : {}),
+      ...(entityPurge.mentions > 0 ? { entityMentions: entityPurge.mentions } : {}),
+      ...(entityPurge.entities > 0 ? { entities: entityPurge.entities } : {}),
+      ...(entityPurge.aliases > 0 ? { entityAliases: entityPurge.aliases } : {}),
+      ...(conflictCases > 0 ? { conflictCases } : {}),
+      ...(worldExperiments > 0 ? { worldExperiments } : {}),
     };
 
     ledger.insertDeletionAudit({
@@ -343,6 +354,9 @@ export function purgeEnvelope(
     }
     try { retrieval?.syncIfNeeded(); } catch { warnings.push('derived-resync-failed'); }
     const consolidationArtifacts = ledger.clearConsolidationArtifacts();
+    const entityPurge = purgeMemoryEntitiesForMemory(db, '', '', evidenceIds);
+    const conflictCases = purgeConflictCasesReferencing(db, [], evidenceIds);
+    const experiments = purgeWorldExperimentsForMemory(db, '', evidenceIds);
     const copies = rewritePluginExportCopies(ledger, null, evidenceIds);
     counts = {
       envelopes: envelopesDeleted,
@@ -351,6 +365,11 @@ export function purgeEnvelope(
       exportCopiesRewritten: copies.rewritten,
       exportCopiesDeleted: copies.deleted,
       consolidationArtifacts,
+      ...(entityPurge.mentions > 0 ? { entityMentions: entityPurge.mentions } : {}),
+      ...(entityPurge.entities > 0 ? { entities: entityPurge.entities } : {}),
+      ...(entityPurge.aliases > 0 ? { entityAliases: entityPurge.aliases } : {}),
+      ...(conflictCases > 0 ? { conflictCases } : {}),
+      ...(experiments > 0 ? { worldExperiments: experiments } : {}),
     };
     removed = envelopesDeleted > 0;
   });
