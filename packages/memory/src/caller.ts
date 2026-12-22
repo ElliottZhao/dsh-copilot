@@ -114,7 +114,8 @@ export interface SubagentLineageInfo {
   readonly local?: boolean;
 }
 
-function sessionIsSubagent(session: SessionLike): boolean {
+/** Session-header based subagent classification shared by lifecycle collaborators. */
+export function isSubagentSession(session: SessionLike): boolean {
   return session.header?.origin === 'subagent'
     || (typeof session.header?.delegationDepth === 'number' && session.header.delegationDepth > 0);
 }
@@ -238,7 +239,7 @@ export class CallerScopeRuntime {
       projectId: resolveProjectId(cwd),
       taskId: this.taskIdForSession(session.id),
       cwd,
-      isSubagent: sessionIsSubagent(session),
+      isSubagent: isSubagentSession(session),
     };
   }
 
@@ -247,7 +248,7 @@ export class CallerScopeRuntime {
       throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory recall requires a live agent session');
     }
     const cwd = this.resolveCwd(session);
-    const isSubagent = sessionIsSubagent(session);
+    const isSubagent = isSubagentSession(session);
     let taskId: string | undefined;
     if (isSubagent) taskId = this.taskIdForSession(session.id);
     else if (typeof turn === 'number') taskId = this.taskIdForTurn(session.id, turn);
