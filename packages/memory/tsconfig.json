@@ -19,6 +19,7 @@
     "rewriteRelativeImportExtensions": true,
     "declaration": true,
     "sourceMap": true,
+    "stripInternal": true,
     "skipLibCheck": true
   },
   "include": [

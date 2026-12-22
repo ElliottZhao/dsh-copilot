@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-offline-eval",
+  "fixtureVersion": 1,
+  "runtime": {
+    "nodeMajor": 26,
+    "deterministicClock": "2026-03-01T00:00:00.000Z",
+    "deterministicIds": "prefix-counters",
+    "offlineNetworkGuard": "global-fetch-throws"
+  },
+  "scenarios": [
+    {
+      "name": "conflict",
+      "status": "pass",
+      "checks": {
+        "passed": 72,
+        "failed": 0
+      },
+      "failures": []
+    },
+    {
+      "name": "expiry",
+      "status": "pass",
+      "checks": {
+        "passed": 44,
+        "failed": 0
+      },
+      "failures": []
+    },
+    {
+      "name": "cross-scope",
+      "status": "pass",
+      "checks": {
+        "passed": 60,
+        "failed": 0
+      },
+      "failures": []
+    },
+    {
+      "name": "retrieval",
+      "status": "pass",
+      "checks": {
+        "passed": 33,
+        "failed": 0
+      },
+      "failures": []
+    },
+    {
+      "name": "deletion",
+      "status": "pass",
+      "checks": {
+        "passed": 43,
+        "failed": 0
+      },
+      "failures": []
+    },
+    {
+      "name": "task-experience",
+      "status": "pass",
+      "checks": {
+        "passed": 102,
+        "failed": 0
+      },
+      "failures": []
+    },
+    {
+      "name": "coding-task",
+      "status": "pass",
+      "checks": {
+        "passed": 24,
+        "failed": 0
+      },
+      "failures": []
+    }
+  ],
+  "summary": {
+    "total": 7,
+    "passed": 7,
+    "failed": 0,
+    "checksPassed": 378,
+    "checksFailed": 0,
+    "networkAttempts": 0
+  },
+  "privacy": {
+    "contentFree": true,
+    "denylistChecked": 30,
+    "leakedCount": 0
+  }
+}

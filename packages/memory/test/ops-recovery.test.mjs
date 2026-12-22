@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+// DB-mechanics/fault-injection fixtures are confined to test-support/db-faults.mjs; behavioral assertions use public contracts.
+import { openRawDb } from '../test-support/db-faults.mjs';
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +47,7 @@ function volatileUpdate(mounted, patch) {
 }
 
 function mutateLedger(home, sql) {
-  const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
+  const db = openRawDb(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     db.exec(sql);
@@ -302,7 +303,7 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     const dataDir = join(home, 'data', 'dsh-copilot-memory');
     mkdirSync(dataDir, { recursive: true });
     const ledgerFile = join(dataDir, 'memory.sqlite');
-    const legacyDb = new DatabaseSync(ledgerFile);
+    const legacyDb = openRawDb(ledgerFile);
     try {
       legacyDb.exec(`
         PRAGMA journal_mode = WAL;
@@ -313,8 +314,8 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     } finally {
       legacyDb.close();
     }
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6]);
-    assert.equal(CURRENT_SCHEMA_VERSION, 6);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(CURRENT_SCHEMA_VERSION, 7);
     let migrationError;
     try {
       new MemoryLedger(ledgerFile);
@@ -325,7 +326,7 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     assert.equal(migrationError.code, 'MEMORY_MIGRATION_FAILED');
     assert.match(migrationError.message, /6/);
     assert.equal(/memory_skills|SELECT|INSERT|migration-failure-preserves/.test(migrationError.message), false, 'diagnostic is sanitized');
-    const afterFailure = new DatabaseSync(ledgerFile);
+    const afterFailure = openRawDb(ledgerFile);
     try {
       assert.equal(afterFailure.prepare('PRAGMA user_version').get().user_version, 5, 'failed migration rolled back version bump');
       assert.equal(afterFailure.prepare('SELECT value FROM legacy_marker').get().value, 'migration-failure-preserves-this-row');
@@ -367,7 +368,7 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     });
     await service.whenIdle();
     assert.equal(service.getStatus().counts.total, 0);
-    const finalDb = new DatabaseSync(ledgerFile);
+    const finalDb = openRawDb(ledgerFile);
     try {
       assert.equal(finalDb.prepare('PRAGMA user_version').get().user_version, 5);
       assert.equal(finalDb.prepare('SELECT COUNT(*) AS n FROM legacy_marker').get().n, 1);
@@ -672,7 +673,7 @@ test('configured busy timeout bounds a locked writer without corrupting state an
     volatileUpdate(mounted, { busyTimeoutMs: 40 });
     assert.equal(mounted.service.getStatus().storage.busyTimeoutMs, 40);
     const file = join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite');
-    const blocker = new DatabaseSync(file);
+    const blocker = openRawDb(file);
     try {
       blocker.exec('BEGIN IMMEDIATE');
       const started = Date.now();

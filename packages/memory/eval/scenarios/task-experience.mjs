@@ -49,9 +49,9 @@ export async function runTaskExperience(fixture) {
       id: fx.child1.id, local: true, stopReason: 'completed',
       lastAssistantMessage: [{ type: 'text', text: fx.child1.replyText }],
     });
-    const synchronousCount = (await service.listTaskExperiences()).length;
+    const synchronousCount = (await service.listTaskExperiencesForReview(100)).length;
     await service.whenIdle();
-    const firstList = await service.listTaskExperiences();
+    const firstList = await service.listTaskExperiencesForReview(100);
     const first = firstList[0];
     const projectCaller = { userId: 'owner', sessionId: fx.parentSessionId, taskId: `${fx.parentSessionId}:turn:${fx.parentTurn}`, projectId };
     const nextTaskCaller = { userId: 'owner', sessionId: fx.parentSessionId, taskId: `${fx.parentSessionId}:turn:${fx.parentTurn + 1}`, projectId };
@@ -113,7 +113,7 @@ export async function runTaskExperience(fixture) {
       lastAssistantMessage: [{ type: 'text', text: fx.child1.replyText }],
     });
     await service.whenIdle();
-    const duplicateList = await service.listTaskExperiences();
+    const duplicateList = await service.listTaskExperiencesForReview(100);
     const idempotent = {
       countAfterDuplicate: duplicateList.length,
       sameId: duplicateList[0]?.id === first?.id,
@@ -130,8 +130,8 @@ export async function runTaskExperience(fixture) {
       lastAssistantMessage: [{ type: 'text', text: fx.child2.lastAssistant }],
     });
     await service.whenIdle();
-    const afterNegativeList = await service.listTaskExperiences();
-    const negative = await service.getTaskExperienceByActivation(fx.child2.id, fx.child2.runId);
+    const afterNegativeList = await service.listTaskExperiencesForReview(100);
+    const negative = afterNegativeList.find((entry) => entry.childSessionId === fx.child2.id && entry.runId === fx.child2.runId);
     const negativeCancelled = await service.promoteTaskExperience({ id: negative.id, kind: 'fact', userConfirmed: true }, projectCaller);
     const negativeObs = {
       countAfterNegative: afterNegativeList.length,

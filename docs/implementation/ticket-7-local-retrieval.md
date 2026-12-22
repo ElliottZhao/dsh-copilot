@@ -72,7 +72,7 @@
 - `memory_remember` 参数：`content`（1..4000）、`kind`、可选 `scope`；只产生候选并返回 id/status，或 `{accepted:false, code, reason}`（如 `MEMORY_CONTENT_BLOCKED`、`MEMORY_INVALID_INPUT`）。
 - 服务层同样拒绝超长内容（>4000）与超长查询（>500），错误消息为固定文案，不回显查询/内容/秘密原文；工具层把 `MemoryError.code` 保留在抛出的结构化错误上。
 - 既有的 secret 模式拦截、scope 身份校验、`MEMORY_SCOPE_INVALID`/`MEMORY_SCOPE_UNAVAILABLE`/`MEMORY_INVALID_INPUT`/`MEMORY_CONTEXT_UNAVAILABLE`/`MEMORY_LEDGER_UNAVAILABLE` 均保持不变。
-- 风险：DSH `dsh-tools` 管线只对 `HarnessError` 子类保留 `error.code`，本包沿用 #2 的 `MemoryError extends Error`；在真实 Host 工具结果中 `info.code` 可能为 `UNKNOWN`（仍被捕获为结构化工具错误，不会变成未捕获异常）。服务层/直接工具契约的错误码是稳定的；如后续需要 Host 级稳定 code，可再引入 HarnessError 适配。
+- 已修复（2026-12-22 复核）：`MemoryError` 现在继承 `@deepseek-ai/dsh-error` 的 `HarnessError`，并在 Host 进程中复用已加载的 Host `HarnessError` 基类以保持 `instanceof` 同一性；真实 DSH `tools/result` 观测证据为 `name: MemoryError / code: MEMORY_INVALID_INPUT`（此前为 `null`）。服务层/直接工具/真实 Host 管线均保留稳定错误码。
 
 ## 6. 设置页搜索入口与真实页面验证
 
@@ -110,5 +110,5 @@
 - 与 #4/#5/#6 并行：若它们新增直接写 `commitments` 的路径（绕过 `createCommitment`），`syncIfNeeded()` 的行数漂移检测会在下次检索时重建 FTS 索引；若只更新内容不改行数，需在合并时确保调用 `retrieval.indexCommitment` 或显式 `rebuildRetrievalIndex()`。
 - `stale` 标记与敏感级写入 API 尚未由本工单引入（#5/#11 可扩展）；测试通过 SQLite 夹具直接置状态/validity/sensitivity 来验证过滤语义。
 - 预算 token 为启发式估算（Han=1、其它=0.25），并非宿主 tokenizer 精确计数。
-- 真实 Host 工具管线可能把非 `HarnessError` 的抛出错误 code 映射为 `UNKNOWN`（见第 5 节）；错误仍是结构化的工具失败。
+- Host 工具管线已验证保留 `MemoryError` 的 `info.name/info.code`（`visibility-error-codes.log` 的隔离观测，见 `review-fixes.md`）；结构化模型文本仍不包含密钥或原文。
 - 真实页面验证使用了隔离 `DSH_HOME` 与 `link:` 安装，不修改用户 desktop profile 与仓库外代码；验证产物（profile、截图、脚本）位于实现 notes 目录。

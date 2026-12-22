@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+// DB-mechanics/fault-injection fixtures are confined to test-support/db-faults.mjs; behavioral assertions use public contracts.
+import { openRawDb } from '../test-support/db-faults.mjs';
 import { join } from 'node:path';
 import * as sqliteVec from 'sqlite-vec';
 import {
@@ -18,7 +19,7 @@ function mutateLedger(home, sql, params = []) {
 }
 
 function openDb(home) {
-  const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'), { allowExtension: true });
+  const db = openRawDb(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'), { allowExtension: true });
   sqliteVec.load(db);
   return db;
 }
@@ -75,7 +76,9 @@ test('vec0 KNN uses fixed synthetic vectors with stable ids and real sqlite-vec 
       'semantic-only-probe': [1, 0, 0],
     };
     const provider = makeMapProvider('fixed-embed-v1', 3, vectors);
-    const status = await service.setEmbeddingProvider(provider);
+    await service.setEmbeddingProvider(provider);
+    await service.whenExternalEmbeddingsSettled();
+    const status = service.getRetrievalStatus();
     assert.equal(status.vectors.available, true);
     assert.equal(status.vectors.active.model, 'fixed-embed-v1');
     assert.equal(status.vectors.active.dimension, 3);
@@ -146,6 +149,7 @@ test('vec0 KNN uses fixed synthetic vectors with stable ids and real sqlite-vec 
     // Write-side sync embeds a new commitment incrementally and keeps its stable id associated with the new rowid.
     const zeta = await service.rememberCandidate({ kind: 'fact', content: 'zeta vector kernel', scope: 'user' }, caller);
     assert.equal(zeta.accepted, true);
+    await service.whenExternalEmbeddingsSettled();
     const afterWrite = service.getRetrievalStatus();
     assert.equal(afterWrite.vectors.fresh, 7);
     assert.equal(afterWrite.vectors.pending, 0);
@@ -174,7 +178,9 @@ test('switching embedding model marks old vectors stale, never mixes spaces and 
     const providerA = makeMapProvider('model-a', 3, {
       'alpha node one': [1, 0, 0], 'beta node two': [0, 1, 0], 'spaceprobe': [1, 0, 0],
     });
-    const statusA = await service.setEmbeddingProvider(providerA);
+    await service.setEmbeddingProvider(providerA);
+    await service.whenExternalEmbeddingsSettled();
+    const statusA = service.getRetrievalStatus();
     assert.equal(statusA.vectors.fresh, 2);
     const beforeSwitch = await service.search({ query: 'spaceprobe', scope: 'user', limit: 10 }, caller);
     assert.equal(beforeSwitch.items[0].id, a.record.id);
@@ -184,7 +190,9 @@ test('switching embedding model marks old vectors stale, never mixes spaces and 
     const providerB = makeMapProvider('model-b', 3, {
       'alpha node one': [0, 0, 1], 'beta node two': [0.95, 0.05, 0], 'spaceprobe': [1, 0, 0],
     });
-    const statusB = await service.setEmbeddingProvider(providerB);
+    await service.setEmbeddingProvider(providerB);
+    await service.whenExternalEmbeddingsSettled();
+    const statusB = service.getRetrievalStatus();
     assert.equal(statusB.vectors.active.model, 'model-b');
     assert.equal(statusB.vectors.fresh, 2);
     assert.equal(statusB.vectors.stale, 2, 'old model vectors are marked stale');
@@ -203,7 +211,9 @@ test('switching embedding model marks old vectors stale, never mixes spaces and 
     const providerC = makeMapProvider('model-c', 4, {
       'alpha node one': [0, 0, 0, 1], 'beta node two': [0.9, 0.1, 0, 0], 'spaceprobe': [1, 0, 0, 0],
     });
-    const statusC = await service.setEmbeddingProvider(providerC);
+    await service.setEmbeddingProvider(providerC);
+    await service.whenExternalEmbeddingsSettled();
+    const statusC = service.getRetrievalStatus();
     assert.equal(statusC.vectors.active.model, 'model-c');
     assert.equal(statusC.vectors.active.dimension, 4);
     assert.equal(statusC.vectors.fresh, 2);
@@ -349,6 +359,7 @@ test('local fusion dedupes multi-path hits and calibrates source trust and fresh
       return [0, 0, 1];
     });
     await service.setEmbeddingProvider(provider);
+    await service.whenExternalEmbeddingsSettled();
     const fused = await service.search({ query: 'fusionmark needle', scope: 'user', limit: 20 }, caller);
     assert.equal(fused.items.length, 20);
     assert.equal(new Set(fused.items.map((item) => item.id)).size, 20, 'the same commitment is returned once even when several paths hit it');
@@ -409,12 +420,15 @@ test('model switch with a failing embedder falls back to lexical/graph and flags
       'stalemark alpha record': [1, 0], 'stalemark beta record': [0, 1], 'staleprobe': [1, 0],
     });
     await service.setEmbeddingProvider(providerA);
+    await service.whenExternalEmbeddingsSettled();
     const working = await service.search({ query: 'stalemark', scope: 'user', limit: 10 }, caller);
     assert.equal(working.items.length, 2);
     assert.equal(working.items.every((item) => item.flags.stale === false), true);
 
     const failingProvider = makeProvider('stale-model-b', 2, () => { throw new Error('embedding endpoint down'); });
-    const failedStatus = await service.setEmbeddingProvider(failingProvider);
+    await service.setEmbeddingProvider(failingProvider);
+    await service.whenExternalEmbeddingsSettled();
+    const failedStatus = service.getRetrievalStatus();
     assert.equal(failedStatus.vectors.active.model, 'stale-model-b');
     assert.equal(failedStatus.vectors.fresh, 0);
     assert.equal(failedStatus.vectors.pending, 2);
@@ -432,7 +446,9 @@ test('model switch with a failing embedder falls back to lexical/graph and flags
     const repaired = makeMapProvider('stale-model-b', 2, {
       'stalemark alpha record': [1, 0], 'stalemark beta record': [0, 1], 'staleprobe': [1, 0],
     });
-    const repairedStatus = await service.setEmbeddingProvider(repaired);
+    await service.setEmbeddingProvider(repaired);
+    await service.whenExternalEmbeddingsSettled();
+    const repairedStatus = service.getRetrievalStatus();
     assert.equal(repairedStatus.vectors.fresh, 2);
     assert.equal(repairedStatus.vectors.pending, 0);
     assert.equal(repairedStatus.vectors.stale, 2);
@@ -462,6 +478,7 @@ test('rebuild restores FTS, vector and graph indexes from the ledger without dam
       'rebuild alpha anchor': [1, 0], 'rebuild beta linked': [0, 1], 'rebuildprobe': [1, 0],
     });
     await service.setEmbeddingProvider(provider);
+    await service.whenExternalEmbeddingsSettled();
     const vectorBaseline = await service.search({ query: 'rebuildprobe', scope: 'user', limit: 10 }, caller);
     assert.deepEqual(vectorBaseline.items.map((item) => item.id), [a.record.id, b.record.id]);
     const graphBaseline = await service.search({ query: 'rebuild alpha anchor', scope: 'user', limit: 10 }, caller);
@@ -501,6 +518,7 @@ test('rebuild restores FTS, vector and graph indexes from the ledger without dam
     // A failing vector recompute must not touch the ledger, and FTS/graph still rebuild independently.
     const failingProvider = makeProvider('rebuild-model', 2, () => { throw new Error('embedding offline'); });
     await service.setEmbeddingProvider(failingProvider);
+    await service.whenExternalEmbeddingsSettled();
     mutateLedger(home, 'CREATE TRIGGER graph_edges_fail BEFORE INSERT ON graph_edges BEGIN SELECT RAISE(ABORT, \'graph insert blocked\'); END');
     const failingReport = await service.rebuildRetrievalIndex();
     assert.equal(failingReport.fts.ok, true);
@@ -522,6 +540,7 @@ test('rebuild restores FTS, vector and graph indexes from the ledger without dam
     // Recover: drop the failing trigger, repair the provider, rebuild again.
     mutateLedger(home, 'DROP TRIGGER graph_edges_fail');
     await service.setEmbeddingProvider(provider);
+    await service.whenExternalEmbeddingsSettled();
     const recovered = await service.rebuildRetrievalIndex();
     assert.equal(recovered.fts.ok, true);
     assert.equal(recovered.graph.ok, true);
@@ -557,6 +576,7 @@ test('missing retrieval paths stay independent: no provider, no lexical match, a
       return [1, 0];
     });
     await service.setEmbeddingProvider(flaky);
+    await service.whenExternalEmbeddingsSettled();
     const degradedQuery = await service.search({ query: 'pathprobe', scope: 'user', limit: 10 }, caller);
     assert.deepEqual(degradedQuery.items.map((item) => item.id).sort(), [seed.record.id, linked.record.id].sort());
 

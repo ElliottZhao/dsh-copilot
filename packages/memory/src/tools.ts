@@ -739,6 +739,7 @@ export function createMemoryTools(
         content: { type: 'string', minLength: 1, maxLength: MAX_MEMORY_CONTENT_CHARS, description: 'Concise, self-contained statement to remember.' },
         kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Commitment kind: fact, decision, preference, or constraint.' },
         scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope type. The concrete scope id always comes from the session context; ids supplied by the model are rejected.' },
+        evidenceRefs: { type: 'array', maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 128 }, description: 'Optional existing evidence ids in the caller-visible scope to link as supporting provenance.' },
       },
       required: ['content', 'kind'],
     },
@@ -802,6 +803,14 @@ export function createMemoryTools(
         if (typeof kind !== 'string' || !(MEMORY_KINDS as readonly string[]).includes(kind)) {
           throw new MemoryError('MEMORY_INVALID_INPUT', 'kind must be one of fact, decision, preference, constraint');
         }
+        let evidenceRefs: string[] | undefined;
+        if (raw.evidenceRefs !== undefined) {
+          if (!Array.isArray(raw.evidenceRefs) || raw.evidenceRefs.length > 8
+            || raw.evidenceRefs.some((entry) => typeof entry !== 'string' || entry.length === 0 || entry.length > 128)) {
+            throw new MemoryError('MEMORY_INVALID_INPUT', 'evidenceRefs must be an array of up to 8 bounded evidence ids');
+          }
+          evidenceRefs = raw.evidenceRefs as string[];
+        }
         const caller = checkContext(exec, scopeRuntime);
         let scope: MemoryScope;
         try {
@@ -824,7 +833,10 @@ export function createMemoryTools(
             notice: MEMORY_NOTICE,
           };
         }
-        const result = await service.rememberCandidate({ content, kind: kind as MemoryKind, scope }, caller);
+        const result = await service.rememberCandidate({
+          content, kind: kind as MemoryKind, scope,
+          ...(evidenceRefs === undefined ? {} : { evidenceRefs }),
+        }, caller);
         if (!result.accepted || result.record === undefined) {
           return {
             accepted: false,

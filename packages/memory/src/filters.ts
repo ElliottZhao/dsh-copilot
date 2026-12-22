@@ -1,5 +1,5 @@
 /** Shared hard-filter SQL builder: structured filters always run before lexical, vector or graph ranking. */
-import type { MemoryKind, MemorySensitivity, MemoryStatus } from './contracts.ts';
+import { HISTORICAL_MEMORY_STATUSES, type MemoryKind, type MemorySensitivity, type MemoryStatus } from './contracts.ts';
 
 export interface HardFilterInput {
   /** Undefined means the trusted local owner console may see every scope. */
@@ -45,7 +45,8 @@ export function buildHardFilterSql(input: HardFilterInput, commitmentAlias = 'c'
     params.push(...statuses);
   }
   if (!input.includeHistory) {
-    clauses.push(`${commitmentAlias}.status NOT IN ('superseded', 'retracted', 'archived', 'rejected')`);
+    clauses.push(`${commitmentAlias}.status NOT IN (${HISTORICAL_MEMORY_STATUSES.map(() => '?').join(', ')})`);
+    params.push(...HISTORICAL_MEMORY_STATUSES);
     clauses.push(`(${commitmentAlias}.valid_to IS NULL OR ${commitmentAlias}.valid_to > ?)`);
     params.push(input.now);
     clauses.push(`(${commitmentAlias}.valid_from IS NULL OR ${commitmentAlias}.valid_from <= ?)`);

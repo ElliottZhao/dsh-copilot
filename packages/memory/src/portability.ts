@@ -6,6 +6,7 @@ import {
   MEMORY_SENSITIVITIES,
   MEMORY_SCOPE_TYPES,
   MEMORY_STATUSES,
+  MEMORY_SKILL_STATUSES,
   type MemoryDerivation,
   type MemoryExportCommitment,
   type MemoryExportEvidence,
@@ -13,6 +14,13 @@ import {
   type MemoryExportPayload,
   type MemoryExportRelation,
   type MemoryExportRevision,
+  type MemoryExportTaskExperience,
+  type MemorySkillRecord,
+  type MemorySkillStatus,
+  type TaskExperienceEvidenceRef,
+  type TaskExperienceLineage,
+  type TaskExperienceOutcome,
+  type TaskExperienceStatus,
   type MemoryImportError,
   type MemoryKind,
   type MemoryScope,
@@ -22,6 +30,7 @@ import {
 import { RELATION_PATTERN } from './graph-index.ts';
 import type { EvidenceRow, MemoryLedger, RevisionRow } from './ledger.ts';
 import { containsSecretLikeText } from './secrets.ts';
+import { memorySkillRecord } from './skill-review.ts';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,6 +60,58 @@ function isoDate(value: unknown): string | undefined {
 
 function safeString(value: unknown, max = 4_000): string | undefined {
   return typeof value === 'string' && value.length <= max ? value : undefined;
+}
+
+function parseJsonStringArray(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonEvidenceRefs(value: string): TaskExperienceEvidenceRef[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    const refs: TaskExperienceEvidenceRef[] = [];
+    for (const entry of parsed) {
+      if (!isPlainObject(entry)) continue;
+      if (typeof entry.sessionId !== 'string' || typeof entry.seq !== 'number' || typeof entry.eventType !== 'string'
+        || typeof entry.sourceKind !== 'string' || typeof entry.sourceRef !== 'string' || typeof entry.time !== 'number') continue;
+      refs.push({
+        sessionId: entry.sessionId, seq: entry.seq, eventType: entry.eventType, sourceKind: entry.sourceKind,
+        sourceRef: entry.sourceRef, excerpt: typeof entry.excerpt === 'string' ? entry.excerpt : '', time: entry.time,
+        ...(typeof entry.messageId === 'string' ? { messageId: entry.messageId } : {}),
+      });
+    }
+    return refs;
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonLineage(value: string, fallback: TaskExperienceLineage): TaskExperienceLineage {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!isPlainObject(parsed)) return fallback;
+    return {
+      taskId: typeof parsed.taskId === 'string' ? parsed.taskId : fallback.taskId,
+      rootSessionId: typeof parsed.rootSessionId === 'string' ? parsed.rootSessionId : fallback.rootSessionId,
+      rootTurn: typeof parsed.rootTurn === 'number' ? parsed.rootTurn : fallback.rootTurn,
+      parentSessionId: typeof parsed.parentSessionId === 'string' ? parsed.parentSessionId : fallback.parentSessionId,
+      childSessionId: typeof parsed.childSessionId === 'string' ? parsed.childSessionId : fallback.childSessionId,
+      runId: typeof parsed.runId === 'string' ? parsed.runId : fallback.runId,
+      provider: typeof parsed.provider === 'string' ? parsed.provider : fallback.provider,
+      depth: typeof parsed.depth === 'number' ? parsed.depth : fallback.depth,
+      ancestorRunIds: Array.isArray(parsed.ancestorRunIds)
+        ? parsed.ancestorRunIds.filter((entry): entry is string => typeof entry === 'string') : [],
+      activationIndex: typeof parsed.activationIndex === 'number' ? parsed.activationIndex : 1,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 /** Build a self-consistent export of commitments, evidence, revisions and relations minus secrets. */
@@ -226,6 +287,59 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     });
   }
 
+  const taskExperiences: MemoryExportTaskExperience[] = [];
+  for (const row of ledger.listTaskExperiences()) {
+    const lineageFallback: TaskExperienceLineage = {
+      taskId: row.task_id, rootSessionId: row.root_session_id, rootTurn: row.root_turn,
+      parentSessionId: row.parent_session_id, childSessionId: row.child_session_id, runId: row.run_id,
+      provider: row.provider, depth: row.depth, ancestorRunIds: [], activationIndex: 1,
+    };
+    const taskExperience: MemoryExportTaskExperience = {
+      id: row.id,
+      status: (['candidate', 'promoted', 'rejected'].includes(row.status) ? row.status : 'candidate') as TaskExperienceStatus,
+      taskId: row.task_id,
+      projectId: row.project_id ?? undefined,
+      childSessionId: row.child_session_id,
+      runId: row.run_id,
+      provider: row.provider,
+      parentSessionId: row.parent_session_id,
+      rootSessionId: row.root_session_id,
+      rootTurn: row.root_turn,
+      depth: row.depth,
+      stopReason: row.stop_reason,
+      outcome: (row.outcome === 'negative_candidate' ? 'negative_candidate' : 'success') as TaskExperienceOutcome,
+      resultSummary: row.result_summary,
+      validatedFindings: parseJsonStringArray(row.validated_findings_json),
+      failureModes: parseJsonStringArray(row.failure_modes_json),
+      lessons: parseJsonStringArray(row.lessons_json),
+      evidenceRefs: parseJsonEvidenceRefs(row.evidence_refs_json),
+      lineage: parseJsonLineage(row.lineage_json, lineageFallback),
+      promotionMethod: row.promotion_method ?? undefined,
+      promotedCommitmentId: row.promoted_commitment_id ?? undefined,
+      promotedAt: row.promoted_at ?? undefined,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      recordedAt: row.recorded_at,
+      updatedAt: row.updated_at,
+    };
+    if (containsSecretLikeText(JSON.stringify(taskExperience))) {
+      excludedSecretLikeContent += 1;
+      continue;
+    }
+    taskExperiences.push(taskExperience);
+  }
+
+  const memorySkills: MemorySkillRecord[] = [];
+  for (const row of ledger.listSkills()) {
+    const record = memorySkillRecord(ledger, row);
+    const portable: MemorySkillRecord = { ...record, filePath: undefined };
+    if (containsSecretLikeText(JSON.stringify(portable))) {
+      excludedSecretLikeContent += 1;
+      continue;
+    }
+    memorySkills.push(portable);
+  }
+
   return {
     format: MEMORY_EXPORT_FORMAT,
     formatVersion: MEMORY_EXPORT_FORMAT_VERSION,
@@ -236,11 +350,15 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     evidence,
     revisions,
     relations,
+    taskExperiences,
+    memorySkills,
     summary: {
       commitments: commitments.length,
       evidence: evidence.length,
       revisions: revisions.length,
       relations: relations.length,
+      taskExperiences: taskExperiences.length,
+      memorySkills: memorySkills.length,
       excludedSecretSensitivity,
       excludedSecretLikeContent,
     },
@@ -251,6 +369,9 @@ export interface ImportExistingIds {
   readonly commitmentIds: ReadonlySet<string>;
   readonly evidenceIds: ReadonlySet<string>;
   readonly relationIds: ReadonlySet<string>;
+  readonly taskExperienceIds: ReadonlySet<string>;
+  readonly skillIds: ReadonlySet<string>;
+  readonly skillNames: ReadonlySet<string>;
 }
 
 export interface ValidatedImport {
@@ -286,6 +407,10 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   if (!Array.isArray(input.evidence)) fail('$.evidence', 'bad-array', 'evidence must be an array');
   if (!Array.isArray(input.revisions)) fail('$.revisions', 'bad-array', 'revisions must be an array');
   if (!Array.isArray(input.relations)) fail('$.relations', 'bad-array', 'relations must be an array');
+  const rawTaskExperiences = input.taskExperiences === undefined ? [] : input.taskExperiences;
+  const rawMemorySkills = input.memorySkills === undefined ? [] : input.memorySkills;
+  if (!Array.isArray(rawTaskExperiences)) fail('$.taskExperiences', 'bad-array', 'taskExperiences must be an array');
+  if (!Array.isArray(rawMemorySkills)) fail('$.memorySkills', 'bad-array', 'memorySkills must be an array');
   if (typeof schemaVersion === 'number' && Number.isInteger(schemaVersion) && schemaVersion > currentSchemaVersion) {
     return { ok: false, code: 'MEMORY_IMPORT_VERSION_UNSUPPORTED', errors };
   }
@@ -295,7 +420,10 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const rawEvidence = input.evidence as unknown[];
   const rawRevisions = input.revisions as unknown[];
   const rawRelations = input.relations as unknown[];
-  if (rawCommitments.length > 20_000 || rawEvidence.length > 50_000 || rawRevisions.length > 200_000 || rawRelations.length > 50_000) {
+  const rawTaskExperiencesList = Array.isArray(input.taskExperiences) ? input.taskExperiences as unknown[] : [];
+  const rawMemorySkillsList = Array.isArray(input.memorySkills) ? input.memorySkills as unknown[] : [];
+  if (rawCommitments.length > 20_000 || rawEvidence.length > 50_000 || rawRevisions.length > 200_000 || rawRelations.length > 50_000
+    || rawTaskExperiencesList.length > 20_000 || rawMemorySkillsList.length > 5_000) {
     return {
       ok: false,
       code: 'MEMORY_IMPORT_INVALID',
@@ -471,8 +599,72 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     if (typeof entry.toId === 'string' && !endpointOk(entry.toId)) fail(path + '.toId', 'dangling-endpoint', 'toId does not resolve to an exported or existing record');
   });
 
+  const taskExperienceIds = new Set<string>();
+  const taskActivations = new Set<string>();
+  rawTaskExperiencesList.forEach((entry, index) => {
+    const path = '$.taskExperiences[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'task experience entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'task experience id is invalid');
+    else if (taskExperienceIds.has(entry.id) || existing.taskExperienceIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'task experience id is duplicated or already exists');
+    else taskExperienceIds.add(entry.id);
+    if (!['candidate', 'promoted', 'rejected'].includes(entry.status as string)) fail(path + '.status', 'bad-status', 'task experience status is invalid');
+    if (!['success', 'negative_candidate'].includes(entry.outcome as string)) fail(path + '.outcome', 'bad-outcome', 'task experience outcome is invalid');
+    for (const field of ['taskId', 'childSessionId', 'runId', 'provider', 'parentSessionId', 'rootSessionId', 'stopReason', 'resultSummary', 'startedAt', 'endedAt', 'recordedAt', 'updatedAt']) {
+      if (typeof entry[field] !== 'string' || (entry[field] as string).length > 100_000) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    }
+    for (const field of ['projectId', 'promotionMethod', 'promotedCommitmentId', 'promotedAt']) {
+      if (entry[field] !== undefined && entry[field] !== null && (typeof entry[field] !== 'string' || (entry[field] as string).length > 500)) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    }
+    if (typeof entry.rootTurn !== 'number' || !Number.isInteger(entry.rootTurn) || entry.rootTurn < 0) fail(path + '.rootTurn', 'bad-number', 'rootTurn must be a non-negative integer');
+    if (typeof entry.depth !== 'number' || !Number.isInteger(entry.depth) || entry.depth < 1) fail(path + '.depth', 'bad-number', 'depth must be a positive integer');
+    if (typeof entry.childSessionId === 'string' && typeof entry.runId === 'string') {
+      const activation = entry.childSessionId + '\u0000' + entry.runId;
+      if (taskActivations.has(activation)) fail(path, 'duplicate-activation', 'task experience activation is duplicated');
+      taskActivations.add(activation);
+    }
+    for (const field of ['validatedFindings', 'failureModes', 'lessons']) {
+      if (!Array.isArray(entry[field]) || (entry[field] as unknown[]).some((value) => typeof value !== 'string' || value.length > 4_000)) fail(path + '.' + field, 'bad-array', field + ' must be an array of bounded strings');
+    }
+    if (!Array.isArray(entry.evidenceRefs)) fail(path + '.evidenceRefs', 'bad-array', 'evidenceRefs must be an array');
+    if (!isPlainObject(entry.lineage) || typeof entry.lineage.taskId !== 'string') fail(path + '.lineage', 'bad-lineage', 'lineage must be an object with taskId');
+    if (isoDate(entry.startedAt) === undefined || isoDate(entry.endedAt) === undefined || isoDate(entry.recordedAt) === undefined || isoDate(entry.updatedAt) === undefined) {
+      fail(path, 'bad-timestamp', 'task experience timestamps must be ISO timestamps');
+    }
+    if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
+  });
+
+  const skillIds = new Set<string>();
+  const skillNames = new Set<string>();
+  rawMemorySkillsList.forEach((entry, index) => {
+    const path = '$.memorySkills[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'memory skill entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'memory skill id is invalid');
+    else if (skillIds.has(entry.id) || existing.skillIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'memory skill id is duplicated or already exists');
+    else skillIds.add(entry.id);
+    if (typeof entry.name !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.name) || entry.name.length > 80) fail(path + '.name', 'bad-name', 'memory skill name is invalid');
+    else if (skillNames.has(entry.name) || existing.skillNames.has(entry.name)) fail(path + '.name', 'duplicate-name', 'memory skill name is duplicated or already exists');
+    else skillNames.add(entry.name);
+    if (typeof entry.description !== 'string' || entry.description.length === 0 || entry.description.length > 500) fail(path + '.description', 'bad-description', 'memory skill description is invalid');
+    if (typeof entry.content !== 'string' || entry.content.length === 0 || entry.content.length > 20_000) fail(path + '.content', 'bad-content', 'memory skill content is invalid');
+    if (typeof entry.status !== 'string' || !(MEMORY_SKILL_STATUSES as readonly string[]).includes(entry.status)) fail(path + '.status', 'bad-status', 'memory skill status is invalid');
+    for (const field of ['version', 'revision']) {
+      if (typeof entry[field] !== 'number' || !Number.isInteger(entry[field]) || (entry[field] as number) < 0) fail(path + '.' + field, 'bad-number', field + ' must be a non-negative integer');
+    }
+    if (typeof entry.disableModelInvocation !== 'boolean') fail(path + '.disableModelInvocation', 'bad-boolean', 'disableModelInvocation must be a boolean');
+    if (!isPlainObject(entry.scope) || typeof entry.scope.type !== 'string' || typeof entry.scope.id !== 'string' || typeof entry.scope.label !== 'string') fail(path + '.scope', 'bad-scope', 'memory skill scope is invalid');
+    if (!isPlainObject(entry.source) || typeof entry.source.kind !== 'string' || typeof entry.source.generatorVersion !== 'string') fail(path + '.source', 'bad-source', 'memory skill source is invalid');
+    if (!Array.isArray(entry.audit)) fail(path + '.audit', 'bad-array', 'memory skill audit must be an array');
+    if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'memory skill timestamps must be ISO timestamps');
+    if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
+  });
+
   if (errors.length > 0) return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors };
-  return { ok: true, data: { payload: input as unknown as MemoryExportPayload, sourceSchemaVersion: schemaVersion as number } };
+  const payload: MemoryExportPayload = {
+    ...(input as unknown as MemoryExportPayload),
+    taskExperiences: rawTaskExperiencesList as unknown as readonly MemoryExportTaskExperience[],
+    memorySkills: rawMemorySkillsList as unknown as readonly MemorySkillRecord[],
+  };
+  return { ok: true, data: { payload, sourceSchemaVersion: schemaVersion as number } };
 }
 
 /** Rewrite one plugin-owned export/backup copy so a hard-deleted memory has no residual copy content. */
@@ -529,4 +721,3 @@ export function rewriteExportPayloadForDeletion(
   };
   return { payload: { ...payload, commitments, evidence, revisions, relations, summary }, changed: true };
 }
-

@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-real-network-benchmark",
+  "status": "completed",
+  "blocker": null,
+  "environment": {
+    "nodeVersion": "v26.14.0",
+    "platform": "win32",
+    "arch": "x64",
+    "credentialEnv": "SILICONFLOW_API_KEY",
+    "credentialConfigured": true
+  },
+  "parameters": {
+    "rounds": 3,
+    "queriesPerRound": 3,
+    "warmupRounds": 1
+  },
+  "model": {
+    "embedding": "BAAI/bge-m3",
+    "rerank": "BAAI/bge-reranker-v2-m3"
+  },
+  "syntheticProbesOnly": true,
+  "budgets": {
+    "recallBudgetMs": 800,
+    "deepSearchBudgetMs": 3000
+  },
+  "limitations": [
+    "Real network timing varies by region, load and model rollout; this is a sample, not a hard latency guarantee.",
+    "The probe set is small and synthetic; it measures request latency only, not retrieval quality.",
+    "Automatic tests remain offline; this script is run explicitly with a credential in the child environment."
+  ],
+  "summary": {
+    "embedding": {
+      "samples": 9,
+      "minMs": 130.12,
+      "p50Ms": 144.6,
+      "p95Ms": 318.96,
+      "maxMs": 318.96
+    },
+    "rerank": {
+      "samples": 9,
+      "minMs": 138.1,
+      "p50Ms": 143.69,
+      "p95Ms": 185.69,
+      "maxMs": 185.69
+    },
+    "deepExternalP95Ms": 504.65,
+    "recallBudgetAdequate": true,
+    "deepBudgetAdequate": true,
+    "recommendation": "retain-default-budgets",
+    "errorCodes": {}
+  },
+  "operations": {
+    "embedding": {
+      "requests": 12,
+      "successes": 12,
+      "failures": 0,
+      "timeouts": 0,
+      "skipped": 0,
+      "totalLatencyMs": 2309,
+      "lastLatencyMs": 152,
+      "totalTokens": 268,
+      "lastErrorCode": null,
+      "lastDegradedReason": null
+    },
+    "rerank": {
+      "requests": 12,
+      "successes": 12,
+      "failures": 0,
+      "timeouts": 0,
+      "skipped": 0,
+      "totalLatencyMs": 1782,
+      "lastLatencyMs": 151,
+      "totalTokens": 0,
+      "lastErrorCode": null,
+      "lastDegradedReason": null
+    },
+    "llm": {
+      "requests": 0,
+      "successes": 0,
+      "failures": 0,
+      "timeouts": 0,
+      "skipped": 0,
+      "totalLatencyMs": 0,
+      "lastLatencyMs": null,
+      "totalTokens": 0,
+      "lastErrorCode": null,
+      "lastDegradedReason": null
+    }
+  },
+  "conclusion": "Synthetic real-network probes fit within the provisional 800ms query-embedding and 3000ms deep-search budgets; retain defaults with fail-open behavior.",
+  "privacy": {
+    "contentFree": true,
+    "keyLeaked": false,
+    "syntheticProbeTextsStored": false
+  }
+}

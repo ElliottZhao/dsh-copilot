@@ -131,7 +131,7 @@ SQLite 迁移 v4（在 #4 的 v3 之后）新增 `task_experiences` 表：
 
 1. **确定性发现是保守启发式**：`validatedFindings` 仅来自成功的持久工具/文件观察（非错误、非中间、非记忆工具），可能漏掉纯文本推理结论，也可能把低价值命令输出当作发现；后续 #10 评测与谓词策略可替换。`lessons` 目前由失败工具模式生成 “Lesson candidate”，不是模型生成的通用教训。
 2. **转录读取依赖宿主顺序/回退**：首选 `ctx.sessionQuery.readSession`；若宿主未提供 sessionQuery 且 child Session 已 dispose/读取失败，则回退到有界缓冲快照（每 session 800 事件）或 `session/disposed` 前 stash 的快照，极长 activation 若无冷读能力可能缺事件，但不会崩溃或阻塞。`startBoundarySeq` 依赖宿主在 initial task prompt 前发出 `subagent/start`（host-seams 与 0.3.0-rc.4 源码确认）；测试按该顺序模拟。
-3. **父任务缺失时 fallback taskId**：若宿主在无活跃直接 turn 时发出 local `subagent/start`（非正常路径），本实现用 `<parentSessionId>:turn:0` 保证经验仍可审计，但该 fallback 不表示真实用户 turn。
+3. **父任务缺失时不再伪造 taskId（复核修复）**：若宿主在无活跃直接 turn 时发出 local `subagent/start`，运行时任务谱系为 `undefined`；本实现仍记录配对/清理与 child-scoped recall 状态，但不写任务经验，绝不合成 `<parentSessionId>:turn:0` 或把独立 activation 合并成同一任务。新增回归测试覆盖该路径。
 4. **晋升规则校验是可信服务层门控**：`promoteTaskExperience` 接受 `rule: { id, verified: true }` 作为已验证规则信号，尚未接入 #4/#5 的谓词策略引擎自动判定；任何能调用 `MemoryService` 的可信代码仍可伪造 `verified`，模型工具不暴露此方法。完整规则评估与审批 UI 留给 #4/#5/#13。
 5. **任务经验审阅 UI 未在本工单实现**：服务层提供列表/检索/晋升门控与 `getStatus()` 计数；Settings 页面的任务经验审阅与技能起草在 #13/@后续接入，#12 不改变现有承诺审阅 UI。
 6. **`memory_search` 的新增 `taskExperiences` 是与 commitment `cards` 并列的独立字段**，不混入承诺类型/状态；有 `kind` 过滤时不会返回任务经验。自动召回只取当前 taskId 谱系经验（不自动取项目内其他任务的旧经验），显式 `scope: 'project'` 搜索或 `memory_search` 默认可见范围才按项目复用。

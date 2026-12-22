@@ -38,7 +38,7 @@
 4. **真实 AgentLoop（官方 `@deepseek-ai/dsh-agent-loop-testkit@0.3.0-rc.4` + `@deepseek-ai/dsh-llm` 假 adapter）**：
    - 真实 native tool registry 对 root Agent 可见三个 memory 工具；`host` 与 `isConcurrencySafe` 与契约一致；通过 `ctx.tools.execute` 的真实 tool pipeline 执行 `memory_search` 返回候选卡（canonical value + 模型可见文案）。
    - 真实 turn：直接用户陈述 -> 成功 `turn/end` 后后台抽取 1 条候选（`session:loop-agent#seq:5`）；下一次直接 turn 的 `agent/pre-step` 将 `<memory_card>` 写入真实 Session `user/message`（source `copilot-memory`, form `recall`），假 adapter 的下一次请求实际收到该卡；确认后读回 active 与两条修订。
-   - preset 可见性（源码核实）：内置 `chat` preset 的 native registry `allow: [web_search, web_fetch]`，故 memory 工具在 chat preset 隐藏；`standard` / `ptc` 无名称 allow 限制，可见（PTC 下作为 `tools.memory_*` 进入 run_code）；本地 spawn/fork 子代理沿用父 preset 上下文（继承）因此与父可见性一致，外部 ACP/Codex 等不在本进程自动获得。
+   - preset 可见性（2026-12-22 真实 DSH 实测，替代原源码推断）：隔离 Web profile 经真实模型调用与 `request/header.tools` 记录验证——`standard` 暴露 `memory_search`/`memory_get`/`memory_remember`，真实调用 `memory_remember` 成功保存候选；`ptc` header 只有 `run_code`，真实 run_code 中 `tools.memory_search` 成功返回证据卡；`chat` header 仅 `web_fetch`/`web_search`（memory 工具隐藏）；本地 standard `subagent` 的 child header 暴露三者且真实 child `memory_search` 成功返回卡片。可重复脚本 `packages/memory/eval/verify-visibility.mjs` 与报告 `docs/implementation/ticket-2-real-visibility-evidence.json`。
 5. **单测/集成断言**：`packages/memory` 下 `pnpm test` 11 项 node:test 全部通过（boot/降级/卸载释放/热重载重复注册防护、服务契约、secret 拒绝、工具 schema 与错误、技能 provider invalidate、pre-step 单次召回+保留 startsRequestSeries、session/event 幂等+成功 turn 后台抽取+失败 turn 排除、subagent 配对、client descriptor 契约）。根 `pnpm build`/`pnpm typecheck` 通过。
 
 ## 明确留待后续工单

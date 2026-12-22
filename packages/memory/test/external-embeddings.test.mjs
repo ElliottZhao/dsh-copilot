@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+// DB-mechanics/fault-injection fixtures are confined to test-support/db-faults.mjs; behavioral assertions use public contracts.
+import { openRawDb } from '../test-support/db-faults.mjs';
 import { join } from 'node:path';
 import {
   SiliconFlowEmbeddingProvider,
@@ -74,7 +75,7 @@ function vectorForText(text, dimension = 2) {
 
 
 function mutateLedger(home, sql, params = []) {
-  const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
+  const db = openRawDb(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
   try {
     db.exec('PRAGMA busy_timeout = 2000');
     db.prepare(sql).run(...params);
@@ -412,9 +413,11 @@ test('host auto-enables BGE-M3 with a present key, resolves the ref per operatio
       evidence: { sourceKind: 'tool_result', sourceRef: 'tool:call-1', excerpt: longToolOutput, sourceTrust: 'tool_result' },
     }, caller);
     assert.equal(alpha.accepted, true);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(fetchSpy.calls.length, 1);
     const beta = await service.rememberCandidate({ kind: 'fact', content: 'beta vector kernel', scope: 'user' }, caller);
     assert.equal(beta.accepted, true);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(fetchSpy.calls.length, 2);
     for (const request of fetchSpy.calls) {
       assert.equal(request.url, 'https://api.siliconflow.cn/v1/embeddings');
@@ -501,6 +504,7 @@ test('volatile config changes apply hot: a model switch fully recomputes and mar
     const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
     const alpha = await service.rememberCandidate({ kind: 'fact', content: 'alpha hot kernel', scope: 'user' }, caller);
     const beta = await service.rememberCandidate({ kind: 'fact', content: 'beta hot kernel', scope: 'user' }, caller);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(fetchSpy.calls.length, 2);
     const beforeSwitch = service.getRetrievalStatus();
     assert.equal(beforeSwitch.vectors.active.model, 'BAAI/bge-m3');
@@ -628,6 +632,7 @@ test('per-scope externalInference off blocks every external request for that sco
     const caller = { userId: 'owner', sessionId: 's-off', taskId: 't-off', projectId: 'git-p1' };
     const session = await service.rememberCandidate({ kind: 'fact', content: 'session zeta local only', scope: 'session' }, caller);
     const task = await service.rememberCandidate({ kind: 'fact', content: 'task eta local only', scope: 'task' }, caller);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(session.accepted, true);
     assert.equal(task.accepted, true);
     assert.equal(fetchSpy.calls.length, 0, 'off-scope writes never leave the host');
@@ -635,6 +640,7 @@ test('per-scope externalInference off blocks every external request for that sco
     assert.equal(service.listVectorMetadata().length, 0);
     const user = await service.rememberCandidate({ kind: 'fact', content: 'user theta embedded', scope: 'user' }, caller);
     assert.equal(user.accepted, true);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(fetchSpy.calls.length, 1);
     assert.deepEqual(fetchSpy.calls[0].body.input, ['user theta embedded']);
     const sessionSearch = await service.search({ query: 'zeta local only', scope: 'session' }, caller);
@@ -645,6 +651,7 @@ test('per-scope externalInference off blocks every external request for that sco
     assert.deepEqual(fetchSpy.calls[1].body.input, ['probe theta']);
     assert.equal(userSearch.items.some((item) => item.id === user.record.id), true);
     const otherTask = await service.rememberCandidate({ kind: 'fact', content: 'task iota local only', scope: 'task' }, { ...caller, taskId: 't-other' });
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(otherTask.accepted, true);
     assert.equal(fetchSpy.calls.length, 2, 'a type-level off entry blocks every scope id of that type');
     assert.equal(service.listVectorMetadata().length, 1);
@@ -754,6 +761,7 @@ test('write-side 429 keeps retryable pending state and a later retry yields cons
     const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
     const written = await service.rememberCandidate({ kind: 'fact', content: 'pending write fact', scope: 'user' }, caller);
     assert.equal(written.accepted, true);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(fetchSpy.calls.length, 3, '429 retries per configured maxRetries');
     let status = service.getRetrievalStatus();
     assert.equal(status.vectors.fresh, 0);
@@ -807,6 +815,7 @@ test('401/400 are not retried while 5xx, timeout, network and invalid responses 
       mode = currentMode;
       const result = await service.rememberCandidate({ kind, content, scope: 'user' }, caller);
       assert.equal(result.accepted, true, 'write must not throw or fail because embedding failed');
+      await service.whenExternalEmbeddingsSettled();
       return result;
     };
 
@@ -852,6 +861,88 @@ test('401/400 are not retried while 5xx, timeout, network and invalid responses 
     assert.equal(fetchSpy.calls.every((request) => { const keys = Object.keys(request.body).sort(); return keys.length === 2 && keys[0] === 'input' && keys[1] === 'model'; }), true);
   } finally {
     await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('write path and plugin activation never await a hanging embedding; pending vectors converge later', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  let fetchSpy;
+  try {
+    let releaseFirst;
+    const gate = new Promise((resolve) => { releaseFirst = resolve; });
+    let calls = 0;
+    fetchSpy = installEmbeddingFetch(async ({ body }) => {
+      calls += 1;
+      if (calls === 1) await gate;
+      const data = body.input.map((text, index) => ({ index, embedding: vectorForText(text, 2) }));
+      return jsonResponse({ object: 'list', data, model: body.model });
+    });
+    const mounted = await mountWithKey({ config: { embeddingTimeoutMs: 5000 } });
+    try {
+      const service = mounted.service;
+      const caller = { userId: 'owner', sessionId: 's-nonblocking', projectId: 'git-nonblocking' };
+      const started = performance.now();
+      const written = await service.rememberCandidate({ kind: 'fact', content: 'nonblocking write marker', scope: 'user' }, caller);
+      const elapsed = performance.now() - started;
+      assert.equal(written.accepted, true);
+      assert.ok(elapsed < 150, `write returned before external embedding completed (${elapsed.toFixed(1)}ms)`);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(calls, 1, 'the background sync has started the hanging request');
+      assert.equal(service.getRetrievalStatus().vectors.pending, 1, 'the committed row remains durably pending');
+      releaseFirst();
+      await service.whenExternalEmbeddingsSettled();
+      assert.equal(service.getRetrievalStatus().vectors.pending, 0);
+      assert.equal(service.getRetrievalStatus().vectors.fresh, 1);
+    } finally {
+      releaseFirst();
+      await mounted.dispose();
+    }
+
+    // Activation on an existing ledger with pending rows also returns before the network call finishes.
+    const credentials = makeFakeCredentialService(undefined);
+    const first = await mountMemory({
+      config: { embeddingDimension: 2, embeddingTimeoutMs: 5000, embeddingMaxRetries: 0 },
+      tools: makeFakeTools(), skills: makeFakeSkills(), credentials: credentials.service,
+    });
+    const caller = { userId: 'owner', sessionId: 's-activate', projectId: 'git-activate' };
+    const seeded = await first.service.rememberCandidate({ kind: 'fact', content: 'activation pending marker', scope: 'user' }, caller);
+    assert.equal(seeded.accepted, true);
+    await first.dispose();
+    credentials.state.key = KEY;
+    let releaseActivation;
+    const activationGate = new Promise((resolve) => { releaseActivation = resolve; });
+    calls = 0;
+    const previousHandler = globalThis.fetch;
+    globalThis.fetch = async (_url, init = {}) => {
+      calls += 1;
+      await activationGate;
+      const body = JSON.parse(init.body);
+      return jsonResponse({ data: body.input.map((text, index) => ({ index, embedding: vectorForText(text, 2) })), model: body.model });
+    };
+    try {
+      const activationStarted = performance.now();
+      const second = await mountMemory({
+        config: { embeddingDimension: 2, embeddingTimeoutMs: 5000, embeddingMaxRetries: 0 },
+        tools: makeFakeTools(), skills: makeFakeSkills(), credentials: credentials.service,
+      });
+      const activationElapsed = performance.now() - activationStarted;
+      assert.ok(activationElapsed < 500, `plugin activation returned without awaiting recompute (${activationElapsed.toFixed(1)}ms)`);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(calls, 1);
+      releaseActivation();
+      await second.service.whenExternalEmbeddingsSettled();
+      assert.equal(second.service.getRetrievalStatus().vectors.pending, 0);
+      assert.equal(second.service.getRetrievalStatus().vectors.fresh, 2, 'both the earlier committed row and activation-time pending row are reconciled');
+      await second.dispose();
+    } finally {
+      releaseActivation();
+      globalThis.fetch = previousHandler;
+    }
+  } finally {
     fetchSpy.restore();
     restore();
     cleanupHome(home);

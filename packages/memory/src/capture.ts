@@ -61,6 +61,10 @@ export function textFromContent(content: unknown): string {
   return parts.join('\n');
 }
 
+export function stripAgentPrefix(text: string): string {
+  return text.replace(/^Agent\s+[^\n]*?\s+sent a message:\s*/iu, '').trim();
+}
+
 function hasToolCallBlock(content: unknown): boolean {
   return Array.isArray(content) && content.some((block) =>
     block !== null && typeof block === 'object' && (block as { type?: unknown }).type === 'tool-call');

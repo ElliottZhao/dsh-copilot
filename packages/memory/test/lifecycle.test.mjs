@@ -168,13 +168,13 @@ test('session/event enqueues idempotently and completed turns produce candidates
     assert.equal(service.getStatus().counts.total, 0, 'turn/end must not block on extraction');
     await service.whenIdle();
     assert.equal(service.getStatus().counts.total, 1);
-    assert.equal(service.getStatus().counts.candidate, 1);
+    assert.equal(service.getStatus().counts.active, 1);
     const recorded = await service.listForReview({
       scope: 'session', limit: 20,
     }, { userId: 'owner', sessionId: 'session-capture' });
     assert.equal(recorded.length, 1);
     const candidate = recorded[0];
-    assert.equal(candidate.status, 'candidate');
+    assert.equal(candidate.status, 'active', 'explicit low-risk user package-manager fact may auto-activate');
     assert.equal(candidate.kind, 'fact');
     assert.match(candidate.content, /pnpm/);
     assert.equal(candidate.scope.label, 'session:session-capture');

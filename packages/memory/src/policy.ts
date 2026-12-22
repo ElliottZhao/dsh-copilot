@@ -158,7 +158,7 @@ const SPECULATION_PATTERNS: readonly RegExp[] = [
   /\b(?:maybe|probably|might|possibly|perhaps|predict|prediction|guess|suspect|likely)\b/iu,
   /\bi (?:think|feel|guess|suspect)\b/iu,
 ];
-const QUESTION_START = /^(?:什么|为什么|怎么|如何|是否|能否|可以吗|谁|哪|几|多少|what|why|how|when|where|who|which|is|are|do|does|can|could|should)\b/iu;
+export const QUESTION_START = /^(?:什么|为什么|怎么|如何|是否|能否|可以吗|谁|哪|几|多少|what|why|how|when|where|who|which|is|are|do|does|can|could|should)\b/iu;
 
 /** Deterministic low-risk content check: questions and speculative/predictive language cannot auto-activate. */
 export function looksSpeculativeOrQuestion(content: string): boolean {
@@ -166,6 +166,32 @@ export function looksSpeculativeOrQuestion(content: string): boolean {
   if (/[?？]\s*$/u.test(trimmed)) return true;
   if (QUESTION_START.test(trimmed)) return true;
   return SPECULATION_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
+/**
+ * Deterministically map only explicit, low-risk user instructions to a controlled predicate.
+ * Everything else remains an uncontrolled candidate; the model/LLM never chooses its own predicate.
+ */
+export function controlledLowRiskPredicateForUserStatement(kind: MemoryKind, content: string): string | undefined {
+  const text = content.trim();
+  if (text.length === 0) return undefined;
+  if (kind === 'constraint'
+    && /(?:(?:运行|执行|跑).{0,16}(?:测试|test)|(?:node|pnpm|npm)\s+test\b|test\.mjs|(?:run|execute).{0,16}tests?)/iu.test(text)) {
+    return 'project.test_command';
+  }
+  if (kind === 'fact'
+    && /(?:包管理器|package manager|(?:项目|仓库).{0,12}(?:使用|用)\s*(?:pnpm|npm|yarn)\b|\b(?:uses?|with)\s+(?:pnpm|npm|yarn)\b)/iu.test(text)) {
+    return 'project.package_manager';
+  }
+  if ((kind === 'preference' || kind === 'fact')
+    && /(?:(?:用|使用|以)?中文(?:回答|回复)?|回答.{0,8}中文|回复.{0,8}中文|\b(?:reply|answer|respond).{0,16}(?:in\s+)?(?:chinese|english)\b|(?:工作|回答)语言|working language)/iu.test(text)) {
+    return 'user.working_language';
+  }
+  if (kind === 'preference'
+    && /(?:先给结论|结论先行|回答简洁|回复简洁|简洁(?:回答|回复)|分点(?:回答|回复)|格式(?:清晰|简洁)|回复风格|回答风格|response style|lead with|concise (?:answer|reply)|bullet points?)/iu.test(text)) {
+    return 'user.response_style';
+  }
+  return undefined;
 }
 
 export interface AutoActivationFacts {

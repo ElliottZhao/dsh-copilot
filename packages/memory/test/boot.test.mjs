@@ -14,13 +14,13 @@ test('loads without optional host services, provides ctx.copilotMemory and a sin
     assert.ok(mounted.service, 'ctx.copilotMemory must be provided');
     const status = mounted.service.getStatus();
     assert.equal(status.ready, true);
-    assert.equal(status.schemaVersion, 6);
+    assert.equal(status.schemaVersion, 7);
     assert.ok(status.degraded.includes('missing-service:tools'));
     assert.ok(status.degraded.includes('missing-service:skills'));
     assert.ok(status.degraded.includes('missing-service:credentials'));
     const ledgerDir = join(home, 'data', 'dsh-copilot-memory');
-    assert.equal(status.ledgerFile, join(ledgerDir, 'memory.sqlite'));
-    assert.ok(existsSync(status.ledgerFile));
+    assert.equal(JSON.stringify(status).includes(ledgerDir), false, 'status must not expose the absolute ledger path');
+    assert.ok(existsSync(join(ledgerDir, 'memory.sqlite')));
     const sqliteFiles = readdirSync(ledgerDir).filter((file) => file.endsWith('.sqlite'));
     assert.deepEqual(sqliteFiles, ['memory.sqlite']);
     await mounted.dispose();
@@ -64,7 +64,7 @@ test('registers three independent tools and one visible skill provider, and remo
     const remounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
     assert.equal(tools.tools.size, 3);
     assert.equal(skills.providers.size, 1);
-    assert.equal(remounted.service.getStatus().schemaVersion, 6);
+    assert.equal(remounted.service.getStatus().schemaVersion, 7);
     await remounted.dispose();
     assert.equal(tools.tools.size, 0);
     assert.equal(skills.providers.size, 0);

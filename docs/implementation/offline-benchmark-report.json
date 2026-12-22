@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-benchmark",
+  "runtime": {
+    "nodeMajor": 26,
+    "platform": "win32",
+    "arch": "x64",
+    "offlineNetworkGuard": "global-fetch-throws"
+  },
+  "parameters": {
+    "rounds": 5,
+    "queriesPerRound": 16,
+    "datasetSize": 160,
+    "warmupRounds": 1,
+    "embeddingDimension": 1024
+  },
+  "budgets": {
+    "recallBudgetMs": 800,
+    "deepSearchBudgetMs": 3000
+  },
+  "workloads": {
+    "auto_recall_lexical": {
+      "samples": 80,
+      "meanMs": 8.302,
+      "p50Ms": 7.972,
+      "p95Ms": 13.739,
+      "p99Ms": 16.969,
+      "minMs": 4.265,
+      "maxMs": 16.969,
+      "budgetMs": 800,
+      "withinBudgetRate": 1,
+      "overBudgetCount": 0,
+      "rerankCalls": 0,
+      "injectedRuns": 96,
+      "measuredTurns": 96,
+      "warmupRounds": 1
+    },
+    "auto_recall_hybrid": {
+      "samples": 80,
+      "meanMs": 39.158,
+      "p50Ms": 37.149,
+      "p95Ms": 65.468,
+      "p99Ms": 79.732,
+      "minMs": 20.885,
+      "maxMs": 79.732,
+      "budgetMs": 800,
+      "withinBudgetRate": 1,
+      "overBudgetCount": 0,
+      "rerankCalls": 0,
+      "injectedRuns": 96,
+      "measuredTurns": 96,
+      "warmupRounds": 1
+    },
+    "deep_search_hybrid": {
+      "samples": 80,
+      "meanMs": 29.311,
+      "p50Ms": 28.62,
+      "p95Ms": 39.359,
+      "p99Ms": 44.974,
+      "minMs": 20.218,
+      "maxMs": 44.974,
+      "budgetMs": 3000,
+      "withinBudgetRate": 1,
+      "overBudgetCount": 0,
+      "rerankCalls": 96,
+      "rerankedRuns": 96,
+      "degradedRuns": 0,
+      "warmupRounds": 1
+    }
+  },
+  "indexing": {
+    "embeddingSpace": {
+      "model": "bench-embed-1024d",
+      "dimension": 1024,
+      "textVersion": "commitment.content.v1",
+      "generation": "gen_00000000-0000-4000-8000-000000000006"
+    },
+    "retrieval": {
+      "ftsAvailable": true,
+      "vectorsAvailable": true,
+      "graphAvailable": true
+    }
+  },
+  "budgetEnforcement": {
+    "recallBudgetMs": 120,
+    "deepBudgetMs": 150,
+    "recallElapsedMs": 128.643,
+    "recallFailOpenNoCard": false,
+    "recallLocalFallbackCard": true,
+    "recallWithinDeadlineMargin": true,
+    "deepElapsedMs": 168.879,
+    "deepReranked": false,
+    "deepDegradedReasons": [
+      "deep-search-timeout"
+    ],
+    "deepReturnedItems": 3,
+    "deepFailOpen": true,
+    "networkAttempts": 0
+  },
+  "calibration": {
+    "recallBudgetMs": 800,
+    "deepSearchBudgetMs": 3000,
+    "defaultsUnchanged": true,
+    "recommendation": "retain-provisional-defaults",
+    "localP95HeadroomMs": {
+      "autoRecallLexical": 786.261,
+      "autoRecallHybrid": 734.532,
+      "deepSearchHybrid": 2960.641
+    },
+    "note": "Budgets are configurable fail-open deadlines, not hard latency guarantees; offline numbers measure local deterministic doubles only, not real SiliconFlow network RTT."
+  },
+  "offline": {
+    "networkAttempts": 0,
+    "fetchGuard": "throws"
+  },
+  "privacy": {
+    "contentFree": true,
+    "denylistChecked": 9,
+    "leakedCount": 0
+  }
+}

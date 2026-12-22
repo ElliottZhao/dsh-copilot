@@ -12,7 +12,7 @@
 - 只有 `turn/end` 且 `reason.kind === 'completed'` 才调度后台抽取；失败、取消、`assistant/attempt`、`turn/end` 的其他 reason 都不产生候选。
 - 后台任务优先通过 `session.readEvents(firstLiveSeq)` 读取精确的会话切片（`turn/start` 到 `turn/end`），仅在宿主未提供该方法或读取失败时回退到有界内存快照；按 `turn` 精确定位最后一段 `turn/start .. turn/end`。
 - 幂等键：抽取运行使用 `runKey = \`${sessionId}:turn:${turn}\``（`extraction_runs` 主键）；证据使用 `(sessionId, seq, messageId)` 唯一来源约束。`extraction_runs` 的查询已移到后台任务内，不在 `session/event` 同步路径上。
-- 重试：只有后台任务成功（含已存在 run 的跳过）才记入内存完成集合并写 run 行；任务失败不写 run 行，下一次同 turn 的完成信号（新 seq）会重新调度。失败不自动定时重试，依赖下一次信号或宿主后续触发。
+- 重试与恢复（复核更新）：后台调度先在 `capture_jobs` 持久化幂等 job key（主抽取为 `extraction:${runKey}`，任务经验为 `task_experience:${child}:${run}`），再标记 active/completed/failed；成功仍写 `extraction_runs`。失败不写 run 行，下一次同 turn 的完成信号或宿主重启时会重试；启动时有限恢复 pending/failed/active jobs（≤20）并扫描 live Session 日志补漏未持久化 turn（按 `firstLiveSeq` 切片）。不使用插件外 daemon。
 - 并发/取消：同一 run 在活动集合中时重复触发被合并；插件卸载会中止 AbortController 并等待所有待处理任务有界结束；`session/disposed` 只清缓存并让已调度的有界收尾用快照完成，不阻塞、不中止进行中的短任务。
 
 ## 2. 捕获范围（inclusion / exclusion）
@@ -65,7 +65,7 @@
 | `session/flush` / `agent/turn-stopping` 不做 LLM/网络/长任务，后台不阻塞 | 不注册这两个监听器；测试 “session/flush and agent/turn-stopping do no model or network work; background extraction never blocks” |
 | 后台幂等可重试，重复 `(sessionId, seq)` / 同 turn 不重复 | `extraction_runs` runKey、证据来源唯一、completedRuns；测试 “duplicate triggers are idempotent and a failed background job retries on the next completed signal” |
 | 默认用宿主 turn 路由，带超时/失败处理 | `resolveTurnRoute` + `HostLlmExtractor` + `extractionTimeoutMs` 回退；测试 “background extraction uses the host turn model route via ctx.llm with timeout and failure fallback”、“a dedicated extraction route overrides the turn route…” |
-| `session/disposed` 有界清理；恢复/fork/冷启动精确读取且不重复 | `readEvents(firstLiveSeq)`、无启动扫描、账本 run 跳过；测试 “cold-start, restore and fork sessions read the live turn precisely without replaying seeded history”、“session/disposed only clears caches…” |
+| `session/disposed` 有界清理；恢复/fork/冷启动精确读取且不重复 | `readEvents(firstLiveSeq)`、账本 run 跳过；复核新增 schema v7 `capture_jobs` 持久幂等 job key + 有限启动恢复/扫描补漏（持久化 run/activation 键）；测试 “H3 durable capture job recovers…” 验证重启恢复、既有 cold-start/disposed 测试保持通过 |
 | 最小宿主夹具只经 `apply(ctx)` 观察；不写每轮系统提示/不新增 Session 事件类型 | 全部新增测试通过 `mountMemory` → `apply(ctx)`；测试中断言不调用 `session.append` / `systemPrompt.section`；实现无 Session append、无 systemPrompt 注册 |
 
 ## 7. 验证命令与结果

@@ -3,6 +3,7 @@ import { containsSecretLikeText } from './secrets.ts';
 import type { MemoryEmbeddingProvider, ResolvedMemoryConfig } from './contracts.ts';
 import {
   acquireExternalSlot,
+  allowsExternalScope,
   ExternalInferenceConcurrencyError,
   safeRecord,
   type ExternalInferenceMonitorLike,
@@ -133,13 +134,8 @@ function operationSettings(config: ResolvedMemoryConfig): EmbeddingOperationSett
 }
 
 function scopeBlocked(settings: Pick<EmbeddingOperationSettings, 'externalInference' | 'offScopes'>, scopeType: string | undefined, scopeId: string | undefined): boolean {
-  if (!settings.externalInference) return true;
-  if (scopeType === undefined) return false;
-  for (const entry of settings.offScopes) {
-    if (entry === scopeType) return true;
-    if (scopeId !== undefined && entry === `${scopeType}:${scopeId}`) return true;
-  }
-  return false;
+  const keys = scopeType === undefined ? undefined : [scopeId === undefined ? scopeType : `${scopeType}:${scopeId}`];
+  return !allowsExternalScope({ externalInference: settings.externalInference, offScopes: settings.offScopes }, keys);
 }
 
 export interface SiliconFlowEmbeddingDependencies {
@@ -179,21 +175,7 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
   allowsQuery(scopeKeys: readonly string[] | undefined, scopeType: string | undefined): boolean {
     const settings = operationSettings(this.deps.getConfig());
     if (!settings.enabled || !settings.externalInference) return false;
-    const off = settings.offScopes;
-    if (off.length === 0) return true;
-    if (scopeKeys !== undefined) {
-      if (scopeKeys.length === 0) return false;
-      for (const key of scopeKeys) {
-        const separator = key.indexOf(':');
-        const type = separator === -1 ? key : key.slice(0, separator);
-        if (off.includes(key) || off.includes(type)) return false;
-      }
-      return true;
-    }
-    if (scopeType !== undefined) {
-      return !off.some((entry) => entry === scopeType || entry.startsWith(`${scopeType}:`));
-    }
-    return false;
+    return allowsExternalScope({ externalInference: settings.externalInference, offScopes: settings.offScopes }, scopeKeys, scopeType);
   }
 
   async embed(texts: readonly string[], options: { readonly signal?: AbortSignal | undefined } = {}): Promise<readonly (readonly number[])[]> {
