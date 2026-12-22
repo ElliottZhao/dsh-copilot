@@ -164,17 +164,17 @@ node packages/memory/eval/real-dsh.mjs --run \
 | 期望来自独立真值（规格/GLOSSARY/ADR/手工样例/录制响应），不用生产辅助函数重算 | `fixtures/offline-eval.json` `provenance` + 字面 `expected`；驱动仅经公共契约观测；篡改期望负测试验证比较器有效 |
 | 真实 DSH 真实任务对比无记忆基线，记录净收益结论与证据 | §5.3 真实两臂复跑：passDelta +1（memory 1/2，baseline 0/2），耗时差 -13810ms，harness `net-benefit-positive`；报告 `ticket-15-real-dsh-report.json` 内容无关且隐私扫描通过；明确小样本/随机性限制 |
 | 多轮基准标定约 800ms/约 3s 暂定预算，更新默认值与文档；预算非硬编码保证 | 离线 5 轮×16 查询×3 负载 + 真实 SiliconFlow 3 轮×3 查询（embedding p95 318.96ms、rerank p95 185.69ms、deep 外部 p95 ≈504.65ms）；保留可配置默认 800/3000 并记录理由；预算超时实测 fail-open；Source 注释、README、ADR、本文件同步 |
-| 记录未验证事项与剩余限制（更大数据量、并发写、WAL checkpoint、DLL 升级锁等；better-sqlite3 已由 ADR-0002 正式移出范围） | §7 明确逐项记录；文档/README/ADR 同步 |
+| 记录未验证事项与剩余限制（更大数据量、并发写、WAL checkpoint、DLL 升级锁等；后备结论见 `followup-storage-hardening`） | §7 明确逐项记录；`followup-storage-hardening` 补测规模/多进程/WAL 擦除/DLL 锁并实测恢复可选 `better-sqlite3` 后备（ADR-0002 已更新）；文档/README/ADR 同步 |
 | 评测可重复运行；报告不含秘密或敏感记忆原文 | 三个入口脚本 + package scripts；评测/基准/真实 harness 报告最小字段并经 denylist 扫描 `contentFree:true`；`networkAttempts:0`；测试断言序列化报告不含夹具全部 30 个标记 |
 
 ## 7. 未验证事项与剩余限制
 
 1. **真实模型净收益证据有限**：§5.3 已完成 2 个固定编码任务的真实两臂单次对比并得到样本内正收益，但样本量小、任务窄且模型有随机性；不能外推为通用质量保证，真实 LLM 抽取质量、提示词外发费用/限流与更多任务类型仍需后续扩大评测。
 2. **真实外部推理延迟样本有限**：§4.4 的多轮合成探针测出真实 SiliconFlow BGE/rerank 的 RTT（本机/当前网络单次会话），但未测真实限流、模型输出质量或长期波动，也未用真实 embedding 建大账本；800ms/3s 仍是可配置 fail-open 暂定值，不是硬上限。
-3. **规模限制**：基准仅 160 条记录（每负载 80 个计时样本 + 16 个预热）；未验证数万级承诺、超大导出/备份副本、稠密图、索引全量重建、磁盘/WAL 增长、冷缓存、低内存或并发查询压力；既有实现已知向量 KNN 候选池上限、图节点/边预算与 `asOf` 线性扫描等 v1 权衡。大账本下启用 key 的首轮全量重算启动耗时也未在本次评测覆盖。
-4. **并发写限制**：架构假设单 Host/单写者与短事务；#14 的离线测试覆盖同进程多实例写锁等待/回滚/重开，但未做真实多进程/多 Host 并发写、WAL checkpoint 竞争或崩溃时写队列压力验证；多 Host 直接并发写同一文件不受支持。
-5. **WAL checkpoint 与物理擦除**：WAL 启用且有重开/强制退出恢复测试，但未验证长时间运行下 checkpoint 频率、磁盘占用/只增不减、WAL 中已删除文本残留、VACUUM/安全擦除或 OS 备份/快照残留；`deletion` 场景只验证账本应用表、FTS5、vec0 元数据/行、图/关系与插件导出副本无目标内容。
-6. **sqlite-vec Windows DLL 升级/热重载锁**：真实临时 SQLite 已加载 `vec0` 并工作，但未验证 Windows 上 DLL 被进程加载时升级/覆盖的文件锁、热重载 ABI、旧维度表磁盘回收。`better-sqlite3` 运行时后备已由复核决定正式移出 v1（ADR-0002 决定 2）：当前要求 Node >=22.18 且 `node:sqlite` 可用，不承诺其它运行时的兼容后备。
+3. **规模限制（follow-up 补测部分）**：原预算基准仅 160 条记录（每负载 80 样本 + 16 预热）；`followup-storage-hardening` 新增 `eval/benchmark-storage.mjs` 实测 2000 承诺/2000×1024 维真实 `vec0` 向量/2000 证据/4000 修订/6000 显式关系（10000 派生边）/4 预热+24 查询：全量重建 3366.925 ms，导出 50.646 ms（7,934,962 B），导入 380.221 ms，冷重开 mount 9.765 ms、首次混合搜索 36.281 ms，搜索 p95 本地词法 49.034 ms/混合 49.535 ms，显式维护 190.723 ms，maxRSS 362,172 KB（win32-x64，Node v26.14.0；合成负载单次运行，报告 `storage-scale-benchmark-report.json`）。仍**未覆盖**数万级承诺、超大备份副本、超长时间 soak、低内存/并发查询、线性 `asOf` 最坏路径；计时不是 CI 阈值。大账本真实模型/网络首轮重算仍未用真实凭据测。
+4. **并发写限制（follow-up 补测部分）**：架构仍为单 Host/单写者短事务，不允许把多 Host 同时写同一文件当作受支持部署；新增真实子进程测试：3 进程各写 25 条、10s busy_timeout 全部落盘，`integrity_check=ok`，显式重建后一致并可冷重开；pinning reader 下删除成功且 WAL checkpoint 在 250 ms 上限内报 `wal-checkpoint-busy`；0 超时写者返回干净 `MEMORY_LEDGER_WRITE_FAILED`、无部分行、释放后可重试。跨进程派生图仍是惰性同步，多 Host 后台任务/迁移/崩溃写队列压力与长期并发未验证。
+5. **WAL checkpoint 与物理擦除（follow-up 已加固并明确边界）**：每条连接 `secure_delete=ON`、`wal_autocheckpoint=512`；硬删除提交后和 `runRetention()` 后做有界 `wal_checkpoint(TRUNCATE)`（250 ms 等待上限），`runStorageMaintenance({compact:true})` 提供显式 VACUUM。测试扫描插件自有 DB/WAL/SHM：删除/过期摘录的 marker 清除、WAL=0、空页释放、重开与一致性通过；300 小写入 WAL 高水位约 2.2 MB，大重建后 9.59 MB 显式维护降为 0。**不由插件保证**：OS 快照/备份/卷影/文件系统日志/介质层磨损均衡、swap/内存转储、外部旧副本、被读者 pin 住期间的 WAL 临时残留、提交后 checkpoint 前崩溃窗口，以及未显式调用的自动周期 VACUUM（成本 O(DB)）。
+6. **sqlite-vec Windows DLL 升级锁与 `better-sqlite3` 后备（follow-up 已实测）**：`eval/verify-dll-lifecycle.mjs` 实测真实 ledger 加载 `vec0.dll`（0.1.9，289,280 B）后 close 卸载；进程加载期间原地覆盖 `EBUSY`、删除 `EPERM`，重命名不改旧映像；关闭后可覆盖并重开。结论是升级前必须停止所有使用该账本/原生扩展的 Host 进程，不能在打开 DB 时热替换 ABI；不同版本间升级与旧维度表回收策略仍未验证。`better-sqlite3@13.2.0` 已重新实际安装/加载（Node 26.14.0 win32-x64 SQLite 3.54.1），以 `optionalDependencies` + 窄适配器实现自动后备并通过 FTS5/vec0/删除/维护/跨 `node:sqlite` 重开测试；两者都缺失时仍 `ledger-unavailable` 降级。Node >=22.18 主约束仍在，其它平台原生安装矩阵/旧 Node 主版本不承诺。详见 `docs/implementation/followup-storage-hardening.md`。
 7. **离线编码任务为脚本化确定性求解器**：`coding-task` 演示了真实生命周期/工具/可执行测试与“召回决定补丁”的闭环，但不是模型能力评测，不能替代 §5 的真实模型任务证据。
 8. **报告/隐私边界**：报告已最小化字段、不记录记忆原文/查询/秘密并在测试中扫描夹具标记；但真实任务的原始 Session/模型输出仍由宿主/操作者环境保存，harness 只在内存处理 stdout/stderr；如手动保留 `--home`/日志需由操作者按敏感数据处理。报告扫描是固定夹具 denylist 回归，不是通用 DLP 审计。
 9. **真实 DSH UI/交互**：本工单未重新走真实 DSH 页面按钮；复用 #2/#14/#13 已有真实页面证据及真实 CLI headless/web RPC。真实 headless 任务已由 §5.3 的 Magpie 隔离运行完成；预设/子代理可见性另有 `ticket-2-real-visibility-evidence.json`。
@@ -194,6 +194,7 @@ node packages/memory/eval/real-dsh.mjs --run \
 - `node packages/memory/eval/benchmark-real.mjs --rounds 3 --queries 3 --warmup 1 --json --report docs/implementation/ticket-15-real-network-benchmark.json`（同样只向子进程环境注入 `SILICONFLOW_API_KEY`）→ exit 0，真实网络样本见 §4.4。
 - 隔离 profile 冒烟（不接触用户 profile）：`DSH_HOME=<fresh temp> dsh --profile eval-baseline --from-default-profile headless --dump-config` 退出 0；`dsh plugin --profile eval-memory add <本工作树>` 在隔离临时 home 退出 0；真实两臂运行已按 §5.3 完成。
 - 固定真实任务隐藏测试已用隔离参考实现验证可见测试与隐藏测试均可退出 0（验证夹具可解，不作为真实模型结果）。
+- follow-up `followup-storage-hardening`（最终合并最新 tip `aa6f1fb` 后）：`pnpm typecheck`/`pnpm build` exit 0，`pnpm test` **163/163** 通过；`node --test packages/memory/test/storage-hardening.test.mjs` 9/9；`node packages/memory/eval/verify-dll-lifecycle.mjs --json` exit 0/ok=true；`node packages/memory/eval/benchmark-storage.mjs --json --report docs/implementation/storage-scale-benchmark-report.json` exit 0/correctness.ok=true（默认 2000/1024/6000；报告采集于其前置 `c0b456b`，后续 `aa6f1fb` 仅 portability 稀疏校验/证据/测试）；`pnpm --filter dsh-copilot-memory eval -- --json` 既有 7 场景保持通过。
 
 ## 9. 实现决定与风险
 

@@ -90,6 +90,9 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     // even when the config was lowered without a following compaction.
     ledger.pruneConsolidationArtifacts(host.config.consolidationArtifactRetention, MAX_CONSOLIDATION_ARTIFACTS);
   });
+  // Expired excerpts are cleared in-page by secure_delete; a bounded checkpoint also drops old
+  // WAL frames that still hold the pre-expiry excerpt. Busy readers are reported in storage status.
+  ledger.checkpoint('TRUNCATE');
   return {
     ranAt,
     candidateRetentionDays,

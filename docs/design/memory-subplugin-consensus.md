@@ -39,9 +39,9 @@
 
 - 采用**单一 SQLite 文件**同时保存证据、承诺、修订、关系边、FTS5 全文索引、`vec0` 向量索引；不在 v1 引入独立图数据库或向量服务。SQLite 的“图”是节点/边表 + 递归 CTE 遍历，不是原生 Cypher 图引擎。
 - 该 SQLite 文件是插件唯一权威长期记忆存储（取代早先 `ctx.storageDomain` 承载账本的方案）；位置在 `DSH_HOME` 下由 `dsh-home-paths` 规范定位的插件数据目录；宿主 Session log 仍是会话事实权威；`storageDomain` 不承载记忆事实。
-- 运行时采用 `node:sqlite`（本机 DSH Electron/Node 24.22.3 可用，`allowExtension` 入口与 FTS5/递归 CTE 已实测；包要求 Node >=22.18.0）；`sqlite-vec@0.1.9` 约 0.29 MB（Windows）。2026-12-22 复核正式撤回 `better-sqlite3` 运行时后备承诺：它未实现/未验证，不兼容运行时明确降级并拒绝写入。单写者/WAL，限制查询深度/k；切换 embedding 模型需全量重建并标记旧向量过期。
-- **原型门槛（Q33）**：在 DSH 实际运行时及 Node 22.18/26 验证 `node:sqlite` + `sqlite-vec` 加载 Windows `vec0.dll`，并在同一库完成 WAL/事务、FTS5、`vec0` 写入/KNN、递归 CTE、删除/回滚。通过后固化；`better-sqlite3` 后备已于 2026-12-22 复核正式移出 v1；若 `sqlite-vec` 在 Windows 无法加载或性能不可接受，则退回“SQLite 负责证据/承诺/FTS/图边 + 可重建本地向量索引”的降级路径，并重新评估 LadybugDB 等方案。
-- **原型结果（2026-12-22，已通过）**：一次性原型在 DSH Electron 44.11.5 / Node 24.22.3、官方 Node 22.18.0、系统 Node 26.14.0 三个运行时均 7/7 检查通过；实际加载 Windows `vec0.dll`，同一文件的 WAL、关系+FTS5+vec0 写入/回滚、级联删除、close+reopen、递归 CTE（含路径守卫）均按预期工作。发现 `node:sqlite` 对 `vec0` rowid 参数必须使用 `BigInt`。原型与说明见 [PROTOTYPE-README.md](../../packages/memory/prototype/sqlite-multimodal/PROTOTYPE-README.md)；真实 1024 维 BGE、中文分词、规模/并发/文件锁等仍未验证（真实网络延迟已有后续多轮合成探针数据，见 #15 报告）。
+- 运行时以 `node:sqlite` 为主（本机 DSH Electron/Node 24.22.3 可用，`allowExtension` 入口与 FTS5/递归 CTE 已实测；包要求 Node >=22.18.0）；`sqlite-vec@0.1.9` 约 0.29 MB（Windows）。2026-12-22 原复核曾撤回未实现的后备承诺；`followup-storage-hardening` 重新安装并实测 `better-sqlite3@13.2.0` 后，以 `optionalDependencies` + 窄适配器恢复为“`node:sqlite` 模块无法加载时自动后备”，打开/迁移错误不切换；两者都缺失时仍明确 `ledger-unavailable` 降级并拒绝写入（ADR-0002 决定 2）。单写者/WAL，限制查询深度/k；切换 embedding 模型需全量重建并标记旧向量过期。每条连接启用 `secure_delete=ON` + 512 页 WAL 自动 checkpoint；硬删除/保留期清除后有界 checkpoint，显式维护可 VACUUM；仅保证插件活动文件字节，不含 OS 快照/备份/介质层。
+- **原型门槛（Q33）**：在 DSH 实际运行时及 Node 22.18/26 验证 `node:sqlite` + `sqlite-vec` 加载 Windows `vec0.dll`，并在同一库完成 WAL/事务、FTS5、`vec0` 写入/KNN、递归 CTE、删除/回滚。通过后固化；`better-sqlite3` 后备由后续存储加固重新验证并作为可选后端（见 ADR-0002 决定 2）；若 `sqlite-vec` 在 Windows 无法加载或性能不可接受，则退回“SQLite 负责证据/承诺/FTS/图边 + 可重建本地向量索引”的降级路径，并重新评估 LadybugDB 等方案。
+- **原型结果（2026-12-22，已通过）**：一次性原型在 DSH Electron 44.11.5 / Node 24.22.3、官方 Node 22.18.0、系统 Node 26.14.0 三个运行时均 7/7 检查通过；实际加载 Windows `vec0.dll`，同一文件的 WAL、关系+FTS5+vec0 写入/回滚、级联删除、close+reopen、递归 CTE（含路径守卫）均按预期工作。发现 `node:sqlite` 对 `vec0` rowid 参数必须使用 `BigInt`。原型与说明见 [PROTOTYPE-README.md](../../packages/memory/prototype/sqlite-multimodal/PROTOTYPE-README.md)；真实 1024 维 BGE 与中文分词由后续工单覆盖，2000 条/1024 维规模、三进程协作写、Windows DLL 加载/关闭/升级锁与删除残留由 [存储加固记录](../implementation/followup-storage-hardening.md) 覆盖；多 Host 正式并发模型/IPC、数万级 soak、版本间热升级仍未验证。
 - 当前最小风险结论有证据边界：没有已验证成熟、全离线、Windows 原生的单一多模库；LanceDB、LadybugDB、DuckDB、SurrealDB、CozoDB 的取舍与未核实项见前沿报告与 ADR-0002。
 
 ### 2.4 生命周期、召回、捕获、保留与删除（Q13–Q15、Q21–Q23）
@@ -89,7 +89,7 @@ agent/pre-step（主/子代理首步）──► 有界召回 ◄── 混合�
 
 ## 4. 验证门槛与尚未验证事实
 
-1. **P0 SQLite 原型门槛（2026-12-22 已通过机械验证）**：DSH Electron 44.11.5 / Node 24.22.3、Node 22.18.0、Node 26.14.0 上均成功加载 `sqlite-vec@0.1.9` 的 Windows `vec0.dll`；同库 WAL、关系/FTS5/vec0 事务与回滚、删除、重开、递归 CTE 均通过 7/7 检查。`node:sqlite` + `vec0` rowid 参数需 `BigInt`；`better-sqlite3` 后备已在复核中移出 v1 范围。仍待后续：Windows DLL 热重载/升级文件锁、更大规模/并发/冷缓存延迟、中文 FTS 分词；真实网络多轮合成探针标定见 #15。证据见原型目录 `packages/memory/prototype/sqlite-multimodal/`。
+1. **P0 SQLite 原型门槛（2026-12-22 已通过机械验证）**：DSH Electron 44.11.5 / Node 24.22.3、Node 22.18.0、Node 26.14.0 上均成功加载 `sqlite-vec@0.1.9` 的 Windows `vec0.dll`；同库 WAL、关系/FTS5/vec0 事务与回滚、删除、重开、递归 CTE 均通过 7/7 检查。`node:sqlite` + `vec0` rowid 参数需 `BigInt`；`better-sqlite3@13.2.0` 后备已由 `followup-storage-hardening` 实测实现（ADR-0002 决定 2）。后续已补：Windows DLL 加载/关闭/原地升级锁定、secure_delete+有界 checkpoint 的插件活动文件字节擦除、2000 承诺/1024 维/6000 关系规模与三进程协作写；仍限单写者、数万级 soak/多 Host 正式协议与版本间热升级未验证。证据见原型目录与 [存储加固记录](../implementation/followup-storage-hardening.md)。
 2. **P0 DSH 接入实测**：子包 build、bundle patch 解析、工具可见性（含子代理与 chat preset 限制）、`agent/pre-step` 注入、`session/event`/`subagent/end` 事件、设置页与 `remote.credentials` 写入、`ctx.skills.registerProvider` 热更新。此前事实均为本机 0.3.0-rc.4 安装包文档/源码静态核实或只读探测。
 3. **P1 外部推理**：SiliconFlow 免费模型/账号资格/限流与延迟实测；后台调用预算与降级；嵌入维度/模型切换迁移；外发内容脱敏测试。
 4. **P1 评测**：以 raw-turn、FTS5-only、last-write-wins 等强基线对比；非法/过期/冲突/跨作用域/投毒/删除；编码任务用可执行测试验证；价值侧用用户金标而非只靠自动 judge。

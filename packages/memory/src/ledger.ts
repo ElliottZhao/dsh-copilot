@@ -1,17 +1,31 @@
 /** Single-file SQLite ledger with explicit schema versioning and ordered migrations. */
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { MemoryError, type MemoryKind, type MemoryStatus } from './contracts.ts';
+import { MemoryError, type MemoryKind, type MemoryStatus, type MemoryStorageMaintenanceReport } from './contracts.ts';
 import { safeErrorCode } from './diagnostics.ts';
+import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
 
 export const CURRENT_SCHEMA_VERSION = 8;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
+/** Bound on automatic WAL growth: 512 pages (~2 MiB at SQLite's default 4 KiB page size). */
+export const WAL_AUTOCHECKPOINT_PAGES = 512;
+/** Maintenance checkpoints wait at most this long for readers, even when busyTimeoutMs is larger. */
+export const CHECKPOINT_BUSY_TIMEOUT_MS = 250;
 /** Hard table-wide bound for bounded derived consolidation artifacts (oldest are pruned first). */
 export const MAX_CONSOLIDATION_ARTIFACTS = 200;
 
 export interface MemoryLedgerOptions {
   readonly busyTimeoutMs?: number | undefined;
+}
+
+export type LedgerCheckpointMode = 'PASSIVE' | 'FULL' | 'RESTART' | 'TRUNCATE';
+
+export interface LedgerCheckpointResult {
+  readonly ok: boolean;
+  readonly busy: boolean;
+  readonly logFrames: number;
+  readonly checkpointedFrames: number;
+  readonly errorCode?: string | undefined;
 }
 
 interface Migration {
@@ -536,8 +550,9 @@ export interface ConsolidationArtifactRow {
 
 export class MemoryLedger {
   readonly file: string;
-  private readonly rawDb: DatabaseSync;
-  private readonly db: DatabaseSync;
+  private readonly rawDb: SqliteDatabase;
+  private readonly db: SqliteDatabase;
+  private readonly backendName: SqliteBackendName;
   schemaVersion: number;
   private transactionDepth = 0;
   private closed = false;
@@ -548,6 +563,11 @@ export class MemoryLedger {
   private lastWriteAt: string | null = null;
   private failureCode: string | null = null;
   private failureDiagnostic: string | null = null;
+  private secureDeleteEnabled = false;
+  private checkpointCountValue = 0;
+  private checkpointBusyCountValue = 0;
+  private lastCheckpointAtValue: string | null = null;
+  private lastCheckpointBusyValue = false;
 
   constructor(file: string, options: MemoryLedgerOptions = {}) {
     this.file = file;
@@ -557,10 +577,13 @@ export class MemoryLedger {
     } catch (error) {
       throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory ledger directory unavailable (${safeErrorCode(error, 'mkdir-failed')})`);
     }
-    let rawDb: DatabaseSync;
+    let rawDb: SqliteDatabase;
+    let backendName: SqliteBackendName;
     try {
       // allowExtension is required for the derived sqlite-vec index loaded by RetrievalIndex.
-      rawDb = new DatabaseSync(file, { allowExtension: true });
+      const opened = openSqliteDatabase(file, { allowExtension: true, busyTimeoutMs: this.busyTimeoutMsValue });
+      rawDb = opened.db;
+      backendName = opened.backend;
     } catch (error) {
       throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory ledger open failed (${safeErrorCode(error, 'open-failed')})`);
     }
@@ -570,6 +593,13 @@ export class MemoryLedger {
       rawDb.exec('PRAGMA synchronous = NORMAL');
       rawDb.exec('PRAGMA foreign_keys = ON');
       rawDb.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMsValue}`);
+      // Deleted cells and FTS shadow-table entries are overwritten with zero bytes before their
+      // pages are released; WAL checkpointing after hard delete additionally drops old WAL frames.
+      rawDb.exec('PRAGMA secure_delete = ON');
+      const secure = rawDb.prepare('PRAGMA secure_delete').get() as { secure_delete?: unknown } | undefined;
+      this.secureDeleteEnabled = Number(secure?.secure_delete ?? 0) === 1;
+      if (!this.secureDeleteEnabled) throw new Error('secure_delete unavailable');
+      rawDb.exec(`PRAGMA wal_autocheckpoint = ${WAL_AUTOCHECKPOINT_PAGES}`);
       this.schemaVersion = this.migrate(rawDb);
     } catch (error) {
       try { rawDb.close(); } catch { /* best effort cleanup */ }
@@ -577,6 +607,7 @@ export class MemoryLedger {
       throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory ledger initialization failed (${safeErrorCode(error, 'init-failed')})`);
     }
     this.rawDb = rawDb;
+    this.backendName = backendName;
     this.db = wrapLedgerDatabase(rawDb, {
       isClosed: () => this.closed,
       markClosed: () => { this.closed = true; },
@@ -590,7 +621,7 @@ export class MemoryLedger {
     });
   }
 
-  private migrate(rawDb: DatabaseSync): number {
+  private migrate(rawDb: SqliteDatabase): number {
     let expectedVersion = 0;
     for (const migration of MIGRATIONS) {
       if (migration.version !== expectedVersion + 1) {
@@ -651,6 +682,105 @@ export class MemoryLedger {
   get journalMode(): string { return this.journalModeValue; }
   get busyTimeoutMs(): number { return this.busyTimeoutMsValue; }
   get walEnabled(): boolean { return this.journalModeValue === 'wal'; }
+  get backend(): SqliteBackendName { return this.backendName; }
+  get secureDelete(): boolean { return this.secureDeleteEnabled; }
+  get walAutocheckpointPages(): number { return WAL_AUTOCHECKPOINT_PAGES; }
+
+  /**
+   * Bound WAL checkpoint. TRUNCATE shrinks the WAL to zero when no reader pins old frames. The
+   * wait for concurrent readers is capped at CHECKPOINT_BUSY_TIMEOUT_MS and reported as busy=true
+   * instead of throwing, so a completed hard delete is never turned into an error.
+   */
+  checkpoint(mode: LedgerCheckpointMode = 'TRUNCATE'): LedgerCheckpointResult {
+    if (this.closed) return { ok: false, busy: false, logFrames: 0, checkpointedFrames: 0, errorCode: 'ledger-closed' };
+    if (this.transactionDepth > 0) return { ok: false, busy: false, logFrames: 0, checkpointedFrames: 0, errorCode: 'active-transaction' };
+    const at = new Date().toISOString();
+    const finish = (busy: boolean, logFrames: number, checkpointedFrames: number, errorCode?: string): LedgerCheckpointResult => {
+      this.checkpointCountValue += 1;
+      if (busy) this.checkpointBusyCountValue += 1;
+      this.lastCheckpointAtValue = at;
+      this.lastCheckpointBusyValue = busy;
+      return { ok: !busy && errorCode === undefined, busy, logFrames, checkpointedFrames, ...(errorCode === undefined ? {} : { errorCode }) };
+    };
+    const waitMs = Math.min(this.busyTimeoutMsValue, CHECKPOINT_BUSY_TIMEOUT_MS);
+    try {
+      this.rawDb.exec(`PRAGMA busy_timeout = ${waitMs}`);
+      const row = this.rawDb.prepare(`PRAGMA wal_checkpoint(${mode})`).get() as { busy?: unknown; log?: unknown; checkpointed?: unknown } | undefined;
+      const busy = Number(row?.busy ?? 0) !== 0;
+      return finish(busy, Number(row?.log ?? 0), Number(row?.checkpointed ?? 0), busy ? 'wal-busy' : undefined);
+    } catch (error) {
+      return finish(false, 0, 0, safeErrorCode(error, 'checkpoint-failed'));
+    } finally {
+      if (!this.closed) {
+        try { this.rawDb.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMsValue}`); } catch { /* retain configured value for the next write */ }
+      }
+    }
+  }
+
+  private fileBytes(path: string): number {
+    try { return existsSync(path) ? statSync(path).size : 0; } catch { return 0; }
+  }
+
+  private freelistPages(): number {
+    try {
+      const row = this.rawDb.prepare('PRAGMA freelist_count').get() as { freelist_count?: unknown } | undefined;
+      return Number(row?.freelist_count ?? 0);
+    } catch { return 0; }
+  }
+
+  /**
+   * Maintenance: always runs a bounded TRUNCATE checkpoint; compact:true additionally runs full
+   * VACUUM (outside any transaction) and a final checkpoint. VACUUM cost is O(database size), so it
+   * is explicit-only and best-effort: failures become stable warnings and never throw after commit.
+   */
+  maintain(options: { readonly compact?: boolean | undefined } = {}): MemoryStorageMaintenanceReport {
+    if (this.closed) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
+    const startedAt = performance.now();
+    const warnings = new Set<string>();
+    const dbPath = this.file;
+    const walPath = `${this.file}-wal`;
+    const databaseBytesBefore = this.fileBytes(dbPath);
+    const walBytesBefore = this.fileBytes(walPath);
+    const freelistPagesBefore = this.freelistPages();
+    let compacted = false;
+    let lastCheckpoint: LedgerCheckpointResult = { ok: false, busy: false, logFrames: 0, checkpointedFrames: 0, errorCode: 'not-run' };
+    if (this.transactionDepth > 0) {
+      warnings.add('maintenance-during-transaction');
+    } else {
+      if (options.compact === true) {
+        const beforeVacuum = this.checkpoint('TRUNCATE');
+        if (!beforeVacuum.ok) warnings.add(beforeVacuum.busy ? 'wal-checkpoint-busy' : 'wal-checkpoint-failed');
+        const waitMs = Math.min(this.busyTimeoutMsValue, CHECKPOINT_BUSY_TIMEOUT_MS);
+        try {
+          this.rawDb.exec(`PRAGMA busy_timeout = ${waitMs}`);
+          this.rawDb.exec('VACUUM');
+          compacted = true;
+        } catch (error) {
+          warnings.add(safeErrorCode(error, 'vacuum-error') === 'SQLITE_BUSY' ? 'vacuum-busy' : 'vacuum-failed');
+        } finally {
+          if (!this.closed) {
+            try { this.rawDb.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMsValue}`); } catch { /* restored lazily on next operation */ }
+          }
+        }
+      }
+      lastCheckpoint = this.checkpoint('TRUNCATE');
+      if (!lastCheckpoint.ok) warnings.add(lastCheckpoint.busy ? 'wal-checkpoint-busy' : 'wal-checkpoint-failed');
+    }
+    return {
+      compacted,
+      busy: lastCheckpoint.busy,
+      logFrames: lastCheckpoint.logFrames,
+      checkpointedFrames: lastCheckpoint.checkpointedFrames,
+      databaseBytesBefore,
+      databaseBytesAfter: this.fileBytes(dbPath),
+      walBytesBefore,
+      walBytesAfter: this.fileBytes(walPath),
+      freelistPagesBefore,
+      freelistPagesAfter: this.freelistPages(),
+      warnings: [...warnings],
+      durationMs: Math.round((performance.now() - startedAt) * 1000) / 1000,
+    };
+  }
 
   setBusyTimeout(value: number): void {
     this.busyTimeoutMsValue = clampBusyTimeout(value);
@@ -666,6 +796,13 @@ export class MemoryLedger {
     readonly journalMode: string;
     readonly wal: boolean;
     readonly busyTimeoutMs: number;
+    readonly backend: SqliteBackendName;
+    readonly secureDelete: boolean;
+    readonly walAutocheckpointPages: number;
+    readonly checkpointCount: number;
+    readonly checkpointBusyCount: number;
+    readonly lastCheckpointAt: string | null;
+    readonly lastCheckpointBusy: boolean;
     readonly schemaVersion: number | null;
     readonly writesCommitted: number;
     readonly writesFailed: number;
@@ -679,6 +816,13 @@ export class MemoryLedger {
       journalMode: this.journalModeValue,
       wal: this.walEnabled,
       busyTimeoutMs: this.busyTimeoutMsValue,
+      backend: this.backend,
+      secureDelete: this.secureDeleteEnabled,
+      walAutocheckpointPages: WAL_AUTOCHECKPOINT_PAGES,
+      checkpointCount: this.checkpointCountValue,
+      checkpointBusyCount: this.checkpointBusyCountValue,
+      lastCheckpointAt: this.lastCheckpointAtValue,
+      lastCheckpointBusy: this.lastCheckpointBusyValue,
       schemaVersion: this.schemaVersion,
       writesCommitted: this.writesCommitted,
       writesFailed: this.writesFailed,
@@ -689,7 +833,7 @@ export class MemoryLedger {
   }
 
   /** @internal Low-level handle for derived-index modules; not exposed to plugin callers. */
-  database(): DatabaseSync {
+  database(): SqliteDatabase {
     return this.db;
   }
 
@@ -1252,7 +1396,7 @@ function ensureOpen(hooks: LedgerWrapHooks): void {
   if (hooks.isClosed()) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
 }
 
-function wrapLedgerStatement(statement: object, write: boolean, hooks: LedgerWrapHooks): object {
+function wrapLedgerStatement(statement: SqliteStatement, write: boolean, hooks: LedgerWrapHooks): SqliteStatement {
   return new Proxy(statement, {
     get(target, property) {
       if (property === 'run') {
@@ -1287,7 +1431,7 @@ function wrapLedgerStatement(statement: object, write: boolean, hooks: LedgerWra
   });
 }
 
-function wrapLedgerDatabase(db: DatabaseSync, hooks: LedgerWrapHooks): DatabaseSync {
+function wrapLedgerDatabase(db: SqliteDatabase, hooks: LedgerWrapHooks): SqliteDatabase {
   return new Proxy(db, {
     get(target, property) {
       if (property === 'exec') {
@@ -1301,7 +1445,7 @@ function wrapLedgerDatabase(db: DatabaseSync, hooks: LedgerWrapHooks): DatabaseS
         return (sql: string): unknown => {
           ensureOpen(hooks);
           const write = isWriteStatement(sql);
-          let statement: object;
+          let statement: SqliteStatement;
           try { statement = target.prepare(sql); }
           catch (error) { return translateLedgerFailure(error, write, hooks); }
           return wrapLedgerStatement(statement, write, hooks);

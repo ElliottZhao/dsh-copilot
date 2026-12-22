@@ -39,6 +39,7 @@ import {
   type MemorySkillSummary,
   type MemorySkillUpdateInput,
   type MemoryStatusInfo,
+  type MemoryStorageMaintenanceReport,
   type MemorySubagentRun,
   type ExternalInferenceEvent,
   type ExternalInferenceStatus,
@@ -64,7 +65,7 @@ import type {
   EvidenceRow,
   MemoryLedger,
 } from './ledger.ts';
-import { CURRENT_SCHEMA_VERSION } from './ledger.ts';
+import { CURRENT_SCHEMA_VERSION, WAL_AUTOCHECKPOINT_PAGES } from './ledger.ts';
 import { registerMemoryServiceLedger } from './internal-bridge.ts';
 import { SKILL_PROVIDER_NAME } from './skill-files.ts';
 
@@ -583,6 +584,13 @@ export class MemoryService {
         journalMode: ledgerStatus?.journalMode ?? 'unavailable',
         wal: ledgerStatus?.wal === true,
         busyTimeoutMs: ledgerStatus?.busyTimeoutMs ?? config.busyTimeoutMs,
+        backend: ledgerStatus?.backend ?? 'unavailable',
+        secureDelete: ledgerStatus?.secureDelete === true,
+        walAutocheckpointPages: ledgerStatus?.walAutocheckpointPages ?? WAL_AUTOCHECKPOINT_PAGES,
+        checkpointCount: ledgerStatus?.checkpointCount ?? 0,
+        checkpointBusyCount: ledgerStatus?.checkpointBusyCount ?? 0,
+        lastCheckpointAt: ledgerStatus?.lastCheckpointAt ?? null,
+        lastCheckpointBusy: ledgerStatus?.lastCheckpointBusy ?? false,
         schemaVersion: ledger?.schemaVersion ?? null,
         supportedSchemaVersion: CURRENT_SCHEMA_VERSION,
         writesCommitted: ledgerStatus?.writesCommitted ?? 0,
@@ -1032,6 +1040,15 @@ export class MemoryService {
   /** Read-only verification that every derived index still matches the authoritative ledger. */
   async verifyRetrievalConsistency(): Promise<RetrievalConsistencyReport> {
     return verifyRetrievalConsistency(this);
+  }
+
+  /**
+   * Bounded storage maintenance: always checkpoints/truncates the WAL; compact:true additionally
+   * VACUUMs outside any transaction (O(database size)). Concurrent readers are reported as warnings,
+   * never thrown after a committed delete. Callers can schedule this after bulk deletions.
+   */
+  async runStorageMaintenance(options: { readonly compact?: boolean | undefined } = {}): Promise<MemoryStorageMaintenanceReport> {
+    return this.requireLedger().maintain({ compact: options.compact === true });
   }
 
   /** Settings/Plugins page action: rebuild derived FTS5, vec0 and graph indexes from the ledger. */

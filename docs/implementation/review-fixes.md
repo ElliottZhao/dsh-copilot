@@ -13,7 +13,7 @@
 | H2 | FIXED | 自动召回预算超时后以 `localOnly` 再检索本地 FTS/graph + task experiences，不丢弃本地命中；hanging query embedding 的确定性测试现在断言返回 memory card（强化自原条件断言）。 |
 | H3 | FIXED | schema v7 新增 `capture_jobs` 持久幂等 job key；主抽取/任务经验在后台持久化 pending/active/completed/failed，启动时有限恢复（≤20）并从 live Session 日志按 `firstLiveSeq` 补扫缺失 turn；新增 `H3 durable capture job recovers…` 重启恢复测试与既有失败重试测试。 |
 | H4 | FIXED | 删除 `${parentId}:turn:0` 伪造任务；无宿主 live task 时仍清理配对/召回状态但跳过任务经验；新增 `H4 local subagent…never fabricates` 测试。 |
-| H5 / F7 | FIXED（范围收窄并写入 ADR） | ADR-0002、设计共识与 README 明确 `node:sqlite` 必需（Node≥22.18 包声明），正式撤回 `better-sqlite3` 后备承诺；不兼容运行时明确 ledger-unavailable 降级而非静默后备。 |
+| H5 / F7 | FIXED（先范围收窄；`followup-storage-hardening` 又实测恢复可选后备） | 原先 ADR-0002/设计共识/README 收窄为 `node:sqlite` 必需并撤回未实现后备；随后 `followup-storage-hardening` 实际安装并验证 `better-sqlite3@13.2.0`（optionalDependencies + 窄适配器），在 `node:sqlite` 无法加载时自动回退并通过 FTS5/vec0/删除/维护/跨驱动重开测试；两者都缺失仍明确 ledger-unavailable 降级。ADR-0002 决定 2 与各文档已同步更新，见下文与 `followup-storage-hardening.md`。 |
 | H6 | FIXED | `MemoryStatusInfo`/`getStatus()` 移除 `ledgerFile`，状态/诊断不含路径；测试扫描状态序列化不含 ledgerDir。 |
 | F1 | FIXED（真实运行 + 诚实限制） | 修复 `real-dsh.mjs` 多余 `headless` 参数、probe profile 初始化，新增通用 `--profile-patch/--credential-env/--model-provider/--model-id`；真实隔离 DSH/Magpie 两臂运行 memory 1/2、baseline 0/2、耗时差 -13810ms，报告 `ticket-15-real-dsh-report.json`；小样本/一个 memory 任务仍失败的限制已记录，未外推通用结论。 |
 | F2 | FIXED（follow-up: meaningful artifact） | 生产 compaction 调度调用 `completeForConsolidation` 并把有界派生摘要持久化到 schema v8 `consolidation_artifacts`（generatorVersion + inputRefs；不含 raw evidence/prompt/secret；不是 active commitment）；无外部推理/无安全输入不调用模型，LLM 失败/输出含秘密或复制原始证据时落确定性本地摘要；任何承诺修订标 stale、下次 compaction 重建、硬删除清空；`listConsolidationArtifacts()`/`getStatus().consolidation.artifacts` 可观察。`draftMemorySkillFromTaskExperience` 调用 `completeForSkillDraft`，默认宿主路由/`agentDefaultModel` 兜底、显式专用路由覆盖，失败/无路由/不安全复制回退确定性本地草稿；测试覆盖默认/覆盖/回退/artifact 生命周期。 |
@@ -55,7 +55,7 @@
 - 真实 DSH 模型评测：本地 Magpie 网关/2 个固定编码任务/单次运行；memory 臂一个任务仍失败，不能把样本内 `net-benefit-positive` 外推为通用保证。
 - 真实网络标定：3 轮 9 样本、固定合成探针、单网络/时段；只测延迟不测模型质量/限流长期波动。
 - 维护性大重构：J1/J6 已由 `followup-refactor-service` 完成；J3 已由 `followup-refactor-external` 完成；J4/J8 已由 `followup-refactor-lifecycle` 完成；其它硬性/低成本项已修复。
-- `node:sqlite` 是正式运行时要求；`better-sqlite3` 后备已由 ADR 正式移出 v1，不兼容环境明确降级。
+- `node:sqlite` 仍是默认/主运行时；`better-sqlite3@13.2.0` 已由 `followup-storage-hardening` 重新实测并作为可选、自动后备（Node≥22 的平台原生可选依赖）；两者都不可用时明确 ledger-unavailable 降级。
 - 剩余 mechanics-only 例外：`retention-deletion-export.test.mjs`/`conflict-temporality.test.mjs` 为可控时钟直接构造 `MemoryLedger`/`MemoryService`，其 raw DB setup/故障注入仍属 DB mechanics 测试；所有连接创建与 handle 获取已集中到 `test-support/db-faults.mjs`，`internal-bridge.ts` 不进入包公开导出。`eval/scenarios/deletion.mjs` 的 raw table 扫描是删除真值的内容无关验证（非单元测试、非公共运行时 handle），保留并显式标注。
 
 ## 合并后 follow-up（aff4f8d 之后）
@@ -142,6 +142,17 @@
 - 合并最新集成 tip 后执行根 `pnpm typecheck`、`pnpm build`、`pnpm test`（见最终报告数字）：**153/153** 测试通过（149 既有 + `host-compatibility.test.mjs` 3 项 + `recovery-process.test.mjs` 1 项）；`git diff --check` 干净、工作树干净。真实 Host 实测证据另见 `followup-host-hardening-evidence.json`。
 - 无新增公共内部：`toolError`/稳定码集合均为 `tools.ts` 模块本地；未导出新函数/类型，`MemoryError` 公共构造/类型不变，依赖元数据改为 peer+dev 是唯一打包契约变化。
 
+## Follow-up：storage / WAL / 删除 / 规模硬化（`followup-storage-hardening`）
+
+- 分支/工作树：`followup-storage-hardening`（worktree `.agents/worktrees/followup-storage-hardening`），起点 `feat/dsh-copilot-memory-v1` @ `04af78b`；实现提交 `6b80404`、文档提交 `e07694b`，合并 `ce3bf3a`（merge `c0b456b`）后再次合并最新 tip `aa6f1fb`（merge `529777e`）；任务 `storage-hardening`（tree `tree-bd54d5437d4f50cf`）。不推送、不合并集成分支、不关闭 issue。
+- 详见 [followup-storage-hardening.md](followup-storage-hardening.md) 与 [storage-scale-benchmark-report.json](storage-scale-benchmark-report.json)。
+- 物理删除/WAL：每条连接 `secure_delete=ON` + `wal_autocheckpoint=512`；`purgeCommitment` 提交后与 `runRetention` 后做有界 `wal_checkpoint(TRUNCATE)`（等待 cap 250 ms；pinning reader 时返回 `wal-checkpoint-busy`，删除仍成功）；显式 `MemoryService.runStorageMaintenance({compact:true})` 在事务外 VACUUM（失败/忙只记 warnings）。测试扫描插件自有 DB/WAL/SHM，目标 marker 删除后不存在、WAL 0、空页释放，关闭重开幸存者/索引正常；另有保留期摘录清除测试。OS 快照/备份/介质层残留、被 pin 的 WAL 延迟与崩溃窗口明确不在保证内。
+- 多进程/锁：真实子进程测试锁等待成功、0 超时返回 `MEMORY_LEDGER_WRITE_FAILED` 且无部分行、重试成功；3 子进程各 25 条并发写全部落盘、`integrity_check=ok`、FTS/图重建后一致、冷重开一致。单写者/单 Host 部署模型不变；跨进程派生图仍惰性同步。
+- DLL 生命周期：`eval/verify-dll-lifecycle.mjs` + 自动测试实测 `vec0.dll`（0.1.9，289,280 B）经生产 ledger 加载/关闭卸载；加载时原地覆盖 EBUSY、删除 EPERM、重命名允许但当前进程仍用旧映像；关闭后可覆盖并重开。升级前必须停止所有使用账本的 Host 进程；不实现运行中热升级。
+- `better-sqlite3` 后备：新增 `src/sqlite-backend.ts` 窄适配器与 `optionalDependencies: better-sqlite3@13.2.0`；仅在 `node:sqlite` 模块不可用时回退，选定驱动后的权限/损坏/迁移错误不切换。测试用仅子进程 preload 屏蔽模块：fallback 下 FTS5/vec0、搜索/导出/删除、VACUUM、marker 清除、跨 `node:sqlite` 重开均通过；两者都屏蔽时插件仍加载并 `ledger-unavailable` 拒绝写入。本机初次安装时 D 盘空间不足导致 optional 被跳过，释放可重建缓存/改用有空间 store 后正常安装并加载；native/磁盘安装失败时可能降级，限制见 storage 文档。
+- 规模/基准：`eval/benchmark-storage.mjs` 默认 2000 承诺/1024 维向量/6000 显式关系（10000 派生边）/24 查询；合并 tip 后实测：全量重建 3366.925 ms，导出 50.646 ms/7,934,962 B，导入 380.221 ms，冷重开 mount 9.765 ms，混合搜索 p95 49.535 ms，显式维护 190.723 ms（DB+WAL 33,045,064→22,908,928 B），maxRSS 362,172 KB；全部 correctness=true、networkAttempts=0、contentFree=true。计时为单机合成负载记录而非阈值。
+- 验证（最终合并 `aa6f1fb` 后）：`pnpm typecheck` exit 0、`pnpm build` exit 0、`pnpm test` **163/163** 通过（含本 follow-up 9 项 + host hardening 5 项）；基准报告采集于其前置 `c0b456b`（`ce3bf3a` 已并入），`aa6f1fb` 仅改 portability 稀疏数组校验/证据/测试；`git diff --check`、工作树干净。
+
 ## Follow-up：portability sparse holes 与非链接 package-copy identity（`followup-host-hardening`，合并 `ce3bf3a` 后）
 
 - 分支/工作树同上；先合并最新集成 tip `ce3bf3a4ee998373acbd3790eed953bcf2b0a97d`（fast-forward），继续只在本工作树修改。
@@ -149,4 +160,4 @@
 - 测试（`packages/memory/test/host-compatibility.test.mjs` 的 sparse import 用例）：通过公共 `exportMemories()` 生成有效 payload（含 commitment、task experience、候选 memory skill），分别将 `premiseIds`、`validatedFindings`、`failureModes`、`lessons`、顶层 `commitments/evidence/taskExperiences/memorySkills`、`evidenceLinks`、`audit` 替换为 `new Array(1)` 稀疏数组；逐项断言 `ok:false`、`code:MEMORY_IMPORT_INVALID`、准确 path/error code，目标账本 commitments 与 task experiences 计数保持 0，随后导入未破坏的 payload 成功。修复前该用例在 `premiseIds` 处已红，修复后绿。
 - 非链接 package-copy identity 实测（补强上一节 linked-checkout 证据）：在 C 盘全新隔离 `DSH_HOME` 初始化 web profile，使用 `pnpm pack` 生成 `dsh-copilot-memory-0.0.0.tgz`，通过真实 `dsh plugin --profile probe add <tgz>` 安装为 profile 的 `file:...tgz` 依赖（`profiles/probe/node_modules/dsh-copilot-memory` 是物理副本，不是 `link:`）；以验证专用 overlay 插入 `dsh-copilot-memory` 行并配置隔离 Magpie 路由。检查安装结果：该副本没有自己的 `node_modules`，pnpm 没有安装本地 `dsh-error` peer 副本；真实 Host `tools/result` observer 在模型调用 `memory_search`（query 为空格）后仍记录 `{name:"MemoryError", code:"MEMORY_INVALID_INPUT", isError:true}`，`turn/end.reason.kind=completed`。结论：对于非链接 tarball-installed package copy，peer+dev 声明同样让 DSH runtime resolution 使用 Host 安装副本并保留稳定错误 identity。证据已写入 `followup-host-hardening-evidence.json` 的 `nonLinkedPackageCopyIdentity`。
 - 实际 npm registry 发布/安装仍不可行：本仓库两个包是 private `0.0.0`，root `dsh-copilot@0.0.0` 依赖未发布的 `dsh-copilot-memory@0.0.0`；直接 `dsh plugin add` root tarball 会因 registry 404 失败（已实测并记录）。因此本次验证的是插件包的 profile-local tarball copy（与 registry 安装同为非链接包副本布局），不是完整 root bundle 的 registry 分发链；该边界保留为未验证。
-- 验证（合并 `ce3bf3a` 后）：`pnpm typecheck`、`pnpm build`、`pnpm test` 通过，**154/154** 测试通过（149 既有 + `host-compatibility.test.mjs` 4 项含新增 sparse import 用例 + `recovery-process.test.mjs` 1 项）；`git diff --check` 干净、工作树干净。未推送、未合并到集成分支、未关闭 issue。
+- 验证（host-hardening 分支自身合并 `ce3bf3a` 后）：`pnpm typecheck`、`pnpm build`、`pnpm test` 通过，**154/154** 测试通过（149 既有 + `host-compatibility.test.mjs` 4 项含新增 sparse import 用例 + `recovery-process.test.mjs` 1 项）；并入 storage 分支后总计 **163/163**（见上一节）。`git diff --check` 干净、工作树干净。未推送、未合并到集成分支、未关闭 issue。

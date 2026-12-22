@@ -1,6 +1,6 @@
 /** Bounded typed-edge graph index derived from the ledger (no general graph engine). */
 import { createHash, randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { SqliteDatabase } from './sqlite-backend.ts';
 import type { MemoryRelation } from './contracts.ts';
 import type { MemoryLedger } from './ledger.ts';
 import { safeErrorCode } from './diagnostics.ts';
@@ -58,7 +58,7 @@ function errorMessage(error: unknown): string {
 
 export class GraphIndex {
   private readonly ledger: MemoryLedger;
-  private readonly db: DatabaseSync;
+  private readonly db: SqliteDatabase;
   private readonly claimKey: ((content: string) => ClaimKeyLike | undefined) | undefined;
   private readonly idGenerator: (prefix?: string) => string;
   private ready = false;
