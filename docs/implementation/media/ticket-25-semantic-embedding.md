@@ -1,6 +1,6 @@
 # 工单 #25 实现说明：本地语义检索（embedding 索引、重建与模型切换）
 
-- 状态：已实现；离线契约/宿主测试 69/69 通过；真实本地 CLAP q8 适配器固定样本验收 20/20 检查通过（只做真实适配器/单样本验收，不是质量基准）。
+- 状态：已实现；合并当前集成 tip（含 #22 `media_inspect`）后离线契约/宿主测试 80/80 通过；真实本地 CLAP q8 适配器固定样本验收 20/20 检查通过（只做真实适配器/单样本验收，不是质量基准）。
 - 对应：GitHub #25；父规格 #16（dsh-copilot-media v1）
 - 分支：`ticket-25-semantic-embedding`
 - 真实适配器证据：[ticket-25-semantic-embedding-evidence.json](./ticket-25-semantic-embedding-evidence.json)（由 `packages/media/eval/ticket-25-embedding.mjs` 生成；不含模型/运行时的本机绝对路径）。
@@ -63,10 +63,10 @@
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit
 node --test packages/media/test/*.test.mjs
-# tests 69 / pass 69 / fail 0
+# tests 80 / pass 80 / fail 0
 ```
 
-原有 64 项（#19/#20/#21/#26）全部保持通过（只把 schema 版本期望 3→4）＋新增 5 项：
+合并 #22 后原有 75 项（#19/#20/#21/#22/#26）全部保持通过（schema v4 期望）＋ #25 新增 5 项：
 
 - `test/embedding.test.mjs`（4 项，MediaService 主接缝 + 真实临时 SQLite/WAV + 确定性假 embedder）：
   1. 语义/混合排序：默认 hybrid、显式 lexical/semantic、已知向量手工计算余弦/归一化/融合权重期望、逐字段解释（lexicalScore/semanticScore/semanticCosine/matchReason）、去重、limit 截断、时间/模态结构化过滤先于排序、阈值过滤、无命中覆盖语句、模型/版本/维度/文本版本/批次/索引状态、不能从结果泄漏路径/内部表名、检索不改变权威计数也不触发 ASR。
@@ -87,8 +87,8 @@ node packages/media/eval/ticket-25-embedding.mjs --report docs/implementation/me
 
 2026-12-23 实际运行（本机 Node v26.14.0 win32 x64；**未**在此工单重跑 Electron 集成，Electron 44 的 CLAP 数值见阶段 0B 记录）：**20/20 checks passed，ok=true，backend=directml，deviceId=1**；使用既有本地 cache/model（无下载、无网络），结束后 `adapter.dispose` 与 `service.close` 成功、GPU 锁目录已释放（`gpuLockReleased=true`）。关键观测（单次观测，含桌面噪声，不是 SLA）：
 
-- 模型加载（processor+tokenizer+DML 会话+warmup）：19,544 ms。5 条文本查询（batches [4,1]）2,150 ms；文本嵌入 5×512 维、有限非零。
-- 音频塔对固定 10.24 s master 的 5 个切片（speech/tone/noise/silence/master）各产出 512 维向量，1,422–2,184 ms/次；全部单位范数，向量摘要与时间/区间记录在证据 JSON。
+- 模型加载（processor+tokenizer+DML 会话+warmup；合并 #22 后在最终分支复跑）：18,841 ms。5 条文本查询（batches [4,1]）1,925 ms；文本嵌入 5×512 维、有限非零。
+- 音频塔对固定 10.24 s master 的 5 个切片（speech/tone/noise/silence/master）各产出 512 维向量，1,569–2,146 ms/次；全部单位范数，向量摘要与时间/区间记录在证据 JSON。
 - **封闭 4 类 synthetic 标签查询 top-1：3/4 正确**：tone→tone (cos 0.523426)、white noise→noise (0.3706)、silence→silence (0.51472)；**“a person speaking a sentence” top-1 落到 master 混合片段 (0.273685) 而不是 speech 片段**，`music` 查询没有真值（夹具无音乐）最高为 silence (0.295659)。这复现了阶段 0B 的警告：raw free-text CLAP 余弦在单样本上不可靠，不能单独当检索器/标签器。
 - 设计响应：默认 `hybrid`（词法权重 0.65 为主），语义候选必须过可配阈值（默认 0.30）；无 adapter/被关闭/超预算/失败/索引不可用都显式降级到 #21 的纯词法排序，永不把弱余弦当结论。把阈值从试跑时的 0.20 提到 0.30 的真实依据：0.20 时固定样本上的 “white noise static.” (cos 0.242) 与 “Silence.” (cos 0.207) 会以 semantic-only 命中混入 “watering plants on the balcony” 的结果；0.30 时只剩词法命中的 speech 片段（同时保留语义支持 cosine 0.465699）。阈值仍只是未标定的保守起始值，不是质量承诺。
 - **经 MediaService（真实 adapter + 假 probe/确定性假转写器）**：固定夹具 10,240 ms 的 4 段合成转写 → `media_search({query:'watering plants on the balcony', mode:'hybrid'})` 返回 1 条命中（startMs=0，词法分 0.66、语义 cosine 0.465699、semanticScore 0.73285、融合分 0.685497，`matchReason:'hybrid; lexical term match; matched 4/5 query term(s); semantic cosine 0.465699'`），`retrieval.degraded=false`、`weights {lexical:0.65,semantic:0.35}`、`minCosine:0.3`；索引 `state:'rebuilt', rebuildReason:'missing', embeddedNow:4, indexedDocuments:4`；模型信息含 512 维、q8、textVersion `clap-larger-music-and-speech-tokenizer-truncation-v1`、backend directml、batch 4、modelSha256 `111862…f191` 与 embeddingKey。搜索前后权威计数相同（assets 1 / streams 1 / evidence 6 / coverage 2 / tasks 1 / requests 1）。`dropEmbeddingIndex` 后状态 `missing`（indexed 0）且计数不变；再次 hybrid 搜索 `rebuilt / missing / embeddedNow 4` 并恢复同一命中；`service.close` 后 adapter disposed。
@@ -101,11 +101,11 @@ node packages/media/eval/ticket-25-embedding.mjs --report docs/implementation/me
 - **默认阈值/权重是未标定起始值**，真实单样本显示 CLAP 原始 cosine 可能把噪声/静音排前；词法仍主导，语义只作受阈值限制的增强或用户显式选择的 `semantic` 模式。没有金标质量结论，不应把 fake embedder 的排序测试当作真实语义质量证明。
 - **同步/按需**：没有后台 embedding job、进度或取消专用 API；重建在检索/显式维护调用内同步执行并遵循该调用的宿主 signal/预算。嵌入失败后的下一检索/重建即重试（未单独持久化失败计数）。
 - **FP16/fp32 或其它后端**：未验证；模型/后端/dtype 变化都将视为新向量空间并触发全量重嵌入。CPU 回退路径在本工单的真实验收中没有被强制触发（本次 DML deviceId 1 成功）；在确定性测试和阶段 0B 的 CPU 数据支持下实现；如 DML 初始化失败应回退 CPU 并反映在 backend/embeddingKey。
-- **#23/#24 集成**：当前基线（合入前）没有 speaker/label 索引，相关 filters 保持 #21 的诚实 `MEDIA_NOT_IMPLEMENTED`；文本嵌入文档派生已对 `audio_event/music` 与 label 文本字段预留。报告完成前会合并当前 `feat/dsh-copilot-media-v1` tip；若该 tip 已包含 #23/#24 的 speaker/tag 索引，必须整合其过滤与证据，不得绕过。
+- **#23/#24 集成**：完成时已合并当时的集成 tip `6908caf`（含 #22 `media_inspect`）；当时 tip 尚未包含 #23/#24（其分支已存在但未合入 tip）。因此本分支的 speaker/tag filters 仍按 #21 契约诚实返回 `MEDIA_NOT_IMPLEMENTED`；文本嵌入文档派生已对 `audio_event/music` 与 label 文本字段预留，待 lead 把 #23/#24 合入 tip 时按同一 `inStructuredScope` 前置过滤点接入，不得绕过。
 - 未做记忆写入、Session 事件/系统提示修改、播放器或新工具；未推送、未评论/编辑 issue/label。
 
 ## 6. 变更文件
 
 - 新增：`packages/media/src/embedding.ts`（向量数学/身份键/文本派生 + 真实本地 CLAP 适配器 + 环境解析）、`packages/media/test/embedding.test.mjs`、`packages/media/test/embedding-host.test.mjs`、`packages/media/eval/ticket-25-embedding.mjs`、本说明与 `docs/implementation/media/ticket-25-semantic-embedding-evidence.json`。
 - 修改：`packages/media/src/contracts.ts`（embedding adapter/索引/检索 DTO、配置、常量；`MediaRuntimeStatus.capabilities.semanticSearch:boolean`）、`src/store.ts`（schema v4 与向量表/级联）、`src/service.ts`（`searchMedia` 语义/混合/降级、索引校验/重建/drop/status/字段）、`src/tools.ts`（mode 参数、schema、renderer）、`src/index.ts`（导出与 adapter 装配）、`model-manifest.json` 的 `clap-combined-q8` 注记（如已更新，见下）、`packages/media/README.md`、根 `README.md`、`packages/media/locale/en.json`/`zh.json`、`client.js`（仅本地化能力文案）、`packages/media/package.json`（verify 脚本）、若干旧测试 schemaVersion 断言、`eval/ticket-21-fts-search.mjs` schema 期望。
-- 合并说明：在最终提交前合并 `feat/dsh-copilot-media-v1` 当前 tip；冲突时保留双方功能/测试。本文件会在合并后更新（若 tip 包含 #22/#23/#24）。
+- 合并：已合并 `feat/dsh-copilot-media-v1` 的 `6908caf`（含 #22 `media_inspect`）。冲突解决：`store` schema v4 接在 #22 的 v3（含 inspect 表）之后；`service.close` 同时等待 inspect 请求、frameExtractor dispose、语音取消、embedding dispose 与 modelManager dispose；`contracts` 同时保留 `semanticSearch:boolean`、`frameInspection:boolean` 及两侧配置；`tools` 自动合并后经 #22 与 #25 host 测试验证 `media_search`/`media_inspect` 共存；README/client locale 合并两侧文案；旧测试 schemaVersion 期望统一为 4。合并后 80/80 通过。

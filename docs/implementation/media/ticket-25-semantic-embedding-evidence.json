@@ -1,6 +1,6 @@
 {
   "schema": "dsh-media.ticket-25-embedding-acceptance.v1",
-  "generatedAt": "2026-12-22T16:20:18.223Z",
+  "generatedAt": "2026-12-22T16:29:14.949Z",
   "host": {
     "node": "v26.14.0",
     "platform": "win32",
@@ -47,9 +47,9 @@
     ]
   },
   "directAdapter": {
-    "loadMs": 19544,
+    "loadMs": 18841,
     "textEmbedding": {
-      "ms": 2150,
+      "ms": 1925,
       "count": 5,
       "dimension": 512,
       "batchSizes": [
@@ -85,7 +85,7 @@
           "name": "speech",
           "startMs": 0,
           "endMs": 5360,
-          "ms": 1663,
+          "ms": 1569,
           "dimension": 512,
           "norm": 1,
           "vectorDigest": "8639ead99810ac26"
@@ -94,7 +94,7 @@
           "name": "tone",
           "startMs": 5360,
           "endMs": 7360,
-          "ms": 1579,
+          "ms": 1868,
           "dimension": 512,
           "norm": 1,
           "vectorDigest": "32132d7435d887dd"
@@ -103,7 +103,7 @@
           "name": "noise",
           "startMs": 7360,
           "endMs": 8600,
-          "ms": 2184,
+          "ms": 1799,
           "dimension": 512,
           "norm": 1,
           "vectorDigest": "417e1020b224c435"
@@ -112,7 +112,7 @@
           "name": "silence",
           "startMs": 8600,
           "endMs": 10240,
-          "ms": 1422,
+          "ms": 1911,
           "dimension": 512,
           "norm": 1,
           "vectorDigest": "8809247809c965f6"
@@ -121,7 +121,7 @@
           "name": "master",
           "startMs": 0,
           "endMs": 10240,
-          "ms": 2029,
+          "ms": 2146,
           "dimension": 512,
           "norm": 1,
           "vectorDigest": "1d120fe1b566f374"
@@ -648,6 +648,6 @@
     "serviceClosed": true,
     "gpuLockReleased": true
   },
-  "finishedAt": "2026-12-22T16:20:50.592Z",
+  "finishedAt": "2026-12-22T16:29:47.306Z",
   "ok": true
 }

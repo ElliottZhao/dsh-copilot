@@ -231,7 +231,26 @@ export function makeFakeTools() {
 
 export function makeFakeAttachments(pathById) {
   const map = pathById instanceof Map ? pathById : new Map(Object.entries(pathById ?? {}));
-  return { map, fileHostPath(ref) { return map.get(ref?.attachmentId); } };
+  const images = new Map();
+  let imageCounter = 0;
+  return {
+    map, images,
+    fileHostPath(ref) { return map.get(ref?.attachmentId); },
+    async saveImages(inputs) {
+      if (!Array.isArray(inputs)) throw new Error('saveImages requires inputs');
+      const refs = [];
+      for (const input of inputs) {
+        if (!input || !(input.data instanceof Uint8Array) || input.data.byteLength === 0) throw new Error('image bytes are required');
+        if (input.mediaType !== 'image/jpeg' && input.mediaType !== 'image/png') throw new Error('unsupported image media type');
+        const dims = mediaPlugin.readImageDimensions(input.data, input.mediaType);
+        if (dims === null) throw new Error('image bytes are not a valid raster');
+        const ref = { attachmentId: 'img_' + (++imageCounter), mediaType: input.mediaType, bytes: input.data.byteLength, width: dims.width, height: dims.height, ...(typeof input.name === 'string' && input.name.length > 0 ? { name: input.name } : {}) };
+        images.set(ref.attachmentId, { ref, data: input.data });
+        refs.push(ref);
+      }
+      return refs;
+    },
+  };
 }
 
 export function makeFakeLlm(capabilities = {}) {
