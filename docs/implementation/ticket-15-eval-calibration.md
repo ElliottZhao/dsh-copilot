@@ -213,7 +213,7 @@ node packages/memory/eval/real-dsh.mjs --run \
 - **多 trial 与聚合**（`eval/real-dsh.mjs` 调用 `eval/lib/real-dsh.mjs` 的纯函数 `aggregateRealEval`）：新增 `--trials 1..20`（默认 1）。每个 `(task, trial, arm)` 使用独立的 `runs/trial-<n>/<task>/<arm>` git 仓库副本、独立隐藏测试运行和独立 session 日志；`results` 保留**逐 trial 记录**（`taskId/arm/trial/category/exitCode/durationMs/hiddenTestPassed/recall`），新增 `armAggregates`（每 task×arm：`trials/evaluated/passed/failed/passRate/passRateWilson95/categoryCounts/durationMs{min,p50,mean,max,total}/recallInjectedRuns/recallMessageCount`）与每 task 的 `comparisons`。`summary` 含总通过数/通过率、`sampleSize`（计划与实际记录数）、`taskOutcomes`、`uncertainty`（每臂 Wilson 95% 区间及解释）、耗时总量/均值差与 `generalNetBenefitEstablished:false`；结论标签为 sample-scoped 的 `observed-pass-advantage-in-sample` / `observed-pass-disadvantage-in-sample` / `observed-no-pass-difference` 等，另有 `not-established`（blocked/无评估）。报告 `schemaVersion:2`；preflight 也输出 `parameters` 与每个任务的资源约束/计划运行数，但不调用模型。
 - **内容无关的 recall 注入观测**：每次真实运行后 `observeRecallInjection({home, taskDir})` 只读隔离 `DSH_HOME/sessions/**/session*.jsonl[.zstd]`，按 session header 的 `cwd` 精确匹配本次 trial 仓库，统计 `user/message` 事件数及 `data.source.kind === 'copilot-memory' && data.source.form === 'recall'` 的消息数，返回 `{sessionLogsScanned, matchedSessionLogs, userMessages, recallInjected, recallMessageCount, sessionLogErrors}`——**只有计数与布尔**，不返回/记录消息文本、id 或路径。它证明 recall 卡是否被注入并持久化到 session 日志，**不证明模型实际阅读或使用了记忆**；baseline 臂未安装记忆插件，因此为零对照。
 - **夹具 v2（4 个任务）**：原有 `real-task-pagination`、`real-task-duration` 保留；新增两个带资源约束的编码任务 `real-task-sliding-max`（`src/slidingMax.mjs`）与 `real-task-merge-intervals`（`src/intervals.mjs`）。每个任务含可见文件/测试、只检查精确约定（`RangeError('invalid window')` / `RangeError('invalid interval')`、首尾相接合并/滑动窗口语义、不改输入等）的隐藏可执行测试、`seedMemories`，以及仅离线校验用的 `referenceSolutions`。资源约束通过隐藏测试的 Node 参数强制 V8 堆上限（sliding-max：`--max-old-space-size=96`，200000 个值/窗口 50000；merge-intervals：`--max-old-space-size=128`，100000 个区间），并分别在隐藏测试内断言函数耗时 <2000ms（两任务 `resourceConstraints.timeLimitMs=2000`）；真实 harness 的隐藏测试也使用同样的 `hiddenTestNodeArgs`。
-- **夹具自校验**：新增 `eval/validate-real-fixtures.mjs`（及 `eval/lib/real-tasks.mjs`）。对每个任务：stub 必须使可见与隐藏测试均失败；内嵌参考解覆盖后必须在相同堆参数/超时下使可见与隐藏测试均通过。本次输出 `4/4 validated ok=true`（隐藏测试总耗时 pagination 116ms、duration 126ms、sliding-max 134ms、merge-intervals 237ms，本机一次观测，非性能阈值）；报告只有任务 id/布尔/耗时/安全 errorCode。缺参考解的任务会被判 `ok:false` 并报告 `missing-reference-solution`。
+- **夹具自校验**：新增 `eval/validate-real-fixtures.mjs`（及 `eval/lib/real-tasks.mjs`）。对每个任务：stub 必须使可见与隐藏测试均失败；内嵌参考解覆盖后必须在相同堆参数/超时下使可见与隐藏测试均通过。本次输出 `4/4 validated ok=true`（合并后最终校验观测的隐藏测试耗时 pagination 117ms、duration 120ms、sliding-max 289ms、merge-intervals 258ms；本机单次观测，非性能阈值）；报告只有任务 id/布尔/耗时/安全 errorCode。缺参考解的任务会被判 `ok:false` 并报告 `missing-reference-solution`。
 - **离线自动测试**：`packages/memory/test/eval-suite.test.mjs` 扩展为 14 个离线测试（多 trial 聚合与 Wilson 区间/unknown sample、recall session-source 解析与零文本输出、4 任务 stub/参考解校验、真实 harness preflight 多 trial 计划与资源参数、真实网络统计/bootstrap 确定性、无凭据 blocked 等）。所有自动测试仍完全离线（不调用真实模型/SiliconFlow）。
 - **benchmark-real 扩展**：`eval/lib/real-network.mjs` 提供 12 条固定非敏感合成 query + 6 条候选文档、`summarizeLatencySamples`（n/min/p50/p95/p99/max/mean）、确定性非参数 percentile bootstrap 95% CI（2000 次重采样，固定种子）与 `latencyWithUncertainty`；`eval/benchmark-real.mjs` 支持 `--rounds`（上限 50）/`--queries`（上限 12）/`--warmup`，报告 `schemaVersion:2`，新增尝试/成功/失败计数、`confidenceIntervals`、`plannedMeasuredIterations` 与更诚实的限制说明；不存储探针文本/密钥。
 - 可重复命令（密钥只进入子进程 env；示例中 `with-creds.cjs` 是一次性本地临时 runner，不在仓库内）：
@@ -262,10 +262,19 @@ node packages/memory/eval/real-dsh.mjs --run \
 
 ### 10.5 测试、验证与合并状态
 
-- 离线自动测试：`node --test packages/memory/test/eval-suite.test.mjs` → **14 pass / 0 fail**（包含新增的多 trial 聚合、recall session-source 观测、true fixture stub/参考解资源校验、preflight 计划、网络统计 bootstrap 测试；自动测试零真实网络/模型）。
+- 离线自动测试：`eval-suite.test.mjs` 新增/共 **14 pass / 0 fail**（包含新增的多 trial 聚合、recall session-source 观测、stub/参考解资源校验、preflight 计划、网络统计 bootstrap 测试；自动测试零真实网络/模型），并作为 `pnpm test` 子集在合并后的代码上通过。
 - 夹具自校验：`node packages/memory/eval/validate-real-fixtures.mjs` → exit 0，4/4 任务 `stubVisibleFailed=true, stubHiddenFailed=true, referenceVisiblePassed=true, referenceHiddenPassed=true`（含两个资源约束任务在 96/128MB 堆上限 + 2000ms 隐藏时限内参考解一次通过；本机观测 hidden ms 见 §10.1）。
-- 离线基准/评测入口仍通过：`pnpm --filter dsh-copilot-memory eval:run -- --json`（7 场景通过）与 `pnpm --filter dsh-copilot-memory benchmark:run -- --json` 由完整回归覆盖（自动测试内断言）；`pnpm test` / `pnpm typecheck` / `pnpm build` 的最终结果见提交后复核记录（收尾时合并最新集成分支 tip 后执行，见 §10.6）。
+- 离线基准/评测入口仍通过：合并后 `node packages/memory/eval/run.mjs --json` → exit 0，`{total:7,passed:7,failed:0,checksPassed:378,checksFailed:0,networkAttempts:0}`、`privacy.contentFree:true`（30 标记）；`node packages/memory/eval/benchmark.mjs --json` → exit 0，默认 5 轮×16 查询/160 条/1024 维、`networkAttempts:0`、p95（一次本机观测）：lexical 9.11ms / hybrid 69.648ms / deep 47.37ms（离线确定性替身，不是真实网络/SiliconFlow，不作阈值）。
 - 真实运行证据完整性：`ticket-15-real-dsh-report.json`（24 条运行、`schemaVersion:2`）与 `ticket-15-real-dsh-diagnostics.json`（内容无关派生计数）、`ticket-15-real-network-benchmark.json`（120 样本/操作、`schemaVersion:2`）均为白名单字段并通过报告隐私扫描；临时 `DSH_HOME`/参考 key 不进入仓库。
+
+### 10.7 收尾合并与回归记录（2026-12-22）
+
+- 合并集成分支最新 tip `289bf51`（含 J1/J3/J4/J6/J8 等重构；J1/J6 在 `289bf51` 前已入）到本分支，merge commit `a3e33dd`（干净自动合并；本分支只改 eval/tests/docs，无产品代码冲突；此后文档收尾另有 docs-only 提交）。
+- 在合并后的代码上（Node v26.14.0 / win32 x64；`packages/memory/dist` 已重建）：
+  - `pnpm build` → exit 0；`pnpm typecheck` → exit 0。
+  - `pnpm test` → exit 0，**144 tests / 144 pass / 0 fail**（含 eval-suite 14 项与全部离线真实临时 SQLite/FTS5/sqlite-vec 测试）。
+  - `node packages/memory/eval/validate-real-fixtures.mjs` → exit 0，4/4（见上）；`node packages/memory/eval/run.mjs --json` → 7/7 场景、378/378 检查、0 网络；`node packages/memory/eval/benchmark.mjs --json` → exit 0、0 网络。
+- 时序诚实说明：§10.2 的 24 次真实 DSH 运行与 §10.4 的 120 样本真实网络运行是在合并 `289bf51` **之前**的 `b1f564b` 构建上采集并写入本报告的；合并后仅回归离线测试/构建，**未在合并后的新代码上重跑真实模型**（真实 DSH 结果反映 pre-refactor、pre-recall/get-fix 的产品行为，应视为该代码修订的历史证据，而不是最终修复后的效果估计；lead 计划在 recall/get 修复合入后复跑）。`pnpm typecheck`/`pnpm build`/`pnpm test` 的通过只说明合并后的代码通过离线回归与 eval harness 兼容性（preflight 模块导入等），不等于真实模型指标未变。
 
 ### 10.6 剩余限制与诚实结论
 
