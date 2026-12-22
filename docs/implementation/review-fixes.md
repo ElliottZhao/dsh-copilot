@@ -33,7 +33,7 @@
 | --- | --- |
 | J1 | 部分：不进行 4.6k 行 `MemoryService` 大拆分（高风险、非行为缺陷、本任务其余修复需稳定 diff）；公共 handle/内部 HTTP/legacy aliases 已收窄，保留为后续独立重构。 |
 | J2 | FIXED：共享 `allowsExternalScope/scopeKeysBlocked` 用于 embedding/rerank/background LLM，统一 undefined/空 keys 语义。 |
-| J3 | 部分/有意不做：embedding/rerank runtime/provider 完整泛化需大改且当前协议差异/错误码；共享 scope gate 与文档已处理，保留为后续重构。 |
+| J3 | FIXED（follow-up：`followup-refactor-external`）：新增内部 `external-request.ts`（凭据解析/校验、单次 POST 的 timeout/abort/concurrency slot、usage、retry/backoff/总预算与协议错误工厂）与 `external-runtime.ts`（串行 provider reconciliation、credential availability、dispose/idle）。embedding/rerank 只保留各自 payload 校验、错误码映射、retry 预算/队列超时差异开关与薄 runtime 适配；错误消息、错误码、metrics、retry 规则不变，密钥仍按操作解析且不缓存/不记录。新增 `external-runtime.test.mjs` 覆盖串行 refresh、凭据查找/setter 恢复、dispose、环境凭据、凭据错误码/skipped metrics、abort 语义。 |
 | J4 | FIXED（follow-up `followup-refactor-lifecycle`）：`lifecycle.ts` 只保留 Host 监听接线/事件 intake；拆出 `recall.ts`（召回注入、卡片渲染、去重）、`capture-scheduler.ts`（抽取/整合调度、指标、去重、abort/取消与 whenIdle）、`subagent-coordinator.ts`（子代理配对、任务经验作业与恢复）、`capture-recovery.ts`（持久 job 重放与 Session 日志补扫）、`session-store.ts`（有界会话缓冲）。纯行为保持重构；H2/H3/H4/F2 行为与既有测试保持。 |
 | J5 | FIXED：`HISTORICAL_MEMORY_STATUSES` + `isHistoricalStatus`，SQL 参数化并替换 JS OR 链。 |
 | J6 | 有意不做：scope 授权前导重复规模较小，引入新公开 ScopeKey 抽象有回归风险；现有 scope 测试覆盖全部 mutation，留作后续。 |
@@ -46,15 +46,15 @@
 
 ## 主要文件/文档
 
-- 代码：`packages/memory/src/{contracts,ledger,filters,retrieval,service,lifecycle,policy,background-llm,external-embeddings,external-rerank,skill-review,portability,deletion,tools,capture,extraction,task-experience,internal-bridge}.ts`、`packages/memory/client.js`、`packages/memory/package.json`、`packages/memory/tsconfig.json`。
-- 测试/支撑：`packages/memory/test/review-fixes.test.mjs`、更新既有测试、`test-support/db-faults.mjs`、eval scenarios/benchmark/report。
+- 代码：`packages/memory/src/{contracts,ledger,filters,retrieval,service,lifecycle,policy,background-llm,external-embeddings,external-rerank,external-request,external-runtime,skill-review,portability,deletion,tools,capture,extraction,task-experience,internal-bridge,deadline,recall,capture-scheduler,subagent-coordinator,capture-recovery,session-store}.ts`、`packages/memory/client.js`、`packages/memory/package.json`、`packages/memory/tsconfig.json`。
+- 测试/支撑：`packages/memory/test/review-fixes.test.mjs`、`packages/memory/test/external-runtime.test.mjs`、`packages/memory/test/lifecycle-refactor.test.mjs`、更新既有测试、`test-support/db-faults.mjs`、eval scenarios/benchmark/report。
 - 文档：ADR-0002/0005、design consensus、`README.md`、ticket-2/6/7/9/10/11/12/13/15 notes 与本记录；证据 JSON：`ticket-15-real-dsh-report.json`、`ticket-15-real-network-benchmark.json`、`ticket-2-real-visibility-evidence.json`、`ticket-7-host-error-evidence.json`。
 
 ## 已知限制/风险
 
 - 真实 DSH 模型评测：本地 Magpie 网关/2 个固定编码任务/单次运行；memory 臂一个任务仍失败，不能把样本内 `net-benefit-positive` 外推为通用保证。
 - 真实网络标定：3 轮 9 样本、固定合成探针、单网络/时段；只测延迟不测模型质量/限流长期波动。
-- 维护性大重构（J1/J3/J6）有意留待单独变更；J4/J8 已在 follow-up `followup-refactor-lifecycle` 完成；其它硬性/低成本项已修复。
+- 维护性大重构（J1/J6）有意留待单独变更；J3 已由 `followup-refactor-external` 完成；J4/J8 已由 `followup-refactor-lifecycle` 完成；其它硬性/低成本项已修复。
 - `node:sqlite` 是正式运行时要求；`better-sqlite3` 后备已由 ADR 正式移出 v1，不兼容环境明确降级。
 - 剩余 mechanics-only 例外：`retention-deletion-export.test.mjs`/`conflict-temporality.test.mjs` 为可控时钟直接构造 `MemoryLedger`/`MemoryService`，其 raw DB setup/故障注入仍属 DB mechanics 测试；所有连接创建与 handle 获取已集中到 `test-support/db-faults.mjs`，`internal-bridge.ts` 不进入包公开导出。`eval/scenarios/deletion.mjs` 的 raw table 扫描是删除真值的内容无关验证（非单元测试、非公共运行时 handle），保留并显式标注。
 
@@ -66,7 +66,7 @@
 
 ## Follow-up：J4/J8 生命周期重构（`followup-refactor-lifecycle`）
 
-- 起点：`feat/dsh-copilot-memory-v1` @ `b1f564b`；独立 worktree `.agents/worktrees/followup-refactor-lifecycle`。
+- 起点：`feat/dsh-copilot-memory-v1` @ `b1f564b`；已合并集成 tip `0f64ea2`（J3 `followup-refactor-external`）；独立 worktree `.agents/worktrees/followup-refactor-lifecycle`。
 - 模块边界（纯抽取，不改公共契约）：
   - `src/lifecycle.ts`：仅保留 Host 监听注册/卸载、`session/event` intake 分类、`agent/pre-step` 转发与协作对象接线。
   - `src/recall.ts`：`renderRecallCard`、召回查询构造、去重状态、预算内检索 + 本地回退 + 注入（`createRecallInjector`）。
@@ -77,5 +77,9 @@
   - `src/deadline.ts`：统一超时/取消竞态（`createDeadlineRace`、`raceWithDeadline`、`raceBackgroundDeadline`、`createDeadlineSignal`）；`background-llm.ts` 改为可复用 gate，`service.ts` 的 `raceExternalCall`/deep-search deadline 与 lifecycle 后台预算共用实现；各调用点显式传入原错误消息/错误码工厂。
 - 行为保持：H2 自动召回超时回退本地、H3 持久 job 恢复、H4 不伪造 `:turn:0`、F2 整合 artifact、后台指标与 `whenIdle`/dispose 语义均保持；未改 schema/公共导出。
 - 回归测试：新增 `packages/memory/test/lifecycle-refactor.test.mjs`：deep rerank 中途 abort 返回原融合顺序且 `degraded` 含 `rerank-aborted`；`BackgroundLlmRuntime` 对进行中/预取消 signal 报 `llm-aborted`（非 `llm-timeout`）且中止宿主流。
-- 验证：`pnpm --filter dsh-copilot-memory typecheck`、`pnpm --filter dsh-copilot-memory test`（129/129 通过）、根 `pnpm typecheck`/`pnpm test`/`pnpm build`（结果见提交/汇报）。
-- 风险：纯抽取但 `lifecycle` 状态分散到协作对象，后续修改需遵循各自接口；公开行为由既有 127 项 + 新增 2 项测试覆盖；未做 J1/J3/J6。
+- 验证（合并集成 tip `0f64ea2` 后）：`pnpm typecheck` exit 0、`pnpm build` exit 0、`pnpm test` 134/134 通过（含既有 127 项、J3 新增 5 项、本 follow-up 新增 2 项）；`git diff --check` 与 `git status` 干净。
+- 风险：纯抽取但 `lifecycle` 状态分散到协作对象，后续修改需遵循各自接口；公开行为由既有测试 + 新增 2 项测试覆盖；未做 J1/J3/J6。
+
+### J3 深化（`followup-refactor-external`，已合入 `0f64ea2`）
+
+- 抽出共享 `external-request.ts` 与 `external-runtime.ts`，保持 embedding/rerank 协议 payload 校验、错误码、metrics 与 retry/timeout 语义；新增公开 seam 回归测试 `external-runtime.test.mjs`（串行 reconciliation、凭据/设值失败恢复、dispose、环境凭据、凭据错误码/skipped metrics、abort 取消与不重试）。
