@@ -27,4 +27,4 @@
 
 ## 实现后标定记录（工单 #15，2026-12-22）
 
-- 固定离线评测（真实临时 SQLite FTS5 + sqlite-vec、确定性时钟/ID/embedding/rerank/LLM/技能发布器）验证了冲突、过期、跨作用域、删除级联、中英检索、任务经验与脚本化编码任务；多轮离线基准与真实 SiliconFlow 合成探针支持保留自动召回 800ms/主动深查 3000ms 默认可配置 fail-open 预算。复核后已在隔离真实 DSH/Magpie 上完成 2 个固定编码任务的两臂对比：memory 1/2、baseline 0/2，样本内正收益但限制见 `docs/implementation/ticket-15-eval-calibration.md` §5.3（报告 `ticket-15-real-dsh-report.json`）。
+- 固定离线评测（真实临时 SQLite FTS5 + sqlite-vec、确定性时钟/ID/embedding/rerank/LLM/技能发布器）验证了冲突、过期、跨作用域、删除级联、中英检索、任务经验与脚本化编码任务；多轮离线基准与真实 SiliconFlow 合成探针支持保留自动召回 800ms/主动深查 3000ms 默认可配置 fail-open 预算。复核后已在隔离真实 DSH/Magpie 上完成两臂编码任务对比；follow-up 扩展为 4 个固定任务 × 3 trial × 2 臂、带资源约束任务与内容无关 recall 注入观测，并报告样本量与 Wilson 区间（永不声称通用净收益）；限制与缺陷诊断见 `docs/implementation/ticket-15-eval-calibration.md` §10（报告 `ticket-15-real-dsh-report.json`）。早期单次 2 任务结果归档于 `ticket-15-real-dsh-report-single-trial-v1.json`。

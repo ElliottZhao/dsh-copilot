@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { MemoryLedger, MemoryService, resolveMemoryConfig, resolveProjectId } from '../dist/index.js';
 import { copyTreeFiles, runGit } from './scenarios/common.mjs';
+import { aggregateRealEval, observeRecallInjection } from './lib/real-dsh.mjs';
+import { HIDDEN_TEST_FILENAME, hiddenNodeArgsFor } from './lib/real-tasks.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..', '..');
@@ -129,14 +131,15 @@ function initIsolatedProfiles(home) {
   if (added.status !== 0) throw Object.assign(new Error('memory plugin install failed'), { code: 'PLUGIN_ADD_FAILED' });
 }
 
-function verifyHiddenTest(taskDir, hiddenSource, timeoutMs) {
-  const hiddenName = '.eval-hidden-test.mjs';
-  writeFileSync(join(taskDir, hiddenName), hiddenSource);
+function verifyHiddenTest(taskDir, hiddenSource, timeoutMs, nodeArgs = []) {
+  writeFileSync(join(taskDir, HIDDEN_TEST_FILENAME), hiddenSource);
   try {
-    const result = spawnSync(process.execPath, [hiddenName], { cwd: taskDir, encoding: 'utf8', timeout: timeoutMs });
-    return result.status === 0;
+    const result = spawnSync(process.execPath, [...nodeArgs, HIDDEN_TEST_FILENAME], {
+      cwd: taskDir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+    });
+    return result.status === 0 && result.error?.code !== 'ETIMEDOUT';
   } finally {
-    rmSync(join(taskDir, hiddenName), { force: true });
+    rmSync(join(taskDir, HIDDEN_TEST_FILENAME), { force: true });
   }
 }
 
@@ -145,6 +148,7 @@ function scanPrivacy(report, fixture) {
   const markers = [...(fixture.privacyMarkers ?? [])];
   for (const task of fixture.tasks) {
     markers.push(task.prompt, ...task.seedMemories.map((entry) => entry.content), task.hiddenTest);
+    for (const solution of Object.values(task.referenceSolutions ?? {})) markers.push(solution);
   }
   const leaked = markers.filter((marker) => typeof marker === 'string' && marker.length > 0 && serialized.includes(marker));
   return { contentFree: leaked.length === 0, checked: markers.length };
@@ -154,80 +158,63 @@ async function executeComparison({ fixture, home, options }) {
   const profileFor = (arm) => arm === 'memory' ? 'eval-memory' : 'eval-baseline';
   initIsolatedProfiles(home);
   const arms = options.arms.length > 0 ? options.arms : ['baseline', 'memory'];
+  const trials = options.trials ?? 1;
   const selectedTasks = options.tasks.length > 0
     ? fixture.tasks.filter((task) => options.tasks.includes(task.id))
     : fixture.tasks;
   const timeoutMs = options.timeoutMs ?? fixture.defaultTimeoutMs;
   const results = [];
   let blockedBlocker;
-  for (const task of selectedTasks) {
-    for (const arm of arms) {
-      const taskDir = join(home, 'runs', task.id, arm);
-      prepareTaskRepo(taskDir, task.files);
-      if (arm === 'memory') await seedTaskMemories(home, taskDir, task);
-      const started = performance.now();
-      const run = runCommand('dsh', [...profileArgs(profileFor(arm), options), '--json', '-'], {
-        cwd: taskDir,
-        env: { ...process.env, DSH_HOME: home },
-        input: task.prompt,
-        timeoutMs,
-      });
-      const durationMs = Math.round(performance.now() - started);
-      const category = classifyOutput(run);
-      const blocked = category === 'missing-credential' || category === 'auth-failed';
-      let hiddenTestPassed = null;
-      if (!blocked && category !== 'timeout') {
-        hiddenTestPassed = verifyHiddenTest(taskDir, task.hiddenTest, fixture.hiddenTestTimeoutMs);
+  // Every (task, trial, arm) gets its own git repo, hidden test run and session log directory.
+  // Only the message source metadata is observed after each run; no message text leaves the log.
+  outer: for (const task of selectedTasks) {
+    for (let trial = 1; trial <= trials; trial += 1) {
+      for (const arm of arms) {
+        const taskDir = join(home, 'runs', `trial-${trial}`, task.id, arm);
+        prepareTaskRepo(taskDir, task.files);
+        if (arm === 'memory') await seedTaskMemories(home, taskDir, task);
+        const started = performance.now();
+        const run = runCommand('dsh', [...profileArgs(profileFor(arm), options), '--json', '-'], {
+          cwd: taskDir,
+          env: { ...process.env, DSH_HOME: home },
+          input: task.prompt,
+          timeoutMs,
+        });
+        const durationMs = Math.round(performance.now() - started);
+        const category = classifyOutput(run);
+        const blocked = category === 'missing-credential' || category === 'auth-failed';
+        let hiddenTestPassed = null;
+        if (!blocked && category !== 'timeout') {
+          hiddenTestPassed = verifyHiddenTest(taskDir, task.hiddenTest, fixture.hiddenTestTimeoutMs, hiddenNodeArgsFor(task));
+        }
+        const recall = observeRecallInjection({ home, taskDir });
+        results.push({
+          taskId: task.id, arm, trial, category, exitCode: run.status, durationMs, hiddenTestPassed, recall,
+        });
+        if (blocked) { blockedBlocker = category; break outer; }
       }
-      results.push({
-        taskId: task.id, arm, category, exitCode: run.status, durationMs, hiddenTestPassed,
-      });
-      if (blocked) { blockedBlocker = category; break; }
     }
-    if (blockedBlocker !== undefined) break;
   }
-  const byTask = new Map();
-  for (const result of results) {
-    const entry = byTask.get(result.taskId) ?? { taskId: result.taskId };
-    entry[result.arm] = { category: result.category, hiddenTestPassed: result.hiddenTestPassed, durationMs: result.durationMs };
-    byTask.set(result.taskId, entry);
-  }
-  const comparisons = [...byTask.values()].map((entry) => ({
-    taskId: entry.taskId,
-    baselinePassed: entry.baseline?.hiddenTestPassed ?? null,
-    memoryPassed: entry.memory?.hiddenTestPassed ?? null,
-    baselineDurationMs: entry.baseline?.durationMs ?? null,
-    memoryDurationMs: entry.memory?.durationMs ?? null,
-  }));
-  const memoryPassed = results.filter((entry) => entry.arm === 'memory' && entry.hiddenTestPassed === true).length;
-  const baselinePassed = results.filter((entry) => entry.arm === 'baseline' && entry.hiddenTestPassed === true).length;
-  const memoryDuration = results.filter((entry) => entry.arm === 'memory').reduce((sum, entry) => sum + entry.durationMs, 0);
-  const baselineDuration = results.filter((entry) => entry.arm === 'baseline').reduce((sum, entry) => sum + entry.durationMs, 0);
-  let conclusion = 'no-clear-net-benefit';
-  if (blockedBlocker !== undefined) conclusion = 'not-established';
-  else if (memoryPassed > baselinePassed) conclusion = 'net-benefit-positive';
-  else if (memoryPassed < baselinePassed) conclusion = 'net-benefit-negative';
-  else if (memoryPassed === baselinePassed && memoryPassed > 0 && memoryDuration < baselineDuration) conclusion = 'possible-efficiency-benefit';
+  const taskIds = selectedTasks.map((task) => task.id);
+  const aggregated = aggregateRealEval({ results, taskIds, arms, blocked: blockedBlocker !== undefined, trialsPerTaskArm: trials });
   return {
     status: blockedBlocker === undefined ? 'completed' : 'blocked',
     blocker: blockedBlocker ?? null,
     model: options.model,
     arms,
-    taskIds: selectedTasks.map((task) => task.id),
+    trials,
+    taskIds,
     results,
-    comparisons,
-    summary: {
-      memoryPassed, baselinePassed, memoryDurationMs: memoryDuration, baselineDurationMs: baselineDuration,
-      passDelta: memoryPassed - baselinePassed, durationDeltaMs: memoryDuration - baselineDuration,
-      conclusion,
-    },
+    armAggregates: aggregated.armAggregates,
+    comparisons: aggregated.comparisons,
+    summary: aggregated.summary,
   };
 }
 
 function parseArgs(argv) {
   const options = {
     run: false, probe: false, json: false, report: undefined, home: undefined,
-    tasks: [], arms: [], timeoutMs: undefined, keepTemp: false,
+    tasks: [], arms: [], timeoutMs: undefined, keepTemp: false, trials: 1,
     profilePatch: undefined, credentialEnv: undefined, modelProvider: undefined, modelId: undefined,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -240,7 +227,16 @@ function parseArgs(argv) {
     else if (arg === '--report') options.report = argv[++index];
     else if (arg === '--home') options.home = argv[++index];
     else if (arg === '--task') options.tasks.push(argv[++index]);
-    else if (arg === '--arm') options.arms.push(argv[++index]);
+    else if (arg === '--arm') {
+      const arm = argv[++index];
+      if (arm !== 'baseline' && arm !== 'memory') { process.stderr.write('--arm must be baseline or memory\n'); process.exit(2); }
+      options.arms.push(arm);
+    }
+    else if (arg === '--trials') {
+      const parsed = Number(argv[++index]);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 20) { process.stderr.write('--trials requires an integer from 1 to 20\n'); process.exit(2); }
+      options.trials = parsed;
+    }
     else if (arg === '--timeout-ms') options.timeoutMs = Number(argv[++index]);
     else if (arg === '--profile-patch') options.profilePatch = argv[++index];
     else if (arg === '--credential-env') options.credentialEnv = argv[++index];
@@ -248,7 +244,7 @@ function parseArgs(argv) {
     else if (arg === '--model-id') options.modelId = argv[++index];
     else if (arg === '--help' || arg === '-h') {
       process.stdout.write([
-        'Usage: node eval/real-dsh.mjs [--run] [--probe] [--json] [--report <path>] [--home <fresh dir>] [--task <id>] [--arm baseline|memory] [--timeout-ms N]',
+        'Usage: node eval/real-dsh.mjs [--run] [--probe] [--json] [--report <path>] [--home <fresh dir>] [--task <id>] [--arm baseline|memory] [--trials 1..20] [--timeout-ms N]',
         '       [--profile-patch <yaml>] [--credential-env <ENV_NAME>] [--model-provider <name>] [--model-id <id>]',
         'Without --run this runs offline preflight; --run executes the real DSH comparison using the selected credential env (default DEEPSEEK_API_KEY).',
         'The harness always uses an isolated DSH_HOME and never reads the user profile or prints transcripts/secrets.', ''].join('\n'));
@@ -276,8 +272,12 @@ options.model = effectiveModel;
 const dshVersionRun = runCommand('dsh', ['--version'], { timeoutMs: 15_000 });
 const dshAvailable = dshVersionRun.status === 0;
 const credentialIsSet = credentialPresent(effectiveModel);
+const preflightArms = options.arms.length > 0 ? options.arms : ['baseline', 'memory'];
+const preflightTasks = options.tasks.length > 0
+  ? fixture.tasks.filter((task) => options.tasks.includes(task.id))
+  : fixture.tasks;
 const preflight = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   kind: 'dsh-copilot-memory-real-host-eval',
   status: 'ready',
   blocker: null,
@@ -293,12 +293,22 @@ const preflight = {
   },
   model: { provider: effectiveModel.provider, model: effectiveModel.model },
   profilePatch: options.profilePatch === undefined ? null : 'provided (not copied into reports)',
-  tasks: fixture.tasks.map((task) => ({ id: task.id, seedMemories: task.seedMemories.length })),
-  arms: ['baseline', 'memory'],
+  parameters: {
+    trials: options.trials, tasks: preflightTasks.length, arms: preflightArms.length,
+    plannedRuns: preflightTasks.length * preflightArms.length * options.trials,
+  },
+  tasks: fixture.tasks.map((task) => ({
+    id: task.id, seedMemories: task.seedMemories.length,
+    hiddenTestNodeArgs: hiddenNodeArgsFor(task), resourceConstraints: task.resourceConstraints ?? null,
+  })),
+  arms: preflightArms,
   limitations: [
     'Preflight does not call a model. --probe or --run performs real network model calls.',
     `Real comparison requires a fresh isolated --home (or temp dir) and ${effectiveModel.credentialEnv} in the launching environment.`,
-    'Transcripts are never written to reports; only task ids, categories, booleans and numeric timings are retained.',
+    'Transcripts are never written to reports; only task ids, arm labels, trial numbers, categories, booleans and numeric timings/counters are retained.',
+    'Each trial uses a fresh task repository; trials and arms share the same isolated DSH_HOME and model gateway.',
+    'Recall evidence is a content-free session-log observation of user/message source kind copilot-memory/form recall; it does not prove the model used the memory.',
+    'Reports give per-trial records and per task/arm aggregates with Wilson 95% intervals. The fixed-task sample is small and does not establish a general net benefit.',
   ],
 };
 
@@ -359,7 +369,7 @@ if (options.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 else {
   process.stdout.write(`real DSH eval: status=${report.status} blocker=${report.blocker ?? '-'} dsh=${report.environment.dshVersion ?? '-'} credential(${report.environment.credentialEnv})=${report.environment.credentialConfigured ? 'set' : 'unset'}\n`);
   if (report.probe !== undefined) process.stdout.write(`probe: exit=${report.probe.exitCode} category=${report.probe.category} durationMs=${report.probe.durationMs}\n`);
-  if (report.summary !== undefined) process.stdout.write(`comparison: ${report.summary.conclusion} memoryPassed=${report.summary.memoryPassed} baselinePassed=${report.summary.baselinePassed} durationDeltaMs=${report.summary.durationDeltaMs}\n`);
+  if (report.summary !== undefined) process.stdout.write(`comparison: ${report.summary.conclusion} memoryPassed=${report.summary.memoryPassed}/${report.summary.memoryEvaluated} baselinePassed=${report.summary.baselinePassed}/${report.summary.baselineEvaluated} meanDurationDeltaMs=${report.summary.meanDurationDeltaMs} generalNetBenefitEstablished=${report.summary.generalNetBenefitEstablished}\n`);
 }
 if (report.status === 'error') process.exit(1);
 if (report.status === 'blocked') process.exit(2);

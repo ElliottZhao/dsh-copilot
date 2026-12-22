@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "dsh-copilot-memory-real-host-eval",
   "status": "completed",
   "blocker": null,
@@ -19,14 +19,48 @@
     "credentialEnv": "MAGPIE_GATEWAY_KEY"
   },
   "profilePatch": "provided (not copied into reports)",
+  "parameters": {
+    "trials": 3,
+    "tasks": 4,
+    "arms": 2,
+    "plannedRuns": 24
+  },
   "tasks": [
     {
       "id": "real-task-pagination",
-      "seedMemories": 1
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [],
+      "resourceConstraints": null
     },
     {
       "id": "real-task-duration",
-      "seedMemories": 1
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [],
+      "resourceConstraints": null
+    },
+    {
+      "id": "real-task-sliding-max",
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [
+        "--max-old-space-size=96"
+      ],
+      "resourceConstraints": {
+        "heapLimitMb": 96,
+        "timeLimitMs": 2000,
+        "scale": "200000 values, width 50000"
+      }
+    },
+    {
+      "id": "real-task-merge-intervals",
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [
+        "--max-old-space-size=128"
+      ],
+      "resourceConstraints": {
+        "heapLimitMb": 128,
+        "timeLimitMs": 2000,
+        "scale": "100000 random intervals"
+      }
     }
   ],
   "arms": [
@@ -36,73 +70,962 @@
   "limitations": [
     "Preflight does not call a model. --probe or --run performs real network model calls.",
     "Real comparison requires a fresh isolated --home (or temp dir) and MAGPIE_GATEWAY_KEY in the launching environment.",
-    "Transcripts are never written to reports; only task ids, categories, booleans and numeric timings are retained."
+    "Transcripts are never written to reports; only task ids, arm labels, trial numbers, categories, booleans and numeric timings/counters are retained.",
+    "Each trial uses a fresh task repository; trials and arms share the same isolated DSH_HOME and model gateway.",
+    "Recall evidence is a content-free session-log observation of user/message source kind copilot-memory/form recall; it does not prove the model used the memory.",
+    "Reports give per-trial records and per task/arm aggregates with Wilson 95% intervals. The fixed-task sample is small and does not establish a general net benefit."
   ],
+  "trials": 3,
   "taskIds": [
     "real-task-pagination",
-    "real-task-duration"
+    "real-task-duration",
+    "real-task-sliding-max",
+    "real-task-merge-intervals"
   ],
   "results": [
     {
       "taskId": "real-task-pagination",
       "arm": "baseline",
+      "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 26271,
-      "hiddenTestPassed": false
+      "durationMs": 28559,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 1,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
     },
     {
       "taskId": "real-task-pagination",
       "arm": "memory",
+      "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 23499,
-      "hiddenTestPassed": true
+      "durationMs": 28428,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 2,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 33317,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 3,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 29424,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 4,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 27775,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 5,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 21528,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 6,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
     },
     {
       "taskId": "real-task-duration",
       "arm": "baseline",
+      "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 31800,
-      "hiddenTestPassed": false
+      "durationMs": 36013,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 7,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
     },
     {
       "taskId": "real-task-duration",
       "arm": "memory",
+      "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 20762,
-      "hiddenTestPassed": false
+      "durationMs": 19885,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 8,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 44572,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 9,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 26716,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 10,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 31741,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 11,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 64008,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 12,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "trial": 1,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 56221,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 13,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "trial": 1,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 40728,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 14,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 51816,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 15,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 48967,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 16,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 37664,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 17,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 37059,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 18,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "trial": 1,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 25157,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 19,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "trial": 1,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 37326,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 20,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 21236,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 21,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "trial": 2,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 24327,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 22,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 23807,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 23,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "trial": 3,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 25717,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 24,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    }
+  ],
+  "armAggregates": [
+    {
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 0,
+      "failed": 3,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.5615
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 89651,
+        "minMs": 27775,
+        "p50Ms": 28559,
+        "meanMs": 29883.7,
+        "maxMs": 33317
+      },
+      "recallInjectedRuns": 0,
+      "recallMessageCount": 0
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 3,
+      "failed": 0,
+      "passRate": 1,
+      "passRateWilson95": {
+        "low": 0.4385,
+        "high": 1
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 79380,
+        "minMs": 21528,
+        "p50Ms": 28428,
+        "meanMs": 26460,
+        "maxMs": 29424
+      },
+      "recallInjectedRuns": 3,
+      "recallMessageCount": 3
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 0,
+      "failed": 3,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.5615
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 112326,
+        "minMs": 31741,
+        "p50Ms": 36013,
+        "meanMs": 37442,
+        "maxMs": 44572
+      },
+      "recallInjectedRuns": 0,
+      "recallMessageCount": 0
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 1,
+      "failed": 2,
+      "passRate": 0.3333,
+      "passRateWilson95": {
+        "low": 0.0615,
+        "high": 0.7923
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 110609,
+        "minMs": 19885,
+        "p50Ms": 26716,
+        "meanMs": 36869.7,
+        "maxMs": 64008
+      },
+      "recallInjectedRuns": 3,
+      "recallMessageCount": 3
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 0,
+      "failed": 3,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.5615
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 145701,
+        "minMs": 37664,
+        "p50Ms": 51816,
+        "meanMs": 48567,
+        "maxMs": 56221
+      },
+      "recallInjectedRuns": 0,
+      "recallMessageCount": 0
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 3,
+      "failed": 0,
+      "passRate": 1,
+      "passRateWilson95": {
+        "low": 0.4385,
+        "high": 1
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 126754,
+        "minMs": 37059,
+        "p50Ms": 40728,
+        "meanMs": 42251.3,
+        "maxMs": 48967
+      },
+      "recallInjectedRuns": 3,
+      "recallMessageCount": 3
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 0,
+      "failed": 3,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.5615
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 70200,
+        "minMs": 21236,
+        "p50Ms": 23807,
+        "meanMs": 23400,
+        "maxMs": 25157
+      },
+      "recallInjectedRuns": 0,
+      "recallMessageCount": 0
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 3,
+      "failed": 0,
+      "passRate": 1,
+      "passRateWilson95": {
+        "low": 0.4385,
+        "high": 1
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 87370,
+        "minMs": 24327,
+        "p50Ms": 25717,
+        "meanMs": 29123.3,
+        "maxMs": 37326
+      },
+      "recallInjectedRuns": 3,
+      "recallMessageCount": 3
     }
   ],
   "comparisons": [
     {
       "taskId": "real-task-pagination",
-      "baselinePassed": false,
-      "memoryPassed": true,
-      "baselineDurationMs": 26271,
-      "memoryDurationMs": 23499
+      "trials": {
+        "baseline": 3,
+        "memory": 3
+      },
+      "baselinePassed": 0,
+      "memoryPassed": 3,
+      "baselineEvaluated": 3,
+      "memoryEvaluated": 3,
+      "baselinePassRate": 0,
+      "memoryPassRate": 1,
+      "passDelta": 3,
+      "passRateDelta": 1,
+      "baseline": {
+        "taskId": "real-task-pagination",
+        "arm": "baseline",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 0,
+        "failed": 3,
+        "passRate": 0,
+        "passRateWilson95": {
+          "low": 0,
+          "high": 0.5615
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 89651,
+          "minMs": 27775,
+          "p50Ms": 28559,
+          "meanMs": 29883.7,
+          "maxMs": 33317
+        },
+        "recallInjectedRuns": 0,
+        "recallMessageCount": 0
+      },
+      "memory": {
+        "taskId": "real-task-pagination",
+        "arm": "memory",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 3,
+        "failed": 0,
+        "passRate": 1,
+        "passRateWilson95": {
+          "low": 0.4385,
+          "high": 1
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 79380,
+          "minMs": 21528,
+          "p50Ms": 28428,
+          "meanMs": 26460,
+          "maxMs": 29424
+        },
+        "recallInjectedRuns": 3,
+        "recallMessageCount": 3
+      }
     },
     {
       "taskId": "real-task-duration",
-      "baselinePassed": false,
-      "memoryPassed": false,
-      "baselineDurationMs": 31800,
-      "memoryDurationMs": 20762
+      "trials": {
+        "baseline": 3,
+        "memory": 3
+      },
+      "baselinePassed": 0,
+      "memoryPassed": 1,
+      "baselineEvaluated": 3,
+      "memoryEvaluated": 3,
+      "baselinePassRate": 0,
+      "memoryPassRate": 0.3333,
+      "passDelta": 1,
+      "passRateDelta": 0.3333,
+      "baseline": {
+        "taskId": "real-task-duration",
+        "arm": "baseline",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 0,
+        "failed": 3,
+        "passRate": 0,
+        "passRateWilson95": {
+          "low": 0,
+          "high": 0.5615
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 112326,
+          "minMs": 31741,
+          "p50Ms": 36013,
+          "meanMs": 37442,
+          "maxMs": 44572
+        },
+        "recallInjectedRuns": 0,
+        "recallMessageCount": 0
+      },
+      "memory": {
+        "taskId": "real-task-duration",
+        "arm": "memory",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 1,
+        "failed": 2,
+        "passRate": 0.3333,
+        "passRateWilson95": {
+          "low": 0.0615,
+          "high": 0.7923
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 110609,
+          "minMs": 19885,
+          "p50Ms": 26716,
+          "meanMs": 36869.7,
+          "maxMs": 64008
+        },
+        "recallInjectedRuns": 3,
+        "recallMessageCount": 3
+      }
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "trials": {
+        "baseline": 3,
+        "memory": 3
+      },
+      "baselinePassed": 0,
+      "memoryPassed": 3,
+      "baselineEvaluated": 3,
+      "memoryEvaluated": 3,
+      "baselinePassRate": 0,
+      "memoryPassRate": 1,
+      "passDelta": 3,
+      "passRateDelta": 1,
+      "baseline": {
+        "taskId": "real-task-sliding-max",
+        "arm": "baseline",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 0,
+        "failed": 3,
+        "passRate": 0,
+        "passRateWilson95": {
+          "low": 0,
+          "high": 0.5615
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 145701,
+          "minMs": 37664,
+          "p50Ms": 51816,
+          "meanMs": 48567,
+          "maxMs": 56221
+        },
+        "recallInjectedRuns": 0,
+        "recallMessageCount": 0
+      },
+      "memory": {
+        "taskId": "real-task-sliding-max",
+        "arm": "memory",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 3,
+        "failed": 0,
+        "passRate": 1,
+        "passRateWilson95": {
+          "low": 0.4385,
+          "high": 1
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 126754,
+          "minMs": 37059,
+          "p50Ms": 40728,
+          "meanMs": 42251.3,
+          "maxMs": 48967
+        },
+        "recallInjectedRuns": 3,
+        "recallMessageCount": 3
+      }
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "trials": {
+        "baseline": 3,
+        "memory": 3
+      },
+      "baselinePassed": 0,
+      "memoryPassed": 3,
+      "baselineEvaluated": 3,
+      "memoryEvaluated": 3,
+      "baselinePassRate": 0,
+      "memoryPassRate": 1,
+      "passDelta": 3,
+      "passRateDelta": 1,
+      "baseline": {
+        "taskId": "real-task-merge-intervals",
+        "arm": "baseline",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 0,
+        "failed": 3,
+        "passRate": 0,
+        "passRateWilson95": {
+          "low": 0,
+          "high": 0.5615
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 70200,
+          "minMs": 21236,
+          "p50Ms": 23807,
+          "meanMs": 23400,
+          "maxMs": 25157
+        },
+        "recallInjectedRuns": 0,
+        "recallMessageCount": 0
+      },
+      "memory": {
+        "taskId": "real-task-merge-intervals",
+        "arm": "memory",
+        "trials": 3,
+        "evaluated": 3,
+        "passed": 3,
+        "failed": 0,
+        "passRate": 1,
+        "passRateWilson95": {
+          "low": 0.4385,
+          "high": 1
+        },
+        "categoryCounts": {
+          "completed": 3
+        },
+        "durationMs": {
+          "samples": 3,
+          "totalMs": 87370,
+          "minMs": 24327,
+          "p50Ms": 25717,
+          "meanMs": 29123.3,
+          "maxMs": 37326
+        },
+        "recallInjectedRuns": 3,
+        "recallMessageCount": 3
+      }
     }
   ],
   "summary": {
-    "memoryPassed": 1,
+    "memoryPassed": 10,
     "baselinePassed": 0,
-    "memoryDurationMs": 44261,
-    "baselineDurationMs": 58071,
-    "passDelta": 1,
-    "durationDeltaMs": -13810,
-    "conclusion": "net-benefit-positive"
+    "memoryTrials": 12,
+    "baselineTrials": 12,
+    "memoryEvaluated": 12,
+    "baselineEvaluated": 12,
+    "memoryPassRate": 0.8333,
+    "baselinePassRate": 0,
+    "memoryDurationMs": 404113,
+    "baselineDurationMs": 417878,
+    "passDelta": 10,
+    "passRateDelta": 0.8333,
+    "meanDurationDeltaMs": -1147.1,
+    "durationDeltaMs": -13765,
+    "taskOutcomes": {
+      "memoryHigher": 4,
+      "memoryLower": 0,
+      "tied": 0
+    },
+    "recall": {
+      "memoryInjectedRuns": 12,
+      "memoryTrials": 12,
+      "baselineInjectedRuns": 0,
+      "baselineTrials": 12
+    },
+    "conclusion": "observed-pass-advantage-in-sample",
+    "generalNetBenefitEstablished": false,
+    "claimScope": "sample-only comparison of fixed tasks, one model/provider and a small number of trials; not a general net-benefit claim",
+    "sampleSize": {
+      "tasks": 4,
+      "arms": 2,
+      "trialsPerTaskArm": 3,
+      "plannedRecords": 24,
+      "recordedResults": 24
+    },
+    "uncertainty": {
+      "unit": "task-trial runs; repeated trials reuse the same fixed tasks and model and are not an iid generalization sample",
+      "method": "Wilson score interval per arm (95%) on hidden-test pass counts",
+      "perArmWilson95": {
+        "baseline": {
+          "low": 0,
+          "high": 0.2425
+        },
+        "memory": {
+          "low": 0.552,
+          "high": 0.953
+        }
+      },
+      "interpretation": "Small sample and overlapping intervals: descriptive only. Durations are wall-clock single-run samples and are noisy."
+    }
   },
   "privacy": {
     "contentFree": true,
-    "checked": 10
+    "checked": 24
   }
 }
