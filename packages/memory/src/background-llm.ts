@@ -2,6 +2,7 @@
 import { resolveTurnRoute, type RouteCarrierLike, type SessionEventLike } from './capture.ts';
 import type { MemoryModelRoute, ResolvedMemoryConfig } from './contracts.ts';
 import { containsSecretLikeText } from './secrets.ts';
+import { createDeadlineRace, type DeadlineRace } from './deadline.ts';
 import {
   acquireExternalSlot,
   allowsExternalScope,
@@ -213,35 +214,27 @@ export class BackgroundLlmRuntime {
       throw fail('llm-concurrency-timeout', 'timeout', Date.now() - startedAt);
     }
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onOuterAbort: (() => void) | undefined;
     let timedOut = false;
     let abortedByOuter = false;
+    let gate: DeadlineRace | undefined;
     try {
       const remaining = timeoutMs - (Date.now() - startedAt);
       if (remaining <= 0) { timedOut = true; throw new BackgroundLlmError('llm-timeout'); }
-      const timeout = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
+      // One gate owns the remaining-budget timer and the outer abort listener for every stream chunk.
+      gate = createDeadlineRace({
+        timeoutMs: remaining,
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+        timeoutError: () => new BackgroundLlmError('llm-timeout'),
+        abortError: () => new BackgroundLlmError('llm-aborted'),
+        onTimeout: () => {
           timedOut = true;
           try { controller.abort(); } catch { /* ignore */ }
-          reject(new BackgroundLlmError('llm-timeout'));
-        }, remaining);
+        },
+        onAbort: () => {
+          abortedByOuter = true;
+          try { controller.abort(); } catch { /* ignore */ }
+        },
       });
-      let abort: Promise<never> | undefined;
-      if (request.signal !== undefined) {
-        const outerSignal = request.signal;
-        abort = new Promise<never>((_resolve, reject) => {
-          onOuterAbort = () => {
-            abortedByOuter = true;
-            try { controller.abort(); } catch { /* ignore */ }
-            reject(new BackgroundLlmError('llm-aborted'));
-          };
-          if (outerSignal.aborted) onOuterAbort();
-          else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
-        });
-      }
-      const races: Promise<never>[] = [timeout];
-      if (abort !== undefined) races.push(abort);
       const stream = llm.stream({
         provider: route.provider,
         model: route.model,
@@ -259,7 +252,7 @@ export class BackgroundLlmRuntime {
       let usage: BackgroundLlmUsage = {};
       const iterator = (stream as AsyncIterable<unknown>)[Symbol.asyncIterator]();
       while (true) {
-        const nextRaw = await Promise.race([iterator.next(), ...races]);
+        const nextRaw = await gate.race(iterator.next());
         if (nextRaw.done === true) break;
         const chunk = nextRaw.value;
         if (chunk === null || typeof chunk !== 'object') continue;
@@ -293,8 +286,7 @@ export class BackgroundLlmRuntime {
       safeRecord(monitor, { kind: 'llm', outcome, code, latencyMs: Date.now() - startedAt });
       throw error instanceof BackgroundLlmError && error.code === code ? error : new BackgroundLlmError(code);
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      if (onOuterAbort !== undefined && request.signal !== undefined) request.signal.removeEventListener('abort', onOuterAbort);
+      gate?.dispose();
       try { release?.(); } catch { /* release is best effort */ }
     }
   }
