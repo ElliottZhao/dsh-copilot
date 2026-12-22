@@ -10,6 +10,7 @@ import { EVALUATION_SCHEMA_V10_SQL } from './evaluation-schema.ts';
 import { DECISION_SCHEMA_V10_SQL } from './decision-schema.ts';
 import { RECALL_CREDIT_SCHEMA_V10_SQL } from './recall-credit-schema.ts';
 import { REFLECTION_SCHEMA_V10_SQL } from './reflection-schema.ts';
+import { PROMOTION_POLICY_SCHEMA_V10_SQL } from './promotion-policy-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -417,11 +418,12 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Single additive v9->v10 migration for the evaluation shadow (#37/T02), context-rich
-    // MemoryRecord tables (#37/T03), recall/credit (#37/T04) and decision/calibration (#37/T09).
+    // MemoryRecord tables (#37/T03), recall/credit (#37/T04), decision/calibration (#37/T09),
+    // reflection (#37/T05) and the promotion policy / ClarificationGate (#37/T06).
     // All DDL blocks are idempotent and additive.
     version: 10,
     name: 'evaluation-shadow-and-context-records',
-    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL,
+    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL,
   },
 ];
 

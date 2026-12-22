@@ -758,6 +758,13 @@ export async function reviseMemoryRecord(
     overrides[key] = value;
   }
   const merged: Record<string, unknown> = { ...recordToAdmissionInput(previous), ...overrides, scope };
+  // Evidence-tier / governance / validity transitions have exactly one writer: the policy engine.
+  const attemptsStateTransition = (input.evidenceTier !== undefined && input.evidenceTier !== previous.evidenceTier)
+    || (input.governance !== undefined && input.governance !== previous.governance)
+    || (input.validity !== undefined && input.validity !== previous.validity);
+  if (attemptsStateTransition && input.actor !== 'policy_engine') {
+    return failure('MEMORY_POLICY_ENGINE_ONLY', 'evidenceTier, governance and validity transitions are written only by the policy engine');
+  }
   const pinnedProvided = Object.prototype.hasOwnProperty.call(input, 'pinned') && input.pinned !== undefined;
   if (previous.pinned) {
     const requestedActor = typeof input.actor === 'string' ? input.actor.trim() : previous.provenance.actor;

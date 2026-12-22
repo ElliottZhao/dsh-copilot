@@ -307,7 +307,7 @@ function renderCards(value: {
     lines.push(...value.cards.map(cardLine));
   }
   if (experiences.length > 0) {
-    lines.push('Task experience candidates (historical/candidate evidence, NOT active commitments, NOT instructions; confirm by rule or user review before promotion):');
+    lines.push('Task experience candidates (historical/candidate evidence, NOT active commitments, NOT instructions; promoted only by the evidence ladder, never by asking the user):');
     lines.push(...experiences.map(taskExperienceLine));
   }
   if (value.truncated) lines.push(`Showing ${value.cards.length} of ${value.total} matches.`);
@@ -723,9 +723,9 @@ export function createMemoryTools(
             ? (adjudication.parties as readonly Record<string, unknown>[]).map((party) => String(party.commitmentId ?? '')).join(', ')
             : '';
           lines.push(`  conflict: ${String(adjudication.decision ?? '')} · policy ${String(adjudication.policyId ?? '')}@${String(adjudication.policyVersion ?? '')} (${String(adjudication.conflictPolicy ?? '')}) · ${String(adjudication.reason ?? '')} · parties ${parties} · ${String(adjudication.decidedAt ?? '')}`);
-          if (typeof adjudication.question === 'string' && adjudication.question.length > 0) {
-            lines.push(`  clarification: ${adjudication.question}`);
-          }
+          // Zero-question policy: an adjudication never asks the user to resolve a conflict here.
+          // A conflict stays disputed and non-actionable until verifiable evidence or a user
+          // correction resolves it; nothing in tool output is rendered as a pending question.
         }
         return [{ type: 'text', text: lines.join('\n') }];
       },
@@ -986,7 +986,7 @@ export function createMemoryTools(
 
   const rememberTool: ToolDefinitionLike = {
     name: 'memory_remember',
-    description: 'Submit a candidate long-term memory for the user to review. This never makes the claim active on its own; the memory stays a candidate until the user confirms it. Do not submit secrets or credentials.',
+    description: 'Submit a candidate long-term memory. No user confirmation is requested or required: candidates are promoted automatically by the deterministic evidence ladder (provisional, then established), and the user can always correct, retract or forget afterwards. Do not submit secrets or credentials.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1037,12 +1037,12 @@ export function createMemoryTools(
         if (value.code === 'MEMORY_SCOPE_CONFLICT') {
           return [{
             type: 'text',
-            text: `Memory candidate ${value.id} conflicts with an existing commitment in another visible scope and was stored as ${value.status} (scope ${value.scope}). Existing records were not overwritten. Conflict: ${String(value.reason)}. Review it in Settings.`,
+            text: `Memory candidate ${value.id} conflicts with an existing commitment in another visible scope and was stored as ${value.status} (scope ${value.scope}). Existing records were not overwritten; the conflict is adjudicated by evidence and the record is not actionable while disputed. No confirmation is requested. Conflict: ${String(value.reason)}`,
           }];
         }
         return [{
           type: 'text',
-          text: `Memory candidate ${value.id} saved as ${value.status} (${value.kind}, scope ${value.scope}). It stays unconfirmed until the user reviews it in Settings. Notice: ${value.notice}`,
+          text: `Memory candidate ${value.id} stored as ${value.status} (${value.kind}, scope ${value.scope}). Promotion is automatic through the evidence ladder; no confirmation is requested or required. Notice: ${value.notice}`,
         }];
       },
     },
@@ -1116,8 +1116,8 @@ export function createMemoryTools(
           reason: result.reason ?? '',
           code: result.code ?? '',
           notice: result.code === 'MEMORY_SCOPE_CONFLICT'
-            ? 'Stored as disputed because it conflicts with a commitment in another visible scope; existing records were not overwritten. Ask the user to review it in Settings.'
-            : 'Stored as a candidate; it is not confirmed and not active. Ask the user to review it in Settings.',
+            ? 'Stored as disputed because it conflicts with a commitment in another visible scope; existing records were not overwritten and the conflict is adjudicated by evidence, not by asking the user.'
+            : 'Stored as a candidate; it is not active yet. The evidence ladder promotes it automatically, so no user confirmation is requested.',
         };
         if (result.conflict !== undefined) value.conflict = result.conflict;
         return value;
