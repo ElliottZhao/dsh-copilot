@@ -616,7 +616,6 @@ export async function releaseMemoryForgetRequest(host: MemoryServiceHost, reques
     return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: 'a rejected forget request cannot be released', deleted: false };
   }
   const now = nowIso(host.clock);
-  const target = resolveVisibleRecord(ledger, row.logical_id, { userId: '__owner__' } as MemoryCaller);
   // Owner/host release bypasses caller-scope visibility: it is the trusted control plane path.
   const header = getRecordHeader(db, row.logical_id);
   if (header === undefined) {
@@ -624,7 +623,6 @@ export async function releaseMemoryForgetRequest(host: MemoryServiceHost, reques
       .run(actor, now, now, 'the target record no longer exists', requestId);
     return { ok: true, request: readForgetRequest(host, requestId), deleted: false, alreadyDeleted: true };
   }
-  void target;
   const deleted = await hardForgetMemoryRecord(host, row.logical_id, { actor, reasonCode: 'forget_request_released', now });
   db.prepare("UPDATE memory_forget_requests SET status = 'released', released_by = ?, released_at = ?, updated_at = ?, decision_code = ?, decision_reason = ?, result_counts_json = ? WHERE id = ?")
     .run(actor, now, now, deleted.deleted ? 'forget_released' : 'forget_release_failed',
@@ -727,17 +725,18 @@ function runTaskSessionDelete(host: MemoryServiceHost, kind: 'task' | 'session',
   const now = nowIso(host.clock);
   const scope: MemoryScope = { type: kind, id };
   let counts: Record<string, number> = {};
+  let auditId: string | undefined;
   try {
     ledger.transaction(() => {
       counts = cascadeTaskOrSessionDelete(db, { kind, id });
-      insertCascadeAudit(host, db, { auditKind: kind === 'task' ? 'task_delete' : 'session_delete', targetRef: id, scope, actor, reasonCode: 'evaluation_data_delete', outcome: 'deleted', counts, errorCode: null, now });
+      auditId = insertCascadeAudit(host, db, { auditKind: kind === 'task' ? 'task_delete' : 'session_delete', targetRef: id, scope, actor, reasonCode: 'evaluation_data_delete', outcome: 'deleted', counts, errorCode: null, now });
     });
   } catch (error) {
     const code = safeErrorCode(error, 'cascade-failed');
     try { insertCascadeAudit(host, db, { auditKind: kind === 'task' ? 'task_delete' : 'session_delete', targetRef: id, scope, actor, reasonCode: 'evaluation_data_delete', outcome: 'failed', counts: {}, errorCode: code, now }); } catch { /* best effort */ }
     return { ok: false, code: 'MEMORY_CASCADE_DELETE_FAILED', reason: 'cascade delete failed: ' + code, counts: {}, errorCode: code, warnings: [code] };
   }
-  return { ok: true, counts, auditId: undefined };
+  return { ok: true, counts, auditId };
 }
 
 export function deleteTaskData(host: MemoryServiceHost, taskId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult {
