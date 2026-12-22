@@ -1151,6 +1151,10 @@ export async function forgetMemoryRecord(
     db.prepare('INSERT INTO memory_record_deletion_audit(id, logical_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(host.newId('mdel'), logicalId, header!.scope_type, header!.scope_id, safeLabel(caller?.userId, 'user', 64), 'hard_delete_record', 'deleted', now, JSON.stringify(counts));
   });
+  try {
+    const { revokeMemorySkillsForDeletedRule } = await import('./procedural-skills-service.ts');
+    await revokeMemorySkillsForDeletedRule(host, logicalId as string);
+  } catch { /* linked-skill revocation is fail-open after the authoritative record delete */ }
   const copies = rewriteExportCopiesForRecord(ledger, logicalId);
   const warnings = [...copies.warnings];
   const checkpoint = ledger.checkpoint('TRUNCATE');

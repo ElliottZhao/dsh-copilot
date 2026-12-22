@@ -29,6 +29,7 @@ import { boundedText } from './safety.ts';
 
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { toTaskExperienceRecord } from './memory-task-experience-service.ts';
+import { getSkillAutomation } from './procedural-skills-store.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -122,7 +123,7 @@ export async function retractMemorySkill(host: MemoryServiceHost, id: string, re
 
 export async function listMemorySkills(host: MemoryServiceHost): Promise<readonly MemorySkillSummary[]> {
   const ledger = host.requireLedger();
-  return ledger.listSkills().map((row) => memorySkillSummary(row));
+  return ledger.listSkills().map((row) => memorySkillSummary(row, getSkillAutomation(ledger, row.id)));
 }
 
 export async function listMemorySkillRecords(host: MemoryServiceHost, limit = 100): Promise<readonly MemorySkillRecord[]> {

@@ -21,6 +21,9 @@ export interface StoredMemorySkill {
   readonly source: MemorySkillSource;
   readonly filePath: string;
   readonly dirPath: string;
+  readonly trustTier?: string | undefined;
+  readonly lifecycle?: string | undefined;
+  readonly ruleLogicalId?: string | undefined;
 }
 
 interface Frontmatter {
@@ -30,6 +33,9 @@ interface Frontmatter {
   readonly revision: number;
   readonly scope: MemorySkillScope;
   readonly source: MemorySkillSource;
+  readonly trustTier?: string;
+  readonly lifecycle?: string;
+  readonly ruleLogicalId?: string;
 }
 
 export function memorySkillDir(skillsDir: string, name: string): string {
@@ -55,7 +61,7 @@ function isSource(value: unknown): value is MemorySkillSource {
     && typeof source.generatorVersion === 'string';
 }
 
-export function renderSkillFile(record: Pick<StoredMemorySkill, 'name' | 'description' | 'content' | 'disableModelInvocation' | 'version' | 'revision' | 'scope' | 'source'>): string {
+export function renderSkillFile(record: Pick<StoredMemorySkill, 'name' | 'description' | 'content' | 'disableModelInvocation' | 'version' | 'revision' | 'scope' | 'source'> & { readonly trustTier?: string | undefined; readonly lifecycle?: string | undefined; readonly ruleLogicalId?: string | undefined }): string {
   const metadata: Frontmatter = {
     format: SKILL_FORMAT,
     provider: SKILL_PROVIDER_NAME,
@@ -63,6 +69,9 @@ export function renderSkillFile(record: Pick<StoredMemorySkill, 'name' | 'descri
     revision: record.revision,
     scope: record.scope,
     source: record.source,
+    ...(record.trustTier === undefined ? {} : { trustTier: record.trustTier }),
+    ...(record.lifecycle === undefined ? {} : { lifecycle: record.lifecycle }),
+    ...(record.ruleLogicalId === undefined ? {} : { ruleLogicalId: record.ruleLogicalId }),
   };
   return [
     '---',
@@ -124,6 +133,9 @@ export function parseSkillFile(text: string): Omit<StoredMemorySkill, 'filePath'
   if (typeof metadata.revision !== 'number' || !Number.isInteger(metadata.revision) || metadata.revision < 1) return undefined;
   if (!isScope(metadata.scope) || !isSource(metadata.source)) return undefined;
   if (body.trim().length === 0) return undefined;
+  const trustTier = typeof metadata.trustTier === 'string' ? metadata.trustTier : undefined;
+  const lifecycle = typeof metadata.lifecycle === 'string' ? metadata.lifecycle : undefined;
+  const ruleLogicalId = typeof metadata.ruleLogicalId === 'string' ? metadata.ruleLogicalId : undefined;
   return {
     name,
     description,
@@ -133,6 +145,9 @@ export function parseSkillFile(text: string): Omit<StoredMemorySkill, 'filePath'
     revision: metadata.revision,
     scope: metadata.scope,
     source: metadata.source,
+    ...(trustTier === undefined ? {} : { trustTier }),
+    ...(lifecycle === undefined ? {} : { lifecycle }),
+    ...(ruleLogicalId === undefined ? {} : { ruleLogicalId }),
   };
 }
 

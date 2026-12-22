@@ -16,6 +16,10 @@ import type {
 } from './ledger.ts';
 
 import { writeMemorySkillFile } from './skill-files.ts';
+import {
+  inferTaskExperienceSource, upsertTaskExperienceProvenance,
+} from './procedural-skills-store.ts';
+import { restoreSkillAutomationFromRecord as restoreSkillAutomation, restoreSkillVersionsFromExport } from './procedural-skills-service.ts';
 
 import { buildExportPayload, validateImportPayload } from './portability.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
@@ -212,6 +216,14 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
         promoted_at: entry.promotedAt ?? null, started_at: entry.startedAt, ended_at: entry.endedAt,
         recorded_at: entry.recordedAt, updated_at: entry.updatedAt,
       });
+      const inferredSource = inferTaskExperienceSource(entry.provider);
+      const sourceKind = entry.sourceKind ?? inferredSource;
+      upsertTaskExperienceProvenance(ledger, {
+        taskExperienceId: entry.id, sourceKind, trusted: entry.trusted ?? (sourceKind === 'main_agent' || sourceKind === 'local_subagent'),
+        intent: '', outcomeClass: entry.outcomeClass ?? (entry.outcome === 'success' ? 'completed_unverified' : 'failed'),
+        verificationRunIds: Array.isArray(entry.verificationRunIds) ? entry.verificationRunIds.filter((value): value is string => typeof value === 'string').slice(0, 32) : [],
+        now: entry.recordedAt,
+      });
     }
     for (const entry of data.memorySkills) {
       ledger.insertSkill({
@@ -231,7 +243,9 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
           snapshot_json: JSON.stringify({ id: entry.id, name: entry.name, status: audit.toStatus, revision: audit.revision, version: audit.version }),
         });
       }
+      if (entry.automation !== undefined) restoreSkillAutomation(host, entry);
     }
+    restoreSkillVersionsFromExport(host, data.memorySkillVersions ?? []);
     importedMemoryRecords = insertImportedMemoryRecords(db, data.memoryRecords ?? []);
     imported = {
       commitments: data.commitments.length,
@@ -250,6 +264,8 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
           name: entry.name, description: entry.description, content: entry.content,
           disableModelInvocation: entry.disableModelInvocation, version: entry.version, revision: entry.revision,
           scope: entry.scope, source: entry.source,
+          ...(entry.automation === undefined ? {} : { trustTier: entry.automation.trustTier, lifecycle: entry.automation.lifecycle }),
+          ...(entry.automation?.ruleLogicalId === undefined ? {} : { ruleLogicalId: entry.automation.ruleLogicalId }),
         });
         const row = ledger.getSkillById(entry.id);
         if (row !== undefined) ledger.updateSkill({ ...row, file_path: written.filePath });

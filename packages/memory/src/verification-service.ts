@@ -6,7 +6,7 @@ import type { MemoryLedger } from './ledger.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { getRecordHeader, getRecordVersionRow } from './memory-record-store.ts';
 import { recordVerificationEvidence } from './promotion-policy-service.ts';
-import { setMemorySkillModelInvocable } from './memory-skill-service.ts';
+import { suspendMemorySkillForVerificationInvalidation } from './procedural-skills-service.ts';
 import type { TaskOutcomeClass } from './evaluation-contracts.ts';
 import {
   DEFAULT_VERIFICATION_MAX_CONCURRENCY,
@@ -692,9 +692,11 @@ export async function invalidateVerificationRuns(host: MemoryServiceHost, raw: V
 
   for (const skillId of suspendedSkillIds) {
     try {
-      await setMemorySkillModelInvocable(host, skillId, false, 'verification_invalidated');
-      revokedSkillIds.push(skillId);
-      auditIds.push(insertAudit(host, 'verification_skill_model_invocation_revoked', { skillId, detail: 'dependent skill model invocation revoked after verification invalidation' }));
+      const revoked = suspendMemorySkillForVerificationInvalidation(host, skillId, 'verification_invalidated');
+      if (revoked) {
+        revokedSkillIds.push(skillId);
+        auditIds.push(insertAudit(host, 'verification_skill_model_invocation_revoked', { skillId, detail: 'dependent skill model invocation revoked after verification invalidation' }));
+      }
     } catch { /* the skill may not exist or may not be active; the dependency record stays suspended */ }
   }
 
