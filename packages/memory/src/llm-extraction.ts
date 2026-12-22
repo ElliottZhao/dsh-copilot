@@ -132,6 +132,8 @@ export class HostLlmExtractor implements MemoryExtractor {
       operation: 'extraction',
       route,
       sessionId: input.sessionId,
+      turn: input.turn,
+      ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
       messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
       ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
       ...(input.scopeKeys === undefined ? {} : { scopeKeys: input.scopeKeys }),

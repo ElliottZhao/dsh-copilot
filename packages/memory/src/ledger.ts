@@ -6,6 +6,8 @@ import { safeErrorCode } from './diagnostics.ts';
 import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
 import { registerLedgerDatabase } from './ledger-database.ts';
 import { RECORDS_SCHEMA_V10_SQL } from './records-schema.ts';
+import { EVALUATION_SCHEMA_V10_SQL } from './evaluation-schema.ts';
+import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
@@ -411,9 +413,11 @@ const MIGRATIONS: readonly Migration[] = [
     `,
   },
   {
+    // Single additive v9->v10 migration for both the evaluation shadow (#37/T02) and
+    // context-rich MemoryRecord tables (#37/T03). Both DDL blocks are idempotent and additive.
     version: 10,
-    name: 'context-memory-records',
-    sql: RECORDS_SCHEMA_V10_SQL,
+    name: 'evaluation-shadow-and-context-records',
+    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL,
   },
 ];
 
@@ -744,6 +748,7 @@ export class MemoryLedger {
       },
     });
     registerLedgerDatabase(this, this.db);
+    registerEvaluationDatabase(this, this.db);
   }
 
   private migrate(rawDb: SqliteDatabase): number {
@@ -804,6 +809,7 @@ export class MemoryLedger {
   }
 
   get isClosed(): boolean { return this.closed; }
+
   get journalMode(): string { return this.journalModeValue; }
   get busyTimeoutMs(): number { return this.busyTimeoutMsValue; }
   get walEnabled(): boolean { return this.journalModeValue === 'wal'; }

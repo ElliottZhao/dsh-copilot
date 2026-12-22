@@ -10,6 +10,7 @@ import { createCaptureScheduler } from './capture-scheduler.ts';
 import { createSubagentCoordinator, type SubagentCoordinator } from './subagent-coordinator.ts';
 import { createCaptureRecovery } from './capture-recovery.ts';
 import { appendBufferedEvent, createSessionStore } from './session-store.ts';
+import { createEvaluationRuntime } from './evaluation-runtime.ts';
 
 export interface LifecycleOptions {
   readonly extractor?: MemoryExtractor;
@@ -67,6 +68,27 @@ export function attachLifecycle(
       return undefined;
     },
     monitor: service.externalInferenceMonitor,
+    onCost: (event) => {
+      try {
+        service.recordInferenceCost({
+          purpose: event.operation,
+          provider: event.provider,
+          model: event.model,
+          inputTokens: event.inputTokens,
+          outputTokens: event.outputTokens,
+          totalTokens: event.totalTokens,
+          latencyMs: event.latencyMs,
+          outcome: event.outcome,
+          errorCode: event.errorCode,
+          taskId: event.taskId,
+          sessionId: event.sessionId,
+          turn: event.turn,
+          traceId: event.traceId,
+          jobId: event.jobId,
+          recallEventId: event.recallEventId,
+        });
+      } catch { /* cost ledger failure is fail-open */ }
+    },
   });
   service.setBackgroundLlmRuntime(backgroundLlm);
 
@@ -101,6 +123,12 @@ export function attachLifecycle(
       scheduler.defer(() => recovery?.retryRecoverableJobs() ?? Promise.resolve());
     },
   });
+  const evaluation = createEvaluationRuntime({
+    service,
+    isDisposed,
+    defer: (task) => scheduler.defer(task),
+    getSessionQuery: () => hostService('sessionQuery'),
+  });
   coordinator = createSubagentCoordinator({
     service, runtime, store, scheduler, recall, hostService, isDisposed,
   });
@@ -113,6 +141,7 @@ export function attachLifecycle(
     try {
       if (disposed || session === undefined || typeof session.id !== 'string' || event === undefined) return;
       if (typeof event.seq !== 'number' || typeof event.type !== 'string') return;
+      evaluation.observe(session, event);
       store.remember(session);
       const buffer = store.buffer(session.id);
       if (buffer.seen.has(event.seq)) return;
@@ -125,6 +154,7 @@ export function attachLifecycle(
         const reason = event.data.reason as { kind?: unknown };
         const turn = event.data.turn;
         if (typeof turn === 'number') runtime.noteTurnEnd(session.id, turn, isSubagent);
+        if (typeof turn === 'number' && !isSubagent) evaluation.noteTurnEnd(session, event);
         if (reason.kind === 'completed' && typeof turn === 'number') scheduler.scheduleExtraction(session, turn, event.seq);
       }
       if (event.type === 'compaction/summary' || isReplaceSurface(event)) {
@@ -173,6 +203,7 @@ export function attachLifecycle(
     }
     scheduler.beginDispose();
     await scheduler.drain();
+    evaluation.clear();
     subagents.disposeChildScopes();
     scheduler.clear();
     service.setBackgroundLlmRuntime(undefined);
