@@ -111,3 +111,33 @@
 - 自动召回截断修复：`packages/memory/src/recall.ts` 不再对每个 excerpt 固定 `boundedText(..., 120)`。在总长 `2400` 内正常路径优先完整呈现已做边界/空白规范化的模型可见 `excerpt`；超预算时按排序优先给 active cards 分配，单个仅部分可容纳时保留头部与尾部（避免 `invalid duration` 等句末精确字面量消失），更低优先级 task experience 只在剩余预算内保留完整块，始终保留闭合标签。只读有界 `excerpt`，不新增 raw content/evidence/secret 字段。
 - 召回回归：新增 `packages/memory/test/recall-card-budget.test.mjs`。直接读取 `eval/fixtures/real-tasks.json` 的 137/159 字符真实 seed，断言关键 literal `invalid pagination`/`invalid duration` 与完整 seed 内容均在卡片中；另经 `mountMemory` + 真实 `agent/pre-step` 确认两 seed 自动注入均保留各自 literal；24+ 长卡片断言总长 ≤2400、保留头尾字面量和闭合标签，且不泄漏合成 raw content/evidence excerpt。
 - 验证（合并 `289bf51` 后）：`pnpm typecheck` exit 0、`pnpm build` exit 0、`pnpm test` **145/145** 通过（138 既有 + 7 新增）、`git diff --check` 通过；修复前真实校验器失败/修复后完整分支全部零 violation。
+
+## Follow-up：host compatibility / recovery hardening（`followup-host-hardening`）
+
+- 分支/工作树：`followup-host-hardening`（`.agents/worktrees/followup-host-hardening`），起点/验证前合并集成 tip `04af78b`；任务 `host-hardening`（tree `tree-bd54d5437d4f50cf`）。不推送、不合并到集成分支、不关闭 issue。
+- 范围：只改 `packages/memory` 的依赖声明、错误基类、工具/服务输入校验、测试/README 与本记录/证据 JSON；未新增公共导出、未改公共方法签名、未改 schema/配置。
+
+### 1. `MemoryError`/`HarnessError` identity：去掉安装路径启发式，改用 Host 官方 peer 接缝
+
+- 依据：安装版 `@deepseek-ai/dsh@0.3.0-rc.4` 的 `docs/user/develop/basic/publish.md` §“A linked checkout keeps its own node_modules” 明确要求需要与宿主共享实例的 DSH 包同时声明在 `peerDependencies` 和 `devDependencies`：链接 checkout 的 runtime resolution 在该 manifest 的 peer 位置使用运行中 DSH 安装的副本，devDependency 副本只供类型检查与独立测试；`dsh-app-boot` 的 `profile-resolution/resolver.ts` `routeLinked`/`readPeerNames` 验证了这一路径。Host `dsh-tools` pipeline 的 `errorInfo()` 仍严格使用 `instanceof HarnessError`（从宿主 `@deepseek-ai/dsh-llm` 再导出）。
+- 修复：`packages/memory/package.json` 将 `@deepseek-ai/dsh-error@0.3.0-rc.4` 从 `dependencies` 移到 `peerDependencies`，同时保留同版本 `devDependencies`；`pnpm-lock.yaml` 对应把 importer 条目从 dependencies 移到 devDependencies。`src/contracts.ts` 删除 `createRequire`/`process.argv` 正则寻找 `.asar`/`dsh/node_modules` 的 `runtimeHarnessErrorBase()`，改为直接 `import { HarnessError } from '@deepseek-ai/dsh-error'` 并让 `MemoryError extends HarnessError`。链接 Host 的 peer 映射让两边是同一个类对象；独立测试走本地 dev 副本。无运行时路径猜测、无 argv 依赖、无新增公共 API。
+- 真实 Host 证据（`docs/implementation/followup-host-hardening-evidence.json`）：在全新隔离 `DSH_HOME` 的 Web profile 中以 `dsh plugin --profile probe add <worktree>` 链接本工作树，配置隔离 Magpie 路由；仅用于验证的外部 observer 插件监听真实 `tools/result`。模型按提示调用 `memory_search`（query 为单个空格），`turn/end.reason.kind=completed`，observer 记录 `{tool:"memory_search", isError:true, name:"MemoryError", code:"MEMORY_INVALID_INPUT"}`。这证明删除启发式后 Host 仍保留稳定 `info.code`（修复前该 observer 曾记录 `code:null`）。
+- 契约测试（`test/host-compatibility.test.mjs`）：断言包 manifest 的 peer+dev 声明且不在 dependencies；独立加载时 `new MemoryError(...) instanceof HarnessError`、`name`/`code` 正确；先红后绿。
+
+### 2. 真实 Host 崩溃/重启恢复证据（不再仅内存 fake）
+
+- 真实端到端实测：全新隔离 Web profile（链接本工作树，真实 Magpie 模型路由），标准 session 提交一条含项目偏好的直接用户消息并完成 turn；在真实 `capture_jobs` 出现 `status=active, attempts=1`、`extraction_runs=0` 时对 Host 进程发 `SIGKILL`（未 dispose/close）。`turn/end` 已完成（turn 1，end seq 29，reason completed），真实 DSH 写入的 `sessions/.../<sessionId>/session.v4.jsonl.zstd` 文件存在且解压后包含该 completed `turn/end`（31,807 bytes）。
+- 强制终止时 SQLite 账本保留：capture job 仍 `active/attempts=1`，无 extraction run；此前显式 `memory_remember` 已提交的总 evidence/commitments 为 1/1。第一次重启同一 profile：无需任何新 live `session/event`，启动恢复读取真实 Session 文件并完成同一 job（`completed/attempts=2`、`extraction_runs=1`、run `completed`、`evidence_count=1/candidate_count=1`），总 evidence/commitments 变为 2/2（恰好新增 1 份证据/候选，无重复）。第二次重启后 job/attempts、runs、evidence、commitments 与第一次重启完全一致。证据 JSON 记录阶段状态、job/run key 与 artifact 字节数/完成 seq；不记录记忆原文或凭据。
+- 确定性进程级回归（`test/recovery-process.test.mjs`）：真实临时 `DSH_HOME` 中生成真实 DSH v4 格式的 zstd JSONL Session 文件（含 header、turn/start、直接 user/message、assistant/message、completed turn/end）与真实 SQLite 文件。子进程 A 通过 `mountMemory`/`apply` 触发该 completed turn，host LLM 替身挂起使 job 在 `active/attempts=1`、`extraction_runs=0`；父进程确认后 `SIGKILL` 子进程 A。子进程 B 无新事件、无 live LLM，经 `sessionQuery.readSession` 从磁盘 zstd 文件读取快照，`whenIdle()` 后恢复：公共 `listForReview` 至少 1 条包含 `PROCESS_RECOVERY_MARKER` 的候选，job `completed/attempts=2`、唯一 run `completed` 且 candidate/evidence 计数 >0。子进程 C 第二次重启：记录/证据/承诺/job/run 全部不变、本进程 `background.completed=0`。原始 SQLite 行仅作为崩溃 durability 的 mechanics-only 断言，并明确标注。
+- 目标边界：真实 Host 证据依赖本机安装的 DSH Desktop、可用本地 Magpie 模型路由与隔离凭据，不适合放进默认 `pnpm test` 的通用 CI；默认套件保留确定性进程级测试。真实 Host 实测为单个 win32/DSH 0.3.0-rc.4 隔离 profile 的单次结果；未验证 registry 发布安装（非链接 checkout，pnpm 可能安装本地 peer 副本）、多 Host 并发或掉电级存储耐久。
+
+### 3. malformed/edge 输入与公共错误边界
+
+- 问题 1（稀疏数组绕过）：`Array.prototype.some` 会跳过稀疏数组空洞，导致 `memory_search` 的 `statuses`/`sensitivities`、`memory_remember.evidenceRefs`、`MemoryService.search` 的 `kinds/statuses/sensitivities/relations`、`listForReview.statuses` 与 `rememberCandidate.evidenceRefs` 接受 `new Array(1)` 等畸形输入（evidenceRefs 后续可能把 `undefined` 送入 ledger，或直接产生错误语义）。修复：这些验证改为 `Array.from(array).some(...)`，使空洞作为 `undefined` 被拒绝；工具层抛稳定 `MEMORY_INVALID_INPUT`，`rememberCandidate` 服务返回 `{accepted:false, code:"MEMORY_INVALID_INPUT"}`，不写入。
+- 问题 2（错误边界非 total）：三个工具外层 catch 使用 `(error as {code?:string}).code` 与 `error instanceof MemoryError`；若服务/依赖抛出 `null`/`undefined`/敌意 getter/代理陷阱会再次抛 TypeError 逃出，非 MemoryError 的任意 `code`（如 `RAW_HOST_ERROR`）也会成为公共 `MemoryError.code`，破坏稳定码约定。修复：`tools.ts` 新增本地（非导出）`toolError(error, fallbackCode)`，所有 code/message/instanceof 读取在 try/catch 内；只允许公开 `MemoryErrorCode` 集合内的 code，只有同码的 `MemoryError` 才保留其消息，其他一律保留调用点原 fallback code 与通用 `"memory operation failed"`，绝不回显异常原文。`memory_search`/`memory_get`/`memory_remember` 及 scope 解析 catch 全部走该边界。
+- 测试（`test/host-compatibility.test.mjs`）：稀疏过滤/证据数组在 tool 与 service 双层拒绝且无写入；对三个工具分别注入 `null`、`undefined`、数字、字符串、带未知 code 的普通对象、未知 code 的 MemoryError、抛异常的 `code` getter、已知稳定 code 的 MemoryError/普通 Error，断言始终是 `MemoryError instanceof HarnessError`、fallback/已知 code 正确、敌意消息不泄漏。先红后绿。
+
+### 4. 验证与限制
+
+- 合并最新集成 tip 后执行根 `pnpm typecheck`、`pnpm build`、`pnpm test`（见最终报告数字）：**153/153** 测试通过（149 既有 + `host-compatibility.test.mjs` 3 项 + `recovery-process.test.mjs` 1 项）；`git diff --check` 干净、工作树干净。真实 Host 实测证据另见 `followup-host-hardening-evidence.json`。
+- 无新增公共内部：`toolError`/稳定码集合均为 `tools.ts` 模块本地；未导出新函数/类型，`MemoryError` 公共构造/类型不变，依赖元数据改为 peer+dev 是唯一打包契约变化。

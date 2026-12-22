@@ -217,7 +217,7 @@ export function validateGraphSearchOptions(
   let normalizedRelations: readonly string[] | undefined;
   if (relations !== undefined) {
     if (!Array.isArray(relations) || relations.length > 32
-      || relations.some((value) => typeof value !== 'string' || !RELATION_PATTERN.test(value))) {
+      || Array.from(relations).some((value) => typeof value !== 'string' || !RELATION_PATTERN.test(value))) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'relations must contain up to 32 lowercase typed relation labels');
     }
     normalizedRelations = [...new Set(relations as string[])];
