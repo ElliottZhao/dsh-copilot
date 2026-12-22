@@ -1,0 +1,12 @@
+{
+  "name": "prototype-sqlite-multimodal",
+  "private": true,
+  "type": "module",
+  "description": "THROWAWAY PROTOTYPE: can one SQLite file on the DSH runtime hold ledger + FTS5 + vec0 + graph edges?",
+  "scripts": {
+    "start": "node PROTOTYPE-sqlite-multimodal.mjs"
+  },
+  "dependencies": {
+    "sqlite-vec": "0.1.9"
+  }
+}

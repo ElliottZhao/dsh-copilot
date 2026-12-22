@@ -1,0 +1,54 @@
+# DeepSeek Harness 副驾驶（dsh-copilot）
+
+**DeepSeek Harness 副驾驶** 是一个 DeepSeek Harness 插件，将我在日常工作中使用的全部辅助插件汇集在一起。
+
+> 项目处于初始搭建阶段，目前还没有实际功能。
+
+## 仓库结构
+
+| 路径 | 用途 |
+| --- | --- |
+| [`AGENTS.md`](AGENTS.md) | 给 agent 的约定：issue tracker、triage 标签、领域文档。 |
+| [`docs/agents/`](docs/agents/) | Matt Pocock 工程技能读取的仓库级配置。 |
+| [`.agents/skills/`](.agents/skills/) | 已安装的 agent 技能。 |
+| [`package.json`](package.json) | pnpm 包清单，也是 Cordis bundle 清单。 |
+| [`src/`](src/) | TypeScript 源码；目前只有一个空的插件入口。 |
+| [`cordis.patch.yml`](cordis.patch.yml) | Cordis bundle 的 patch，插入 `dsh-copilot` 插件行。 |
+| [`locale/`](locale/) | 插件管理器显示的标题与描述（en / zh）。 |
+| [`icon.svg`](icon.svg) | 插件图标。 |
+| [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | pnpm workspace 配置，纳管 `packages/*`。 |
+
+## 事项跟踪
+
+Issue 与 spec 统一记录在 GitHub Issues 中，agent 遵循的约定见 [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)。
+
+Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`，详见 [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)。
+
+## 领域文档
+
+本仓库采用单上下文（single-context）布局：领域术语存放在根目录的 `GLOSSARY.md`，架构决策存放在 `docs/adr/`。两者都会在首批术语或决策确定时按需创建，消费规则见 [`docs/agents/domain.md`](docs/agents/domain.md)。
+
+## 插件入口
+
+根目录的 [`package.json`](package.json) 是这个仓库的 Cordis bundle 清单：`dsh.bundle.patch` 指向 [`cordis.patch.yml`](cordis.patch.yml)，其中的 `insert` 行以 `id` 和 `name` 均为 `dsh-copilot` 的插件注册本包。
+
+- 运行时入口：`exports["."]` → `dist/index.js`（先运行 `pnpm build`）；源码入口是 [`src/index.ts`](src/index.ts)，目前 `apply()` 为空实现，只保证插件可以加载。
+- 显示信息：[`locale/en.json`](locale/en.json) 与 [`locale/zh.json`](locale/zh.json) 提供 `meta.title` / `meta.description`，图标为 [`icon.svg`](icon.svg)。
+- 兼容版本：`engines.dsh` 为 `^0.3.0-rc.4`，对应创建时本机运行的 DSH `0.3.0-rc.4`。
+- 本包尚未安装到 DSH profile；构建后可在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
+
+## 开发
+
+使用 pnpm workspace 管理仓库，工具链是 TypeScript + Node.js 原生 TypeScript 支持（Node.js >= 22.18，pnpm 12）。
+
+```sh
+pnpm install     # 安装依赖
+pnpm dev         # 监听并运行 src/index.ts
+pnpm typecheck   # 用 tsc 做类型检查
+pnpm build       # 编译 src/ 到 dist/
+pnpm start       # 运行编译后的 dist/index.js（需先 build）
+```
+
+- 入口源码在 [`src/index.ts`](src/index.ts)，目前是空实现的 Cordis 插件入口；`pnpm build` 后安装或运行。
+- 之后的独立插件包放在 `packages/<name>/`，pnpm 会自动纳入 workspace。
+- [`tsconfig.json`](tsconfig.json) 开启了 `strict` 和 `erasableSyntaxOnly`：源码不使用 enum、namespace 等需要额外转换的语法，因此 Node 可以直接运行，`tsc` 也可以编译。
