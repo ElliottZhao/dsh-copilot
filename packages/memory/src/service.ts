@@ -195,19 +195,8 @@ import {
   mergeMemoryRecords,
   reviseMemoryRecord,
 } from './memory-record-service.ts';
-import type {
-  MemoryCorrectionProposal, MemoryCorrectionProposalFilter, MemoryCorrectionProposalInput,
-  MemoryCorrectionProposalResult, MemoryRetractionProposalInput, MemoryForgetRequest,
-  MemoryForgetRequestFilter, MemoryForgetRequestInput, MemoryForgetRequestResult,
-  MemoryForgetAttemptResult, MemoryForgetReleaseResult, MemoryCascadeAudit, MemoryCascadeAuditFilter,
-  MemoryTaskDataDeletionResult, MemoryRecordDeletionAuditEntry, MemoryRecordDeletionAuditFilter,
-} from './correct-forget-contracts.ts';
-import {
-  deleteSessionData, deleteTaskData, getMemoryCorrectionProposal, getMemoryForgetRequest,
-  hostCorrectMemoryRecord, hostRetractMemoryRecord, listMemoryCascadeAudits, listMemoryCorrectionProposals,
-  listMemoryForgetRequests, listMemoryRecordDeletionAudits, memoryCorrect, memoryForgetAttempt, memoryForgetRequest, memoryRetract,
-  rejectMemoryForgetRequest, releaseMemoryForgetRequest, userCorrectMemoryRecord, userRetractMemoryRecord,
-} from './correct-forget-service.ts';
+import type { MemoryCorrectionProposal, MemoryCorrectionProposalFilter, MemoryCorrectionProposalInput, MemoryCorrectionProposalResult, MemoryRetractionProposalInput, MemoryForgetRequest, MemoryForgetRequestFilter, MemoryForgetRequestInput, MemoryForgetRequestResult, MemoryForgetAttemptResult, MemoryForgetReleaseResult, MemoryCascadeAudit, MemoryCascadeAuditFilter, MemoryTaskDataDeletionResult, MemoryRecordDeletionAuditEntry, MemoryRecordDeletionAuditFilter } from './correct-forget-contracts.ts';
+import { deleteSessionData, deleteTaskData, getMemoryCorrectionProposal, getMemoryForgetRequest, hostCorrectMemoryRecord, hostRetractMemoryRecord, listMemoryCascadeAudits, listMemoryCorrectionProposals, listMemoryForgetRequests, listMemoryRecordDeletionAudits, memoryCorrect, memoryForgetAttempt, memoryForgetRequest, memoryRetract, rejectMemoryForgetRequest, releaseMemoryForgetRequest, userCorrectMemoryRecord, userRetractMemoryRecord } from './correct-forget-service.ts';
 import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
 import type {
   EvalJob, EvalJobFilter, EvalJobInput, EvaluateTaskOptions, EvaluationRun, EvaluationServiceEventReader,
@@ -1724,87 +1713,29 @@ export class MemoryService {
   }
 
   // ---- correction/retraction proposals, forget requests and cascade deletion (Spec #37 T08) ----
-
-  /** Agent correction proposal: policy engine adjudicates; never overwrites the original version. */
-  async memoryCorrect(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> {
-    return memoryCorrect(this, input, caller);
-  }
-
-  /** Agent retraction proposal: policy engine adjudicates; never overwrites the original version. */
-  async memoryRetract(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> {
-    return memoryRetract(this, input, caller);
-  }
-
+  async memoryCorrect(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return memoryCorrect(this, input, caller); }
+  async memoryRetract(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return memoryRetract(this, input, caller); }
   /** Natural user correction: an explicit user statement is a high-authority correction. */
-  async userCorrectMemoryRecord(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> {
-    return userCorrectMemoryRecord(this, input, caller);
-  }
-
-  async userRetractMemoryRecord(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> {
-    return userRetractMemoryRecord(this, input, caller);
-  }
-
-  async hostCorrectMemoryRecord(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> {
-    return hostCorrectMemoryRecord(this, input, caller);
-  }
-
-  async hostRetractMemoryRecord(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> {
-    return hostRetractMemoryRecord(this, input, caller);
-  }
-
-  listMemoryCorrectionProposals(caller: MemoryCaller, filter: MemoryCorrectionProposalFilter = {}): readonly MemoryCorrectionProposal[] {
-    return listMemoryCorrectionProposals(this, caller, filter);
-  }
-
-  getMemoryCorrectionProposal(id: string, caller: MemoryCaller): MemoryCorrectionProposal | undefined {
-    return getMemoryCorrectionProposal(this, id, caller);
-  }
-
-  /** Model-facing forget request: records a pending request only; never deletes anything. */
-  async memoryForgetRequest(input: MemoryForgetRequestInput, caller: MemoryCaller): Promise<MemoryForgetRequestResult> {
-    return memoryForgetRequest(this, input, caller);
-  }
-
+  async userCorrectMemoryRecord(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return userCorrectMemoryRecord(this, input, caller); }
+  async userRetractMemoryRecord(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return userRetractMemoryRecord(this, input, caller); }
+  async hostCorrectMemoryRecord(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return hostCorrectMemoryRecord(this, input, caller); }
+  async hostRetractMemoryRecord(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return hostRetractMemoryRecord(this, input, caller); }
+  listMemoryCorrectionProposals(caller: MemoryCaller, filter: MemoryCorrectionProposalFilter = {}): readonly MemoryCorrectionProposal[] { return listMemoryCorrectionProposals(this, caller, filter); }
+  getMemoryCorrectionProposal(id: string, caller: MemoryCaller): MemoryCorrectionProposal | undefined { return getMemoryCorrectionProposal(this, id, caller); }
+  async memoryForgetRequest(input: MemoryForgetRequestInput, caller: MemoryCaller): Promise<MemoryForgetRequestResult> { return memoryForgetRequest(this, input, caller); }
   /** A model hard-forget attempt: always denied; leaves only a pending request. */
-  async memoryForget(input: MemoryForgetRequestInput, caller: MemoryCaller): Promise<MemoryForgetAttemptResult> {
-    return memoryForgetAttempt(this, input, caller);
-  }
-
-  listMemoryForgetRequests(caller: MemoryCaller, filter: MemoryForgetRequestFilter = {}): readonly MemoryForgetRequest[] {
-    return listMemoryForgetRequests(this, caller, filter);
-  }
-
-  getMemoryForgetRequest(id: string, caller: MemoryCaller): MemoryForgetRequest | undefined {
-    return getMemoryForgetRequest(this, id, caller);
-  }
-
+  async memoryForget(input: MemoryForgetRequestInput, caller: MemoryCaller): Promise<MemoryForgetAttemptResult> { return memoryForgetAttempt(this, input, caller); }
+  listMemoryForgetRequests(caller: MemoryCaller, filter: MemoryForgetRequestFilter = {}): readonly MemoryForgetRequest[] { return listMemoryForgetRequests(this, caller, filter); }
+  getMemoryForgetRequest(id: string, caller: MemoryCaller): MemoryForgetRequest | undefined { return getMemoryForgetRequest(this, id, caller); }
   /** Owner/host release of a pending forget request: runs the full hard-delete cascade. */
-  async releaseMemoryForgetRequest(requestId: string, actor = 'owner'): Promise<MemoryForgetReleaseResult> {
-    return releaseMemoryForgetRequest(this, requestId, actor);
-  }
+  async releaseMemoryForgetRequest(requestId: string, actor = 'owner'): Promise<MemoryForgetReleaseResult> { return releaseMemoryForgetRequest(this, requestId, actor); }
+  async rejectMemoryForgetRequest(requestId: string, actor = 'owner', reason = 'rejected by owner/host'): Promise<MemoryForgetRequestResult> { return rejectMemoryForgetRequest(this, requestId, actor, reason); }
+  /** Delete evaluation/derived data for one task/session (never durable memory records or evidence). */
+  deleteTaskData(taskId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult { return deleteTaskData(this, taskId, caller); }
+  deleteSessionData(sessionId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult { return deleteSessionData(this, sessionId, caller); }
+  listMemoryCascadeAudits(caller: MemoryCaller, filter: MemoryCascadeAuditFilter = {}): readonly MemoryCascadeAudit[] { return listMemoryCascadeAudits(this, caller, filter); }
+  listMemoryRecordDeletionAudits(caller: MemoryCaller, filter: MemoryRecordDeletionAuditFilter = {}): readonly MemoryRecordDeletionAuditEntry[] { return listMemoryRecordDeletionAudits(this, caller, filter); }
 
-  async rejectMemoryForgetRequest(requestId: string, actor = 'owner', reason = 'rejected by owner/host'): Promise<MemoryForgetRequestResult> {
-    return rejectMemoryForgetRequest(this, requestId, actor, reason);
-  }
-
-  /** Delete evaluation/derived data for one task (never durable memory records or evidence). */
-  deleteTaskData(taskId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult {
-    return deleteTaskData(this, taskId, caller);
-  }
-
-  /** Delete evaluation/derived data for one session (never durable memory records or evidence). */
-  deleteSessionData(sessionId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult {
-    return deleteSessionData(this, sessionId, caller);
-  }
-
-  listMemoryCascadeAudits(caller: MemoryCaller, filter: MemoryCascadeAuditFilter = {}): readonly MemoryCascadeAudit[] {
-    return listMemoryCascadeAudits(this, caller, filter);
-  }
-
-  /** Numeric-only hard-delete audits visible to the caller. No statement text is stored. */
-  listMemoryRecordDeletionAudits(caller: MemoryCaller, filter: MemoryRecordDeletionAuditFilter = {}): readonly MemoryRecordDeletionAuditEntry[] {
-    return listMemoryRecordDeletionAudits(this, caller, filter);
-  }
 
   // ---- promotion policy engine, autonomy budget and ClarificationGate (Spec #37 T06) ----
   recordVerificationEvidence(input: VerificationEvidenceInput): VerificationEvidenceResult { return recordVerificationEvidence(this, input); }
