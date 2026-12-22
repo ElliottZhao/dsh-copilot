@@ -435,7 +435,8 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const evidenceIds = new Set<string>();
   const relationIds = new Set<string>();
 
-  rawEvidence.forEach((entry, index) => {
+  // Array.from visits sparse holes as undefined so the element validators reject them.
+  Array.from(rawEvidence).forEach((entry, index) => {
     const path = '$.evidence[' + index + ']';
     if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'evidence entry must be an object'); return; }
     if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'evidence id must be a non-empty bounded string');
@@ -462,7 +463,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     }
   });
 
-  rawCommitments.forEach((entry, index) => {
+  Array.from(rawCommitments).forEach((entry, index) => {
     const path = '$.commitments[' + index + ']';
     if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'commitment entry must be an object'); return; }
     if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'commitment id must be a non-empty bounded string');
@@ -499,13 +500,14 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
       if (!isPlainObject(entry.derivation)) fail(path + '.derivation', 'bad-derivation', 'derivation must be an object');
       else {
         if (typeof entry.derivation.origin !== 'string' || typeof entry.derivation.generatorVersion !== 'string') fail(path + '.derivation', 'bad-derivation', 'derivation origin/generatorVersion must be strings');
-        if (!Array.isArray(entry.derivation.premiseIds) || entry.derivation.premiseIds.some((value) => typeof value !== 'string')) fail(path + '.derivation.premiseIds', 'bad-derivation', 'derivation premiseIds must be strings');
+        // Array.from visits sparse holes as undefined; Array.prototype.some skips them.
+        if (!Array.isArray(entry.derivation.premiseIds) || Array.from(entry.derivation.premiseIds).some((value) => typeof value !== 'string')) fail(path + '.derivation.premiseIds', 'bad-derivation', 'derivation premiseIds must be strings');
         if (typeof entry.derivation.inference !== 'boolean') fail(path + '.derivation.inference', 'bad-derivation', 'derivation inference must be a boolean');
       }
     }
     if (!Array.isArray(entry.evidenceLinks)) fail(path + '.evidenceLinks', 'bad-evidence-links', 'evidenceLinks must be an array');
     else {
-      entry.evidenceLinks.forEach((link, linkIndex) => {
+      Array.from(entry.evidenceLinks).forEach((link, linkIndex) => {
         const linkPath = path + '.evidenceLinks[' + linkIndex + ']';
         if (!isPlainObject(link) || typeof link.evidenceId !== 'string' || link.evidenceId.length === 0
           || typeof link.relation !== 'string' || link.relation.length === 0 || link.relation.length > 128
@@ -520,7 +522,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   });
 
   // Reference validation happens after ids are collected.
-  rawCommitments.forEach((entry, index) => {
+  Array.from(rawCommitments).forEach((entry, index) => {
     if (!isPlainObject(entry)) return;
     const path = '$.commitments[' + index + ']';
     const existsEvidence = (id: string): boolean => evidenceIds.has(id) || existing.evidenceIds.has(id);
@@ -544,7 +546,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   });
 
   const revisionsByCommitment = new Map<string, Set<number>>();
-  rawRevisions.forEach((entry, index) => {
+  Array.from(rawRevisions).forEach((entry, index) => {
     const path = '$.revisions[' + index + ']';
     if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'revision entry must be an object'); return; }
     if (typeof entry.commitmentId !== 'string' || entry.commitmentId.length === 0) fail(path + '.commitmentId', 'bad-commitment-reference', 'commitmentId is required');
@@ -574,7 +576,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     }
   });
 
-  rawRelations.forEach((entry, index) => {
+  Array.from(rawRelations).forEach((entry, index) => {
     const path = '$.relations[' + index + ']';
     if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'relation entry must be an object'); return; }
     if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'relation id must be a non-empty bounded string');
@@ -601,7 +603,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
 
   const taskExperienceIds = new Set<string>();
   const taskActivations = new Set<string>();
-  rawTaskExperiencesList.forEach((entry, index) => {
+  Array.from(rawTaskExperiencesList).forEach((entry, index) => {
     const path = '$.taskExperiences[' + index + ']';
     if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'task experience entry must be an object'); return; }
     if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'task experience id is invalid');
@@ -623,7 +625,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
       taskActivations.add(activation);
     }
     for (const field of ['validatedFindings', 'failureModes', 'lessons']) {
-      if (!Array.isArray(entry[field]) || (entry[field] as unknown[]).some((value) => typeof value !== 'string' || value.length > 4_000)) fail(path + '.' + field, 'bad-array', field + ' must be an array of bounded strings');
+      if (!Array.isArray(entry[field]) || Array.from(entry[field] as unknown[]).some((value) => typeof value !== 'string' || value.length > 4_000)) fail(path + '.' + field, 'bad-array', field + ' must be an array of bounded strings');
     }
     if (!Array.isArray(entry.evidenceRefs)) fail(path + '.evidenceRefs', 'bad-array', 'evidenceRefs must be an array');
     if (!isPlainObject(entry.lineage) || typeof entry.lineage.taskId !== 'string') fail(path + '.lineage', 'bad-lineage', 'lineage must be an object with taskId');
@@ -635,7 +637,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
 
   const skillIds = new Set<string>();
   const skillNames = new Set<string>();
-  rawMemorySkillsList.forEach((entry, index) => {
+  Array.from(rawMemorySkillsList).forEach((entry, index) => {
     const path = '$.memorySkills[' + index + ']';
     if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'memory skill entry must be an object'); return; }
     if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'memory skill id is invalid');
@@ -653,7 +655,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     if (typeof entry.disableModelInvocation !== 'boolean') fail(path + '.disableModelInvocation', 'bad-boolean', 'disableModelInvocation must be a boolean');
     if (!isPlainObject(entry.scope) || typeof entry.scope.type !== 'string' || typeof entry.scope.id !== 'string' || typeof entry.scope.label !== 'string') fail(path + '.scope', 'bad-scope', 'memory skill scope is invalid');
     if (!isPlainObject(entry.source) || typeof entry.source.kind !== 'string' || typeof entry.source.generatorVersion !== 'string') fail(path + '.source', 'bad-source', 'memory skill source is invalid');
-    if (!Array.isArray(entry.audit)) fail(path + '.audit', 'bad-array', 'memory skill audit must be an array');
+    if (!Array.isArray(entry.audit) || Array.from(entry.audit).some((audit) => !isPlainObject(audit))) fail(path + '.audit', 'bad-array', 'memory skill audit must be an array of objects');
     if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'memory skill timestamps must be ISO timestamps');
     if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
   });

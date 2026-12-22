@@ -77,14 +77,29 @@
       "on-disk session artifact round-trips through zstd",
       "first recovery completes one run with candidate_count/evidence_count > 0 and job attempts=2",
       "second recovery leaves records, evidence, commitments, jobs and runs unchanged"
-    ]
+    ],
+    "portabilitySparseValidation": "test/host-compatibility.test.mjs additionally imports crafted sparse-array payloads for premiseIds, validatedFindings, failureModes, lessons, top-level import arrays, evidenceLinks, and memory skill audit; each returns structured MEMORY_IMPORT_INVALID errors with no partial writes."
   },
   "verificationScope": {
     "realHostRun": "single isolated linked-checkout web profile on win32 with local Magpie gateway; verification observer plugin outside the repo",
     "notCovered": [
-      "registry-installed/published plugin copy where pnpm may install a local peer copy",
       "multi-host concurrent writers or power-loss filesystem durability beyond process SIGKILL",
-      "automatic real-host run in default pnpm test (requires installed DSH + model credentials/network)"
+      "automatic real-host run in default pnpm test (requires installed DSH + model credentials/network)",
+      "actual npm-registry publication/install of the private 0.0.0 packages and the full root bundle tarball dependency chain (root depends on unpublished dsh-copilot-memory@0.0.0; identity was verified for the plugin package tarball, not registry distribution)"
     ]
+  },
+  "nonLinkedPackageCopyIdentity": {
+    "method": "packed dsh-copilot-memory with pnpm pack, installed its tarball into a fresh isolated DSH_HOME on C: via `dsh plugin --profile probe add <tgz>` (profile package.json dependency is file:...tgz, not link:), loaded the profile-local node_modules/dsh-copilot-memory copy via a verification-only overlay insert row, and observed the real tools/result pipeline.",
+    "profileDependencyKind": "file:<packed tarball> (physical package copy under profile node_modules; no local node_modules/dsh-copilot-memory present)",
+    "localPeerCopyPresent": false,
+    "observer": "verification-only isolated profile plugin on tools/result (not shipped)",
+    "turnEnded": true,
+    "observed": {
+      "tool": "memory_search",
+      "isError": true,
+      "name": "MemoryError",
+      "code": "MEMORY_INVALID_INPUT"
+    },
+    "conclusion": "With dsh-error declared only as peer + dev (not a production dependency), pnpm did not install a local peer copy for this profile-local tarball install; DSH runtime resolution supplied the Host installation copy, so MemoryError identity and stable code were preserved."
   }
 }
