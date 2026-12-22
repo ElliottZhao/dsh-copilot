@@ -4,6 +4,10 @@ import { join, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   MEDIA_DATA_DIR_NAME,
+  MEDIA_MUSIC_DOMAIN_SCHEMA_VERSION,
+  MEDIA_MUSIC_ID_PREFIXES,
+  MEDIA_TAG_NOTICE,
+  MEDIA_TAG_UNCONFIGURED_NOTE,
   MediaError,
   resolveMediaConfig,
   type MediaConfig,
@@ -27,6 +31,7 @@ import { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 import { createSystemHardwareProbe } from './hardware.ts';
 import { authorizationFromExec, createImageCapabilityResolver } from './host.ts';
 import { createManagedSpeechAnalyzer } from './speech.ts';
+import { createManagedTagAnalyzer } from './tags.ts';
 import { createManagedDiarizationAnalyzer } from './diarization.ts';
 import { createFfmpegFrameExtractor } from './inspect.ts';
 import type { MediaInspectImageUpload } from './tools.ts';
@@ -39,6 +44,8 @@ export {
   DEFAULT_MEDIA_CONFIG,
   MEDIA_CONTRACT_VERSION,
   MEDIA_COVERAGE_NOTE,
+  MEDIA_MUSIC_DOMAIN_SCHEMA_VERSION,
+  MEDIA_MUSIC_ID_PREFIXES,
   MEDIA_OPEN_NOTICE,
   MEDIA_OVERVIEW_NOTICE,
   MEDIA_SEARCH_DEFAULT_ITEMS,
@@ -48,6 +55,8 @@ export {
   MEDIA_SEARCH_MAX_ITEMS,
   MEDIA_SEARCH_NOTICE,
   MEDIA_SEARCH_TOKENIZER_ID,
+  MEDIA_TAG_NOTICE,
+  MEDIA_TAG_UNCONFIGURED_NOTE,
   MEDIA_EMBEDDING_DEFAULT_MODE,
   MEDIA_EMBEDDING_INDEX_ID,
   MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION,
@@ -68,6 +77,8 @@ export { buildFfmpegWindowArgs, buildWhisperCppArgs, createManagedSpeechAnalyzer
 export { FRAME_EXTRACTOR_ID, FRAME_EXTRACTOR_VERSION, buildInspectFfmpegArgs, createFfmpegFrameExtractor, parseFfprobeFrameFacts, parseShowinfoPts, planFrameTargets, readImageDimensions, selectInspectFrames } from './inspect.ts';
 export type { FfmpegFrameExtractorOptions, FfprobeFrameFact, SelectedInspectFrame } from './inspect.ts';
 export type { ParsedWhisperCpp, ToolProcessOptions, ToolProcessResult, WhisperCppSpeechAnalyzerOptions } from './speech.ts';
+export { AST_TAG_ANALYZER_ID, AST_TAG_MODEL, AST_TAG_MODEL_ID, CLAP_TAG_ANALYZER_ID, CLAP_TAG_MODEL, CLAP_TAG_MODEL_ID, MEDIA_TAG_ROUTES, MEDIA_TAG_ROUTE_POLICY, buildFfmpegTagWindowArgs, createAstOnnxTagAnalyzer, createClapZeroShotTagAnalyzer, createManagedTagAnalyzer, normalizeTagClassifierOutput, tagLabelModality } from './tags.ts';
+export type { NormalizeTagOutputOptions, OnnxTagAnalyzerOptions } from './tags.ts';
 export { buildDiarizationFfmpegArgs, createManagedDiarizationAnalyzer, createSherpaOnnxDiarizationAnalyzer, parseDiarizationWorkerOutput } from './diarization.ts';
 export type { DiarizationWorkerJob, SherpaOnnxDiarizationAnalyzerOptions } from './diarization.ts';
 export { createSystemHardwareProbe } from './hardware.ts';
@@ -152,6 +163,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
     speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
+    tagAnalyzer: injected.tagAnalyzer ?? createManagedTagAnalyzer(dataDir),
     embeddingAdapter: injected.embeddingAdapter ?? createManagedEmbeddingAdapter(dataDir),
     diarizationAnalyzer: injected.diarizationAnalyzer ?? createManagedDiarizationAnalyzer(dataDir),
     frameExtractor: injected.frameExtractor ?? createFfmpegFrameExtractor(),

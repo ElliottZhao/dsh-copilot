@@ -1,0 +1,330 @@
+{
+  "schema": "ticket-24.sound-music-labels-acceptance.v1",
+  "generatedAt": "2026-12-22T16:56:21.310Z",
+  "startedAt": "2026-12-22T16:56:07.327Z",
+  "ok": true,
+  "checks": [
+    {
+      "id": "fixture-sha256",
+      "passed": true,
+      "detail": {
+        "bytes": 983118,
+        "sha256": "bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a"
+      }
+    },
+    {
+      "id": "runtime-module-4.3.2",
+      "passed": true,
+      "detail": {
+        "transformers": "4.3.2"
+      }
+    },
+    {
+      "id": "onnxruntime-node-resolved",
+      "passed": true,
+      "detail": {
+        "onnxruntimeNode": "1.30.0"
+      }
+    },
+    {
+      "id": "model-snapshot-present",
+      "passed": true
+    },
+    {
+      "id": "managed-tag-analyzer-configured",
+      "passed": true,
+      "detail": {
+        "id": "ast-audioset-onnx",
+        "version": "1",
+        "resource": "cpu"
+      }
+    },
+    {
+      "id": "service-tag-feature",
+      "passed": true
+    },
+    {
+      "id": "runtime-tag-status-window-level-and-uncalibrated",
+      "passed": true,
+      "detail": {
+        "route": "ast-audioset-onnx",
+        "model": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX/onnx/model_quantized.onnx@2fe67046c486b8b8bc90a7b469239b2dec822f72"
+      }
+    },
+    {
+      "id": "open-light-duration-and-stream",
+      "passed": true,
+      "detail": {
+        "durationMs": 10240,
+        "streams": 1
+      }
+    },
+    {
+      "id": "open-did-not-run-tag-analyzer",
+      "passed": true,
+      "detail": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 0,
+        "coverage": 0,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    {
+      "id": "read-tag-analysis-analyzed",
+      "passed": true,
+      "detail": {
+        "status": "analyzed",
+        "items": 5,
+        "plans": 1
+      }
+    },
+    {
+      "id": "window-plan-matches-fixed-sample",
+      "passed": true,
+      "detail": {
+        "startMs": 0,
+        "endMs": 10240
+      }
+    },
+    {
+      "id": "sampling-plan-has-no-model-output",
+      "passed": true
+    },
+    {
+      "id": "sampled-window-coverage-full",
+      "passed": true,
+      "detail": {
+        "status": "full",
+        "coveredMs": 10240,
+        "sampledRows": 2
+      }
+    },
+    {
+      "id": "labels-present",
+      "passed": true,
+      "detail": {
+        "labels": 5
+      }
+    },
+    {
+      "id": "evidence-shape-evd_0c84a467",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "Busy signal",
+        "runtime": "cpu"
+      }
+    },
+    {
+      "id": "evidence-shape-evd_254edb30",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "Speech",
+        "runtime": "cpu"
+      }
+    },
+    {
+      "id": "evidence-shape-evd_2f9a4097",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "White noise",
+        "runtime": "cpu"
+      }
+    },
+    {
+      "id": "evidence-shape-evd_5c89429d",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "Dial tone",
+        "runtime": "cpu"
+      }
+    },
+    {
+      "id": "evidence-shape-evd_65ea0211",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "Sine wave",
+        "runtime": "cpu"
+      }
+    },
+    {
+      "id": "label-scores-are-plausible-synthetic-fixture",
+      "passed": true,
+      "detail": {
+        "labels": [
+          [
+            "Busy signal",
+            "audio_event",
+            0.1420079618692398
+          ],
+          [
+            "Speech",
+            "audio_event",
+            0.17560900747776031
+          ],
+          [
+            "White noise",
+            "audio_event",
+            0.03041110187768936
+          ],
+          [
+            "Dial tone",
+            "audio_event",
+            0.1150950938463211
+          ],
+          [
+            "Sine wave",
+            "audio_event",
+            0.478678822517395
+          ]
+        ]
+      }
+    },
+    {
+      "id": "read-has-no-source-path",
+      "passed": true
+    },
+    {
+      "id": "label-modality-search-hit",
+      "passed": true,
+      "detail": {
+        "status": "ok",
+        "returned": 1,
+        "score": 0.94
+      }
+    },
+    {
+      "id": "no-hit-coverage-wording",
+      "passed": true,
+      "detail": {
+        "coverageStatus": "full",
+        "coverageStatement": "No hits in indexed scope. Coverage of the requested range is complete for the searched modalities (audio_event); this is only a lexical result over indexed transcript and label text, not proof that a topic, sound or music was absent."
+      }
+    },
+    {
+      "id": "rerun-appends-new-run",
+      "passed": true,
+      "detail": {
+        "added": 5,
+        "totalPlans": 2
+      }
+    },
+    {
+      "id": "old-evidence-immutable-after-rerun",
+      "passed": true,
+      "detail": {
+        "totalEvidence": 10
+      }
+    },
+    {
+      "id": "music-export-labels-attach-to-fragment-only",
+      "passed": true,
+      "detail": {
+        "workId": "mwk_53faa9db-3247-400e-afd3-d5c65fdf6597",
+        "recordingId": "rec_9d5b0102-6f61-40ba-ba53-b450b6308ec1",
+        "fragmentId": "frag_000aa04ea9a38e2ac895b384",
+        "observations": 10
+      }
+    },
+    {
+      "id": "music-work-has-no-automatic-attributes",
+      "passed": true
+    },
+    {
+      "id": "no-memory-ledger-or-extra-tool",
+      "passed": true
+    }
+  ],
+  "failures": [],
+  "failure": null,
+  "environment": {
+    "node": "26.14.0",
+    "electron": null,
+    "platform": "win32",
+    "arch": "x64",
+    "transformers": "4.3.2",
+    "onnxruntimeNodeResolved": "1.30.0",
+    "ffmpegVersion": "9.0.1",
+    "deviceRequested": "cpu",
+    "dmlDeviceIdRequested": null
+  },
+  "fixture": {
+    "path": "docs/implementation/media/phase0b/fixture/master48k.wav",
+    "sha256": "bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a",
+    "bytes": 983118,
+    "durationMs": 10240,
+    "nature": "synthetic TTS speech + 440Hz tone + white noise + silence (phase 0B fixed master); not human music or a quality benchmark"
+  },
+  "model": {
+    "analyzer": "ast-audioset-onnx",
+    "transformers": "4.3.2",
+    "onnxruntimeNode": "1.30.0",
+    "route": "AST AudioSet q8 via @huggingface/transformers 4.3.2 pipeline; auto DML deviceId 1 on Windows with CPU fallback",
+    "windowMs": 10240
+  },
+  "runtimeObserved": "cpu",
+  "labelsObserved": [
+    {
+      "label": "Busy signal",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.1420079618692398,
+      "runtime": "cpu"
+    },
+    {
+      "label": "Speech",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.17560900747776031,
+      "runtime": "cpu"
+    },
+    {
+      "label": "White noise",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.03041110187768936,
+      "runtime": "cpu"
+    },
+    {
+      "label": "Dial tone",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.1150950938463211,
+      "runtime": "cpu"
+    },
+    {
+      "label": "Sine wave",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.478678822517395,
+      "runtime": "cpu"
+    }
+  ],
+  "timings": {
+    "openMs": 180,
+    "firstTagReadMs": 6700,
+    "hitSearchMs": 35,
+    "rerunMs": 6890
+  },
+  "peakRssMiB": 425.1,
+  "limitations": [
+    "Fixed synthetic phase 0B master only: speech/tone/noise/silence are plausible AudioSet classes; this does not measure real music genre/instrument accuracy, noise robustness, event localization or calibrated probabilities.",
+    "AST is clip-level classification; production evidence covers exactly the sampled 10.24s window and never claims a precise event boundary.",
+    "The real adapter requires an external/controlled @huggingface/transformers 4.3.2 package and full cached model snapshot (config + preprocessor + onnx/model_quantized.onnx). The package does not bundle or auto-download them; #26 single-file component downloads alone are not a runnable snapshot.",
+    "This acceptance used the public MediaService contract with real ffprobe = real fixture and real AST inference, not a clean DSH GUI profile; host tool wiring is covered deterministically by tags-host.test.mjs.",
+    "GPU runs require the operator shared media-spike/gpu.lock; this script acquires and releases it in finally, serializes model windows in-process, and disposes the session before exit.",
+    "CLAP zero-shot adapter exists as an explicit optional factory but was not run in this record; embedding retrieval is not part of ticket #24."
+  ],
+  "privacy": {
+    "reportOmitsSourceAndDataPaths": true,
+    "checks": [
+      "fixture path and temporary dataDir are not recorded in this report"
+    ]
+  }
+}

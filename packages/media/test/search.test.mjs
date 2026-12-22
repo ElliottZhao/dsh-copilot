@@ -77,7 +77,7 @@ test('media_search indexes transcripts deterministically for Chinese, Latin iden
     assert.equal(empty.index.rebuildReason, 'missing');
     assert.equal(empty.index.indexedDocuments, 0);
     assert.equal(empty.index.builderId, 'media-search-fts5');
-    assert.equal(empty.index.builderVersion, '1');
+    assert.equal(empty.index.builderVersion, '2');
     assert.equal(empty.index.schemaVersion, 1);
     assert.equal(empty.index.tokenizerId, 'cjk-bigram-latin-v1');
     assert.equal(empty.index.tokenizerVersion, '1');
@@ -329,9 +329,7 @@ test('media_search honors half-open range and modality filters, returns only in-
       [() => service.searchMedia({ mediaId, query: 'Apollo', modalities: [] }), 'MEDIA_INVALID_INPUT'],
       [() => service.searchMedia({ mediaId, query: 'Apollo', modalities: ['not_a_modality'] }), 'MEDIA_INVALID_INPUT'],
       [() => service.searchMedia({ mediaId, query: 'Apollo', modalities: ['embedding'] }), 'MEDIA_NOT_IMPLEMENTED'],
-      [() => service.searchMedia({ mediaId, query: 'Apollo', modalities: ['audio_event'] }), 'MEDIA_NOT_IMPLEMENTED'],
       [() => service.searchMedia({ mediaId, query: 'Apollo', speakerId: 'spk_1' }), 'MEDIA_INVALID_INPUT'],
-      [() => service.searchMedia({ mediaId, query: 'Apollo', label: 'music_vocals' }), 'MEDIA_NOT_IMPLEMENTED'],
       [() => service.searchMedia({ mediaId, query: 'Apollo', speakerId: '' }), 'MEDIA_INVALID_INPUT'],
       [() => service.searchMedia({ mediaId, query: 'Apollo', label: '' }), 'MEDIA_INVALID_INPUT'],
       [() => service.searchMedia(null), 'MEDIA_INVALID_INPUT'],

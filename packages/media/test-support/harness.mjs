@@ -187,6 +187,27 @@ export function makeSpeechAnalyzer({ id = 'fake-speech', version = '1', model = 
   };
 }
 
+/*** Deterministic local sound/music label analyzer. Scores are analyzer outputs, not calibrated probabilities. */
+export function makeTagAnalyzer({ id = 'fake-tag', version = '1', model = 'fake-ast-q8', params = { taxonomy: 'audioset', topK: 3 }, resource = 'cpu', calls = [], respond = null, fail = false, labels = null, runtime = 'fake-cpu', ...rest } = {}) {
+  return {
+    id, version, model, resource, params, ...rest,
+    async analyze(input) {
+      const entry = { id, version, model, mediaId: input.mediaId, streamIndex: input.streamIndex, window: { ...input.window }, timeoutMs: input.timeoutMs, aborted: input.signal?.aborted === true };
+      calls.push(entry);
+      if (respond) return await respond(input, calls.length - 1, calls);
+      if (fail) throw new mediaPlugin.MediaError('MEDIA_ANALYSIS_FAILED', 'fake tag analyzer failure');
+      return {
+        runtime, analyzed: { ...input.window },
+        labels: labels ?? [
+          { label: 'Speech', confidence: 0.82, modality: 'audio_event', taxonomy: 'audioset', category: null, rank: 1 },
+          { label: 'Sine wave', confidence: 0.91, modality: 'audio_event', taxonomy: 'audioset', category: null, rank: 2 },
+          { label: 'Music', confidence: 0.33, modality: 'music', taxonomy: 'audioset', category: null, rank: 1 },
+        ],
+      };
+    },
+  };
+}
+/*** Deterministic injectable speaker diarizer. Default: two anonymous clusters split at the middle of the requested range. */
 /*** Deterministic injectable speaker diarizer. Default: two anonymous clusters split at the middle of the requested range. */
 export function makeDiarizationAnalyzer({ id = 'fake-diarization', version = '1', model = 'fake-diarizer', params = { clusteringThreshold: 0.5, clusters: 2 }, resource = 'cpu', calls = [], respond = null, ...rest } = {}) {
   return {
