@@ -34,6 +34,12 @@ export interface EvaluationHost {
   newId(prefix: string): string;
   requireLedger(): MemoryLedger;
   getEvaluationEventReader(): EvaluationServiceEventReader | undefined;
+  /** Host lifecycle hook: schedule an automatic reflection for a newly persisted task outcome. */
+  onTaskOutcomeCreated?(outcome: TaskOutcome): void;
+  /** Host bridge: execute one reflection eval job without duplicating the eval_jobs contract. */
+  runReflectionJob?(job: EvalJob, nowDate: Date): Promise<unknown>;
+  /** Host bridge: synchronize reflection_episodes lifecycle from the shared eval job row. */
+  onReflectionJobUpdated?(job: EvalJob): void;
 }
 
 const DEFAULT_ASSESSOR_VERSION = 'eval-shadow-assessor-1';
@@ -484,6 +490,7 @@ async function runEvaluationCore(host: EvaluationHost, taskId: string, options: 
     store.insertOutcome(outcomeToRow(outcome));
     store.insertStrategy(strategyToRow(strategy, scope));
   });
+  try { host.onTaskOutcomeCreated?.(outcome); } catch { /* reflection scheduling is fail-open */ }
   return {
     batchId, trajectory, inputHash: trajectoryKey, created: true, taskId,
     sessionId: loaded.sessionId, turn: loaded.turn, assessorVersion, rubricVersion,
@@ -557,7 +564,7 @@ export function getTaskEvaluation(host: EvaluationHost, taskId: string): TaskEva
     stepAssessments: primary?.stepAssessments ?? [], trajectoryAssessment: latest,
     trajectoryAssessments: trajectories, strategyAssessments: primary?.strategyAssessments ?? [],
     evaluationRuns: store.listEvaluationRunRows({ taskId }).map(evaluationRunRowToRecord),
-    evalJobs: store.listEvalJobRows({ taskId }).map(evalJobRowToRecord), batches,
+    evalJobs: store.listEvalJobRows({ taskId }).filter((row) => row.kind !== 'reflection').map(evalJobRowToRecord), batches,
   };
 }
 
@@ -634,7 +641,11 @@ export function getEvalJob(host: EvaluationHost, idOrKey: string): EvalJob | und
 
 export function listEvalJobs(host: EvaluationHost, filter: EvalJobFilter = {}): readonly EvalJob[] {
   const store = new EvaluationStore(host.requireLedger());
-  return store.listEvalJobRows({ ...filter, ...(filter.limit === undefined ? {} : { limit: clampInt(filter.limit, 1, 1000, 100) }) }).map(evalJobRowToRecord);
+  // Reflection jobs reuse the eval_jobs table but are exposed through reflection episodes; the
+  // evaluation listing keeps its historical meaning unless a caller explicitly asks for a kind.
+  return store.listEvalJobRows({ ...filter, ...(filter.limit === undefined ? {} : { limit: clampInt(filter.limit, 1, 1000, 100) }) })
+    .filter((row) => filter.kind !== undefined || row.kind !== 'reflection')
+    .map(evalJobRowToRecord);
 }
 
 export async function claimNextEvalJob(host: EvaluationHost, options: { now?: Date | undefined; leaseMs?: number | undefined; kind?: string | undefined; workerId?: string | undefined } = {}): Promise<EvalJob | undefined> {
@@ -700,7 +711,7 @@ async function executeEvalJob(host: EvaluationHost, job: EvalJob, nowDate: Date)
   });
 }
 
-export async function runEvalJobs(host: EvaluationHost, options: { readonly now?: Date; readonly maxJobs?: number; readonly leaseMs?: number; readonly timeoutMs?: number } = {}): Promise<{
+export async function runEvalJobs(host: EvaluationHost, options: { readonly now?: Date; readonly maxJobs?: number; readonly leaseMs?: number; readonly timeoutMs?: number; readonly kind?: string | undefined } = {}): Promise<{
   readonly processed: number; readonly completed: number; readonly failed: number; readonly timeout: number;
   readonly budgetSkipped: number; readonly retried: number; readonly skipped: number; readonly jobs: readonly EvalJob[];
 }> {
@@ -712,12 +723,14 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
   for (let index = 0; index < maxJobs; index += 1) {
     const job = await claimNextEvalJob(host, {
       now: nowDate, ...(options.leaseMs === undefined ? {} : { leaseMs: options.leaseMs }),
+      ...(options.kind === undefined ? {} : { kind: options.kind }),
     });
     if (job === undefined) break;
     processed += 1;
     const nowIsoString = nowDate.toISOString();
     const started = Date.now();
     const exhausted = job.attempts >= job.maxAttempts;
+    const isReflection = job.kind === 'reflection';
     const budgetExhausted = job.budgetTokens !== null && (
       job.budgetTokens <= 0 || job.usedTokens >= job.budgetTokens
       || (job.estimatedTokens !== null && job.usedTokens + job.estimatedTokens > job.budgetTokens)
@@ -728,20 +741,29 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
         ...job, status: 'budget-skipped', leaseUntil: null, nextAttemptAt: null, errorCode: 'EVAL_BUDGET_EXHAUSTED', updatedAt: nowIsoString,
       };
       store.updateEvalJobRow(evalJobToRow(updated));
-      insertEvaluationRun(host, {
-        jobId: job.id, taskId: job.taskId, sessionId: job.sessionId, turn: job.turn, kind: job.kind,
-        attempt: job.attempts, inputHash: job.inputHash, status: 'budget-skipped', outcome: 'budget-skipped',
-        errorCode: 'EVAL_BUDGET_EXHAUSTED', latencyMs: Math.max(0, Date.now() - started),
-        scope: job.taskId === null ? undefined : taskScope(job.taskId),
-      });
+      if (isReflection) {
+        try { host.onReflectionJobUpdated?.(updated); } catch { /* episode sync is fail-open */ }
+      } else {
+        insertEvaluationRun(host, {
+          jobId: job.id, taskId: job.taskId, sessionId: job.sessionId, turn: job.turn, kind: job.kind,
+          attempt: job.attempts, inputHash: job.inputHash, status: 'budget-skipped', outcome: 'budget-skipped',
+          errorCode: 'EVAL_BUDGET_EXHAUSTED', latencyMs: Math.max(0, Date.now() - started),
+          scope: job.taskId === null ? undefined : taskScope(job.taskId),
+        });
+      }
       jobs.push(updated);
       continue;
     }
     let result: CoreEvaluationResult | undefined;
+    let reflectionCompleted = false;
     let outcome: 'completed' | 'failed' | 'timeout' = 'completed';
     let errorCode: string | null = null;
     try {
-      const execution = executeEvalJob(host, job, nowDate);
+      const execution: Promise<CoreEvaluationResult | unknown> = isReflection
+        ? (host.runReflectionJob === undefined
+          ? Promise.reject(Object.assign(new Error('reflection job runner unavailable'), { code: 'REFLECTION_RUNNER_UNAVAILABLE' }))
+          : host.runReflectionJob(job, nowDate))
+        : executeEvalJob(host, job, nowDate);
       if (options.timeoutMs !== undefined && finite(options.timeoutMs) && options.timeoutMs > 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
@@ -752,12 +774,14 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
           }, options.timeoutMs);
         });
         try {
-          result = await Promise.race([execution, timeoutPromise]);
+        const raced = await Promise.race([execution, timeoutPromise]);
+        if (isReflection) reflectionCompleted = true; else result = raced as CoreEvaluationResult;
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
       } else {
-        result = await execution;
+        const executed = await execution;
+        if (isReflection) reflectionCompleted = true; else result = executed as CoreEvaluationResult;
       }
     } catch (error) {
       const code = errorCodeOf(error, 'EVAL_FAILED');
@@ -769,16 +793,20 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
     const latencyMs = Math.max(0, Date.now() - started);
     const currentRow = store.getEvalJobRow(job.id) ?? evalJobToRow(job);
     const base = evalJobRowToRecord(currentRow);
-    if (outcome === 'completed' && result !== undefined) {
+    if (outcome === 'completed' && (result !== undefined || reflectionCompleted)) {
       completed += 1;
       const done: EvalJob = { ...base, status: 'completed', leaseUntil: null, nextAttemptAt: null, errorCode: null, updatedAt: nowIsoString };
       store.updateEvalJobRow(evalJobToRow(done));
-      insertEvaluationRun(host, {
-        jobId: job.id, batchId: result.batchId, taskId: result.taskId, sessionId: result.sessionId, turn: result.turn,
-        kind: job.kind, attempt: job.attempts, inputHash: result.inputHash, promptVersion: result.assessorVersion,
-        rubricVersion: result.rubricVersion, status: 'completed', outcome: result.created ? 'completed' : 'idempotent',
-        latencyMs, scope: taskScope(result.taskId),
-      });
+      if (isReflection) {
+        try { host.onReflectionJobUpdated?.(done); } catch { /* episode sync is fail-open */ }
+      } else if (result !== undefined) {
+        insertEvaluationRun(host, {
+          jobId: job.id, batchId: result.batchId, taskId: result.taskId, sessionId: result.sessionId, turn: result.turn,
+          kind: job.kind, attempt: job.attempts, inputHash: result.inputHash, promptVersion: result.assessorVersion,
+          rubricVersion: result.rubricVersion, status: 'completed', outcome: result.created ? 'completed' : 'idempotent',
+          latencyMs, scope: taskScope(result.taskId),
+        });
+      }
       jobs.push(done);
     } else {
       const retry = !exhausted;
@@ -789,11 +817,15 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
         ...base, status: terminalStatus, leaseUntil: null, nextAttemptAt, errorCode, updatedAt: nowIsoString,
       };
       store.updateEvalJobRow(evalJobToRow(updated));
-      insertEvaluationRun(host, {
-        jobId: job.id, taskId: job.taskId, sessionId: job.sessionId, turn: job.turn, kind: job.kind,
-        attempt: job.attempts, inputHash: job.inputHash, status: outcome, outcome: retry ? 'retry-scheduled' : 'attempts-exhausted',
-        errorCode, latencyMs, scope: job.taskId === null ? undefined : taskScope(job.taskId),
-      });
+      if (isReflection) {
+        try { host.onReflectionJobUpdated?.(updated); } catch { /* episode sync is fail-open */ }
+      } else {
+        insertEvaluationRun(host, {
+          jobId: job.id, taskId: job.taskId, sessionId: job.sessionId, turn: job.turn, kind: job.kind,
+          attempt: job.attempts, inputHash: job.inputHash, status: outcome, outcome: retry ? 'retry-scheduled' : 'attempts-exhausted',
+          errorCode, latencyMs, scope: job.taskId === null ? undefined : taskScope(job.taskId),
+        });
+      }
       jobs.push(updated);
     }
   }

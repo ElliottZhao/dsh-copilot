@@ -431,7 +431,7 @@ test('host LLM-extracted capture records its derivation model and still exposes 
     assert.equal(records[0].evidence.sourceKind, 'user_statement');
     assert.equal(records[0].evidence.excerpt, envelope.blocks[0].content);
     assert.equal(records[0].evidence.envelopeId, envelope.id);
-    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
+    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_reflect', 'memory_remember', 'memory_search']);
     assert.equal(tools.get('memory_ingest'), undefined);
     await mounted.dispose();
   } finally {

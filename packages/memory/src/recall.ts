@@ -375,36 +375,68 @@ export function createRecallInjector(deps: RecallInjectorDeps): RecallInjector {
       const recallLimit = service.config.recallLimit;
       const cards = result.items.filter((card) => card.actionable && card.status === 'active').slice(0, recallLimit);
       const taskExperiences = experiences.items.slice(0, recallLimit);
-      if (cards.length === 0 && taskExperiences.length === 0) return decision;
-      const rendered = renderRecallCardDetailed(cards, taskExperiences);
-      let recallEventId: string | undefined;
-      try {
-        const receipt = service.recordRecallReceipt({
-          surface: 'auto_card',
-          taskId: caller.taskId ?? null,
-          sessionId: session.id,
-          turn: typeof payload.turn === 'number' ? payload.turn : null,
-          step: typeof payload.step === 'number' ? payload.step : null,
-          query,
-          scope: caller.taskId === undefined ? { type: 'session', id: session.id } : { type: 'task', id: caller.taskId },
-          injected: rendered.items.map((item) => ({
-            logicalId: item.logicalId, versionId: item.versionId, recordKind: item.recordKind,
-            rank: item.rank, score: item.score, tokens: item.tokens, region: item.region, renderedChars: item.renderedChars,
-          })),
-          renderedChars: rendered.renderedChars,
-          budgetChars: rendered.budgetChars,
+      const outgoing: unknown[] = [...messages];
+      if (cards.length > 0 || taskExperiences.length > 0) {
+        const rendered = renderRecallCardDetailed(cards, taskExperiences);
+        let recallEventId: string | undefined;
+        try {
+          const receipt = service.recordRecallReceipt({
+            surface: 'auto_card',
+            taskId: caller.taskId ?? null,
+            sessionId: session.id,
+            turn: typeof payload.turn === 'number' ? payload.turn : null,
+            step: typeof payload.step === 'number' ? payload.step : null,
+            query,
+            scope: caller.taskId === undefined ? { type: 'session', id: session.id } : { type: 'task', id: caller.taskId },
+            injected: rendered.items.map((item) => ({
+              logicalId: item.logicalId, versionId: item.versionId, recordKind: item.recordKind,
+              rank: item.rank, score: item.score, tokens: item.tokens, region: item.region, renderedChars: item.renderedChars,
+            })),
+            renderedChars: rendered.renderedChars,
+            budgetChars: rendered.budgetChars,
+          });
+          recallEventId = receipt.recallEventId;
+        } catch {
+          // Recall instrumentation is fail-open and must never block injection.
+        }
+        outgoing.push({
+          id: deps.idGenerator?.('message') ?? randomUUID(),
+          role: 'user',
+          content: [{ type: 'text', text: rendered.text }],
+          source: { kind: 'copilot-memory', form: 'recall', ...(recallEventId === undefined ? {} : { recallEventId }) },
         });
-        recallEventId = receipt.recallEventId;
-      } catch {
-        // Recall instrumentation is fail-open and must never block injection.
       }
-      const message = {
-        id: deps.idGenerator?.('message') ?? randomUUID(),
-        role: 'user',
-        content: [{ type: 'text', text: rendered.text }],
-        source: { kind: 'copilot-memory', form: 'recall', ...(recallEventId === undefined ? {} : { recallEventId }) },
-      };
-      return { ...decision, messages: [...messages, message] };
+      // Optional low-budget automatic reflection injection is OFF by default and never runs every turn
+      // unless the owner configures both reflectionAutoInject and an interval. Fail-open and bounded.
+      const autoInject = liveConfig.reflectionAutoInject;
+      const turnForReflect = typeof payload.turn === 'number' ? payload.turn : 0;
+      const everyTurns = Math.max(1, service.config.reflectionAutoInjectEveryTurns);
+      if (autoInject && (turnForReflect <= 0 || ((turnForReflect - 1) % everyTurns) === 0)) {
+        try {
+          const reflection = await service.reflect({ query, budget: 'low' }, caller, {
+            session, sessionId: session.id, turn: turnForReflect, mode: 'automatic', trigger: 'auto_inject',
+            ...(payload.signal === undefined ? {} : { signal: payload.signal }),
+          });
+          if (reflection.citations.length > 0 && reflection.synthesis.length > 0) {
+            const text = [
+              reflection.notice,
+              reflection.synthesis,
+              ...reflection.uncertainties.slice(0, 2).map((entry) => 'uncertainty: ' + entry),
+            ].join('\n');
+            outgoing.push({
+              id: deps.idGenerator?.('message') ?? randomUUID(),
+              role: 'user',
+              content: [{ type: 'text', text }],
+              source: {
+                kind: 'copilot-memory', form: 'reflection', episodeId: reflection.episodeId,
+                ...(reflection.recallEventId === null ? {} : { recallEventId: reflection.recallEventId }),
+              },
+            });
+          }
+        } catch { /* optional reflection injection is fail-open */ }
+      }
+      if (outgoing.length === messages.length) return decision;
+      return { ...decision, messages: outgoing };
     } catch {
       // Fail-open: memory recall must never block or reject the user's step.
       return decision;

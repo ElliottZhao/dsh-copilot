@@ -52,6 +52,7 @@ export type * from './contracts.ts';
 export * from './record-contracts.ts';
 export * from './evaluation-contracts.ts';
 export * from './recall-credit-contracts.ts';
+export * from './reflection-contracts.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
   dirichletPosteriorSummary, effectQualificationReason, estimandInterpretation, normalizeVerification,

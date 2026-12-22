@@ -8,6 +8,7 @@ import { registerLedgerDatabase } from './ledger-database.ts';
 import { RECORDS_SCHEMA_V10_SQL } from './records-schema.ts';
 import { EVALUATION_SCHEMA_V10_SQL } from './evaluation-schema.ts';
 import { RECALL_CREDIT_SCHEMA_V10_SQL } from './recall-credit-schema.ts';
+import { REFLECTION_SCHEMA_V10_SQL } from './reflection-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -418,7 +419,7 @@ const MIGRATIONS: readonly Migration[] = [
     // context-rich MemoryRecord tables (#37/T03). Both DDL blocks are idempotent and additive.
     version: 10,
     name: 'evaluation-shadow-and-context-records',
-    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL,
+    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL,
   },
 ];
 
