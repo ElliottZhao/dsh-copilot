@@ -12,6 +12,7 @@ import { RECALL_CREDIT_SCHEMA_V10_SQL } from './recall-credit-schema.ts';
 import { REFLECTION_SCHEMA_V10_SQL } from './reflection-schema.ts';
 import { OBSERVATIONS_PAGES_SCHEMA_V10_SQL } from './observations-pages-schema.ts';
 import { PROMOTION_POLICY_SCHEMA_V10_SQL } from './promotion-policy-schema.ts';
+import { CORRECT_FORGET_SCHEMA_V10_SQL } from './correct-forget-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -424,7 +425,7 @@ const MIGRATIONS: readonly Migration[] = [
     // All DDL blocks are idempotent and additive.
     version: 10,
     name: 'evaluation-shadow-and-context-records',
-    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL,
+    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL,
   },
 ];
 
