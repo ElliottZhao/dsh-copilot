@@ -1,5 +1,5 @@
 /** Local hybrid retrieval: hard-filtered FTS5 + optional vec0 KNN + bounded typed-edge graph expansion + local fusion. */
-import type { DatabaseSync } from 'node:sqlite';
+import type { SqliteDatabase } from './sqlite-backend.ts';
 import { randomUUID } from 'node:crypto';
 import {
   MemoryError,
@@ -199,7 +199,7 @@ export interface RetrievalIndexOptions {
 
 export class RetrievalIndex {
   private readonly ledger: MemoryLedger;
-  private readonly db: DatabaseSync;
+  private readonly db: SqliteDatabase;
   private readonly clock: () => Date;
   private readonly idGenerator: (prefix?: string) => string;
   private ftsAvailable = false;

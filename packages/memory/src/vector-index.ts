@@ -1,7 +1,7 @@
 /** Optional sqlite-vec KNN index with explicit model/dimension/text-version/generation metadata. */
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import type { DatabaseSync } from 'node:sqlite';
+import type { SqliteDatabase } from './sqlite-backend.ts';
 import { MemoryError, type MemoryEmbeddingProvider, type MemoryEmbeddingSpace, type MemoryVectorEntry } from './contracts.ts';
 import { safeErrorCode } from './diagnostics.ts';
 import { buildHardFilterSql, type HardFilterInput } from './filters.ts';
@@ -14,7 +14,7 @@ const EMBEDDING_MODEL_PATTERN = /^[A-Za-z0-9._:/@+-]{1,200}$/;
 const TEXT_VERSION_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 
 interface SqliteVecModule {
-  load(db: DatabaseSync): void;
+  load(db: SqliteDatabase): void;
   getLoadablePath?(): string;
 }
 
@@ -110,7 +110,7 @@ export function validateVector(vector: unknown, dimension: number): readonly num
 
 export class VectorIndex {
   private readonly ledger: MemoryLedger;
-  private readonly db: DatabaseSync;
+  private readonly db: SqliteDatabase;
   private ready = false;
   private loadError: string | undefined;
 

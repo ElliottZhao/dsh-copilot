@@ -977,6 +977,15 @@ export interface MemoryStorageStatus {
   readonly journalMode: string;
   readonly wal: boolean;
   readonly busyTimeoutMs: number;
+  /** Active SQLite driver adapter; falls back to optional better-sqlite3 only when node:sqlite is absent. */
+  readonly backend: 'node:sqlite' | 'better-sqlite3' | 'unavailable';
+  /** Whether SQLite zeroes deleted cells in database pages (set on every plugin connection). */
+  readonly secureDelete: boolean;
+  readonly walAutocheckpointPages: number;
+  readonly checkpointCount: number;
+  readonly checkpointBusyCount: number;
+  readonly lastCheckpointAt: string | null;
+  readonly lastCheckpointBusy: boolean;
   readonly schemaVersion: number | null;
   readonly supportedSchemaVersion: number;
   readonly writesCommitted: number;
@@ -984,6 +993,24 @@ export interface MemoryStorageStatus {
   readonly lastWriteAt: string | null;
   readonly failureCode: string | null;
   readonly failureDiagnostic: string | null;
+}
+
+/** Content-free result of one explicit or automatic bounded SQLite maintenance pass. */
+export interface MemoryStorageMaintenanceReport {
+  /** True only when VACUUM completed in this pass (requested with compact:true). */
+  readonly compacted: boolean;
+  /** True when the final WAL truncate checkpoint could not complete because another connection held it. */
+  readonly busy: boolean;
+  readonly logFrames: number;
+  readonly checkpointedFrames: number;
+  readonly databaseBytesBefore: number;
+  readonly databaseBytesAfter: number;
+  readonly walBytesBefore: number;
+  readonly walBytesAfter: number;
+  readonly freelistPagesBefore: number;
+  readonly freelistPagesAfter: number;
+  readonly warnings: readonly string[];
+  readonly durationMs: number;
 }
 
 /** Observable in-process queues (counts only; never payloads or memory content). */

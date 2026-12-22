@@ -42,6 +42,7 @@
     "start": "node dist/index.js",
     "eval:memory": "pnpm --filter dsh-copilot-memory eval:run",
     "bench:memory": "pnpm --filter dsh-copilot-memory benchmark:run",
+    "bench:memory:storage": "pnpm --filter dsh-copilot-memory benchmark:storage",
     "bench:memory:real": "pnpm --filter dsh-copilot-memory benchmark:real",
     "eval:memory:real": "pnpm --filter dsh-copilot-memory eval:real"
   },
