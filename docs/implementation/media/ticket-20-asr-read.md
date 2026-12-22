@@ -4,7 +4,7 @@
 - 对应：GitHub #20；父规格 #16（dsh-copilot-media v1）
 - 工作分支：`ticket-20-asr-read`（worktree：`.agents/worktrees/media-integration-v1/.agents/worktrees/ticket-20-asr-read`）
 - 真实证据：[`ticket-20-asr-read-evidence.json`](./ticket-20-asr-read-evidence.json)（35 checks，0 failures，content-free 检查通过）
-- 回归测试：35 项 `node:test` 全通过（含原有 #19 的 25 项更新与 10 项新语音/读取测试），无网络、无真实模型推理、无 Python。
+- 回归测试：合并 #26（90a4d96）后的 58 项 `node:test` 全通过（含原有 #19/#26 测试更新与 11 项新语音/读取/适配器/已安装制品集成测试），无网络、无真实模型推理、无 Python。
 
 ## 完成范围
 
@@ -38,7 +38,7 @@
 - `packages/media/src/tools.ts`：`media_read` 成功 schema + 渲染（时间/证据 ID/来源/类型/覆盖/截断/游标），`media_overview` 增加 `confirm` 参数与 speech 输出；overview/read 并发标记 false。
 - `packages/media/src/index.ts`：`apply` 装配 `createManagedSpeechAnalyzer(dataDir)`（若未注入），导出适配器函数。
 - `packages/media/client.js`：能力文案动态显示本地语音可用/未配置；不再声称本构建绝无语音识别。
-- 测试：`test/speech.test.mjs`（6 项：按需窗口/证据/幂等、确认/估算/硬预算、后台/取消/恢复/超时、不可变/重开/版本/显式重跑、游标/maxChars/textType/错误、并发去重）；`test/speech-host.test.mjs`（工具 schema/confirm/渲染接缝）；`test/speech-adapter.test.mjs`（纯解析/参数/托管发现/真实子进程树清理）；既有 service/host 测试更新为 read 已实现与 schema v2。
+- 测试：`test/speech.test.mjs`（6 项：按需窗口/证据/幂等、确认/估算/硬预算、后台/取消/恢复/超时、不可变/重开/版本/显式重跑、游标/maxChars/textType/错误、并发去重）；`test/speech-host.test.mjs`（工具 schema/confirm/渲染接缝）；`test/speech-adapter.test.mjs`（纯解析/参数/托管发现/真实子进程树清理/#26 已安装固定 Whisper 制品→默认分析器集成）；既有 service/host/client 测试更新为 read 已实现、schema v2 与合并后的模型管理 UI/状态。
 
 ## 关键行为细节
 
@@ -59,7 +59,7 @@ node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit
 node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
 node --test packages/media/test/*.test.mjs
-# 2026-12-22: tests 35 / pass 35 / fail 0
+# 2026-12-22（合并 #26 后复跑）: tests 58 / pass 58 / fail 0
 ```
 
 新测试使用真实临时 SQLite、生成的小 WAV、假探针/结构分析器/语音分析器/时钟/ID；唯一真实子进程测试用 Node 自身分离父子进程验证 abort/timeout 进程树清理（不调用模型）。无网络、无模型下载、无真实推理。
@@ -70,7 +70,7 @@ node --test packages/media/test/*.test.mjs
 
 - 隔离 profile：`C:\Users\ellio\.dsh\media-acceptance\ticket-20-asr-read`（由 clean web profile 新建，卸载/重装根 bundle 与验证-only t19-probe 插件；脚本拒绝其他 home）。结果 JSON 35 项检查全部 `passed:true`，`failures:[]`，`privacy.contentFree:true`。
 - 真实媒体：提交的 `docs/implementation/media/fixtures/phase0a-fixed-speech-16k-mono.wav` 复制到隔离目录（955,564 bytes，SHA-256 `a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143`，29,860 ms，合成双语 TTS；不是人类/噪声/长时基准）。
-- 真实默认分析器：阶段 0A 的 `whisper-cli.exe` v1.9.2 CUDA 12.4 与 `ggml-large-v3-turbo-q5_0.bin`，由插件的生产 `createManagedSpeechAnalyzer` 经环境变量指向受控 C: 外部 artifact（无复制模型进 worktree）；真实 GPU 推理期间每个窗口获取/释放共享 `gpu.lock`。
+- 真实默认分析器：阶段 0A 的 `whisper-cli.exe` v1.9.2 CUDA 12.4 与 `ggml-large-v3-turbo-q5_0.bin`，由插件的生产 `createManagedSpeechAnalyzer` 经环境变量指向受控 C: 外部 artifact（无复制模型进 worktree）；真实 GPU 推理期间每个窗口获取/释放共享 `gpu.lock`。该验收在合并 #26（90a4d96）之后于同一提交树复跑通过；#26 已安装固定制品的自动发现由离线测试 `speech-adapter.test.mjs` 覆盖（本验收未重新下载模型）。
 - 验收路径与观察（值来自 evidence JSON，不含原文/路径/token）：
   1. 真实 Host 启动后恰好 5 个 `media_*` 工具；并发声明 open/overview/read=false、search/inspect=true；Settings `copilotMedia/status` 显示 `speech.configured:true`、analyzer `whisper-cpp-cuda-sidecar@1`、model `whisper-large-v3-turbo-q5_0`、选定路线 + 5 条 not_shipped 回退；`capabilities.speechRecognition:true`、schemaVersion 2。
   2. `media_open` 真实 WAV：duration 29,860 ms，一个 audio 流；open 后 tasks=0、requests=0，无 transcript，无路径泄漏。
@@ -83,7 +83,7 @@ node --test packages/media/test/*.test.mjs
   9. 全量缓存读重复：首次 reused false、再次 reused true；evidence/coverage/tasks 不增。
   10. `media_search` / `media_inspect` 仍返回 `unimplemented` + `MEDIA_NOT_IMPLEMENTED`，counts 不变。
   11. 清理：Host 停止后 `gpu.lock` 已释放，`whisper-cli.exe` 进程数 0，GPU used 4901 MiB（与运行前 4901 MiB 相同）。
-- 局限（诚实记录）：固定合成双语 TTS 样本（非真实会议/噪声/长时）；真实运行只验证了段级时间戳；confidence 全为 0 表示 sidecar 未提供置信分；未验证 fallback 分析器（仅保留 not_shipped 原因）；未在本票实现模型下载/管理 UI（仍为后续模型配置工单）；未做真实 Settings 页面点击（沿用 #19 的 mock React + boot HTML 检查）；真实运行器为 shell Node 启动 DSH Host 子进程（内部 Electron-as-Node）。`whisper-cli.exe` 路径/模型路径只通过验收脚本环境变量传入，未写入报告。
+- 局限（诚实记录）：固定合成双语 TTS 样本（非真实会议/噪声/长时）；真实运行只验证了段级时间戳；confidence 全为 0 表示 sidecar 未提供置信分；未验证 fallback 分析器（仅保留 not_shipped 原因）；模型下载/管理 UI 由合并进来的 #26 提供（并含真实下载验收记录），#20 真实验收用环境变量指向受控阶段 0A 制品而非重新下载；未做真实 Settings 页面点击（沿用 #19 的 mock React + boot HTML 检查）；真实运行器为 shell Node 启动 DSH Host 子进程（内部 Electron-as-Node）。`whisper-cli.exe` 路径/模型路径只通过验收脚本环境变量传入，未写入报告。
 
 ## 验证命令汇总
 

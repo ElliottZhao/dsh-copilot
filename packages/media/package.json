@@ -17,6 +17,7 @@
   },
   "files": [
     "dist",
+    "model-manifest.json",
     "client.js",
     "locale/*.json",
     "README.md"

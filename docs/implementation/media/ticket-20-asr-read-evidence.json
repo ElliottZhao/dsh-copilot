@@ -4,7 +4,7 @@
   "spec": 16,
   "kind": "dsh-copilot-media-asr-read-acceptance",
   "status": "passed",
-  "startedAt": "2026-12-22T15:05:33.479Z",
+  "startedAt": "2026-12-22T15:15:09.306Z",
   "environment": {
     "platform": "win32",
     "arch": "x64",
@@ -82,7 +82,7 @@
         "read": true,
         "inspect": false,
         "heavyAnalysis": true,
-        "runtimeManagement": false,
+        "runtimeManagement": true,
         "speech": true
       },
       "counts": {
@@ -119,7 +119,9 @@
         "speechRecognition": true,
         "semanticSearch": false,
         "frameInspection": false,
-        "modelDownload": false
+        "modelDownload": true,
+        "runtimeManagement": true,
+        "smokeTest": true
       }
     },
     "settingsClientModuleInBootHtml": {
@@ -255,12 +257,12 @@
         "id": "whisper-cpp-cuda-sidecar",
         "version": "1",
         "model": "whisper-large-v3-turbo-q5_0",
-        "runId": "run_0dfef742-7fa2-4d03-8cf0-ee036c4780ca",
+        "runId": "run_63ce63bf-a78a-4dc4-b0a4-5a4306ca177f",
         "paramsHash": "32c063864541901c3aae971dfae0cdd23bc8d9ed1c51b89f81914b6b48b0430b"
       },
       "jobs": [
         {
-          "taskId": "job_b048e081-e97d-45d2-ac39-ad3e217582b1",
+          "taskId": "job_98c79e05-3fc3-4819-a4a1-deac25b7efab",
           "status": "complete",
           "progress": 1,
           "diagnosticCode": null
@@ -372,7 +374,7 @@
         }
       },
       "job": {
-        "taskId": "job_4d5a5709-55ce-4536-bce2-a14e82df1198",
+        "taskId": "job_da982258-8990-4f1c-b69b-1cb0574d8b56",
         "status": "queued",
         "progress": 0
       },
@@ -387,8 +389,8 @@
     },
     "backgroundTranscriptionCompletesAndCoversWholeSpeechRange": {
       "passed": true,
-      "pollCount": 10,
-      "pollWallMs": 3767,
+      "pollCount": 9,
+      "pollWallMs": 3335,
       "analysisStatus": "covered",
       "diagnosticCode": null,
       "itemCount": 7,
@@ -453,7 +455,7 @@
         "evidence": 27,
         "coverage": 3,
         "tasks": 2,
-        "requests": 13
+        "requests": 12
       },
       "newEvidenceCount": 4
     },
@@ -490,7 +492,7 @@
         "evidence": 27,
         "coverage": 3,
         "tasks": 2,
-        "requests": 13
+        "requests": 12
       },
       "countsAfterPages": {
         "assets": 1,
@@ -498,7 +500,7 @@
         "evidence": 27,
         "coverage": 3,
         "tasks": 2,
-        "requests": 17
+        "requests": 16
       }
     },
     "fullCachedReadIsMarkedReuse": {
@@ -512,7 +514,7 @@
         "evidence": 27,
         "coverage": 3,
         "tasks": 2,
-        "requests": 19
+        "requests": 18
       }
     },
     "searchAndInspectStayHonestUnimplemented": {
@@ -556,6 +558,6 @@
     "whisperProcessesAfter": 0,
     "gpuLockReleased": true
   },
-  "finishedAt": "2026-12-22T15:06:01.294Z",
+  "finishedAt": "2026-12-22T15:15:36.106Z",
   "passed": true
 }

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { MediaError, parseWhisperCppJson, buildWhisperCppArgs, buildFfmpegWindowArgs, createWhisperCppSpeechAnalyzer, createManagedSpeechAnalyzer, runToolProcess } from '../dist/index.js';
-import { makeTempDir, cleanupDir, waitUntil } from '../test-support/harness.mjs';
+import { MediaError, MediaService, parseWhisperCppJson, buildWhisperCppArgs, buildFfmpegWindowArgs, createWhisperCppSpeechAnalyzer, createManagedSpeechAnalyzer, runToolProcess } from '../dist/index.js';
+import { makeTempDir, cleanupDir, waitUntil, makeFakeProbe, audioProbeResult, makeClock, makeIds } from '../test-support/harness.mjs';
 
 function isAlive(pid) { try { process.kill(pid, 0); return true; } catch (error) { return error?.code !== 'ESRCH'; } }
 
@@ -125,5 +125,45 @@ test('runToolProcess uses argv with no shell, returns bounded output, and kills 
     // Output is bounded by the configured cap.
     const bounded = await runToolProcess(process.execPath, ['-e', 'process.stdout.write("x".repeat(200000))'], { timeoutMs: 5000, maxOutputBytes: 4096 });
     assert.equal(bounded.stdout.length, 4096);
+  } finally { cleanupDir(dir); }
+});
++
+test('speech analyzer is wired from #26 installed pinned Whisper artifacts without running them during startup', async () => {
+  const dir = makeTempDir('dsh-media-installed-whisper-');
+  const dataDir = join(dir, 'data');
+  try {
+    const runtimeId = 'whisper-cpp-cuda12.4-v1.9.2';
+    const modelId = 'whisper-turbo-q5_0';
+    const runtimeDir = join(dataDir, 'artifacts', 'runtime', runtimeId);
+    const modelDir = join(dataDir, 'artifacts', 'model', modelId);
+    mkdirSync(runtimeDir, { recursive: true });
+    mkdirSync(modelDir, { recursive: true });
+    writeFileSync(join(runtimeDir, 'whisper-cli.exe'), 'tiny-stub');
+    writeFileSync(join(modelDir, 'ggml-large-v3-turbo-q5_0.bin'), 'q5stub');
+    writeFileSync(join(dataDir, 'model-state.json'), JSON.stringify({ schemaVersion: 1, selectedTier: 'balanced', selectedRuntimeId: 'whisper-cpp-cuda12.4', installed: { [runtimeId]: { installedAt: '2030-01-02T03:04:05.000Z', entryRelativePath: 'whisper-cli.exe', installedBytes: 9 }, [modelId]: { installedAt: '2030-01-02T03:04:05.000Z', entryRelativePath: 'ggml-large-v3-turbo-q5_0.bin', installedBytes: 6 } } }));
+    const manifest = {
+      schemaVersion: 1, sourceDocuments: ['test'], excluded: [], notice: 'test manifest',
+      artifacts: [
+        { id: runtimeId, kind: 'runtime', component: 'whisper.cpp', version: 'v1.9.2', sourceUrl: 'https://example.invalid/whisper.zip', sha256: '0'.repeat(64), sizeBytes: 9, license: { name: 'MIT', url: 'https://example.invalid/license' }, verified: true, optional: false, install: { kind: 'zip', entryFileName: 'whisper-cli.exe', entrySha256: 'a'.repeat(64), entrySizeBytes: 9, installedBytes: 9 }, notes: 'test' },
+        { id: modelId, kind: 'model', component: 'Whisper large-v3-turbo (ggml Q5_0)', version: 'ggml-large-v3-turbo-q5_0.bin', sourceUrl: 'https://example.invalid/model.bin', sha256: '1'.repeat(64), sizeBytes: 6, license: { name: 'MIT', url: 'https://example.invalid/license' }, verified: true, optional: false, install: { kind: 'file', fileName: 'ggml-large-v3-turbo-q5_0.bin', installedBytes: 6 }, notes: 'test' },
+      ],
+      tiers: [],
+      runtimes: [{ id: 'whisper-cpp-cuda12.4', title: 'Whisper CUDA', artifactId: runtimeId, requiresGpu: true, verified: true, experimental: false, preferred: true, compatibleModelIds: [modelId], runtimeArgs: [], notes: 'test' }],
+    };
+    const service = new MediaService({ dataDir, manifest, dependencies: { clock: makeClock().clock, ids: makeIds(), probe: makeFakeProbe(audioProbeResult()) } });
+    try {
+      const status = service.getStatus();
+      assert.equal(status.features.speech, true, 'installed preferred Whisper artifacts configure the default speech analyzer');
+      assert.equal(status.features.heavyAnalysis, true);
+      assert.equal(status.ready, true);
+      assert.equal(status.schemaVersion, 2);
+    } finally { await service.close(); }
+    // Without the pinned artifact pair installed there is no invented capability.
+    const emptyData = join(dir, 'empty-data');
+    const empty = new MediaService({ dataDir: emptyData, manifest, dependencies: { clock: makeClock().clock, ids: makeIds(), probe: makeFakeProbe(audioProbeResult()) } });
+    try {
+      assert.equal(empty.getStatus().features.speech, false);
+      assert.equal(empty.getStatus().features.heavyAnalysis, false);
+    } finally { await empty.close(); }
   } finally { cleanupDir(dir); }
 });

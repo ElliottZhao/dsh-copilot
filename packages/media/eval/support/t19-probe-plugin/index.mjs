@@ -30,6 +30,13 @@ export function apply(ctx) {
             res.end(JSON.stringify({ ok: true, available: true, plugins: plugins.map((entry) => ({ rowId: entry.rowId, moduleName: entry.moduleName, entryId: entry.entryId, enabled: entry.enabled, patchId: entry.patchId, readOnlyReason: entry.readOnlyReason, error: entry.error })) }));
             return;
           }
+          if (op === 'closeMediaService') {
+            const service = ctx.get('copilotMedia');
+            if (!service || typeof service.close !== 'function') { res.statusCode = 404; res.end(JSON.stringify({ ok: false, error: 'no-media-service' })); return; }
+            await service.close();
+            res.end(JSON.stringify({ ok: true, closed: true }));
+            return;
+          }
           if (op === 'setEnabled') {
             const manager = ctx.get('pluginManager');
             if (!manager || typeof manager.setPluginEnabled !== 'function') { res.statusCode = 404; res.end(JSON.stringify({ ok: false, error: 'plugin-manager-unavailable' })); return; }

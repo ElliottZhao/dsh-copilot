@@ -410,12 +410,20 @@ export function createWhisperCppSpeechAnalyzer(options: WhisperCppSpeechAnalyzer
 }
 
 /** Resolve the managed whisper.cpp route under the plugin data directory, with optional env overrides for acceptance. */
-export function createManagedSpeechAnalyzer(dataDir: string, env: NodeJS.ProcessEnv = process.env): MediaSpeechAnalyzer | undefined {
+export interface ManagedSpeechInstall {
+  readonly executablePath: string;
+  readonly modelPath: string;
+  readonly modelId?: string | undefined;
+}
+
+export function createManagedSpeechAnalyzer(dataDir: string, env: NodeJS.ProcessEnv = process.env, installed?: ManagedSpeechInstall): MediaSpeechAnalyzer | undefined {
   const resolveMaybe = (value: string | undefined, fallback: string): string => resolve(value !== undefined && value.trim().length > 0 ? value.trim() : fallback);
   const rawCli = env.DSH_MEDIA_WHISPER_CLI;
   const rawModel = env.DSH_MEDIA_WHISPER_MODEL;
-  const executablePath = resolveMaybe(rawCli, join(dataDir, 'runtime', 'whisper.cpp', 'whisper-cli.exe'));
-  const modelPath = resolveMaybe(rawModel, join(dataDir, 'models', 'whisper', 'ggml-large-v3-turbo-q5_0.bin'));
+  const executablePath = rawCli !== undefined && rawCli.trim().length > 0 ? resolve(rawCli.trim())
+    : (installed === undefined ? resolve(join(dataDir, 'runtime', 'whisper.cpp', 'whisper-cli.exe')) : resolve(installed.executablePath));
+  const modelPath = rawModel !== undefined && rawModel.trim().length > 0 ? resolve(rawModel.trim())
+    : (installed === undefined ? resolve(join(dataDir, 'models', 'whisper', 'ggml-large-v3-turbo-q5_0.bin')) : resolve(installed.modelPath));
   try {
     if (!statSync(executablePath).isFile() || !statSync(modelPath).isFile()) return undefined;
   } catch { return undefined; }
@@ -429,7 +437,7 @@ export function createManagedSpeechAnalyzer(dataDir: string, env: NodeJS.Process
       executablePath,
       modelPath,
       workDir,
-      modelId: env.DSH_MEDIA_WHISPER_MODEL_ID !== undefined && env.DSH_MEDIA_WHISPER_MODEL_ID.trim().length > 0 ? env.DSH_MEDIA_WHISPER_MODEL_ID.trim() : WHISPER_CPP_MODEL_ID,
+      modelId: env.DSH_MEDIA_WHISPER_MODEL_ID !== undefined && env.DSH_MEDIA_WHISPER_MODEL_ID.trim().length > 0 ? env.DSH_MEDIA_WHISPER_MODEL_ID.trim() : (installed?.modelId ?? WHISPER_CPP_MODEL_ID),
       ffmpegPath: findExecutable('ffmpeg') ?? undefined,
       language: env.DSH_MEDIA_WHISPER_LANGUAGE !== undefined && env.DSH_MEDIA_WHISPER_LANGUAGE.trim().length > 0 ? env.DSH_MEDIA_WHISPER_LANGUAGE.trim() : 'auto',
       threads: Number.isFinite(parsedThreads) && parsedThreads >= 1 ? parsedThreads : 4,
