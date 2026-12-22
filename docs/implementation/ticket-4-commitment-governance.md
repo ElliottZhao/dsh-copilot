@@ -139,6 +139,7 @@ service.getPredicatePolicy(predicate, version?): PredicatePolicy | undefined
 - 真实 Host RPC 读回：`status` → `schemaVersion:3, counts:{active:3,candidate:0,total:5}, degraded:[]`；`listReviewQueue` 返回 0 条；`getMemory(oldId)` 显示 revision #1 candidate、#2 `user_correction`（reason `corrected_by_user: settings page correction test`、policyVersion、generatorVersion、at、details）。截图：`impl-t4-review-queue.png`（implementation-notes 目录）。
 - 自动化测试：合并前 `pnpm --filter dsh-copilot-memory test` → 24 tests / 24 pass；合入集成分支最新 tip `c575f23`（含 #7 本地检索、#6 捕获生命周期）后 `pnpm test` → 39 tests / 39 pass，根 `pnpm build`、`pnpm typecheck` 通过。
 - 合并兼容：保留 #7 的 `searchMemories` RPC/搜索 UI、FTS5 检索与证据卡 schema，并同时保留 #4 的 `listReviewQueue/getMemory/confirmMemory/rejectMemory/correctMemory` 与审阅 UI；`tools.ts` 证据卡同时包含 #7 的 assertedAt/validFrom/validTo/evidenceId 与 #4 的 actionable/predicate/policyVersion/retentionStatus；#7 检索过滤与 #4 状态转换（rejected/superseded/retracted/archived 历史过滤）通过回归测试。
+- 合并后重新构建并启动同一 clean profile 的真实 Host（端口 58728）：页面显示 Schema 3、`搜索记忆`（FTS5 查询 `pnpm` 返回 2 张证据卡）与 `记忆审阅队列`（5 条记录，含 active/superseded/rejected），证据/作用域/可信度维度/审计历史仍可见；合并后截图 `impl-t4-review-queue-merged.png`。
 
 ## 10. 已知风险与边界
 
