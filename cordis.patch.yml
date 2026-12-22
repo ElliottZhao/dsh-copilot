@@ -2,3 +2,6 @@
     - id: dsh-copilot
       name: 'dsh-copilot'
       config: {}
+    - id: dsh-copilot-memory
+      name: 'dsh-copilot-memory'
+      config: {}

@@ -1,0 +1,453 @@
+/** Browser half: native Settings/Plugins page for dsh-copilot-memory. No value imports from Host packages. */
+window.__ModuleLoader__.load({
+  id: 'dsh-copilot-memory',
+  factory(require) {
+    var React = require('react');
+    var h = React.createElement;
+    var NS = 'dsh-copilot-memory';
+    var CREDENTIAL_REF = 'SILICONFLOW_API_KEY';
+    var en = {
+      nav: 'Copilot memory',
+      title: 'Copilot memory',
+      description: 'Review saved long-term memories and manage the optional SiliconFlow credential used by memory enhancements.',
+      statusHeading: 'Runtime status',
+      statusLoading: 'Loading status…',
+      statusReady: 'Ledger ready',
+      statusDegraded: 'Degraded',
+      statusCounts: 'Active memories: {active} · Candidates: {candidate} · Total: {total}',
+      statusSchema: 'Schema version: {version}',
+      statusSkills: 'Skill provider: {provider} · {count} skill(s)',
+      statusNoProvider: 'not registered',
+      statusDegradedReasons: 'Degraded reasons: {reasons}',
+      credentialHeading: 'SiliconFlow credential',
+      credentialHint: 'The key is stored by DSH credentials under the shared reference SILICONFLOW_API_KEY. It is not written into plugin configuration, is never displayed in plaintext, and is resolved per operation. Memory enhancements fall back to local retrieval when it is absent.',
+      credentialConfigured: 'Configured: yes',
+      credentialUnconfigured: 'Configured: no',
+      credentialSource: 'source: {source}',
+      credentialWritable: 'Writable: yes',
+      credentialReadOnly: 'Writable: no (read-only source)',
+      credentialUnavailable: 'The Host credentials service is unavailable in this profile; credential state cannot be shown or changed here.',
+      credentialLoading: 'Checking credential status…',
+      credentialInputLabel: 'Replace or set the API key',
+      credentialInputPlaceholder: 'Enter a new key (never shown again)',
+      credentialSave: 'Save key',
+      credentialSaving: 'Saving…',
+      credentialClear: 'Clear stored key',
+      credentialSaved: 'Credential stored. The value was not echoed or written to plugin configuration.',
+      credentialCleared: 'Stored credential cleared.',
+      credentialSaveFailed: 'The Host refused or failed the credential change.',
+      memoryHeading: 'Memory review',
+      memoryHint: 'Candidates are unconfirmed claims. Only active memories can be used as confirmed knowledge; confirming here records your review in the ledger audit trail.',
+      memoryLoading: 'Loading memories…',
+      memoryEmpty: 'No saved memories yet. Direct user statements captured after a completed turn or submitted with memory_remember appear here.',
+      memoryRemoteUnavailable: 'The memory review service is not available yet. Reopen this page or restart the Host if the plugin was just enabled.',
+      memoryListFailed: 'Could not load memories.',
+      memoryRefresh: 'Refresh',
+      memoryStatusCandidate: 'Candidate',
+      memoryStatusActive: 'Active',
+      memoryStatusDisputed: 'Disputed',
+      memoryStatusSuperseded: 'Superseded',
+      memoryStatusRetracted: 'Retracted',
+      memoryStatusArchived: 'Archived',
+      memoryStatusRejected: 'Rejected',
+      kindFact: 'Fact',
+      kindDecision: 'Decision',
+      kindPreference: 'Preference',
+      kindConstraint: 'Constraint',
+      memoryConfirmed: 'Confirmed by user',
+      memoryUnconfirmed: 'Unconfirmed',
+      memoryScope: 'Scope: {scope}',
+      memorySource: 'Source: {source} ({trust})',
+      memoryRecorded: 'Recorded: {time}',
+      memoryTrust: 'Source trust: {trust}',
+      memoryConfirm: 'Confirm',
+      memoryConfirming: 'Confirming…',
+      memoryConfirmFailed: 'Confirmation failed. Refresh and try again.',
+      loadMore: 'Showing up to {limit} most recently updated memories.',
+    };
+    var zh = {
+      nav: '副驾驶记忆',
+      title: '副驾驶记忆',
+      description: '审阅已保存的长期记忆，并管理记忆增强功能可选使用的 SiliconFlow 凭据。',
+      statusHeading: '运行状态',
+      statusLoading: '正在加载状态…',
+      statusReady: '账本就绪',
+      statusDegraded: '降级运行',
+      statusCounts: '生效记忆：{active} · 候选：{candidate} · 总计：{total}',
+      statusSchema: 'Schema 版本：{version}',
+      statusSkills: '技能提供方：{provider} · {count} 个技能',
+      statusNoProvider: '未注册',
+      statusDegradedReasons: '降级原因：{reasons}',
+      credentialHeading: 'SiliconFlow 凭据',
+      credentialHint: '密钥由 DSH 凭据服务保存在共享引用 SILICONFLOW_API_KEY 下，不写入插件配置、任何位置不回显明文，并按操作解析。缺少凭据时记忆增强自动回退本地检索。',
+      credentialConfigured: '已配置：是',
+      credentialUnconfigured: '已配置：否',
+      credentialSource: '来源：{source}',
+      credentialWritable: '可写：是',
+      credentialReadOnly: '可写：否（只读来源）',
+      credentialUnavailable: '当前 profile 缺少宿主凭据服务，无法显示或修改凭据状态。',
+      credentialLoading: '正在检查凭据状态…',
+      credentialInputLabel: '替换或设置 API Key',
+      credentialInputPlaceholder: '输入新密钥（保存后不再显示）',
+      credentialSave: '保存密钥',
+      credentialSaving: '正在保存…',
+      credentialClear: '清除已保存密钥',
+      credentialSaved: '凭据已保存。明文未被回显，也未写入插件配置。',
+      credentialCleared: '已清除保存的凭据。',
+      credentialSaveFailed: '宿主拒绝或未能完成凭据变更。',
+      memoryHeading: '记忆审阅',
+      memoryHint: '候选是尚未确认的主张。只有生效（active）记忆可作为已确认知识；在此确认会把你的审阅写入账本审计记录。',
+      memoryLoading: '正在加载记忆…',
+      memoryEmpty: '还没有已保存的记忆。成功 turn 后捕获的直接用户陈述或用 memory_remember 提交的候选会出现在这里。',
+      memoryRemoteUnavailable: '记忆审阅服务暂不可用。如果刚启用插件，请重新打开页面或重启 Host。',
+      memoryListFailed: '无法加载记忆。',
+      memoryRefresh: '刷新',
+      memoryStatusCandidate: '候选',
+      memoryStatusActive: '生效',
+      memoryStatusDisputed: '有争议',
+      memoryStatusSuperseded: '被取代',
+      memoryStatusRetracted: '已撤回',
+      memoryStatusArchived: '已归档',
+      memoryStatusRejected: '已拒绝',
+      kindFact: '事实',
+      kindDecision: '决策',
+      kindPreference: '偏好',
+      kindConstraint: '约束',
+      memoryConfirmed: '用户已确认',
+      memoryUnconfirmed: '未确认',
+      memoryScope: '作用域：{scope}',
+      memorySource: '来源：{source}（{trust}）',
+      memoryRecorded: '记录时间：{time}',
+      memoryTrust: '来源可信度：{trust}',
+      memoryConfirm: '确认',
+      memoryConfirming: '确认中…',
+      memoryConfirmFailed: '确认失败，请刷新后重试。',
+      loadMore: '最多显示 {limit} 条最近更新的记忆。',
+    };
+    function strictCodec(typeSymbol) {
+      return { mode: 'strict', typeSymbol: typeSymbol, create: function () { return { parse: function (value) { return value; } }; } };
+    }
+    function endpoint(method, parameters) {
+      return {
+        id: 'dsh-copilot-memory/copilotMemory/' + method,
+        service: 'copilotMemory',
+        namespace: 'copilotMemory',
+        method: method,
+        invocation: { kind: 'direct' },
+        parameters: parameters.map(function (parameter) {
+          return { name: parameter[0], wire: parameter[0], source: 'json', codec: strictCodec(parameter[1]) };
+        }),
+        result: { mode: 'src-json' },
+      };
+    }
+    var DESCRIPTORS = [
+      endpoint('status', []),
+      endpoint('listMemories', [['limit', 'number']]),
+      endpoint('confirmMemory', [['id', 'string'], ['reason', 'string']]),
+    ];
+    var style = {
+      root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
+      section: { display: 'grid', gap: '10px', minWidth: 0, padding: '16px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-lg)', background: 'var(--dsw-alias-bg-layer-2)' },
+      heading: { margin: 0, fontSize: '14px', fontWeight: 600, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
+      hint: { margin: 0, fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)' },
+      error: { margin: 0, fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-state-error-primary)' },
+      ok: { margin: 0, fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
+      row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 },
+      input: { flex: '1 1 220px', minWidth: 0, height: '32px', padding: '0 10px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-label-primary)', font: 'inherit' },
+      button: { flex: 'none', height: '32px', padding: '0 12px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontWeight: 500, cursor: 'pointer' },
+      item: { display: 'grid', gap: '6px', minWidth: 0, padding: '12px', border: '0.5px solid var(--dsw-alias-border-l3)', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)' },
+      content: { margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
+      meta: { margin: 0, fontSize: '11px', lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)', wordBreak: 'break-word' },
+      tag: { display: 'inline-flex', alignItems: 'center', padding: '1px 6px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-md)', fontSize: '11px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
+    };
+    function formatText(template, values) {
+      var text = String(template);
+      Object.keys(values).forEach(function (key) { text = text.split('{' + key + '}').join(String(values[key])); });
+      return text;
+    }
+    function apply(ctx) {
+      var boundT = ctx.locale && typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : function (key, values) { return formatText(en[key] || key, values || {}); };
+      if (ctx.locale && typeof ctx.locale.register === 'function') {
+        ctx.effect(function () { return ctx.locale.register(NS, { en: en, zh: zh }); }, 'dsh-copilot-memory: locale');
+      }
+      ctx.effect(function () {
+        var cancelled = false;
+        var disposeRemote;
+        if (ctx.remote && typeof ctx.remote.$mount === 'function') {
+          Promise.resolve(ctx.remote.$mount({ package: 'dsh-copilot-memory', descriptors: DESCRIPTORS }))
+            .then(function (dispose) {
+              if (cancelled) { if (typeof dispose === 'function') dispose(); }
+              else disposeRemote = dispose;
+            })
+            .catch(function () {});
+        }
+        return function () {
+          cancelled = true;
+          var dispose = disposeRemote;
+          disposeRemote = undefined;
+          if (typeof dispose === 'function') return dispose();
+        };
+      }, 'dsh-copilot-memory: remote namespace');
+      function getService(name) {
+        try { if (typeof ctx.get === 'function') { var service = ctx.get('remote.' + name); if (service) return service; } } catch (_) {}
+        try { if (ctx.remote && ctx.remote[name]) return ctx.remote[name]; } catch (_) {}
+        return undefined;
+      }
+      function MemorySettingsPage(props) {
+        var t = props && typeof props.t === 'function' ? props.t : boundT;
+        var credState = React.useState({ loading: true, configured: false, writable: false, source: '', error: '' });
+        var credential = credState[0];
+        var setCredential = credState[1];
+        var keyState = React.useState('');
+        var keyInput = keyState[0];
+        var setKeyInput = keyState[1];
+        var savingState = React.useState(false);
+        var savingCredential = savingState[0];
+        var setSavingCredential = savingState[1];
+        var messageState = React.useState('');
+        var credentialMessage = messageState[0];
+        var setCredentialMessage = messageState[1];
+        var statusState = React.useState(null);
+        var status = statusState[0];
+        var setStatus = statusState[1];
+        var listState = React.useState({ loading: true, error: '', records: [] });
+        var list = listState[0];
+        var setList = listState[1];
+        var confirmIdState = React.useState('');
+        var confirmingId = confirmIdState[0];
+        var setConfirmingId = confirmIdState[1];
+        var confirmErrorState = React.useState('');
+        var confirmError = confirmErrorState[0];
+        var setConfirmError = confirmErrorState[1];
+        function reloadCredential() {
+          var credentials = getService('credentials');
+          if (!credentials || typeof credentials.describe !== 'function') {
+            setCredential({ loading: false, configured: false, writable: false, source: '', error: 'unavailable' });
+            return Promise.resolve();
+          }
+          return Promise.resolve(credentials.describe([CREDENTIAL_REF])).then(function (result) {
+            if (result && result.ok === true) {
+              var info = (result.value && result.value[CREDENTIAL_REF]) || {};
+              setCredential({ loading: false, configured: info.configured === true, writable: info.writable === true, source: typeof info.source === 'string' ? info.source : '', error: '' });
+            } else {
+              setCredential({ loading: false, configured: false, writable: false, source: '', error: 'unavailable' });
+            }
+          }, function () {
+            setCredential({ loading: false, configured: false, writable: false, source: '', error: 'unavailable' });
+          });
+        }
+        function reloadStatus() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.status !== 'function') { setStatus({ error: 'unavailable' }); return Promise.resolve(); }
+          return Promise.resolve(service.status()).then(function (result) {
+            if (result && result.ok === true) setStatus(result.value);
+            else setStatus({ error: 'unavailable' });
+          }, function () { setStatus({ error: 'unavailable' }); });
+        }
+        function reloadList() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listMemories !== 'function') {
+            setList({ loading: false, error: 'unavailable', records: [] });
+            return Promise.resolve();
+          }
+          setList(function (previous) { return { loading: true, error: '', records: previous.records }; });
+          return Promise.resolve(service.listMemories(50)).then(function (result) {
+            if (result && result.ok === true) {
+              setList({ loading: false, error: '', records: Array.isArray(result.value) ? result.value : [] });
+            } else {
+              setList({ loading: false, error: 'list-failed', records: [] });
+            }
+          }, function () { setList({ loading: false, error: 'list-failed', records: [] }); });
+        }
+        React.useEffect(function () {
+          var cancelled = false;
+          reloadCredential();
+          reloadStatus();
+          reloadList();
+          var disposeCredentialEvent;
+          try {
+            if (ctx.remote && typeof ctx.remote.$on === 'function') {
+              disposeCredentialEvent = ctx.remote.$on('credentials/reference-updated', function (ref) {
+                if (!cancelled && ref === CREDENTIAL_REF) reloadCredential();
+              });
+            }
+          } catch (_) {}
+          return function () {
+            cancelled = true;
+            if (typeof disposeCredentialEvent === 'function') { try { disposeCredentialEvent(); } catch (_) {} }
+          };
+        }, []);
+        function saveCredential() {
+          if (savingCredential || keyInput.length === 0 || credential.writable === false) return;
+          var credentials = getService('credentials');
+          if (!credentials || typeof credentials.set !== 'function') {
+            setCredential(function (previous) { return Object.assign({}, previous, { error: 'unavailable' }); });
+            return;
+          }
+          var value = keyInput;
+          setKeyInput('');
+          setSavingCredential(true);
+          setCredentialMessage('');
+          Promise.resolve(credentials.set(CREDENTIAL_REF, value)).then(function (result) {
+            setSavingCredential(false);
+            if (result && result.ok === false) { setCredentialMessage(t('credentialSaveFailed')); return; }
+            setCredentialMessage(t('credentialSaved'));
+            return reloadCredential();
+          }, function () {
+            setSavingCredential(false);
+            setCredentialMessage(t('credentialSaveFailed'));
+          });
+        }
+        function clearCredential() {
+          if (savingCredential || !credential.configured || credential.writable === false) return;
+          var credentials = getService('credentials');
+          if (!credentials || typeof credentials.unset !== 'function') {
+            setCredential(function (previous) { return Object.assign({}, previous, { error: 'unavailable' }); });
+            return;
+          }
+          setSavingCredential(true);
+          setCredentialMessage('');
+          Promise.resolve(credentials.unset(CREDENTIAL_REF)).then(function (result) {
+            setSavingCredential(false);
+            if (result && result.ok === false) { setCredentialMessage(t('credentialSaveFailed')); return; }
+            setCredentialMessage(t('credentialCleared'));
+            return reloadCredential();
+          }, function () {
+            setSavingCredential(false);
+            setCredentialMessage(t('credentialSaveFailed'));
+          });
+        }
+        function confirmMemory(id) {
+          if (confirmingId.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.confirmMemory !== 'function') { setConfirmError(t('memoryRemoteUnavailable')); return; }
+          setConfirmError('');
+          setConfirmingId(id);
+          Promise.resolve(service.confirmMemory(id, 'confirmed via settings page')).then(function (result) {
+            setConfirmingId('');
+            if (result && result.ok === true && result.value && result.value.ok === true) {
+              setConfirmError('');
+              return Promise.all([reloadList(), reloadStatus()]);
+            }
+            setConfirmError(t('memoryConfirmFailed'));
+          }, function () { setConfirmingId(''); setConfirmError(t('memoryConfirmFailed')); });
+        }
+        function statusTextLabel(value) {
+          var key = 'memoryStatus' + value.charAt(0).toUpperCase() + value.slice(1);
+          return t(key);
+        }
+        function kindLabel(value) { return t('kind' + value.charAt(0).toUpperCase() + value.slice(1)); }
+        function renderStatus() {
+          if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
+          if (status.error === 'unavailable') return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var children = [
+            h('p', { key: 'ready', style: style.hint }, (status.ready ? t('statusReady') : t('statusDegraded')) + ' · ' + t('statusSchema', { version: status.schemaVersion === null ? '-' : status.schemaVersion })),
+            h('p', { key: 'counts', style: style.hint }, t('statusCounts', status.counts || { active: 0, candidate: 0, total: 0 })),
+            h('p', { key: 'skills', style: style.hint }, t('statusSkills', { provider: (status.skills && status.skills.provider) || t('statusNoProvider'), count: (status.skills && status.skills.count) || 0 })),
+          ];
+          if (status.degraded && status.degraded.length > 0) {
+            children.push(h('p', { key: 'degraded', style: style.error }, t('statusDegradedReasons', { reasons: status.degraded.join(', ') })));
+          }
+          return h('div', { style: { display: 'grid', gap: '2px' } }, children);
+        }
+        function renderCredential() {
+          var children = [
+            h('h2', { key: 'heading', style: style.heading }, t('credentialHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('credentialHint')),
+          ];
+          if (credential.error === 'unavailable') {
+            children.push(h('p', { key: 'unavailable', style: style.error }, t('credentialUnavailable')));
+            return h('section', { style: style.section, 'aria-label': t('credentialHeading') }, children);
+          }
+          if (credential.loading) {
+            children.push(h('p', { key: 'loading', style: style.hint }, t('credentialLoading')));
+          } else {
+            var statusLine = (credential.configured ? t('credentialConfigured') : t('credentialUnconfigured'))
+              + (credential.configured && credential.source ? ' · ' + t('credentialSource', { source: credential.source }) : '')
+              + ' · ' + (credential.writable ? t('credentialWritable') : t('credentialReadOnly'));
+            children.push(h('p', { key: 'status', style: style.meta, 'data-credential-ref': CREDENTIAL_REF }, statusLine));
+            children.push(h('div', { key: 'controls', style: style.row }, [
+              h('input', {
+                key: 'input', type: 'password', value: keyInput, autoComplete: 'off', spellCheck: false,
+                'aria-label': t('credentialInputLabel'), placeholder: t('credentialInputPlaceholder'), style: style.input,
+                disabled: savingCredential || credential.writable === false,
+                onChange: function (event) { setKeyInput(event.target.value); },
+              }),
+              h('button', {
+                key: 'save', type: 'button', style: Object.assign({}, style.button, { opacity: savingCredential || credential.writable === false || keyInput.length === 0 ? 0.5 : 1 }),
+                disabled: savingCredential || credential.writable === false || keyInput.length === 0, onClick: saveCredential,
+              }, savingCredential ? t('credentialSaving') : t('credentialSave')),
+              h('button', {
+                key: 'clear', type: 'button', style: Object.assign({}, style.button, { opacity: savingCredential || !credential.configured || credential.writable === false ? 0.5 : 1 }),
+                disabled: savingCredential || !credential.configured || credential.writable === false, onClick: clearCredential,
+              }, t('credentialClear')),
+            ]));
+          }
+          if (credentialMessage.length > 0) children.push(h('p', { key: 'message', style: style.ok, role: 'status' }, credentialMessage));
+          return h('section', { style: style.section, 'aria-label': t('credentialHeading') }, children);
+        }
+        function renderMemoryItem(record) {
+          var rows = [];
+          rows.push(h('div', { key: 'tags', style: style.row }, [
+            h('span', { key: 'status', style: style.tag }, statusTextLabel(record.status)),
+            h('span', { key: 'kind', style: style.tag }, kindLabel(record.kind)),
+            h('span', { key: 'confirmed', style: style.tag }, record.userConfirmed ? t('memoryConfirmed') : t('memoryUnconfirmed')),
+          ]));
+          rows.push(h('p', { key: 'content', style: style.content }, record.content));
+          rows.push(h('p', { key: 'source', style: style.meta }, t('memorySource', { source: record.evidence && record.evidence.sourceRef ? record.evidence.sourceRef : '-', trust: record.sourceTrust })));
+          rows.push(h('p', { key: 'scope', style: style.meta }, t('memoryScope', { scope: record.scope && record.scope.label ? record.scope.label : '-' }) + ' · ' + t('memoryRecorded', { time: record.recordedAt })));
+          if (record.status === 'candidate' || record.status === 'disputed') {
+            rows.push(h('div', { key: 'actions', style: style.row }, [
+              h('button', {
+                key: 'confirm', type: 'button', style: style.button, disabled: confirmingId.length > 0, onClick: function () { confirmMemory(record.id); },
+              }, confirmingId === record.id ? t('memoryConfirming') : t('memoryConfirm')),
+            ]));
+          }
+          return h('article', { key: record.id, style: style.item, 'data-memory-id': record.id, 'data-memory-status': record.status }, rows);
+        }
+        function renderMemory() {
+          var children = [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } }, [
+              h('h2', { key: 'heading', style: style.heading }, t('memoryHeading')),
+              h('button', { key: 'refresh', type: 'button', style: style.button, onClick: function () { reloadList(); reloadStatus(); } }, t('memoryRefresh')),
+            ]),
+            h('p', { key: 'hint', style: style.hint }, t('memoryHint')),
+          ];
+          if (list.error === 'unavailable') {
+            children.push(h('p', { key: 'unavailable', style: style.error }, t('memoryRemoteUnavailable')));
+          } else if (list.error) {
+            children.push(h('p', { key: 'error', style: style.error }, t('memoryListFailed')));
+          } else if (list.loading && list.records.length === 0) {
+            children.push(h('p', { key: 'loading', style: style.hint }, t('memoryLoading')));
+          } else if (list.records.length === 0) {
+            children.push(h('p', { key: 'empty', style: style.hint }, t('memoryEmpty')));
+          } else {
+            children.push(h('div', { key: 'items', style: { display: 'grid', gap: '8px' } }, list.records.map(renderMemoryItem)));
+            children.push(h('p', { key: 'limit', style: style.hint }, t('loadMore', { limit: 50 })));
+          }
+          if (confirmError.length > 0) children.push(h('p', { key: 'confirm-error', style: style.error, role: 'alert' }, confirmError));
+          return h('section', { style: style.section, 'aria-label': t('memoryHeading') }, children);
+        }
+        return h('div', { style: style.root, 'data-plugin': 'dsh-copilot-memory' }, [
+          h('div', { key: 'intro', style: { display: 'grid', gap: '4px' } }, [
+            h('h1', { key: 'title', style: { margin: 0, fontSize: '16px', fontWeight: 600, lineHeight: 1.5 } }, t('title')),
+            h('p', { key: 'description', style: style.hint }, t('description')),
+          ]),
+          h('section', { key: 'status', style: style.section, 'aria-label': t('statusHeading') }, [
+            h('h2', { key: 'heading', style: style.heading }, t('statusHeading')),
+            renderStatus(),
+          ]),
+          h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
+          h('div', { key: 'memory', style: { display: 'contents' } }, renderMemory()),
+        ]);
+      }
+      ctx.slots.inject('settings.section', function () {
+        return ctx.slots.register({
+          name: 'settings.section', id: 'copilot-memory', order: 60,
+          label: function () { return boundT('nav'); }, locale: NS,
+        }, MemorySettingsPage);
+      });
+    }
+    return { inject: ['slots', 'locale', 'remote'], apply: apply };
+  },
+});

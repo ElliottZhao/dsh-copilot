@@ -26,5 +26,6 @@
 
 ## 验证/未决
 
-- 新子包构建与 patch 暴露、工具可见性、技能 provider、设置页与凭据写入均尚未运行验证；实现第一步必须逐项实测并经 Plugin Manager 加载。
+- ✅ 2026-12-22（ticket #2）：干净 DSH 0.3.0-rc.4 profile 实测通过：根 bundle 依赖/patch 暴露独立 `dsh-copilot-memory` 行、无 daemon/无自有 HTTP、真实 native tool registry 可见三个工具、真实 AgentLoop pre-step memory card 与后台捕获闭环、唯一技能 provider 注册/失效、原生 Settings/Plugins 页面与 `remote.credentials` 凭据状态/替换/清除（不回显明文）、卸载释放。宿主约束与细节见 `docs/implementation/ticket-2-host-integration.md`。
+- 仍未验证：DSH 0.3.x 后续版本接缝变化、真实 1024 维外部向量与规模延迟（后续工单）。
 - 宿主升级到 `0.3.x` 新 rc/正式版时，应检查 `agent/pre-step`、session/subagent 事件、技能/凭据 API 与 `ctx.workingDirectory` 语义是否变化。

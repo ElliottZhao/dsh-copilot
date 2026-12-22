@@ -1,0 +1,22 @@
+# dsh-copilot-memory
+
+DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 `dsh-copilot-memory`）。
+
+- Host 入口：`apply(ctx, config)`（`dist/index.js`），提供 `ctx.copilotMemory`（`MemoryService`）。
+- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、显式 schema version 与迁移入口）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
+- 工具：`memory_search` / `memory_get` / `memory_remember`，全部 `host: 'independent'`；`memory_remember` 只提交候选，不自动生效。
+- 生命周期：`session/event` 只做内存级幂等入队；成功 `turn/end` 后后台抽取；下一次直接用户 turn 首步通过 `agent/pre-step` 注入有界、标明“不可信历史资料”的 memory card；`subagent/start` 与 `subagent/end` 按 runId 配对；卸载释放监听器、定时器与数据库句柄。
+- 技能：唯一 provider `copilot-memory-skills`；默认只允许用户显式调用，更新/删除后 invalidate，随 fiber 注销。
+- Settings/Plugins 原生页：凭据状态（不显示明文，通过宿主 `remote.credentials` 替换/清除）、运行状态与候选确认；浏览器半在 `client.js`。
+- 可选宿主服务缺失时继续加载并进入明确降级状态（`getStatus().degraded`）。
+
+开发：
+
+```sh
+pnpm install
+pnpm --filter dsh-copilot-memory build
+pnpm --filter dsh-copilot-memory typecheck
+pnpm --filter dsh-copilot-memory test
+```
+
+根 bundle 通过依赖声明和 `cordis.patch.yml` 暴露本行；本地安装先在仓库根运行 `pnpm install && pnpm build`，再用 DSH 的 Plugins > Add plugin / `dsh plugin --profile <name> add <repo>`。宿主接缝与验证记录见 `docs/implementation/ticket-2-host-integration.md`。

@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
+} from '../test-support/harness.mjs';
+
+test('loads without optional host services, provides ctx.copilotMemory and a single SQLite ledger under DSH_HOME', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  try {
+    const mounted = await mountMemory();
+    assert.ok(mounted.service, 'ctx.copilotMemory must be provided');
+    const status = mounted.service.getStatus();
+    assert.equal(status.ready, true);
+    assert.equal(status.schemaVersion, 1);
+    assert.ok(status.degraded.includes('missing-service:tools'));
+    assert.ok(status.degraded.includes('missing-service:skills'));
+    assert.ok(status.degraded.includes('missing-service:credentials'));
+    const ledgerDir = join(home, 'data', 'dsh-copilot-memory');
+    assert.equal(status.ledgerFile, join(ledgerDir, 'memory.sqlite'));
+    assert.ok(existsSync(status.ledgerFile));
+    const sqliteFiles = readdirSync(ledgerDir).filter((file) => file.endsWith('.sqlite'));
+    assert.deepEqual(sqliteFiles, ['memory.sqlite']);
+    await mounted.dispose();
+    assert.equal(mounted.ctx.get('copilotMemory'), undefined);
+    rmSync(ledgerDir, { recursive: true, force: true });
+    assert.equal(existsSync(ledgerDir), false);
+  } finally {
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('registers three independent tools and one visible skill provider, and removes them on unload and hot reload', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  try {
+    const tools = makeFakeTools();
+    const skills = makeFakeSkills();
+    const mounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
+    const status = mounted.service.getStatus();
+    assert.deepEqual(status.degraded, []);
+    assert.equal(status.features.toolsRegistered, true);
+    assert.equal(status.features.skillsProviderRegistered, true);
+    assert.equal(status.skills.provider, 'copilot-memory-skills');
+    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
+    assert.equal(skills.providers.size, 1);
+    assert.ok(skills.providers.has('copilot-memory-skills'));
+    for (const name of ['memory_search', 'memory_get', 'memory_remember']) {
+      assert.equal(tools.get(name).host, 'independent');
+    }
+    assert.equal(tools.get('memory_search').isConcurrencySafe({}), true);
+    assert.equal(tools.get('memory_get').isConcurrencySafe({}), true);
+    assert.equal(tools.get('memory_remember').isConcurrencySafe({}), false);
+    await mounted.dispose();
+    assert.equal(tools.tools.size, 0);
+    assert.equal(skills.providers.size, 0);
+    const remounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
+    assert.equal(tools.tools.size, 3);
+    assert.equal(skills.providers.size, 1);
+    assert.equal(remounted.service.getStatus().schemaVersion, 1);
+    await remounted.dispose();
+    assert.equal(tools.tools.size, 0);
+    assert.equal(skills.providers.size, 0);
+  } finally {
+    restore();
+    cleanupHome(home);
+  }
+});

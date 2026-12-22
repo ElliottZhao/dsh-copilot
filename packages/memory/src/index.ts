@@ -1,0 +1,158 @@
+/** dsh-copilot-memory Host plugin entry: ledger, MemoryService, tools, skills and lifecycle wiring. */
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { Context } from '@deepseek-ai/cordis';
+import {
+  resolveMemoryConfig,
+  type MemoryConfig,
+} from './contracts.ts';
+import { MemoryLedger } from './ledger.ts';
+import { SKILL_PROVIDER_NAME, MemoryService } from './service.ts';
+import { createMemoryTools } from './tools.ts';
+import { createMemorySkillProvider } from './skills.ts';
+import { attachLifecycle } from './lifecycle.ts';
+
+export const name = 'dsh-copilot-memory';
+
+export type { MemoryConfig } from './contracts.ts';
+export {
+  DEFAULT_MEMORY_CONFIG,
+  MEMORY_KINDS,
+  MEMORY_NOTICE,
+  MEMORY_STATUSES,
+  MemoryError,
+  resolveMemoryConfig,
+} from './contracts.ts';
+export type * from './contracts.ts';
+export { MemoryService, SKILL_PROVIDER_NAME } from './service.ts';
+export { resolveProjectId } from './caller.ts';
+export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
+
+function expandHome(path: string): string {
+  if (path === '~') return homedir();
+  if (path.startsWith('~/') || path.startsWith('~\\')) return join(homedir(), path.slice(2));
+  return path;
+}
+
+/** Resolve the Harness home using the documented dsh-home-paths precedence: DSH_HOME, then ~/.dsh. */
+export function resolveDshHome(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.DSH_HOME;
+  if (typeof configured === 'string' && configured.trim().length > 0) {
+    return resolve(expandHome(configured.trim()));
+  }
+  return join(homedir(), '.dsh');
+}
+
+export function resolveLedgerFile(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveDshHome(env), 'data', 'dsh-copilot-memory', 'memory.sqlite');
+}
+
+interface HostLogger {
+  warn?(message: string): void;
+}
+
+interface ToolsHost {
+  register(tool: ReturnType<typeof createMemoryTools>[number]): () => void;
+}
+
+interface SkillsHost {
+  registerProvider(create: (control: { signal: AbortSignal; invalidate(): void }) => unknown): () => void;
+}
+
+/**
+ * Apply the dsh-copilot-memory plugin. Required resources (service/ledger) always initialize;
+ * optional Host services are discovered without being declared as hard injections, so a missing
+ * optional service degrades features instead of failing Host startup.
+ */
+export function apply(ctx: Context, config: MemoryConfig = {}): void {
+  const resolved = resolveMemoryConfig(config);
+  let ledger: MemoryLedger | undefined;
+  try {
+    ledger = new MemoryLedger(resolveLedgerFile());
+  } catch (error) {
+    ledger = undefined;
+    const logger = (ctx.get('logger') as HostLogger | undefined);
+    logger?.warn?.(typeof error === 'object' && error !== null && 'message' in error
+      ? `dsh-copilot-memory: ledger unavailable (${String((error as { message: unknown }).message).slice(0, 120)})`
+      : 'dsh-copilot-memory: ledger unavailable');
+  }
+
+  const service = new MemoryService(ledger, resolved);
+  if (ledger === undefined) service.addDegraded('ledger-unavailable');
+
+  // Dispose the ledger last, after registrations and listeners have been removed.
+  ctx.effect(() => () => {
+    service.detachLedger();
+    try { ledger?.close(); } catch { /* handle already closed */ }
+  }, 'dsh-copilot-memory: ledger');
+
+  const lifecycle = attachLifecycle(ctx, service, resolved);
+  ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
+
+  ctx.effect(() => ctx.provide('copilotMemory', service), 'dsh-copilot-memory: service');
+
+  // Optional Host services may activate after this plugin during profile composition, so each is
+  // attached through ctx.inject: the callback runs when the service becomes available and unwinds
+  // when it leaves. The plugin still activates without any of them and reports degraded status.
+  interface InjectHost {
+    inject(deps: readonly string[], callback: (child: Context) => void): unknown;
+  }
+  const injectHost = ctx as unknown as InjectHost;
+  const initialTools = ctx.get('tools' as never) as ToolsHost | undefined;
+  if (initialTools === undefined) service.addDegraded('missing-service:tools');
+  const initialSkills = ctx.get('skills' as never) as SkillsHost | undefined;
+  if (initialSkills === undefined) service.addDegraded('missing-service:skills');
+  const initialCredentials = ctx.get('credentials' as never);
+  if (initialCredentials === undefined) service.addDegraded('missing-service:credentials');
+
+  injectHost.inject(['tools'], (toolsCtx) => {
+    const tools = toolsCtx.get('tools' as never) as ToolsHost | undefined;
+    if (tools === undefined || typeof tools.register !== 'function') return;
+    toolsCtx.effect(() => {
+      const disposers: (() => void)[] = [];
+      try {
+        for (const tool of createMemoryTools(service)) disposers.push(tools.register(tool));
+      } catch (error) {
+        for (const dispose of disposers.reverse()) {
+          try { dispose(); } catch { /* ignore partial cleanup failure */ }
+        }
+        throw error;
+      }
+      service.setToolsRegistered(true);
+      service.removeDegraded('missing-service:tools');
+      return () => {
+        for (const dispose of disposers.reverse()) {
+          try { dispose(); } catch { /* already gone */ }
+        }
+        service.setToolsRegistered(false);
+        service.addDegraded('missing-service:tools');
+      };
+    }, 'dsh-copilot-memory: tools');
+  });
+
+  injectHost.inject(['skills'], (skillsCtx) => {
+    const skills = skillsCtx.get('skills' as never) as SkillsHost | undefined;
+    if (skills === undefined || typeof skills.registerProvider !== 'function') return;
+    skillsCtx.effect(() => {
+      let control: { invalidate(): void } | undefined;
+      const dispose = skills.registerProvider((registered) => {
+        control = registered;
+        return createMemorySkillProvider(service);
+      });
+      service.setSkillsProvider(SKILL_PROVIDER_NAME, () => { control?.invalidate(); });
+      service.removeDegraded('missing-service:skills');
+      return () => {
+        service.setSkillsProvider(null);
+        service.addDegraded('missing-service:skills');
+        dispose();
+      };
+    }, 'dsh-copilot-memory: skill provider');
+  });
+
+  injectHost.inject(['credentials'], (credentialsCtx) => {
+    credentialsCtx.effect(() => {
+      service.removeDegraded('missing-service:credentials');
+      return () => { service.addDegraded('missing-service:credentials'); };
+    }, 'dsh-copilot-memory: optional credentials seam');
+  });
+}

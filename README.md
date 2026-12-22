@@ -2,7 +2,7 @@
 
 **DeepSeek Harness 副驾驶** 是一个 DeepSeek Harness 插件，将我在日常工作中使用的全部辅助插件汇集在一起。
 
-> 项目处于初始搭建阶段，目前还没有实际功能。
+> 根入口保持薄 facade；独立的 `dsh-copilot-memory` 子插件通过根 bundle 的依赖声明与 Cordis patch 暴露。
 
 ## 仓库结构
 
@@ -12,7 +12,8 @@
 | [`docs/agents/`](docs/agents/) | Matt Pocock 工程技能读取的仓库级配置。 |
 | [`.agents/skills/`](.agents/skills/) | 已安装的 agent 技能。 |
 | [`package.json`](package.json) | pnpm 包清单，也是 Cordis bundle 清单。 |
-| [`src/`](src/) | TypeScript 源码；目前只有一个空的插件入口。 |
+| [`src/`](src/) | 根 bundle 的薄 facade 入口（不承载记忆实现）。 |
+| [`packages/memory/`](packages/memory/) | 独立的 `dsh-copilot-memory` 子包（Host 插件、浏览器页、测试与文档）。 |
 | [`cordis.patch.yml`](cordis.patch.yml) | Cordis bundle 的 patch，插入 `dsh-copilot` 插件行。 |
 | [`locale/`](locale/) | 插件管理器显示的标题与描述（en / zh）。 |
 | [`icon.svg`](icon.svg) | 插件图标。 |
@@ -35,7 +36,8 @@ Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`read
 - 运行时入口：`exports["."]` → `dist/index.js`（先运行 `pnpm build`）；源码入口是 [`src/index.ts`](src/index.ts)，目前 `apply()` 为空实现，只保证插件可以加载。
 - 显示信息：[`locale/en.json`](locale/en.json) 与 [`locale/zh.json`](locale/zh.json) 提供 `meta.title` / `meta.description`，图标为 [`icon.svg`](icon.svg)。
 - 兼容版本：`engines.dsh` 为 `^0.3.0-rc.4`，对应创建时本机运行的 DSH `0.3.0-rc.4`。
-- 本包尚未安装到 DSH profile；构建后可在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
+- 根 bundle 现在通过 `cordis.patch.yml` 暴露独立 `dsh-copilot-memory` 插件行（`packages/memory`，依赖声明于根 `package.json`）。先在仓库根运行 `pnpm install && pnpm build`，再在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
+- 独立记忆包实现说明、宿主接缝与实测记录见 [`docs/implementation/ticket-2-host-integration.md`](docs/implementation/ticket-2-host-integration.md)。
 
 ## 开发
 
@@ -45,10 +47,11 @@ Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`read
 pnpm install     # 安装依赖
 pnpm dev         # 监听并运行 src/index.ts
 pnpm typecheck   # 用 tsc 做类型检查
-pnpm build       # 编译 src/ 到 dist/
+pnpm build       # 编译根 src/，并构建 packages/memory（pnpm --filter dsh-copilot-memory build）
+pnpm test        # 运行 packages/memory 的 node:test 契约/集成测试
 pnpm start       # 运行编译后的 dist/index.js（需先 build）
 ```
 
 - 入口源码在 [`src/index.ts`](src/index.ts)，目前是空实现的 Cordis 插件入口；`pnpm build` 后安装或运行。
-- 之后的独立插件包放在 `packages/<name>/`，pnpm 会自动纳入 workspace。
+- 独立插件包放在 `packages/<name>/`，pnpm 会自动纳入 workspace；记忆子包为 `packages/memory`（包名 `dsh-copilot-memory`）。
 - [`tsconfig.json`](tsconfig.json) 开启了 `strict` 和 `erasableSyntaxOnly`：源码不使用 enum、namespace 等需要额外转换的语法，因此 Node 可以直接运行，`tsc` 也可以编译。
