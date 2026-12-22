@@ -1,7 +1,7 @@
 {
   "schema": "ticket-24.sound-music-labels-acceptance.v1",
-  "generatedAt": "2026-12-22T16:31:00.436Z",
-  "startedAt": "2026-12-22T16:30:52.039Z",
+  "generatedAt": "2026-12-22T16:55:58.308Z",
+  "startedAt": "2026-12-22T16:55:48.214Z",
   "ok": true,
   "checks": [
     {
@@ -109,25 +109,16 @@
       }
     },
     {
-      "id": "evidence-shape-evd_0075db1a",
+      "id": "evidence-shape-evd_7953b2cf",
       "passed": true,
       "detail": {
         "modality": "audio_event",
-        "rawLabel": "Busy signal",
+        "rawLabel": "White noise",
         "runtime": "dml:1"
       }
     },
     {
-      "id": "evidence-shape-evd_4aab4ba6",
-      "passed": true,
-      "detail": {
-        "modality": "audio_event",
-        "rawLabel": "Sine wave",
-        "runtime": "dml:1"
-      }
-    },
-    {
-      "id": "evidence-shape-evd_6a7fdfc5",
+      "id": "evidence-shape-evd_d55037ed",
       "passed": true,
       "detail": {
         "modality": "audio_event",
@@ -136,7 +127,16 @@
       }
     },
     {
-      "id": "evidence-shape-evd_8ba23483",
+      "id": "evidence-shape-evd_efd7ee74",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "Busy signal",
+        "runtime": "dml:1"
+      }
+    },
+    {
+      "id": "evidence-shape-evd_f91fd701",
       "passed": true,
       "detail": {
         "modality": "audio_event",
@@ -145,11 +145,11 @@
       }
     },
     {
-      "id": "evidence-shape-evd_d2f64e98",
+      "id": "evidence-shape-evd_f948c6e6",
       "passed": true,
       "detail": {
         "modality": "audio_event",
-        "rawLabel": "White noise",
+        "rawLabel": "Sine wave",
         "runtime": "dml:1"
       }
     },
@@ -159,14 +159,9 @@
       "detail": {
         "labels": [
           [
-            "Busy signal",
+            "White noise",
             "audio_event",
-            0.1393251270055771
-          ],
-          [
-            "Sine wave",
-            "audio_event",
-            0.44312095642089844
+            0.03397255018353462
           ],
           [
             "Dial tone",
@@ -174,14 +169,19 @@
             0.12780293822288513
           ],
           [
+            "Busy signal",
+            "audio_event",
+            0.1393251270055771
+          ],
+          [
             "Speech",
             "audio_event",
             0.1943570226430893
           ],
           [
-            "White noise",
+            "Sine wave",
             "audio_event",
-            0.03397255018353462
+            0.44312095642089844
           ]
         ]
       }
@@ -226,9 +226,9 @@
       "id": "music-export-labels-attach-to-fragment-only",
       "passed": true,
       "detail": {
-        "workId": "mwk_c2d7705d-88bf-4f3a-b73a-4132f9a91b14",
-        "recordingId": "rec_5fb60023-cc00-4070-9e58-90fd36156f1c",
-        "fragmentId": "frag_5dcdd62011bea7587f8ed37c",
+        "workId": "mwk_4ce0b36c-36b0-449d-9238-32bf24b5a52f",
+        "recordingId": "rec_75371920-c41c-4e37-841a-ad677c46efee",
+        "fragmentId": "frag_4633ba7ef45118d520db678f",
         "observations": 10
       }
     },
@@ -271,17 +271,10 @@
   "runtimeObserved": "dml:1",
   "labelsObserved": [
     {
-      "label": "Busy signal",
+      "label": "White noise",
       "modality": "audio_event",
       "kind": "sound_label",
-      "confidence": 0.1393251270055771,
-      "runtime": "dml:1"
-    },
-    {
-      "label": "Sine wave",
-      "modality": "audio_event",
-      "kind": "sound_label",
-      "confidence": 0.44312095642089844,
+      "confidence": 0.03397255018353462,
       "runtime": "dml:1"
     },
     {
@@ -292,6 +285,13 @@
       "runtime": "dml:1"
     },
     {
+      "label": "Busy signal",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.1393251270055771,
+      "runtime": "dml:1"
+    },
+    {
       "label": "Speech",
       "modality": "audio_event",
       "kind": "sound_label",
@@ -299,20 +299,20 @@
       "runtime": "dml:1"
     },
     {
-      "label": "White noise",
+      "label": "Sine wave",
       "modality": "audio_event",
       "kind": "sound_label",
-      "confidence": 0.03397255018353462,
+      "confidence": 0.44312095642089844,
       "runtime": "dml:1"
     }
   ],
   "timings": {
-    "openMs": 215,
-    "firstTagReadMs": 4534,
-    "hitSearchMs": 29,
-    "rerunMs": 1390
+    "openMs": 330,
+    "firstTagReadMs": 6791,
+    "hitSearchMs": 10,
+    "rerunMs": 1152
   },
-  "peakRssMiB": 367.4,
+  "peakRssMiB": 378.5,
   "limitations": [
     "Fixed synthetic phase 0B master only: speech/tone/noise/silence are plausible AudioSet classes; this does not measure real music genre/instrument accuracy, noise robustness, event localization or calibrated probabilities.",
     "AST is clip-level classification; production evidence covers exactly the sampled 10.24s window and never claims a precise event boundary.",

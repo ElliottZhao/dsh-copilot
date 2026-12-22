@@ -436,3 +436,68 @@ test('music domain reserves stable Work, Recording and Media Asset identities; a
     assert.deepEqual(persisted, { ...work.exported, generatedAt: persisted.generatedAt });
   } finally { reopened.service.close(); cleanupDir(w.dir); }
 });
+
+test('structured label and tag-modality filters apply before hybrid and semantic ranking', async () => {
+  const w = workspace();
+  const info = { id: 'fake-embed', version: '1', model: 'fake-embed-model', modelVersion: '1', modelSha256: null, dimension: 3, textVersion: 'v1', dtype: 'q8', provider: 'fake', backend: 'cpu', batchSize: 4 };
+  const keywordVectors = [['speech', [1, 0, 0]], ['sine wave', [1, 0, 0.1]], ['music', [0.8, 0.2, 0]]];
+  const embeddingAdapter = {
+    info,
+    async prepare() {},
+    async embedText(request) {
+      return { vectors: request.texts.map((raw) => { const lowered = raw.toLowerCase(); const hit = keywordVectors.find(([needle]) => lowered.includes(needle)); return hit ? hit[1].slice() : [0, 0, 1]; }), batchSizes: [request.texts.length] };
+    },
+    async embedAudio() { return { vectors: [[0, 0, 1]], batchSizes: [1] }; },
+  };
+  const { service } = makeService({ dataDir: w.dataDir, tagAnalyzer: makeTagAnalyzer({}), dependencies: { embeddingAdapter } });
+  try {
+    const opened = await service.openMedia({ path: w.wav }, auth([w.wav]));
+    const mediaId = opened.mediaId;
+    await service.readMedia({ mediaId, startMs: 0, endMs: 4000, modalities: ['audio_event'] });
+    const allAudioEvents = await service.searchMedia({ mediaId, query: 'speech', modalities: ['audio_event'], mode: 'hybrid' });
+    assert.equal(allAudioEvents.retrieval.effectiveMode, 'hybrid');
+    assert.equal(allAudioEvents.retrieval.degraded, false);
+    assert.equal(allAudioEvents.retrieval.lexicalCandidates, 1);
+    assert.equal(allAudioEvents.retrieval.semanticCandidates, 2, 'both audio_event labels are semantically in scope');
+    assert.equal(allAudioEvents.total, 2);
+    assert.deepEqual(allAudioEvents.hits.map((hit) => hit.excerpt).sort(), ['Sine wave', 'Speech']);
+    assert.equal(allAudioEvents.hits.some((hit) => hit.modality === 'music'), false);
+    const speechLabel = await service.searchMedia({ mediaId, query: 'speech', label: 'Speech', mode: 'hybrid' });
+    assert.equal(speechLabel.status, 'ok');
+    assert.equal(speechLabel.total, 1);
+    assert.equal(speechLabel.retrieval.lexicalCandidates, 1);
+    assert.equal(speechLabel.retrieval.semanticCandidates, 1, 'label filter removes other labels before semantic candidate construction');
+    assert.equal(speechLabel.hits[0].excerpt, 'Speech');
+    assert.equal(speechLabel.hits[0].modality, 'audio_event');
+    assert.equal(speechLabel.hits[0].textType, 'summary_or_inference');
+    assert.equal(typeof speechLabel.hits[0].semanticScore, 'number');
+    const sineLabel = await service.searchMedia({ mediaId, query: 'speech', label: 'Sine wave', mode: 'semantic' });
+    assert.equal(sineLabel.status, 'ok');
+    assert.equal(sineLabel.total, 1);
+    assert.equal(sineLabel.retrieval.lexicalCandidates, 0, 'no lexical term match for Sine wave');
+    assert.equal(sineLabel.retrieval.semanticCandidates, 1);
+    assert.equal(sineLabel.hits[0].excerpt, 'Sine wave');
+    assert.equal(sineLabel.hits[0].lexicalScore, null);
+    assert.equal(sineLabel.hits[0].modality, 'audio_event');
+    assert.equal(sineLabel.hits[0].kind, 'sound_label');
+    assert.equal(sineLabel.hits[0].basis, 'inferred');
+    assert.equal(typeof sineLabel.hits[0].semanticScore, 'number');
+    const musicOnly = await service.searchMedia({ mediaId, query: 'speech', modalities: ['music'], mode: 'semantic' });
+    assert.equal(musicOnly.status, 'ok');
+    assert.equal(musicOnly.total, 1);
+    assert.equal(musicOnly.retrieval.semanticCandidates, 1);
+    assert.equal(musicOnly.hits[0].modality, 'music');
+    assert.equal(musicOnly.hits[0].kind, 'music_label');
+    assert.equal(musicOnly.hits[0].excerpt, 'Music');
+    assert.equal(musicOnly.hits[0].textType, 'summary_or_inference');
+    const filteredNoHit = await service.searchMedia({ mediaId, startMs: 0, endMs: 4000, query: 'zzzznomatch', label: 'Music', mode: 'hybrid' });
+    assert.equal(filteredNoHit.status, 'no_hits');
+    assert.equal(filteredNoHit.retrieval.lexicalCandidates, 0);
+    assert.equal(filteredNoHit.retrieval.semanticCandidates, 0, 'non-matching labels are excluded before cosine scoring');
+    assert.deepEqual(filteredNoHit.coverage.modalities, ['audio_event', 'music']);
+    assert.equal(filteredNoHit.coverage.complete, true);
+    assert.match(filteredNoHit.coverageStatement, /No hits in indexed scope/);
+    assert.match(filteredNoHit.coverageStatement, /lexical\+semantic result/);
+    assert.match(filteredNoHit.coverageStatement, /not proof/);
+  } finally { service.close(); cleanupDir(w.dir); }
+});
