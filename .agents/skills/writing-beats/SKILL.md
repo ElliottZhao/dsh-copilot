@@ -8,6 +8,8 @@ disable-model-invocation: true
 
 The user has passed (or will pass) a markdown file of raw material. This is **exploit**: the exploring is done, the pile is fixed. Commit to a path through it and mine the pile to fill each beat.
 
+Use `ask_user_question`, when the host provides it, for the save path and each bounded beat pick: offer the candidates as options (recommended first, with what each grounds in the option description), and leave room for a custom direction. When the candidate texts are too long for an option label, show them in your message and name the options by candidate letter. Otherwise ask in text.
+
 If the user did not say where to save the article, ask once and remember the path.
 
 Then run a beat-by-beat journey, choose-your-own-adventure style:
@@ -17,6 +19,8 @@ Then run a beat-by-beat journey, choose-your-own-adventure style:
 3. Once the user picks a starting beat, write **only that beat** to the article file. A beat may be one sentence or several paragraphs, whatever that beat naturally is. Stop there.
 4. Re-read the article file from disk. Then offer 2–3 candidate **next beats**: different directions the journey could pivot to from where the article now stands. Each must be reachable from the current grounded set; note what each one grounds.
 5. Loop steps 3–5 until the article reaches a natural end.
+
+When the article reaches its natural end and the host provides `present`, present the finished article file.
 
 </what-to-do>
 

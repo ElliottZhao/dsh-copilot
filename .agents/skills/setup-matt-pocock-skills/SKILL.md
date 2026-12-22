@@ -14,6 +14,8 @@ Scaffold the per-repo configuration that the engineering skills assume:
 
 This is a prompt-driven skill, not a deterministic script. Explore, present what you found, confirm with the user, then write.
 
+Whenever this skill asks the user to choose or confirm something, use `ask_user_question` if the host provides it. Put the recommended answer first and mark it `(Recommended)`, keep the other choices as options, and leave room for a custom reply. A skipped answer is not acceptance.
+
 ## Process
 
 ### 1. Explore
@@ -69,7 +71,7 @@ Show the user a draft of:
 - The `## Agent skills` block to add to whichever of `CLAUDE.md` / `AGENTS.md` is being edited (see step 4 for selection rules)
 - The contents of `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, and `docs/agents/triage-labels.md` (the last only when `triage` is installed)
 
-Let them edit before writing.
+Let them edit before writing. When the draft is ready, use `ask_user_question` to ask for approval when available: `Write these files (Recommended)` or `Revise first`, with room for custom edits.
 
 ### 4. Write
 

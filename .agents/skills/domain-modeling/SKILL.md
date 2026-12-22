@@ -41,6 +41,8 @@ Create files lazily: only when you have something to write. If no `GLOSSARY.md` 
 
 ## During the session
 
+When the host provides `ask_user_question`, use it for the bounded questions below — which meaning of a term is intended, which behavior is correct, or whether to record an ADR. Put the recommended answer first and allow a custom reply.
+
 ### Challenge against the glossary
 
 When the user uses a term that conflicts with the existing language in `GLOSSARY.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
