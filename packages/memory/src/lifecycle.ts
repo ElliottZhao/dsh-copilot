@@ -44,6 +44,28 @@ function hostLlmFromContext(ctx: Context): HostLlmLike | undefined {
   return undefined;
 }
 
+/** Map host lifecycle events (predictions, verification, conflicts, compaction) to reflection triggers. */
+function reflectionTriggerForEvent(event: SessionEventLike): string | undefined {
+  const type = event.type;
+  if (type === 'compaction/summary') return 'compaction';
+  if (isReplaceSurface(event)) return 'surface_replace';
+  if (type.includes('prediction')) {
+    if (/expir/iu.test(type)) return 'prediction_expired';
+    if (/refut|reject|false|contradict/iu.test(type)) return 'prediction_refuted';
+    if (/settl|resolv|outcome/iu.test(type)) return 'prediction_settled';
+    return undefined;
+  }
+  if (type.startsWith('verification/')) {
+    const data = event.data ?? {};
+    const exitCode = data.exitCode;
+    const failed = /fail|error/iu.test(type) || data.passed === false || data.pass === false
+      || (typeof exitCode === 'number' && Number.isFinite(exitCode) && exitCode !== 0);
+    return failed ? 'verification_failure' : undefined;
+  }
+  if (type === 'conflict/detected' || type === 'conflict/case' || type.startsWith('conflict/')) return 'conflict';
+  return undefined;
+}
+
 export function attachLifecycle(
   ctx: Context,
   service: MemoryService,
@@ -129,6 +151,22 @@ export function attachLifecycle(
     defer: (task) => scheduler.defer(task),
     getSessionQuery: () => hostService('sessionQuery'),
   });
+  const idleActivity = new Map<string, { readonly turn: number | undefined; readonly seq: number; readonly at: number; readonly taskId: string | undefined }>();
+  const idleTriggered = new Set<string>();
+  const pendingReflectionRuns = new Set<string>();
+  const scheduleAutomaticReflection = (request: Parameters<MemoryService['requestReflection']>[0]): void => {
+    if (disposed || !service.config.reflectionEnabled) return;
+    scheduler.defer(async () => {
+      if (disposed) return;
+      try {
+        const episode = service.requestReflection(request);
+        if (pendingReflectionRuns.has(episode.id)) return;
+        pendingReflectionRuns.add(episode.id);
+        try { await service.runReflectionJobs(); } catch { /* background reflection is fail-open */ }
+        finally { pendingReflectionRuns.delete(episode.id); }
+      } catch { /* reflection scheduling must never block foreground events */ }
+    });
+  };
   coordinator = createSubagentCoordinator({
     service, runtime, store, scheduler, recall, hostService, isDisposed,
   });
@@ -159,6 +197,38 @@ export function attachLifecycle(
       }
       if (event.type === 'compaction/summary' || isReplaceSurface(event)) {
         scheduler.scheduleConsolidation(session, event);
+      }
+      if (!isSubagent) {
+        const turn = typeof event.data?.turn === 'number' ? event.data.turn : undefined;
+        let taskId: string | undefined;
+        try { taskId = runtime.callerFromSession(session, turn).taskId; } catch { taskId = undefined; }
+        idleActivity.set(session.id, { turn, seq: event.seq, at: Date.now(), taskId });
+        while (idleActivity.size > 128) {
+          const oldest = idleActivity.keys().next().value;
+          if (oldest === undefined) break;
+          idleActivity.delete(oldest);
+        }
+      }
+      const reflectionTrigger = reflectionTriggerForEvent(event);
+      if (reflectionTrigger !== undefined) {
+        const turn = typeof event.data?.turn === 'number' ? event.data.turn : undefined;
+        let taskId: string | undefined;
+        try { taskId = runtime.callerFromSession(session, turn).taskId; } catch { taskId = undefined; }
+        const data = event.data ?? {};
+        const evidenceRefs = Array.isArray(data.evidenceRefs)
+          ? data.evidenceRefs.filter((value): value is string => typeof value === 'string').slice(0, 32) : undefined;
+        scheduleAutomaticReflection({
+          trigger: reflectionTrigger,
+          triggerRef: reflectionTrigger + ':' + session.id + ':seq:' + event.seq,
+          sessionId: session.id,
+          ...(taskId === undefined ? {} : { taskId, scope: { type: 'task' as const, id: taskId } }),
+          ...(taskId === undefined ? { scope: { type: 'session' as const, id: session.id } } : {}),
+          ...(turn === undefined ? {} : { turn }),
+          ...(typeof data.expected === 'string' ? { expected: data.expected } : {}),
+          ...(typeof data.observed === 'string' ? { observed: data.observed } : {}),
+          ...(typeof data.discrepancy === 'string' ? { discrepancy: data.discrepancy } : {}),
+          ...(evidenceRefs === undefined ? {} : { evidenceRefs }),
+        });
       }
     } catch {
       // Listener failures never propagate into the Host append path.
@@ -193,11 +263,50 @@ export function attachLifecycle(
   ];
 
   scheduler.defer(() => recovery.startupRecovery());
+  scheduler.defer(async () => {
+    if (disposed) return;
+    try {
+      service.recoverReflectionsOnStartup();
+      if (disposed) return;
+      await service.runReflectionJobs();
+    } catch { /* startup reflection recovery is fail-open */ }
+  });
+  const idleMs = service.config.reflectionIdleMs;
+  const idleTimer = idleMs > 0 && service.config.reflectionEnabled
+    ? setInterval(() => {
+        if (disposed || !service.config.reflectionEnabled) return;
+        const liveIdleMs = service.config.reflectionIdleMs;
+        if (liveIdleMs <= 0) return;
+        const now = Date.now();
+        for (const [sessionId, activity] of idleActivity) {
+          if (now - activity.at < liveIdleMs) continue;
+          const key = sessionId + ':' + activity.seq;
+          if (idleTriggered.has(key)) continue;
+          idleTriggered.add(key);
+          while (idleTriggered.size > 1_000) {
+            const oldest = idleTriggered.values().next().value;
+            if (oldest === undefined) break;
+            idleTriggered.delete(oldest);
+          }
+          scheduleAutomaticReflection({
+            trigger: 'idle', triggerRef: 'idle:' + sessionId + ':seq:' + activity.seq, sessionId,
+            ...(activity.taskId === undefined ? {} : { taskId: activity.taskId }),
+            scope: activity.taskId === undefined ? { type: 'session', id: sessionId } : { type: 'task', id: activity.taskId },
+            ...(activity.turn === undefined ? {} : { turn: activity.turn }),
+          });
+        }
+      }, Math.max(10, Math.min(30_000, Math.floor(idleMs / 2))))
+    : undefined;
+  idleTimer?.unref?.();
   const whenIdle = (): Promise<void> => scheduler.whenIdle();
 
   const dispose = async (): Promise<void> => {
     if (disposed) return;
     disposed = true;
+    if (idleTimer !== undefined) clearInterval(idleTimer);
+    idleActivity.clear();
+    idleTriggered.clear();
+    pendingReflectionRuns.clear();
     for (const disposeListener of listenerDisposers) {
       try { disposeListener(); } catch { /* already removed */ }
     }

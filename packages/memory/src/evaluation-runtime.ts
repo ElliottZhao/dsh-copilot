@@ -27,6 +27,9 @@ export interface EvaluationRuntime extends EvaluationServiceEventReader {
   noteTurnEnd(session: SessionLike | undefined, event: SessionEventLike | undefined): void;
   recover(): void;
   clear(): void;
+  /** Host route lookup for background reflection; never exposes events as evidence. */
+  sessionFor?(sessionId: string): SessionLike | undefined;
+  eventsFor?(sessionId: string): readonly EvaluationEventLike[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -132,6 +135,8 @@ export function createEvaluationRuntime(deps: EvaluationRuntimeDeps): Evaluation
       return undefined;
     },
     clear() { journal.clear(); },
+    sessionFor(sessionId: string) { return journal.get(sessionId)?.session; },
+    eventsFor(sessionId: string) { return journal.get(sessionId)?.events ?? []; },
   };
   deps.service.setEvaluationEventReader?.(runtime);
   return runtime;

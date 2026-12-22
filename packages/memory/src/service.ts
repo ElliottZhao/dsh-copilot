@@ -197,7 +197,7 @@ import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
 import type {
   EvalJob, EvalJobFilter, EvalJobInput, EvaluateTaskOptions, EvaluationRun, EvaluationServiceEventReader,
   GoalSpec, GoalSpecActor, GoalSpecInput, InferenceCostFilter, InferenceCostInput, InferenceCostRecord,
-  InferenceCostSummary, StrategyAssessment, StrategyAssessmentRequest, TaskEvaluation,
+  InferenceCostSummary, StrategyAssessment, StrategyAssessmentRequest, TaskEvaluation, TaskOutcome,
 } from './evaluation-contracts.ts';
 import {
   activateGoalSpec, assessStrategy, claimNextEvalJob, defineGoalSpec, enqueueEvalJob, evaluateTask,
@@ -224,6 +224,15 @@ import {
   listEnvelopes,
   markEnvelopeStale,
 } from './memory-envelope-service.ts';
+import type {
+  MemoryReflectResult, ReflectInput, ReflectionEpisode, ReflectionEpisodeFilter, ReflectionJobOutcome,
+  ReflectionMemoryReflectOptions, ReflectionRequest,
+} from './reflection-contracts.ts';
+import {
+  executeReflectionJob, getReflectionEpisode, listReflectionEpisodes, onReflectionJobUpdated as syncReflectionJob,
+  onTaskOutcomeCreated as scheduleOutcomeReflection, recoverPendingReflections as recoverReflections,
+  recoverReflectionsOnStartup as recoverStartupReflections, reflectMemory, requestReflection as enqueueRequestedReflection,
+} from './reflection-service.ts';
 import {
   DEFAULT_DECISION_CALIBRATION_POLICY,
   type CalibrationState,
@@ -528,7 +537,7 @@ export class MemoryService {
   getEvalJob(idOrKey: string): EvalJob | undefined { return getEvalJob(this, idOrKey); }
   listEvalJobs(filter: EvalJobFilter = {}): readonly EvalJob[] { return listEvalJobs(this, filter); }
   async claimNextEvalJob(options: { now?: Date; leaseMs?: number; kind?: string; workerId?: string } = {}): Promise<EvalJob | undefined> { return claimNextEvalJob(this, options); }
-  async runEvalJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> { return runEvalJobs(this, options); }
+  async runEvalJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number; kind?: string } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> { return runEvalJobs(this, options); }
   listEvaluationRuns(filter: { taskId?: string; jobId?: string; batchId?: string; limit?: number } = {}): readonly EvaluationRun[] { return listEvaluationRuns(this, filter); }
   recordInferenceCost(input: InferenceCostInput): InferenceCostRecord { return recordInferenceCost(this, input); }
   listInferenceCosts(filter: InferenceCostFilter = {}): readonly InferenceCostRecord[] { return listInferenceCosts(this, filter); }
@@ -611,6 +620,60 @@ export class MemoryService {
   getMemoryValuePosterior(memoryVersionId: string, options: MemoryValuePosteriorOptions = {}): MemoryValuePosterior { return getMemoryValuePosterior(this, memoryVersionId, options); }
   settleOutcomeCredit(input: MemoryCreditSettlementInput): MemoryCreditSettlement { return settleOutcomeCredit(this, input); }
   listMemoryCredits(filter: MemoryCreditFilter = {}): readonly MemoryCreditRecord[] { return listMemoryCredits(this, filter); }
+
+  // ---- structured reflection episodes and explicit read-only memory_reflect (Spec #37 T05) ----
+  async reflect(
+    input: ReflectInput | string,
+    callerOrOptions?: MemoryCaller | ReflectionMemoryReflectOptions,
+    maybeOptions?: ReflectionMemoryReflectOptions,
+  ): Promise<MemoryReflectResult> {
+    if (typeof input === 'string' && maybeOptions === undefined && callerOrOptions !== null && typeof callerOrOptions === 'object') {
+      const shorthand = callerOrOptions as { readonly scope?: unknown; readonly types?: unknown; readonly budget?: unknown; readonly limit?: unknown; readonly triggerRef?: unknown; readonly userId?: unknown };
+      if (typeof shorthand.userId !== 'string' && (shorthand.scope !== undefined || shorthand.types !== undefined || shorthand.budget !== undefined || shorthand.limit !== undefined)) {
+        input = { query: input, ...shorthand } as ReflectInput;
+        callerOrOptions = undefined;
+      }
+    }
+    let caller: MemoryCaller | undefined;
+    let options: ReflectionMemoryReflectOptions = {};
+    const looksLikeCaller = callerOrOptions !== null && typeof callerOrOptions === 'object'
+      && typeof (callerOrOptions as MemoryCaller).userId === 'string'
+      && (callerOrOptions as ReflectionMemoryReflectOptions).signal === undefined
+      && (callerOrOptions as ReflectionMemoryReflectOptions).caller === undefined;
+    if (looksLikeCaller) caller = callerOrOptions as MemoryCaller;
+    else if (callerOrOptions !== undefined) options = callerOrOptions as ReflectionMemoryReflectOptions;
+    if (maybeOptions !== undefined) options = { ...options, ...maybeOptions };
+    caller = caller ?? options.caller;
+    const session = options.session as import('./caller.ts').SessionLike | undefined;
+    return reflectMemory(this, input, caller, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(session === undefined ? {} : { session: session as never }),
+      ...(options.sessionId === undefined && typeof session?.id !== 'string' ? {} : { sessionId: options.sessionId ?? session!.id }),
+      ...(options.turn === undefined ? {} : { turn: options.turn }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
+      ...(options.trigger === undefined ? {} : { trigger: options.trigger }),
+    });
+  }
+  listReflectionEpisodes(filter: ReflectionEpisodeFilter = {}): readonly ReflectionEpisode[] { return listReflectionEpisodes(this, filter); }
+  getReflectionEpisode(id: string): ReflectionEpisode | undefined { return getReflectionEpisode(this, id); }
+  requestReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  /** Alias for requestReflection used by host lifecycle adapters. */
+  triggerReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  /** Alias for requestReflection; exactly the same idempotent eval job. */
+  enqueueReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  async runReflectionJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> {
+    return runEvalJobs(this, { ...options, kind: 'reflection' });
+  }
+  /** @internal Evaluation lifecycle bridge: schedule a background reflection for a new outcome. */
+  onTaskOutcomeCreated(outcome: TaskOutcome): void { scheduleOutcomeReflection(this, outcome); }
+  /** @internal Evaluation eval_jobs bridge: execute one reflection job. */
+  async runReflectionJob(job: EvalJob, nowDate: Date): Promise<ReflectionJobOutcome> { return executeReflectionJob(this, job, nowDate); }
+  /** @internal Evaluation eval_jobs bridge: mirror terminal/retry job state into the episode. */
+  onReflectionJobUpdated(job: EvalJob): void { syncReflectionJob(this, job); }
+  /** @internal Startup recovery bridge. */
+  recoverPendingReflections(): void { recoverReflections(this); }
+  /** @internal Startup recovery trigger for interrupted/unreflected outcomes. */
+  recoverReflectionsOnStartup(): void { recoverStartupReflections(this); }
 
   /** @internal Host wiring and lifecycle coordination. */
   detachLedger(): void {

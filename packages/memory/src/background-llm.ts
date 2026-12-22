@@ -28,7 +28,7 @@ export interface HostLlmLike {
   stream(options: HostLlmStreamOptions): AsyncIterable<unknown>;
 }
 
-export type BackgroundLlmOperation = 'extraction' | 'consolidation' | 'skill_draft';
+export type BackgroundLlmOperation = 'extraction' | 'consolidation' | 'skill_draft' | 'reflection';
 
 export interface BackgroundLlmCostEvent {
   readonly operation: BackgroundLlmOperation;
@@ -356,5 +356,9 @@ export class BackgroundLlmRuntime {
 
   completeForSkillDraft(request: Omit<BackgroundLlmRequest, 'operation'>): Promise<BackgroundLlmResult> {
     return this.complete({ ...request, operation: 'skill_draft' });
+  }
+
+  completeForReflection(request: Omit<BackgroundLlmRequest, 'operation'>): Promise<BackgroundLlmResult> {
+    return this.complete({ ...request, operation: 'reflection' });
   }
 }
