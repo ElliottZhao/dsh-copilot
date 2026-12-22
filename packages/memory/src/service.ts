@@ -63,6 +63,7 @@ import {
   type TaskExperienceSearchOptions,
   type TaskExperienceSearchResult,
   type TaskExperienceStatus,
+  type MemoryExternalEmbeddingStatus,
   type MemoryVectorEntry,
   type RememberInput,
   type RememberResult,
@@ -70,6 +71,7 @@ import {
   type RetrievalRebuildReport,
 } from './contracts.ts';
 import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow, TaskExperienceRow } from './ledger.ts';
+import { SILICONFLOW_CREDENTIAL_REF } from './external-embeddings.ts';
 import {
   GOVERNANCE_POLICY_ID,
   GOVERNANCE_POLICY_VERSION,
@@ -532,7 +534,13 @@ export class MemoryService {
   /** Visible binding consumed by the Typert Gateway source-mode discovery. */
   readonly typertRemote: { readonly service: object; readonly serviceKey: string; readonly namespace: string };
 
-  readonly config: ResolvedMemoryConfig;
+  private readonly configSource: () => ResolvedMemoryConfig;
+  /** Current resolved non-sensitive config (volatile fields are read anew on every access). */
+  get config(): ResolvedMemoryConfig { return this.configSource(); }
+  private externalEmbeddingRuntime: {
+    readonly refresh: () => Promise<void>;
+    readonly idle: () => Promise<void>;
+  } | undefined;
   private readonly degraded = new Set<string>();
   private readonly clock: () => Date;
   private ledger: MemoryLedger | undefined;
@@ -552,9 +560,9 @@ export class MemoryService {
   private skillsProviderRegistered = false;
   private skillProviderName: string | null = null;
 
-  constructor(ledger: MemoryLedger | undefined, config: ResolvedMemoryConfig, options: MemoryServiceOptions = {}) {
+  constructor(ledger: MemoryLedger | undefined, config: ResolvedMemoryConfig | (() => ResolvedMemoryConfig), options: MemoryServiceOptions = {}) {
     this.ledger = ledger;
-    this.config = config;
+    this.configSource = typeof config === 'function' ? config : () => config;
     this.clock = options.clock ?? (() => new Date());
     for (const reason of options.degraded ?? []) this.degraded.add(reason);
     if (ledger === undefined) this.degraded.add('ledger-unavailable');
@@ -692,7 +700,23 @@ export class MemoryService {
         expiredObserved: this.expiredObserved,
       },
       retrieval: this.getRetrievalStatus(),
+      externalEmbedding: this.getExternalEmbeddingStatus(),
     };
+  }
+
+  /** Host-wiring hook: the runtime reconciles config/credential changes with the embedding provider. */
+  setExternalEmbeddingRuntime(runtime: { readonly refresh: () => Promise<void>; readonly idle: () => Promise<void> } | undefined): void {
+    this.externalEmbeddingRuntime = runtime;
+  }
+
+  /** Reconcile the external embedding provider with current config and credential availability. */
+  async refreshExternalEmbeddings(): Promise<void> {
+    if (this.externalEmbeddingRuntime !== undefined) await this.externalEmbeddingRuntime.refresh();
+  }
+
+  /** Wait for event-triggered external-embedding reconciliations started so far. */
+  async whenExternalEmbeddingsSettled(): Promise<void> {
+    if (this.externalEmbeddingRuntime !== undefined) await this.externalEmbeddingRuntime.idle();
   }
 
   async whenIdle(): Promise<void> {
@@ -2048,6 +2072,7 @@ export class MemoryService {
     if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory proposal was not persisted');
     const record = this.toRecord(ledger, row, ledger.listRevisions(row.id));
     const adjudication = resolution.adjudication;
+    await this.syncRetrievalAfterWrite();
     if (resolution.conflict !== undefined) {
       return {
         accepted: true,
@@ -3045,6 +3070,24 @@ export class MemoryService {
     const retrieval = this.retrieval;
     if (retrieval !== undefined) await retrieval.recomputeVectors();
     return this.getRetrievalStatus();
+  }
+
+  /** Non-sensitive external embedding configuration and per-scope inference gates. */
+  getExternalEmbeddingStatus(): MemoryExternalEmbeddingStatus {
+    const config = this.config;
+    return {
+      enabled: config.embeddingEnabled,
+      provider: 'siliconflow',
+      model: config.embeddingModel,
+      dimension: config.embeddingDimension,
+      endpoint: config.embeddingEndpoint,
+      batchSize: config.embeddingBatchSize,
+      timeoutMs: config.embeddingTimeoutMs,
+      maxRetries: config.embeddingMaxRetries,
+      credentialRef: SILICONFLOW_CREDENTIAL_REF,
+      externalInference: config.externalInference,
+      offScopes: [...config.externalInferenceOffScopes],
+    };
   }
 
   getRetrievalStatus(): MemoryRetrievalStatus {

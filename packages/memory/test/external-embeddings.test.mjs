@@ -4,6 +4,15 @@ import {
   SiliconFlowEmbeddingProvider,
   resolveMemoryConfig,
 } from '../dist/index.js';
+import {
+  cleanupHome,
+  makeFakeSkills,
+  makeFakeTools,
+  makeTempHome,
+  memoryPlugin,
+  mountMemory,
+  withEnv,
+} from '../test-support/harness.mjs';
 
 const KEY = 'sk-fixture-abcdef1234567890';
 const PROVIDER_KEY_REF = 'SILICONFLOW_API_KEY';
@@ -29,6 +38,75 @@ function embeddingResponse(vectors, { shuffle = false } = {}) {
   let data = vectors.map((embedding, index) => ({ object: 'embedding', index, embedding }));
   if (shuffle) data = [...data].reverse();
   return jsonResponse({ object: 'list', data, model: 'BAAI/bge-m3', usage: { prompt_tokens: 4, total_tokens: 4 } });
+}
+
+
+function makeFakeCredentialService(initialKey, { source = 'file', writable = true } = {}) {
+  const state = { key: initialKey, resolves: 0, describes: 0, resolvesRefs: [] };
+  const service = {
+    async resolve(ref) {
+      state.resolves += 1;
+      state.resolvesRefs.push(ref);
+      return state.key === undefined || state.key === null ? undefined : { value: state.key, source };
+    },
+    async describe(ref) {
+      state.describes += 1;
+      const configured = state.key !== undefined && state.key !== null;
+      return { configured, writable, ...(configured ? { source } : {}) };
+    },
+    async set(ref, value) { state.key = value; },
+    async unset(ref) { state.key = undefined; },
+  };
+  return { service, state };
+}
+
+function vectorForText(text, dimension = 2) {
+  if (dimension === 2) {
+    if (text.includes('alpha') || text.includes('semantic-only-probe')) return [0.9, 0.1];
+    if (text.includes('beta')) return [0.1, 0.9];
+    if (text.includes('gamma')) return [0.5, 0.5];
+  }
+  return Array.from({ length: dimension }, (_, index) => (text.length % 7 + index) / 100);
+}
+
+function installEmbeddingFetch(handler) {
+  const previous = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ url: String(url), init, body });
+    if (handler !== undefined) return await handler({ url: String(url), init, body });
+    const input = body.input;
+    const data = input.map((text, index) => ({ object: 'embedding', index, embedding: vectorForText(text, 2) }));
+    return jsonResponse({ object: 'list', data, model: body.model });
+  };
+  return { calls, restore() { globalThis.fetch = previous; } };
+}
+
+function volatileUpdate(mounted, patch) {
+  const WRITE = Symbol.for('cosmokit.volatile.write');
+  const effective = mounted.fiber.effectiveConfig;
+  const candidate = memoryPlugin.Config(patch);
+  const paths = [];
+  for (const key of Object.keys(patch)) {
+    const ref = effective[key];
+    const source = candidate[key];
+    assert.equal(typeof ref.get, 'function', key + ' must be a volatile config reference');
+    ref[WRITE](source.get());
+    paths.push([key]);
+  }
+  mounted.fiber.ctx.emit('loader/volatile-update', paths);
+}
+
+async function mountWithKey({ config = {}, key = KEY } = {}) {
+  const credentials = makeFakeCredentialService(key);
+  const mounted = await mountMemory({
+    config: { embeddingDimension: 2, embeddingTimeoutMs: 1000, embeddingMaxRetries: 0, ...config },
+    tools: makeFakeTools(),
+    skills: makeFakeSkills(),
+    credentials: credentials.service,
+  });
+  return { ...mounted, credentials: credentials.state };
 }
 
 function makeProvider({ overrides = {}, fetchImpl, credential = KEY, credentialRef = (ref) => ref, resolveCalls = [], sleepCalls = [] } = {}) {
@@ -282,4 +360,234 @@ test('SiliconFlow adapter never sends secret-like text, never calls fetch withou
   const { provider } = makeProvider({ fetchImpl: fetchSpy });
   assert.deepEqual(await provider.embed([]), []);
   assert.equal(calls, 0);
+});
+
+test('host auto-enables BGE-M3 with a present key, resolves the ref per operation and sends only the minimal snippet', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  const fetchSpy = installEmbeddingFetch();
+  const mounted = await mountWithKey();
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const initial = service.getRetrievalStatus();
+    assert.equal(initial.vectors.available, true);
+    assert.equal(initial.vectors.active.model, 'BAAI/bge-m3');
+    assert.equal(initial.vectors.active.dimension, 2);
+    assert.equal(initial.vectors.active.textVersion, 'commitment.content.v1');
+    assert.equal(fetchSpy.calls.length, 0, 'mounting with an empty ledger must not call SiliconFlow');
+    assert.equal(mounted.credentials.resolves, 0, 'availability checks use describe, not a cached resolve');
+
+    const longToolOutput = 'FULL TOOL OUTPUT DO-NOT-SEND ' + 'x'.repeat(1600) + ' tool:call-1';
+    const alpha = await service.proposeCommitment({
+      kind: 'fact',
+      content: 'alpha vector kernel',
+      scope: 'user',
+      evidence: { sourceKind: 'tool_result', sourceRef: 'tool:call-1', excerpt: longToolOutput, sourceTrust: 'tool_result' },
+    }, caller);
+    assert.equal(alpha.accepted, true);
+    assert.equal(fetchSpy.calls.length, 1);
+    const beta = await service.rememberCandidate({ kind: 'fact', content: 'beta vector kernel', scope: 'user' }, caller);
+    assert.equal(beta.accepted, true);
+    assert.equal(fetchSpy.calls.length, 2);
+    for (const request of fetchSpy.calls) {
+      assert.equal(request.url, 'https://api.siliconflow.cn/v1/embeddings');
+      assert.equal(request.init.method, 'POST');
+      assert.equal(request.init.headers.Authorization, 'Bearer ' + KEY);
+      assert.deepEqual(Object.keys(request.body).sort(), ['input', 'model']);
+      assert.equal(request.body.model, 'BAAI/bge-m3');
+      assert.equal(request.body.input.length, 1, 'write-side sync embeds only the new snippet');
+      assert.equal(JSON.stringify(request.body).includes(KEY), false);
+    }
+    assert.deepEqual(fetchSpy.calls.map((request) => request.body.input), [['alpha vector kernel'], ['beta vector kernel']]);
+    assert.equal(JSON.stringify(fetchSpy.calls.map((request) => request.body)).includes('DO-NOT-SEND'), false);
+    assert.equal(JSON.stringify(fetchSpy.calls.map((request) => request.body)).includes('tool:call-1'), false);
+    assert.equal(JSON.stringify(fetchSpy.calls.map((request) => request.body)).includes(KEY), false);
+    assert.equal(mounted.credentials.resolves, 2, 'each embed operation resolves the host reference again');
+    assert.equal(mounted.credentials.resolvesRefs.every((ref) => ref === 'SILICONFLOW_API_KEY'), true);
+
+    const status = service.getRetrievalStatus();
+    assert.equal(status.vectors.fresh, 2);
+    assert.equal(status.vectors.pending, 0);
+    const metadata = service.listVectorMetadata();
+    assert.equal(metadata.length, 2);
+    assert.equal(metadata.every((entry) => entry.model === 'BAAI/bge-m3' && entry.dimension === 2 && entry.stale === false), true);
+    const recordsByContent = new Map([alpha.record, beta.record].map((record) => [record.content, record]));
+    for (const entry of metadata) {
+      const record = [...recordsByContent.values()].find((item) => item.id === entry.commitmentId);
+      assert.ok(record);
+      assert.match(entry.contentHash, /^[0-9a-f]{64}$/);
+    }
+
+    const semantic = await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.deepEqual(semantic.items.map((item) => item.id), [alpha.record.id, beta.record.id]);
+    assert.equal(fetchSpy.calls.length, 3);
+    assert.deepEqual(fetchSpy.calls[2].body, { model: 'BAAI/bge-m3', input: ['semantic-only-probe'] });
+    assert.equal(mounted.credentials.resolves, 3);
+    const visible = JSON.stringify(service.getStatus());
+    assert.equal(visible.includes(KEY), false, 'status responses never contain the credential value');
+    assert.equal(JSON.stringify(semantic).includes(KEY), false);
+
+    // Key rotation reaches the very next operation without re-setting the provider or restarting the plugin.
+    const rotated = '{{API_KEY_rotated9}}';
+    mounted.credentials.key = rotated;
+    const afterRotation = await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.deepEqual(afterRotation.items.map((item) => item.id), [alpha.record.id, beta.record.id]);
+    assert.equal(fetchSpy.calls.length, 4);
+    assert.equal(fetchSpy.calls[3].init.headers.Authorization, 'Bearer ' + rotated);
+    assert.equal(mounted.credentials.resolves, 4);
+    assert.equal(JSON.stringify(service.getStatus()).includes(rotated), false);
+
+    // Removing the key without an event still degrades that operation to local FTS instead of throwing.
+    mounted.credentials.key = undefined;
+    const beforeMissing = fetchSpy.calls.length;
+    const lexical = await service.search({ query: 'alpha', scope: 'user' }, caller);
+    assert.equal(lexical.items.some((item) => item.id === alpha.record.id), true);
+    assert.equal(fetchSpy.calls.length, beforeMissing, 'no request leaves the host without a credential');
+    mounted.credentials.key = rotated;
+    const recovered = await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.deepEqual(recovered.items.map((item) => item.id), [alpha.record.id, beta.record.id]);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('volatile config changes apply hot: a model switch fully recomputes and marks old vectors stale, other knobs and switches take effect without remount', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  const fetchSpy = installEmbeddingFetch(({ body }) => {
+    const oldModel = body.model === 'BAAI/bge-m3';
+    const data = body.input.map((text, index) => {
+      let embedding;
+      if (text.includes('semantic-only-probe')) embedding = [1, 0];
+      else if (oldModel) embedding = text.includes('beta') ? [0, 1] : [1, 0];
+      else embedding = text.includes('beta') ? [1, 0] : [0, 1];
+      return { index, embedding };
+    });
+    return jsonResponse({ data, model: body.model });
+  });
+  const mounted = await mountWithKey();
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const alpha = await service.rememberCandidate({ kind: 'fact', content: 'alpha hot kernel', scope: 'user' }, caller);
+    const beta = await service.rememberCandidate({ kind: 'fact', content: 'beta hot kernel', scope: 'user' }, caller);
+    assert.equal(fetchSpy.calls.length, 2);
+    const beforeSwitch = service.getRetrievalStatus();
+    assert.equal(beforeSwitch.vectors.active.model, 'BAAI/bge-m3');
+    const oldGeneration = beforeSwitch.vectors.active.generation;
+    const oldFirst = await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.deepEqual(oldFirst.items.map((item) => item.id), [alpha.record.id, beta.record.id]);
+
+    // The Loader volatile path commits new values into existing references, then emits loader/volatile-update.
+    const callsBeforeSwitch = fetchSpy.calls.length;
+    volatileUpdate(mounted, { embeddingModel: 'BAAI/bge-large-zh-v1.5' });
+    await service.whenExternalEmbeddingsSettled();
+    assert.equal(mounted.service, service, 'the plugin service instance is not remounted');
+    assert.equal(service.config.embeddingModel, 'BAAI/bge-large-zh-v1.5');
+    const switched = service.getRetrievalStatus();
+    assert.equal(switched.vectors.active.model, 'BAAI/bge-large-zh-v1.5');
+    assert.equal(switched.vectors.active.generation === oldGeneration, false);
+    assert.equal(switched.vectors.fresh, 2);
+    assert.equal(switched.vectors.stale, 2);
+    assert.equal(switched.vectors.pending, 0);
+    const metadata = service.listVectorMetadata();
+    const oldEntries = metadata.filter((entry) => entry.model === 'BAAI/bge-m3');
+    const newEntries = metadata.filter((entry) => entry.model === 'BAAI/bge-large-zh-v1.5');
+    assert.equal(oldEntries.length, 2);
+    assert.equal(oldEntries.every((entry) => entry.stale === true), true);
+    assert.equal(newEntries.length, 2);
+    assert.equal(newEntries.every((entry) => entry.stale === false && entry.dimension === 2), true);
+    const recomputeBodies = fetchSpy.calls.slice(callsBeforeSwitch).map((request) => request.body);
+    assert.equal(recomputeBodies.length, 1, 'the full recompute batches all pending commitments up to the configured limit');
+    assert.equal(recomputeBodies.every((body) => body.model === 'BAAI/bge-large-zh-v1.5'), true);
+    assert.deepEqual(recomputeBodies.flatMap((body) => body.input).sort(), ['alpha hot kernel', 'beta hot kernel']);
+    const newFirst = await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.deepEqual(newFirst.items.map((item) => item.id), [beta.record.id, alpha.record.id], 'old-model vectors must never mix into the new space');
+    assert.equal(newFirst.items.every((item) => item.flags.stale === false), true);
+
+    const callsBeforeKnobChange = fetchSpy.calls.length;
+    volatileUpdate(mounted, {
+      embeddingEndpoint: 'https://embed-new.example.test/api/',
+      embeddingBatchSize: 1,
+      embeddingTimeoutMs: 321,
+      embeddingMaxRetries: 4,
+    });
+    await service.whenExternalEmbeddingsSettled();
+    assert.equal(service.config.embeddingEndpoint, 'https://embed-new.example.test/api');
+    assert.equal(service.config.embeddingBatchSize, 1);
+    assert.equal(service.config.embeddingTimeoutMs, 321);
+    assert.equal(service.config.embeddingMaxRetries, 4);
+    assert.equal(fetchSpy.calls.length, callsBeforeKnobChange, 'same-space knob changes do not trigger a full recompute');
+    assert.equal(service.getRetrievalStatus().vectors.active.generation, switched.vectors.active.generation);
+    await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.equal(fetchSpy.calls.at(-1).url, 'https://embed-new.example.test/api/v1/embeddings');
+    assert.equal(fetchSpy.calls.at(-1).body.model, 'BAAI/bge-large-zh-v1.5');
+
+    const callsBeforeDisable = fetchSpy.calls.length;
+    volatileUpdate(mounted, { embeddingEnabled: false });
+    await service.whenExternalEmbeddingsSettled();
+    assert.equal(service.config.embeddingEnabled, false);
+    assert.equal(service.getRetrievalStatus().vectors.active, null);
+    const lexical = await service.search({ query: 'alpha hot', scope: 'user' }, caller);
+    assert.equal(lexical.items.some((item) => item.id === alpha.record.id), true);
+    assert.equal(fetchSpy.calls.length, callsBeforeDisable, 'disabled embedding makes no external requests');
+
+    volatileUpdate(mounted, { embeddingEnabled: true });
+    await service.whenExternalEmbeddingsSettled();
+    assert.equal(service.getRetrievalStatus().vectors.active.model, 'BAAI/bge-large-zh-v1.5');
+    const enabledAgain = await service.search({ query: 'semantic-only-probe', scope: 'user', limit: 2 }, caller);
+    assert.deepEqual(enabledAgain.items.map((item) => item.id), [beta.record.id, alpha.record.id]);
+    assert.equal(fetchSpy.calls.length, callsBeforeDisable + 1);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('credential presence events activate and deactivate the embedding provider without caching or leaking the value', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  const fetchSpy = installEmbeddingFetch();
+  const credentials = makeFakeCredentialService(undefined);
+  const mounted = await mountMemory({
+    config: { embeddingDimension: 2, embeddingTimeoutMs: 1000, embeddingMaxRetries: 0 },
+    tools: makeFakeTools(),
+    skills: makeFakeSkills(),
+    credentials: credentials.service,
+  });
+  try {
+    const service = mounted.service;
+    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    assert.equal(service.getRetrievalStatus().vectors.active, null);
+    const written = await service.rememberCandidate({ kind: 'fact', content: 'gamma lexical target', scope: 'user' }, caller);
+    assert.equal(written.accepted, true);
+    assert.equal(fetchSpy.calls.length, 0);
+    credentials.state.key = KEY;
+    mounted.fiber.ctx.emit('credentials/reference-updated', 'SILICONFLOW_API_KEY');
+    await service.whenExternalEmbeddingsSettled();
+    const activated = service.getRetrievalStatus();
+    assert.equal(activated.vectors.active.model, 'BAAI/bge-m3');
+    assert.equal(activated.vectors.fresh, 1);
+    assert.equal(fetchSpy.calls.length, 1);
+    assert.deepEqual(fetchSpy.calls[0].body, { model: 'BAAI/bge-m3', input: ['gamma lexical target'] });
+    assert.equal(JSON.stringify(service.getStatus()).includes(KEY), false);
+    credentials.state.key = undefined;
+    mounted.fiber.ctx.emit('credentials/reference-updated', 'SILICONFLOW_API_KEY');
+    await service.whenExternalEmbeddingsSettled();
+    assert.equal(service.getRetrievalStatus().vectors.active, null);
+    const lexical = await service.search({ query: 'gamma', scope: 'user' }, caller);
+    assert.equal(lexical.items.some((item) => item.id === written.record.id), true);
+    assert.equal(fetchSpy.calls.length, 1);
+  } finally {
+    await mounted.dispose();
+    fetchSpy.restore();
+    restore();
+    cleanupHome(home);
+  }
 });

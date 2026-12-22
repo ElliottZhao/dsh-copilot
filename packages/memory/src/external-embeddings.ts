@@ -321,3 +321,121 @@ function validateEmbeddingPayload(payload: unknown, expectedCount: number, dimen
   }
   return ordered as (readonly number[])[];
 }
+
+/** Minimal host credentials seam (`ctx.credentials`); only non-secret facts and per-operation resolution are used. */
+export interface HostCredentialService {
+  resolve?(ref: string): Promise<{ readonly value?: unknown } | undefined>;
+  describe?(ref: string): Promise<{ readonly configured?: unknown } | undefined>;
+}
+
+export interface ExternalEmbeddingServiceTarget {
+  setEmbeddingProvider(provider: MemoryEmbeddingProvider | undefined): Promise<unknown>;
+}
+
+export interface ExternalEmbeddingRuntimeDependencies {
+  readonly service: ExternalEmbeddingServiceTarget;
+  readonly getConfig: () => ResolvedMemoryConfig;
+  readonly getCredentials: () => HostCredentialService | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
+  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+}
+
+/**
+ * Host wiring between the non-sensitive config, the optional credentials service and MemoryService.
+ * Availability checks use describe() (never the secret); every real embed operation resolves the ref again.
+ * refresh() is serialized and never throws, so credential/config events cannot reject Host listeners.
+ */
+export class ExternalEmbeddingRuntime {
+  private readonly deps: ExternalEmbeddingRuntimeDependencies;
+  private pending: Promise<void> = Promise.resolve();
+  private active = false;
+  private disposed = false;
+
+  constructor(deps: ExternalEmbeddingRuntimeDependencies) {
+    this.deps = deps;
+  }
+
+  /** Reconcile the registered provider with the current config and credential availability. */
+  refresh(): Promise<void> {
+    const run = this.pending.then(() => this.apply(), () => this.apply());
+    this.pending = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** Wait for all refreshes started so far (including event-triggered ones). */
+  idle(): Promise<void> {
+    return this.pending;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+  }
+
+  private async apply(): Promise<void> {
+    if (this.disposed) return;
+    const config = this.deps.getConfig();
+    if (!config.embeddingEnabled || !config.externalInference) {
+      await this.deactivate();
+      return;
+    }
+    let available = false;
+    try {
+      available = await this.credentialAvailable();
+    } catch {
+      available = false;
+    }
+    if (this.disposed) return;
+    if (!available) {
+      await this.deactivate();
+      return;
+    }
+    const provider = new SiliconFlowEmbeddingProvider({
+      getConfig: this.deps.getConfig,
+      resolveCredential: (ref) => this.resolveCredential(ref),
+      ...(this.deps.fetch === undefined ? {} : { fetch: this.deps.fetch }),
+      ...(this.deps.sleep === undefined ? {} : { sleep: this.deps.sleep }),
+    });
+    try {
+      await this.deps.service.setEmbeddingProvider(provider);
+      this.active = true;
+    } catch {
+      this.active = false;
+    }
+  }
+
+  private async deactivate(): Promise<void> {
+    if (!this.active) return;
+    this.active = false;
+    try {
+      await this.deps.service.setEmbeddingProvider(undefined);
+    } catch { /* provider withdrawal is best effort */ }
+  }
+
+  private async credentialAvailable(): Promise<boolean> {
+    const ref = SILICONFLOW_CREDENTIAL_REF;
+    const service = this.deps.getCredentials();
+    if (service !== undefined) {
+      if (typeof service.describe !== 'function') return false;
+      const info = await service.describe(ref);
+      return info !== null && typeof info === 'object' && info.configured === true;
+    }
+    const env = this.deps.env ?? process.env;
+    const value = env[ref];
+    return typeof value === 'string' && value.trim().length > 0;
+  }
+
+  private async resolveCredential(ref: string): Promise<string | undefined> {
+    const service = this.deps.getCredentials();
+    if (service !== undefined) {
+      if (typeof service.resolve !== 'function') return undefined;
+      const resolved = await service.resolve(ref);
+      if (resolved === null || typeof resolved !== 'object') return undefined;
+      const value: unknown = resolved.value;
+      return typeof value === 'string' && value.length > 0 ? value : undefined;
+    }
+    const env = this.deps.env ?? process.env;
+    const value = env[ref];
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  }
+}

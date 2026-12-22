@@ -630,6 +630,21 @@ export interface MemorySkillRecord extends MemorySkillSummary {
   readonly content: string;
 }
 
+/** Non-sensitive view of the configured external embedding adapter and its inference gates. */
+export interface MemoryExternalEmbeddingStatus {
+  readonly enabled: boolean;
+  readonly provider: 'siliconflow';
+  readonly model: string;
+  readonly dimension: number;
+  readonly endpoint: string;
+  readonly batchSize: number;
+  readonly timeoutMs: number;
+  readonly maxRetries: number;
+  readonly credentialRef: string;
+  readonly externalInference: boolean;
+  readonly offScopes: readonly string[];
+}
+
 export interface MemoryStatusInfo {
   readonly ready: boolean;
   readonly degraded: readonly string[];
@@ -653,6 +668,7 @@ export interface MemoryStatusInfo {
     readonly expiredObserved: number;
   };
   readonly retrieval: MemoryRetrievalStatus;
+  readonly externalEmbedding: MemoryExternalEmbeddingStatus;
 }
 
 export interface MemoryConfig {
