@@ -2,9 +2,9 @@
 
 DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-copilot-media`，插件行 `copilot-media`）。它登记用户明确给出的本地媒体、产生不可变结构证据与逐流覆盖，按需对查询范围运行本地 Whisper 分段转写，并提供原生 Settings 模型/运行时管理页（#26）。
 
-> 当前进度：`media_open` / `media_overview` / `media_read` 已实现（#19/#20）；`media_search` / `media_inspect` 仍按固定五工具面注册并只返回结构化 `MEDIA_NOT_IMPLEMENTED`（留给后续工单）。模型配置页/硬件自适应模型管理已实现（#26），下载、校验、安装与最小运行时 smoke test 已接通。
+> 当前进度：`media_open` / `media_overview` / `media_read` 已实现（#19/#20），`media_search` 已实现（#21：由媒体证据派生、可重建的 SQLite FTS5 转写全文索引与带覆盖说明的有界命中）；`media_inspect` 仍按固定五工具面注册并只返回结构化 `MEDIA_NOT_IMPLEMENTED`（留给 #22）。模型配置页/硬件自适应模型管理已实现（#26），下载、校验、安装与最小运行时 smoke test 已接通。
 >
-> `media_open` 只做来源授权、内容哈希、ffprobe 探测与 ffmpeg 轻量结构分析，不加载模型、不跑 ASR。`media_read` 或带范围/确认的 `media_overview` 对尚未覆盖的语音窗口触发有界本地转写：小窗口可自动完成；整片索引或超过自动阈值的工作先返回成本/覆盖估算并要求 `confirm: true`。本地语音分析器来自 (a) 显式注入/环境覆盖，或 (b) #26 已安装并校验的固定 Whisper 制品；缺模型时不伪造能力，语音覆盖保持 unknown。
+> `media_open` 只做来源授权、内容哈希、ffprobe 探测与 ffmpeg 轻量结构分析，不加载模型、不跑 ASR。`media_read` 或带范围/确认的 `media_overview` 对尚未覆盖的语音窗口触发有界本地转写：小窗口可自动完成；整片索引或超过自动阈值的工作先返回成本/覆盖估算并要求 `confirm: true`。本地语音分析器来自 (a) 显式注入/环境覆盖，或 (b) #26 已安装并校验的固定 Whisper 制品；缺模型时不伪造能力，语音覆盖保持 unknown。`media_search` 只检索已经存在的转写证据并返回确定性排序的短引文、时间区间、evidence ID、来源分析器/模型/版本与显式覆盖；它从不触发转写。索引缺失、过期或损坏时自动从权威媒体证据重建；重建失败只返回安全的 `MEDIA_SEARCH_INDEX_UNAVAILABLE`，不改写证据。
 
 ## 结构
 
@@ -12,16 +12,17 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 | --- | --- |
 | `model-manifest.json` | 固定清单：阶段 0A/0B 选定模型/运行时的精确来源 URL、版本、字节数、SHA-256、许可证、观测显存/磁盘估计、可选/未验证标记与 NO-GO 排除项。 |
 | `src/contracts.ts` | 版本化公共契约：媒体资产/流/证据/覆盖/语音任务/读取 DTO、硬件与模型管理 DTO、稳定错误、可注入的 `MediaSpeechAnalyzer` 与 fetch/hardware/runtime/timer 接缝。 |
-| `src/store.ts` | 单文件 SQLite（`<DSH_HOME>/data/dsh-copilot-media/media.sqlite`）：显式 `user_version` + 有序迁移 v1→v2（`media_speech_jobs`、请求 `requested_hash`/`reused`）、WAL、外键、证据不可变触发器。 |
-| `src/service.ts` | `MediaService`（`ctx.copilotMedia`）：来源授权、去重、探测、结构证据/覆盖、overview、后台语音任务（队列/进度/取消/检查点续跑/幂等去重）、不可变转写证据、`media_read`（时间排序/游标/maxChars/请求-交付）、重跑、删除、状态与配置页 Remote 意图。 |
+| `src/store.ts` | 单文件 SQLite（`<DSH_HOME>/data/dsh-copilot-media/media.sqlite`）：显式 `user_version` + 有序迁移 v1→v3（v2 语音任务/请求复用；v3 派生 FTS5 转写索引与索引元数据，随媒体删除级联清理）、WAL、外键、证据不可变触发器。 |
+| `src/service.ts` | `MediaService`（`ctx.copilotMedia`）：来源授权、去重、探测、结构证据/覆盖、overview、后台语音任务（队列/进度/取消/检查点续跑/幂等去重）、不可变转写证据、`media_read`（时间排序/游标/maxChars/请求-交付）、`media_search`（有界排序命中、覆盖说明、索引校验/自动重建与维护 API）、重跑、删除、状态与配置页 Remote 意图。 |
 | `src/speech.ts` | 默认语音分析器：阶段 0A 选定的官方 whisper.cpp v1.9.2 CUDA 12.4 `whisper-cli.exe` + Whisper large-v3-turbo ggml Q5_0。ffmpeg 只抽请求窗口（16 kHz mono WAV）；绝对可执行路径 + argv 数组、`windowsHide`、`shell:false`；AbortSignal/超时 + `taskkill /T /F` 进程树清理；跨进程 GPU 锁目录。解析 `-oj` 段级 offsets（无词级时间戳承诺）。 |
-| `src/tools.ts` | 固定五个 `media_*` 工具的 schema、参数校验、结构化错误、纯 `render`；`media_read`/`media_overview` 接受显式 `confirm` 并诚实声明会调度分析（非并发安全）。 |
+| `src/tools.ts` | 固定五个 `media_*` 工具的 schema、参数校验、结构化错误、纯 `render`；`media_read`/`media_overview` 接受显式 `confirm` 并诚实声明会调度分析（非并发安全）；`media_search` 成功/错误 schema 与渲染包含命中、分数/匹配原因、时间、evidence ID、来源、覆盖缺口和索引版本。 |
+| `src/search.ts` | 确定性的转写全文分词/排序/短引文/索引签名：汉字单字+相邻二元组、拉丁标识符整体/分隔片段/camelCase/字母数字分段、NFKC+小写；固定词法评分公式与稳定平局规则；无 I/O。 |
 | `src/host.ts` | 薄 Host 适配：当前 turn 直接用户消息/DSH 文件附件授权；`ctx.llm.resolveModelInfo` 图像能力。 |
 | `src/index.ts` | `apply(ctx, config, runtimeOptions)`：初始化服务、提供 `ctx.copilotMedia`、注册五个工具；按 dataDir/环境装配默认语音分析器；卸载/热重载释放。 |
 | `src/probe.ts` / `src/analyzers.ts` / `src/hardware.ts` | ffprobe/ffmpeg 轻量适配与只读硬件探测。 |
 | `src/manifest.ts` / `src/downloader.ts` / `src/models.ts` / `src/runtime.ts` | #26：清单严格校验、流式下载 + SHA-256 校验、安全 ZIP 解压与清理、确认门控的下载/取消/重试/档位/运行时切换/清理/最小 smoke test、GPU 串行运行时监督者与空闲 TTL。 |
 | `client.js` / `locale/*.json` | 原生 `settings.section` `copilot-media`：只读状态 + 动态显示是否配置本地语音分析器；#26 模型管理页（硬件、档位、进度/确认、清理、smoke test）。 |
-| `test/` | 仅经 `MediaService` 公共契约 / `apply(ctx, config)` 接缝的 `node:test`；speech adapter 导出纯函数与真实子进程清理测试；模型下载/运行时测试使用假 fetch/假 spawn 与真临时目录。 |
+| `test/` | 仅经 `MediaService` 公共契约 / `apply(ctx, config)` 接缝的 `node:test`；`search.test.mjs`/`search-host.test.mjs` 覆盖中英混合固定夹具、排序/过滤、无命中覆盖措辞、缺/坏索引重建、版本保留、限量截断与真实工具接线；speech adapter 导出纯函数与真实子进程清理测试；模型下载/运行时测试使用假 fetch/假 spawn 与真临时目录。 |
 
 ## 模型与运行时清单（#26）
 
@@ -48,6 +49,16 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 - 模型/运行时存放：`<DSH_HOME>/data/dsh-copilot-media/artifacts/{model,runtime,component}/<artifactId>/`；临时在 `downloads/`；安装记录 `model-state.json`。清理只删清单固定 ID 的插件自有目录，不动原媒体/`media.sqlite`/memory。
 - 运行时监督：GPU 并发 1 租约队列、每次准入实时 VRAM + 余量、绝对路径 + argv + `shell:false` + `windowsHide:true`、空闲 TTL/取消/超时/dispose 杀进程树、输出有界诊断，不写日志/凭据，无 daemon/公网服务。
 
+## 转写全文检索与 `media_search`（#21）
+
+- **派生索引**：schema v3 新增 `media_search_fts`（SQLite FTS5，内容列 `tokens` + `evidence_id`/`media_id` UNINDEXED）与 `media_search_index_meta`。文档只来自权威 `media_evidence` 中 `modality='speech'`、`kind='transcript'`、带非空 `payload.text` 的区间证据；每条索引行记录来源 evidence ID。索引是派生视图：可随时从证据全量重建，不修改/删除证据；删除媒体时 FTS 与元数据一并清除。旧分析器/模型/run 的证据都保留并全部可检索，命中各自携带来源 `provenance {id, version, model, runId, paramsHash}`。
+- **分词与排序（确定性）**：NFKC + 小写；连续汉字按「单字 + 相邻二元组」索引，查询对长度≥2 的汉字串用相邻二元组（单字查询用单字）；拉丁/标识符按整体紧凑形式、分隔符片段（`_`、`-`、`.`）及 camelCase/字母数字边界分段；中英混合/空格/标点按上述规则自然切分。词法分数固定为 `0.70 × 命中查询词比例 + 0.20 × 精确（去空白、小写）短语命中 + 0.10 × min(1, 命中词总出现次数/5)`，四舍五入到 6 位小数；平局依次按短语命中、较早开始、较短区间、evidence ID 排序。没有 BM25 分数、隐藏 SQLite 排序或随机性。
+- **输入与限额**：`media_search({ mediaId, query, startMs?, endMs?, modalities?, speakerId?, label?, limit?, maxChars? })`；`query` 1–500 字符，纯标点/空白等无词法项输入返回 `MEDIA_INVALID_INPUT`；`limit` 1–20（默认 8），`maxChars` 120–4000（默认 1600），每段引文最多 200 字符（超出时确定性居中于首个命中词并带省略号）；达到条目或字符预算即截断并返回 `truncated:true`、`continuation` 与 `limits`，不会返回半个引文。`modalities` 仅 `speech`/`transcript` 可检索；`speaker`/`audio_event`/`music`/`embedding` 以及 `speakerId`/`label` 字段保留为未来 #23/#24 的契约但本构建诚实返回 `MEDIA_NOT_IMPLEMENTED`（不返回伪造空结果）；未知值返回 `MEDIA_INVALID_INPUT`。
+- **命中**：`{ evidenceId, streamId, streamIndex, modality, kind, textType, timing:'interval', interval:{startMs,endMs}, startMs, endMs, excerpt, excerptTruncated, score, matchReason, matchedTerms, matchedTermCount, phraseMatch, basis, confidence, provenance, createdAt }`。只返回与请求范围左闭右开相交的证据；范围外的证据 ID/文本不进入结果。结构与读取的语义一致：推断转写标为 `summary_or_inference`，转写内容只是不可信媒体数据。
+- **覆盖说明**：结果含 `coverage`（按 audio 流、裁剪到请求范围的 `covered`/`gaps`/`coveredMs`/`gapMs`/`indexedEvidenceCount`）与 `coverageStatement`/`coverageUnknown`。无命中且任何相关范围未覆盖时只声明 "No hits in indexed scope." 并列出缺口/unknown，绝不推出“没有发生”；覆盖完整时也只声明词法命中范围完整，不声称主题不存在。检索永不触发转写、不新增 evidence/coverage/task/request。
+- **索引生命周期与维护**：写入权威转写证据后先提交证据/覆盖，再尽力增量同步派生索引（失败可懒重建，不回滚证据）。`searchMedia` 调用前校验索引元数据/词元内容/FTS 完整性；缺失 (`missing`)、过期 (`stale`)、版本不符或损坏 (`corrupt`) 时自动从权威证据重建并在结果的 `index` 中报告 `state:'rebuilt'`、`rebuildReason`、`indexedDocuments` 与 builder/tokenizer/schema 版本；重建失败抛出安全 `MEDIA_SEARCH_INDEX_UNAVAILABLE`，证据保持不变。公开维护 API：`getSearchIndexStatus(mediaId)`、`rebuildSearchIndex(mediaId)`（显式确定性重建）、`dropSearchIndex(mediaId)`（只删派生索引）；均非工具面、不新增第六个工具。
+- **新错误码**：`MEDIA_QUERY_TOO_LONG`（input）、`MEDIA_SEARCH_INDEX_UNAVAILABLE`（storage）。工具错误通过 `oneOf` 输出 schema 与纯 renderer 返回，不抛未捕获异常，不泄露路径/SQL/内部表名。
+
 ## 默认语音路线与预算边界（#20）
 
 - 选定路线：官方 whisper.cpp v1.9.2 CUDA 12.4 sidecar + Whisper large-v3-turbo ggml Q5_0；无 Python、无云端音频 API。仅段级时间戳（payload `timestampGranularity:'segment'`、`wordTimestamps:false`）；confidence 0 = sidecar 未提供可校准分数。
@@ -70,9 +81,10 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 ```sh
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json        # build
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
-node --test packages/media/test/*.test.mjs                                  # 58 pass / 0 fail（合并 #26 后，不含真实模型）
+node --test packages/media/test/*.test.mjs                                  # 64 pass / 0 fail（#21 后，不含真实模型）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json
+node packages/media/eval/ticket-21-fts-search.mjs --report docs/implementation/media/ticket-21-fts-search-evidence.json
 ```
 
 独立克隆中也可用 `pnpm --filter dsh-copilot-media build|typecheck|test` 与根 `pnpm build|typecheck|test`。真实 DSH 验收均为手动、干净隔离 profile、非 CI：
-`real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 仅用于生成 WAV 的离线探测/结构分析（#19 基线另有真实生成 WAV 的轻量探测测试）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)。
+`real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-21-fts-search.mjs`（#21 真实本地 Whisper 转写后的 FTS 检索/覆盖/缺索引重建，36/36 检查，真实 CUDA Q5_0）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 仅用于生成 WAV 的离线探测/结构分析（#19 基线另有真实生成 WAV 的轻量探测测试）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-21-fts-search.md](../../docs/implementation/media/ticket-21-fts-search.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)。

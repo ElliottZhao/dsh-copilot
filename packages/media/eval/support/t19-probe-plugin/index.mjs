@@ -44,6 +44,19 @@ export function apply(ctx) {
             res.end(JSON.stringify({ ok: true, result }, (_key, value) => typeof value === 'bigint' ? String(value) : value));
             return;
           }
+          if (op === 'searchIndex') {
+            const service = ctx.get('copilotMedia');
+            const action = url.searchParams.get('action');
+            const mediaId = url.searchParams.get('mediaId') || '';
+            if (!service) { res.statusCode = 404; res.end(JSON.stringify({ ok: false, error: 'no-media-service' })); return; }
+            try {
+              if (action === 'status') res.end(JSON.stringify({ ok: true, value: await service.getSearchIndexStatus(mediaId) }));
+              else if (action === 'drop') res.end(JSON.stringify({ ok: true, value: await service.dropSearchIndex(mediaId) }));
+              else if (action === 'rebuild') res.end(JSON.stringify({ ok: true, value: await service.rebuildSearchIndex(mediaId) }));
+              else { res.statusCode = 400; res.end(JSON.stringify({ ok: false, error: 'unknown-search-index-action' })); }
+            } catch (error) { res.statusCode = 200; res.end(JSON.stringify({ ok: false, code: error && error.code ? error.code : 'search-index-probe-failed', message: String(error && error.message ? error.message : error).slice(0, 200) })); }
+            return;
+          }
           if (op === 'agent') {
             const agents = ctx.get('agents');
             const agent = agents && agents.get(url.searchParams.get('sessionId'));

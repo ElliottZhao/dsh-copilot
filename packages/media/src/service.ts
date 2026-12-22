@@ -15,6 +15,19 @@ import {
   MEDIA_READ_MAX_MAX_CHARS,
   MEDIA_READ_MIN_MAX_CHARS,
   MEDIA_READ_NOTICE,
+  MEDIA_SEARCH_DEFAULT_ITEMS,
+  MEDIA_SEARCH_DEFAULT_MAX_CHARS,
+  MEDIA_SEARCH_EXCERPT_MAX_CHARS,
+  MEDIA_SEARCH_INDEX_ID,
+  MEDIA_SEARCH_INDEX_SCHEMA_VERSION,
+  MEDIA_SEARCH_INDEX_SCOPE,
+  MEDIA_SEARCH_INDEX_VERSION,
+  MEDIA_SEARCH_MAX_ITEMS,
+  MEDIA_SEARCH_MAX_MAX_CHARS,
+  MEDIA_SEARCH_MIN_MAX_CHARS,
+  MEDIA_SEARCH_NOTICE,
+  MEDIA_SEARCH_TOKENIZER_ID,
+  MEDIA_SEARCH_TOKENIZER_VERSION,
   MEDIA_SPEECH_UNCONFIGURED_NOTE,
   MEDIA_UNIMPLEMENTED_NOTICE,
   MEDIA_DB_FILE_NAME,
@@ -62,6 +75,15 @@ import {
   type MediaRuntimeStatus,
   type MediaModelManifest,
   type MediaSearchInput,
+  type MediaSearchCoverage,
+  type MediaSearchCoverageGap,
+  type MediaSearchCoverageStream,
+  type MediaSearchHit,
+  type MediaSearchIndexInfo,
+  type MediaSearchIndexStatus,
+  type MediaSearchIndexDropResult,
+  type MediaSearchRequested,
+  type MediaSearchResult,
   type MediaSemanticCatalog,
   type MediaSemanticItem,
   type MediaServiceCounts,
@@ -92,6 +114,8 @@ import {
   type MediaCoverageRow,
   type MediaEvidenceRow,
   type MediaRequestRow,
+  type MediaSearchIndexDocRow,
+  type MediaSearchIndexMetaRow,
   type MediaSpeechJobPatch,
   type MediaSpeechJobRow,
   type MediaSpeechWindow,
@@ -102,6 +126,15 @@ import { createManagedSpeechAnalyzer, MEDIA_SPEECH_FALLBACK_ROUTES, MEDIA_SPEECH
 import { MediaModelManager } from './models.ts';
 import { loadBuiltInMediaManifest } from './manifest.ts';
 import { defaultMediaFetch } from './downloader.ts';
+import {
+  compareMediaSearchHits,
+  mediaSearchDocsSignature,
+  prepareMediaSearchQuery,
+  scoreMediaSearchText,
+  searchIndexTokens,
+  type MediaSearchIndexDoc,
+  type MediaSearchQueryInfo,
+} from './search.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Small generic helpers
@@ -188,6 +221,7 @@ function sumIntervals(ranges: readonly MediaInterval[]): number {
 
 const STREAM_KINDS: readonly MediaStreamKind[] = ['audio', 'video', 'subtitle', 'data', 'attachment', 'unknown'];
 const MODALITIES: readonly MediaModality[] = ['speech', 'audio_event', 'music', 'visual', 'ocr', 'av'];
+const SEARCH_MODALITY_VALUES: readonly string[] = ['speech', 'transcript', 'speaker', 'audio_event', 'music', 'embedding'];
 
 function isStreamKind(value: unknown): value is MediaStreamKind { return typeof value === 'string' && (STREAM_KINDS as readonly string[]).includes(value); }
 function isModality(value: unknown): value is MediaModality { return typeof value === 'string' && (MODALITIES as readonly string[]).includes(value); }
@@ -341,6 +375,19 @@ interface ReadCandidate {
   readonly sourceTruncated: boolean;
   readonly startMs: number;
   readonly endMs: number;
+}
+
+interface MediaSearchSearchableDoc {
+  readonly evidenceId: string;
+  readonly indexTokens: string;
+  readonly text: string;
+}
+
+interface SearchIndexStateInspection {
+  readonly state: 'ready' | 'missing' | 'stale' | 'corrupt';
+  readonly reason: string | null;
+  readonly meta: MediaSearchIndexMetaRow | undefined;
+  readonly storedDocs: readonly MediaSearchIndexDocRow[];
 }
 
 interface ReadCursorPayload {
@@ -585,6 +632,7 @@ export class MediaService {
       }
       throw error;
     }
+    this.syncSearchIndexEvidence(mediaId, evidence);
     gate.check();
     const asset = store.getAsset(mediaId);
     if (asset === undefined) throw new MediaError('MEDIA_INTERNAL_ERROR', 'media asset was not persisted');
@@ -776,12 +824,358 @@ export class MediaService {
 
   // ---- Registered but intentionally unimplemented tool surfaces (#21-#22 complete them without changing the surface) ----
 
-  async searchMedia(input: MediaSearchInput, options: MediaOperationOptions = {}): Promise<MediaUnavailableResult> {
-    createGate(this.clock, options).check();
-    this.validateSearchInput(input);
-    this.requireExistingAsset(input.mediaId);
-    return freezeDeep(this.unimplemented('media_search'));
+  // ---- Public contract: media_search and derived read-only maintenance (never modifies evidence) ----
+
+  async searchMedia(input: MediaSearchInput, options: MediaOperationOptions = {}): Promise<MediaSearchResult> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    if (!isRecord(input)) throw invalid('media_search input must be an object');
+    const mediaId = requireString(input.mediaId, 'mediaId', 128);
+    if (typeof input.query !== 'string' || input.query.length === 0) throw invalid('query must be a non-empty string');
+    if (input.query.length > 500) throw new MediaError('MEDIA_QUERY_TOO_LONG', 'query exceeds the 500-character search limit');
+    const { startMs, endMs } = validateRangeArgs(input.startMs, input.endMs);
+    const queryInfo = prepareMediaSearchQuery(input.query);
+    if (queryInfo.terms.length === 0) throw invalid('query contains no searchable terms');
+    let modalities: readonly MediaModality[] | null = null;
+    if (input.modalities !== undefined) {
+      if (!Array.isArray(input.modalities) || input.modalities.length === 0 || input.modalities.length > 8) throw invalid('modalities must be a non-empty array of at most 8 search modality names');
+      for (const raw of input.modalities) {
+        if (typeof raw !== 'string' || !SEARCH_MODALITY_VALUES.includes(raw)) throw invalid('modalities contains an unknown search modality');
+        if (raw !== 'transcript' && raw !== 'speech') {
+          const label = raw.slice(0, 64);
+          throw new MediaError('MEDIA_NOT_IMPLEMENTED', 'search modality filter "' + label + '" is not available in this build because no ' + label + ' index exists; no search was performed');
+        }
+      }
+      modalities = Object.freeze(['speech'] as MediaModality[]);
+    }
+    if (input.speakerId !== undefined) {
+      if (typeof input.speakerId !== 'string' || input.speakerId.length === 0 || input.speakerId.length > 128) throw invalid('speakerId must be a non-empty string of at most 128 characters');
+      throw new MediaError('MEDIA_NOT_IMPLEMENTED', 'speakerId filtering is not available in this build because no speaker index exists; no search was performed');
+    }
+    if (input.label !== undefined) {
+      if (typeof input.label !== 'string' || input.label.length === 0 || input.label.length > 128) throw invalid('label must be a non-empty string of at most 128 characters');
+      throw new MediaError('MEDIA_NOT_IMPLEMENTED', 'label filtering is not available in this build because no sound-label or music-label index exists; no search was performed');
+    }
+    let limit = MEDIA_SEARCH_DEFAULT_ITEMS;
+    if (input.limit !== undefined) {
+      if (!isInt(input.limit) || input.limit < 1 || input.limit > MEDIA_SEARCH_MAX_ITEMS) throw invalid('limit must be an integer from 1 to ' + MEDIA_SEARCH_MAX_ITEMS);
+      limit = input.limit;
+    }
+    let maxChars = MEDIA_SEARCH_DEFAULT_MAX_CHARS;
+    if (input.maxChars !== undefined) {
+      if (!isInt(input.maxChars) || input.maxChars < MEDIA_SEARCH_MIN_MAX_CHARS || input.maxChars > MEDIA_SEARCH_MAX_MAX_CHARS) throw invalid('maxChars must be an integer from ' + MEDIA_SEARCH_MIN_MAX_CHARS + ' to ' + MEDIA_SEARCH_MAX_MAX_CHARS);
+      maxChars = input.maxChars;
+    }
+    const store = this.requireStore();
+    const asset = store.getAsset(mediaId);
+    if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const durationMs = asset.duration_ms;
+    const range = resolveRange(startMs, endMs, durationMs);
+    const streams = store.listStreams(mediaId).map((row) => this.parseStoredStream(row));
+    const streamsById = new Map(streams.map((stream) => [stream.streamId, stream]));
+    const coverageRows = store.listCoverage(mediaId);
+    const allEvidence = store.listEvidence(mediaId);
+    const searchableRows: { readonly row: MediaEvidenceRow; readonly doc: MediaSearchSearchableDoc }[] = [];
+    for (const row of allEvidence) {
+      const doc = this.searchableDocFromEvidence(row);
+      if (doc !== undefined) searchableRows.push({ row, doc });
+    }
+    const expectedDocs: MediaSearchIndexDoc[] = searchableRows
+      .map(({ doc }) => ({ evidenceId: doc.evidenceId, tokens: doc.indexTokens }))
+      .sort((a, b) => (a.evidenceId < b.evidenceId ? -1 : (a.evidenceId > b.evidenceId ? 1 : 0)));
+    gate.check();
+    const ensured = this.ensureSearchIndex(mediaId, expectedDocs);
+    let indexInfo = ensured.info;
+    let candidateIds: string[];
+    try {
+      candidateIds = store.searchSearchIndex(mediaId, queryInfo.ftsExpression);
+    } catch {
+      try {
+        const builtAt = this.rebuildSearchIndexNow(mediaId, expectedDocs);
+        indexInfo = this.searchIndexInfo('rebuilt', true, 'corrupt', expectedDocs.length, builtAt);
+        candidateIds = store.searchSearchIndex(mediaId, queryInfo.ftsExpression);
+      } catch {
+        throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'the derived transcript search index is unavailable and could not be rebuilt; authoritative media evidence is unchanged');
+      }
+    }
+    const searchableById = new Map(searchableRows.map((entry) => [entry.row.evidence_id, entry]));
+    const scored: MediaSearchHit[] = [];
+    for (const evidenceId of candidateIds) {
+      const entry = searchableById.get(evidenceId);
+      if (entry === undefined) continue;
+      const { row, doc } = entry;
+      const rowStart = row.start_ms;
+      const rowEnd = row.end_ms;
+      if (rowStart === null || rowEnd === null) continue;
+      if (!(rowStart < range.endMs && rowEnd > range.startMs)) continue;
+      if (row.modality !== 'speech' || row.kind !== 'transcript') continue;
+      const stream = streamsById.get(row.stream_id);
+      if (stream === undefined) continue;
+      const scoredText = scoreMediaSearchText(doc.text, queryInfo);
+      if (scoredText === undefined || scoredText.matchedTermCount === 0) continue;
+      const provenance = { id: row.analyzer_id, version: row.analyzer_version, model: row.analyzer_model, runId: row.run_id, paramsHash: row.params_hash };
+      scored.push({
+        evidenceId: row.evidence_id, streamId: row.stream_id, streamIndex: stream.streamIndex, modality: 'speech', kind: row.kind,
+        textType: readTextType(row), timing: 'interval', interval: { startMs: rowStart, endMs: rowEnd }, startMs: rowStart, endMs: rowEnd,
+        excerpt: scoredText.excerpt, excerptTruncated: scoredText.excerptTruncated, score: scoredText.score, matchReason: scoredText.matchReason,
+        matchedTerms: scoredText.matchedTerms, matchedTermCount: scoredText.matchedTermCount, phraseMatch: scoredText.phraseMatch,
+        basis: row.basis === 'inferred' ? 'inferred' : 'observed', confidence: row.confidence, provenance, createdAt: row.created_at,
+      });
+    }
+    scored.sort(compareMediaSearchHits);
+    const total = scored.length;
+    const hits: MediaSearchHit[] = [];
+    let usedChars = 0;
+    for (const hit of scored) {
+      if (hits.length >= limit) break;
+      const remaining = maxChars - usedChars;
+      if (remaining <= 0) break;
+      let excerpt = hit.excerpt;
+      let excerptTruncated = hit.excerptTruncated;
+      if (excerpt.length > remaining) break;
+      if (excerpt.length === 0) break;
+      hits.push({ ...hit, excerpt, excerptTruncated });
+      usedChars += excerpt.length;
+    }
+    const truncated = hits.length < total;
+    const searchableInRange = searchableRows.filter(({ row }) => row.start_ms !== null && row.end_ms !== null && row.start_ms < range.endMs && row.end_ms > range.startMs);
+    const coverage = this.buildSearchCoverage(streams, coverageRows.filter((row) => row.modality === 'speech'), range, searchableInRange);
+    const hasAudio = streams.some((stream) => stream.kind === 'audio');
+    let coverageStatement: string;
+    if (hits.length === 0) {
+      if (!hasAudio) coverageStatement = 'No hits in indexed scope. This media has no audio stream with speech coverage to search; no claim is made about other modalities.';
+      else if (!coverage.complete) coverageStatement = 'No hits in indexed scope. Coverage of the requested range is incomplete: uncovered ranges remain unknown; this is not evidence that nothing occurred.';
+      else coverageStatement = 'No hits in indexed scope. Coverage of the requested range is complete for speech analysis; this is only a lexical result over indexed transcript text, not proof that a topic was never mentioned.';
+    } else if (!coverage.complete) {
+      coverageStatement = 'Returned ' + hits.length + ' of ' + total + ' matching indexed transcript item(s). Coverage of the requested range is incomplete; uncovered ranges remain unknown.';
+    } else {
+      coverageStatement = 'Returned ' + hits.length + ' of ' + total + ' matching indexed transcript item(s). Coverage of the requested range is complete for speech analysis.';
+    }
+    const requested: MediaSearchRequested = { mediaId, query: input.query, range, modalities, speakerId: null, label: null, limit, maxChars };
+    const result: MediaSearchResult = {
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true, tool: 'media_search', status: hits.length === 0 ? 'no_hits' : 'ok',
+      mediaId, durationMs, range, hits, total, returned: hits.length, truncated,
+      continuation: truncated ? 'Result is bounded to ' + hits.length + ' of ' + total + ' matching hit(s). Narrow startMs/endMs or raise limit/maxChars to see more; hits are ranked by score, not by time.' : null,
+      limits: { items: limit, defaultItems: MEDIA_SEARCH_DEFAULT_ITEMS, maxItems: MEDIA_SEARCH_MAX_ITEMS, maxChars, usedChars, excerptMaxChars: MEDIA_SEARCH_EXCERPT_MAX_CHARS },
+      requested, coverage, coverageStatement, coverageUnknown: !coverage.complete, index: indexInfo, notice: MEDIA_SEARCH_NOTICE,
+    };
+    gate.check();
+    return freezeDeep(result);
   }
+
+  /** Inspect the derived index state without modifying it; authoritative evidence is never changed by index maintenance. */
+  async getSearchIndexStatus(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaSearchIndexStatus> {
+    createGate(this.clock, options).check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const expectedDocs = this.expectedSearchDocs(id);
+    const inspection = this.inspectSearchIndexState(id, expectedDocs);
+    return freezeDeep(this.searchIndexStatus(id, expectedDocs.length, inspection, false));
+  }
+
+  /** Explicitly rebuild one media asset's derived index from authoritative media evidence. */
+  async rebuildSearchIndex(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaSearchIndexStatus> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const expectedDocs = this.expectedSearchDocs(id);
+    this.rebuildSearchIndexNow(id, expectedDocs);
+    gate.check();
+    const inspection = this.inspectSearchIndexState(id, expectedDocs);
+    return freezeDeep(this.searchIndexStatus(id, expectedDocs.length, inspection, true));
+  }
+
+  /** Drop only the disposable derived index for one asset. Evidence, coverage, sources and the original file stay intact. */
+  async dropSearchIndex(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaSearchIndexDropResult> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    let dropped = false;
+    try { dropped = store.deleteSearchIndexForMedia(id); }
+    catch {
+      try { store.resetSearchIndexTable(); dropped = true; }
+      catch { throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'the derived search index could not be dropped; authoritative media evidence is unchanged'); }
+    }
+    gate.check();
+    return freezeDeep({ contractVersion: MEDIA_CONTRACT_VERSION, ok: true as const, mediaId: id, dropped });
+  }
+
+  private searchableDocFromEvidence(row: MediaEvidenceRow): MediaSearchSearchableDoc | undefined {
+    if (row.modality !== 'speech' || row.kind !== 'transcript' || row.timing_kind !== 'interval' || row.start_ms === null || row.end_ms === null) return undefined;
+    const payload = this.parseJsonRecord(row.payload_json);
+    if (typeof payload.text !== 'string') return undefined;
+    const text = payload.text.trim();
+    if (text.length === 0) return undefined;
+    const indexTokens = searchIndexTokens(text);
+    if (indexTokens.length === 0) return undefined;
+    return { evidenceId: row.evidence_id, indexTokens, text };
+  }
+
+  private expectedSearchDocs(mediaId: string): MediaSearchIndexDoc[] {
+    const store = this.requireStore();
+    const docs: MediaSearchIndexDoc[] = [];
+    for (const row of store.listEvidence(mediaId)) {
+      const doc = this.searchableDocFromEvidence(row);
+      if (doc !== undefined) docs.push({ evidenceId: doc.evidenceId, tokens: doc.indexTokens });
+    }
+    docs.sort((a, b) => (a.evidenceId < b.evidenceId ? -1 : (a.evidenceId > b.evidenceId ? 1 : 0)));
+    return docs;
+  }
+
+  private searchIndexMetaMatches(meta: MediaSearchIndexMetaRow): boolean {
+    return meta.index_id === MEDIA_SEARCH_INDEX_ID && meta.index_version === MEDIA_SEARCH_INDEX_VERSION
+      && meta.tokenizer_id === MEDIA_SEARCH_TOKENIZER_ID && meta.tokenizer_version === MEDIA_SEARCH_TOKENIZER_VERSION
+      && meta.schema_version === MEDIA_SEARCH_INDEX_SCHEMA_VERSION;
+  }
+
+  private searchIndexMeta(mediaId: string, docs: readonly MediaSearchIndexDoc[], builtAt: string): MediaSearchIndexMetaRow {
+    return {
+      media_id: mediaId, index_id: MEDIA_SEARCH_INDEX_ID, index_version: MEDIA_SEARCH_INDEX_VERSION,
+      tokenizer_id: MEDIA_SEARCH_TOKENIZER_ID, tokenizer_version: MEDIA_SEARCH_TOKENIZER_VERSION,
+      schema_version: MEDIA_SEARCH_INDEX_SCHEMA_VERSION, document_count: docs.length,
+      signature: mediaSearchDocsSignature(docs), built_at: builtAt,
+    };
+  }
+
+  private searchIndexInfo(state: 'ready' | 'rebuilt', rebuilt: boolean, rebuildReason: MediaSearchIndexInfo['rebuildReason'], indexedDocuments: number, builtAt: string | null): MediaSearchIndexInfo {
+    return {
+      builderId: MEDIA_SEARCH_INDEX_ID, builderVersion: MEDIA_SEARCH_INDEX_VERSION, schemaVersion: MEDIA_SEARCH_INDEX_SCHEMA_VERSION,
+      tokenizerId: MEDIA_SEARCH_TOKENIZER_ID, tokenizerVersion: MEDIA_SEARCH_TOKENIZER_VERSION, model: null,
+      state, rebuilt, rebuildReason, indexedDocuments, builtAt,
+    };
+  }
+
+  private inspectSearchIndexState(mediaId: string, expectedDocs: readonly MediaSearchIndexDoc[]): SearchIndexStateInspection {
+    const store = this.store;
+    if (store === undefined) return { state: 'corrupt', reason: 'store-unavailable', meta: undefined, storedDocs: [] };
+    let meta: MediaSearchIndexMetaRow | undefined;
+    try { meta = store.getSearchIndexMeta(mediaId); } catch { return { state: 'corrupt', reason: 'index-metadata-unreadable', meta: undefined, storedDocs: [] }; }
+    if (meta === undefined) return { state: 'missing', reason: 'no-index-for-media', meta: undefined, storedDocs: [] };
+    if (!this.searchIndexMetaMatches(meta)) return { state: 'stale', reason: 'index-version-mismatch', meta, storedDocs: [] };
+    let storedDocs: MediaSearchIndexDocRow[];
+    try {
+      storedDocs = store.listSearchIndexDocs(mediaId);
+      store.assertSearchIndexIntegrity();
+    } catch { return { state: 'corrupt', reason: 'index-unreadable-or-corrupt', meta, storedDocs: [] }; }
+    const expectedMap = new Map(expectedDocs.map((doc) => [doc.evidenceId, doc.tokens]));
+    const storedMap = new Map(storedDocs.map((doc) => [doc.evidence_id, doc.tokens]));
+    let sameIds = storedMap.size === expectedMap.size;
+    if (sameIds) {
+      for (const id of expectedMap.keys()) if (!storedMap.has(id)) { sameIds = false; break; }
+    }
+    if (!sameIds) return { state: 'stale', reason: 'index-document-set-mismatch', meta, storedDocs };
+    for (const [id, tokens] of expectedMap) if (storedMap.get(id) !== tokens) return { state: 'corrupt', reason: 'index-token-content-mismatch', meta, storedDocs };
+    if (meta.document_count !== expectedDocs.length || meta.signature !== mediaSearchDocsSignature(expectedDocs)) return { state: 'stale', reason: 'index-metadata-mismatch', meta, storedDocs };
+    return { state: 'ready', reason: null, meta, storedDocs };
+  }
+
+  private rebuildSearchIndexNow(mediaId: string, docs: readonly MediaSearchIndexDoc[]): string {
+    const store = this.requireStore();
+    const builtAt = this.nowIso();
+    const meta = this.searchIndexMeta(mediaId, docs, builtAt);
+    try {
+      store.replaceSearchIndexForMedia(mediaId, docs, meta);
+    } catch {
+      try {
+        store.resetSearchIndexTable();
+        store.replaceSearchIndexForMedia(mediaId, docs, meta);
+      } catch {
+        throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'the derived search index could not be rebuilt; authoritative media evidence is unchanged');
+      }
+    }
+    return builtAt;
+  }
+
+  private ensureSearchIndex(mediaId: string, expectedDocs: readonly MediaSearchIndexDoc[]): { readonly info: MediaSearchIndexInfo } {
+    const inspection = this.inspectSearchIndexState(mediaId, expectedDocs);
+    if (inspection.state === 'ready' && inspection.meta !== undefined) {
+      return { info: this.searchIndexInfo('ready', false, null, expectedDocs.length, inspection.meta.built_at) };
+    }
+    const reason: MediaSearchIndexInfo['rebuildReason'] = inspection.state === 'missing' ? 'missing'
+      : (inspection.state === 'stale' ? (inspection.reason === 'index-version-mismatch' ? 'version_mismatch' : 'stale') : 'corrupt');
+    try {
+      const builtAt = this.rebuildSearchIndexNow(mediaId, expectedDocs);
+      return { info: this.searchIndexInfo('rebuilt', true, reason, expectedDocs.length, builtAt) };
+    } catch {
+      throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'the derived transcript search index is unavailable and could not be rebuilt; authoritative media evidence is unchanged');
+    }
+  }
+
+  /** Best-effort eager incremental update after authoritative transcript evidence is committed; failures are repaired lazily. */
+  private syncSearchIndexEvidence(mediaId: string, evidence: readonly MediaEvidenceRow[]): void {
+    try {
+      const store = this.store;
+      if (store === undefined) return;
+      const meta = store.getSearchIndexMeta(mediaId);
+      if (meta === undefined || !this.searchIndexMetaMatches(meta)) return;
+      const docs: MediaSearchIndexDoc[] = [];
+      for (const row of evidence) {
+        const doc = this.searchableDocFromEvidence(row);
+        if (doc !== undefined) docs.push({ evidenceId: doc.evidenceId, tokens: doc.indexTokens });
+      }
+      if (docs.length === 0) return;
+      store.upsertSearchIndexDocs(mediaId, docs);
+      const stored = store.listSearchIndexDocs(mediaId);
+      const allDocs: MediaSearchIndexDoc[] = stored.map((doc) => ({ evidenceId: doc.evidence_id, tokens: doc.tokens }));
+      store.writeSearchIndexMeta({ ...meta, document_count: allDocs.length, signature: mediaSearchDocsSignature(allDocs), built_at: this.nowIso() });
+    } catch { /* derived index maintenance only; media_search validates and rebuilds */ }
+  }
+
+  private searchIndexStatus(mediaId: string, expectedDocuments: number, inspection: SearchIndexStateInspection, rebuilt: boolean): MediaSearchIndexStatus {
+    return {
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true, mediaId, state: inspection.state, ready: inspection.state === 'ready',
+      rebuildRequired: inspection.state !== 'ready', rebuilt, expectedDocuments, indexedDocuments: inspection.storedDocs.length,
+      indexedEvidenceIds: inspection.storedDocs.map((doc) => doc.evidence_id).slice().sort(),
+      builderId: MEDIA_SEARCH_INDEX_ID, builderVersion: MEDIA_SEARCH_INDEX_VERSION, schemaVersion: MEDIA_SEARCH_INDEX_SCHEMA_VERSION,
+      tokenizerId: MEDIA_SEARCH_TOKENIZER_ID, tokenizerVersion: MEDIA_SEARCH_TOKENIZER_VERSION, model: null,
+      builtAt: inspection.meta?.built_at ?? null, reason: inspection.reason,
+    };
+  }
+
+  private buildSearchCoverage(
+    streams: readonly MediaStreamInfo[], speechRows: readonly MediaCoverageRow[], range: MediaInterval,
+    searchableInRange: readonly { readonly row: MediaEvidenceRow; readonly doc: MediaSearchSearchableDoc }[],
+  ): MediaSearchCoverage {
+    const audioStreams = streams.filter((stream) => stream.kind === 'audio');
+    const indexCounts = new Map<string, number>();
+    for (const entry of searchableInRange) indexCounts.set(entry.row.stream_id, (indexCounts.get(entry.row.stream_id) ?? 0) + 1);
+    const coverageStreams: MediaSearchCoverageStream[] = [];
+    for (const stream of audioStreams) {
+      const clipped = mergeRanges(speechRows
+        .filter((row) => row.stream_id === stream.streamId)
+        .map((row) => ({ startMs: Math.max(range.startMs, row.start_ms), endMs: Math.min(range.endMs, row.end_ms) }))
+        .filter((entry) => entry.endMs > entry.startMs));
+      const gaps = this.complementClip(clipped, range.startMs, range.endMs);
+      const coveredMs = sumIntervals(clipped);
+      const gapMs = Math.max(0, range.endMs - range.startMs - coveredMs);
+      coverageStreams.push({
+        streamId: stream.streamId, streamIndex: stream.streamIndex, streamKind: stream.kind, codec: stream.codec,
+        status: coveredMs <= 0 ? 'not_analyzed' : (gaps.length === 0 ? 'full' : 'partial'), covered: clipped, gaps,
+        coveredMs, gapMs, indexedEvidenceCount: indexCounts.get(stream.streamId) ?? 0,
+      });
+    }
+    const gaps: MediaSearchCoverageGap[] = [];
+    for (const stream of coverageStreams) {
+      for (const gap of stream.gaps) gaps.push({ streamId: stream.streamId, streamIndex: stream.streamIndex, startMs: gap.startMs, endMs: gap.endMs });
+    }
+    gaps.sort((a, b) => a.startMs - b.startMs || a.streamIndex - b.streamIndex);
+    const coveredMs = coverageStreams.reduce((total, stream) => total + stream.coveredMs, 0);
+    const gapMs = coverageStreams.reduce((total, stream) => total + stream.gapMs, 0);
+    const complete = coverageStreams.length > 0 && coverageStreams.every((stream) => stream.gaps.length === 0);
+    const status: MediaSearchCoverage['status'] = coverageStreams.length === 0 ? 'not_applicable' : (complete ? 'full' : (coveredMs <= 0 ? 'none' : 'partial'));
+    return {
+      range, modalities: ['speech'], status, complete, coveredMs, gapMs, gaps, streams: coverageStreams,
+      indexScope: MEDIA_SEARCH_INDEX_SCOPE,
+      note: 'Search coverage is derived only from actual speech analysis windows clipped to the requested range. Uncovered ranges stay unknown; the index covers transcript evidence only (no speaker, sound-label, music, visual, OCR or embedding index).',
+      coverageUnknown: !complete,
+    };
+  }
+
 
   async inspectMedia(input: MediaInspectInput, options: MediaOperationOptions = {}): Promise<MediaUnavailableResult> {
     createGate(this.clock, options).check();
@@ -1002,7 +1396,6 @@ export class MediaService {
     if (input.label !== undefined) requireString(input.label, 'label', 128);
     if (input.limit !== undefined && (!isInt(input.limit) || input.limit < 1 || input.limit > 20)) throw invalid('limit must be an integer from 1 to 20');
   }
-
   private validateReadInput(input: MediaReadInput): void {
     if (!isRecord(input)) throw invalid('media_read input must be an object');
     requireString(input.mediaId, 'mediaId', 128);
@@ -1044,7 +1437,7 @@ export class MediaService {
       ? { assets: 0, streams: 0, evidence: 0, coverage: 0, tasks: 0, requests: 0 }
       : store.getCounts();
     const features = {
-      toolsRegistered: this.toolsRegistered, open: true, overview: true, search: false, read: true, inspect: false,
+      toolsRegistered: this.toolsRegistered, open: true, overview: true, search: true, read: true, inspect: false,
       heavyAnalysis: this.speechConfigured(), runtimeManagement: true, speech: this.speechConfigured(),
     } as const;
     const status: MediaServiceStatus = {
@@ -1339,6 +1732,7 @@ export class MediaService {
     const run = await this.runLightAnalyzers({ path: source.locator, mediaId: id, contentHash: asset.content_hash, durationMs: asset.duration_ms, probeResult, streams, options, gate });
     gate.check();
     store.appendAnalysis(id, run.evidence, run.coverage, run.analysisRuns, this.nowIso());
+    this.syncSearchIndexEvidence(id, run.evidence);
     const runs: MediaAnalyzerStatus[] = run.analysisRuns.map((row) => ({
       analyzerId: row.analyzer_id, analyzerVersion: row.analyzer_version, tier: 'light', status: row.status === 'complete' ? 'complete' : 'failed',
       evidenceCount: row.evidence_count, errorCode: row.error_code,
@@ -1792,6 +2186,7 @@ export class MediaService {
           windows_json: JSON.stringify(updatedWindows), evidence_ids_json: JSON.stringify(evidenceIds),
           calls_made: row.calls_made, updated_at: this.nowIso(), diagnostic_code: null,
         });
+        this.syncSearchIndexEvidence(row.media_id, built.evidence);
         row = store.getSpeechJob(jobId) ?? row;
       }
     } catch {

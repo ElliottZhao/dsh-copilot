@@ -4,8 +4,20 @@ import { dirname } from 'node:path';
 import { MediaError } from './contracts.ts';
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite.ts';
 
-export const CURRENT_MEDIA_SCHEMA_VERSION = 2;
+export const CURRENT_MEDIA_SCHEMA_VERSION = 3;
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
+const MEDIA_SEARCH_FTS_SQL = `CREATE VIRTUAL TABLE media_search_fts USING fts5(tokens, evidence_id UNINDEXED, media_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');`;
+const MEDIA_SEARCH_META_SQL = `CREATE TABLE IF NOT EXISTS media_search_index_meta (
+  media_id TEXT PRIMARY KEY REFERENCES media_assets(media_id) ON DELETE CASCADE,
+  index_id TEXT NOT NULL,
+  index_version TEXT NOT NULL,
+  tokenizer_id TEXT NOT NULL,
+  tokenizer_version TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  document_count INTEGER NOT NULL CHECK(document_count >= 0),
+  signature TEXT NOT NULL,
+  built_at TEXT NOT NULL
+);`;
 
 export interface MediaSchemaMigration {
   readonly version: number;
@@ -196,9 +208,15 @@ const V2_SQL = `
   CREATE INDEX idx_media_speech_jobs_status ON media_speech_jobs(status);
 `;
 
+const V3_SQL = `
+  ${MEDIA_SEARCH_META_SQL}
+  ${MEDIA_SEARCH_FTS_SQL}
+`;
+
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
   Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
+  Object.freeze({ version: 3, name: 'media-search-fts-v3', sql: V3_SQL }),
 ]);
 
 export interface MediaAssetRow {
@@ -352,6 +370,28 @@ export interface MediaRequestRow {
   readonly requested_hash: string | null;
   readonly reused: number;
   readonly created_at: string;
+}
+
+export interface MediaSearchIndexMetaRow {
+  readonly media_id: string;
+  readonly index_id: string;
+  readonly index_version: string;
+  readonly tokenizer_id: string;
+  readonly tokenizer_version: string;
+  readonly schema_version: number;
+  readonly document_count: number;
+  readonly signature: string;
+  readonly built_at: string;
+}
+
+export interface MediaSearchIndexDocRow {
+  readonly evidence_id: string;
+  readonly tokens: string;
+}
+
+export interface MediaSearchIndexDocWrite {
+  readonly evidenceId: string;
+  readonly tokens: string;
 }
 
 export interface MediaRequestWrite {
@@ -619,6 +659,93 @@ export class MediaStore {
     return this.query(() => this.db.prepare("SELECT * FROM media_requests WHERE media_id = ? AND tool = 'media_read' AND requested_hash = ? ORDER BY rowid DESC LIMIT 1").get(mediaId, requestedHash) as MediaRequestRow | undefined);
   }
 
+  // ---- Derived full-text search index (disposable; never authoritative) ----
+
+  getSearchIndexMeta(mediaId: string): MediaSearchIndexMetaRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_search_index_meta WHERE media_id = ?').get(mediaId) as MediaSearchIndexMetaRow | undefined);
+  }
+
+  listSearchIndexDocs(mediaId: string): MediaSearchIndexDocRow[] {
+    return this.query(() => {
+      const rows = this.db.prepare('SELECT evidence_id, tokens FROM media_search_fts WHERE media_id = ? ORDER BY evidence_id ASC').all(mediaId) as unknown[];
+      const docs: MediaSearchIndexDocRow[] = [];
+      for (const raw of rows) {
+        const row = raw as { evidence_id?: unknown; tokens?: unknown };
+        if (typeof row.evidence_id !== 'string' || typeof row.tokens !== 'string') throw new MediaError('MEDIA_SEARCH_INDEX_UNAVAILABLE', 'search index contains malformed rows');
+        docs.push({ evidence_id: row.evidence_id, tokens: row.tokens });
+      }
+      return docs;
+    });
+  }
+
+  assertSearchIndexIntegrity(): void {
+    this.query(() => {
+      this.db.exec("INSERT INTO media_search_fts(media_search_fts) VALUES('integrity-check')");
+      return undefined;
+    });
+  }
+
+  searchSearchIndex(mediaId: string, matchExpression: string): string[] {
+    return this.query(() => {
+      const rows = this.db.prepare('SELECT evidence_id FROM media_search_fts WHERE media_search_fts MATCH ? AND media_id = ?').all(matchExpression, mediaId) as unknown[];
+      const ids: string[] = [];
+      for (const raw of rows) {
+        const id = (raw as { evidence_id?: unknown }).evidence_id;
+        if (typeof id === 'string' && id.length > 0) ids.push(id);
+      }
+      return ids;
+    });
+  }
+
+  upsertSearchIndexDocs(mediaId: string, docs: readonly MediaSearchIndexDocWrite[]): void {
+    this.write(() => {
+      const remove = this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ? AND evidence_id = ?');
+      const insert = this.db.prepare('INSERT INTO media_search_fts(tokens, evidence_id, media_id) VALUES (?, ?, ?)');
+      for (const doc of docs) { remove.run(mediaId, doc.evidenceId); insert.run(doc.tokens, doc.evidenceId, mediaId); }
+    });
+  }
+
+  writeSearchIndexMeta(meta: MediaSearchIndexMetaRow): void {
+    this.write(() => { this.insertSearchIndexMetaRow(meta); });
+  }
+
+  /** Replace this media's derived index rows and metadata atomically. Authoritative evidence is never touched. */
+  replaceSearchIndexForMedia(mediaId: string, docs: readonly MediaSearchIndexDocWrite[], meta: MediaSearchIndexMetaRow): void {
+    this.write(() => {
+      this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ?').run(mediaId);
+      const insert = this.db.prepare('INSERT INTO media_search_fts(tokens, evidence_id, media_id) VALUES (?, ?, ?)');
+      for (const doc of docs) insert.run(doc.tokens, doc.evidenceId, mediaId);
+      this.insertSearchIndexMetaRow(meta);
+    });
+  }
+
+  /** Delete only derived index rows and metadata for one media asset. */
+  deleteSearchIndexForMedia(mediaId: string): boolean {
+    return this.write(() => {
+      const rows = this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ?').run(mediaId);
+      const meta = this.db.prepare('DELETE FROM media_search_index_meta WHERE media_id = ?').run(mediaId);
+      return Number(rows.changes) > 0 || Number(meta.changes) > 0;
+    });
+  }
+
+  /** Recreate the disposable FTS table after missing/corrupt derived state; authoritative tables stay untouched. */
+  resetSearchIndexTable(): void {
+    this.write(() => {
+      this.db.exec('DROP TABLE IF EXISTS media_search_fts');
+      this.db.exec(MEDIA_SEARCH_FTS_SQL);
+      this.db.exec(MEDIA_SEARCH_META_SQL);
+      this.db.prepare('DELETE FROM media_search_index_meta').run();
+    });
+  }
+
+  private insertSearchIndexMetaRow(meta: MediaSearchIndexMetaRow): void {
+    this.db.prepare(`INSERT INTO media_search_index_meta(media_id, index_id, index_version, tokenizer_id, tokenizer_version, schema_version, document_count, signature, built_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(media_id) DO UPDATE SET
+        index_id = excluded.index_id, index_version = excluded.index_version, tokenizer_id = excluded.tokenizer_id, tokenizer_version = excluded.tokenizer_version,
+        schema_version = excluded.schema_version, document_count = excluded.document_count, signature = excluded.signature, built_at = excluded.built_at`)
+      .run(meta.media_id, meta.index_id, meta.index_version, meta.tokenizer_id, meta.tokenizer_version, meta.schema_version, meta.document_count, meta.signature, meta.built_at);
+  }
+
   /** Atomically persist one first-open bundle (asset + source + streams + evidence + coverage). */
   insertBundle(bundle: MediaAssetBundle): void {
     this.write(() => {
@@ -690,6 +817,18 @@ export class MediaStore {
   /** Delete one media asset and everything derived from it. Never touches the original source file. */
   deleteMedia(mediaId: string): boolean {
     return this.write(() => {
+      try {
+        this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ?').run(mediaId);
+        this.db.prepare('DELETE FROM media_search_index_meta WHERE media_id = ?').run(mediaId);
+      } catch {
+        // A damaged derived index must never block forgetting authoritative media rows.
+        try {
+          this.db.exec('DROP TABLE IF EXISTS media_search_fts');
+          this.db.exec(MEDIA_SEARCH_FTS_SQL);
+          this.db.exec(MEDIA_SEARCH_META_SQL);
+          this.db.prepare('DELETE FROM media_search_index_meta').run();
+        } catch { /* asset deletion still removes authoritative evidence below */ }
+      }
       const result = this.db.prepare('DELETE FROM media_assets WHERE media_id = ?').run(mediaId);
       return Number(result.changes) > 0;
     });
