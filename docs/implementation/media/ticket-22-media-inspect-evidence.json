@@ -4,7 +4,7 @@
   "spec": 16,
   "kind": "dsh-copilot-media-inspect-acceptance",
   "status": "passed",
-  "startedAt": "2026-12-22T15:58:32.791Z",
+  "startedAt": "2026-12-22T16:05:38.260Z",
   "environment": {
     "platform": "win32",
     "arch": "x64",
@@ -74,7 +74,7 @@
         "toolsRegistered": true,
         "open": true,
         "overview": true,
-        "search": false,
+        "search": true,
         "read": true,
         "inspect": true,
         "heavyAnalysis": false,
@@ -231,18 +231,18 @@
         ]
       ],
       "evidenceIds": [
-        "evd_27de6f7e-67ad-4eb7-83eb-d318b40fd8cc",
-        "evd_3762c53f-d458-4331-b3e2-2933b02677e6"
+        "evd_eecb1223-f1f7-4379-b589-5c365b2c5595",
+        "evd_28bbdcb6-0e68-4d35-b358-fbab20c10b49"
       ],
       "captionHasTimeAndId": true,
       "status": "ok",
       "imageDelivery": "images",
       "coverageUnknown": false,
       "planIds": [
-        "plan_9dbe1aea-e74a-4dde-bf11-2bdf8185b5cb"
+        "plan_7fee62c7-cd03-4509-a565-270bbfe15f8a"
       ],
       "requested": {
-        "mediaId": "med_28b858ba-dc4b-4f17-8d11-3e2e09111a8a",
+        "mediaId": "med_90fc15e6-28a9-468f-bd55-cc2fc10165bc",
         "range": {
           "startMs": 300,
           "endMs": 1300
@@ -268,13 +268,13 @@
         "intervals": [
           {
             "modality": "frames",
-            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "streamId": "str_9e7109be-1512-44e1-a388-d2dbaee21f77",
             "startMs": 300,
             "endMs": 301
           },
           {
             "modality": "frames",
-            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "streamId": "str_9e7109be-1512-44e1-a388-d2dbaee21f77",
             "startMs": 800,
             "endMs": 801
           }
@@ -326,11 +326,11 @@
         "image/jpeg"
       ],
       "evidenceIds": [
-        "evd_00399070-d029-4b5b-87e6-0877c95ac02f",
-        "evd_45dde3db-1407-46e6-9fe9-66695fa28116"
+        "evd_1082f1ea-f124-43ec-aa38-caf4cba04ebb",
+        "evd_5d6d4e2a-a9be-4c3e-ba6c-daae0fa13b24"
       ],
       "requested": {
-        "mediaId": "med_28b858ba-dc4b-4f17-8d11-3e2e09111a8a",
+        "mediaId": "med_90fc15e6-28a9-468f-bd55-cc2fc10165bc",
         "range": {
           "startMs": 0,
           "endMs": 1200
@@ -356,13 +356,13 @@
         "intervals": [
           {
             "modality": "frames",
-            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "streamId": "str_9e7109be-1512-44e1-a388-d2dbaee21f77",
             "startMs": 0,
             "endMs": 1
           },
           {
             "modality": "frames",
-            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "streamId": "str_9e7109be-1512-44e1-a388-d2dbaee21f77",
             "startMs": 1000,
             "endMs": 1001
           }
@@ -380,7 +380,7 @@
         "missing": []
       },
       "planIds": [
-        "plan_3a7754e5-2aea-4766-8bcf-a91ff6b4dae5"
+        "plan_f9232299-d646-4a6a-9bfe-155a52431cd2"
       ],
       "countsBeforeDirect": {
         "assets": 1,
@@ -438,8 +438,8 @@
       "deliveredFps": 2,
       "frameCount": 2,
       "newEvidenceIds": [
-        "evd_1d309436-15c5-46a5-bcb7-f936c2da70ce",
-        "evd_99bb4883-8f20-46e6-97d8-a37b228fbd8b"
+        "evd_2c17d038-5d09-471f-a8d8-54d32df699b0",
+        "evd_3c033b76-74e6-4ff2-9283-fbecc8977afe"
       ],
       "countsAfterDirect2": {
         "assets": 1,
@@ -490,7 +490,7 @@
         },
         "reason": "explicit media_inspect frames request",
         "executed": true,
-        "paramsHash": "b18186fa63efd4b9dd0b280944877e23084627545d7162feeea2d905d36a2390"
+        "paramsHash": "5b49c81a419d89188684d2a2d3227a02a1ce04915cda19a3d2d0a22ec1010be0"
       },
       "audioPlanPresent": false
     },
@@ -503,7 +503,7 @@
       "reusedCount": 2,
       "deliveredRequest": {
         "requested": {
-          "mediaId": "med_28b858ba-dc4b-4f17-8d11-3e2e09111a8a",
+          "mediaId": "med_90fc15e6-28a9-468f-bd55-cc2fc10165bc",
           "range": {
             "startMs": 0,
             "endMs": 1200
@@ -528,13 +528,13 @@
         "deliveredIntervals": [
           {
             "modality": "frames",
-            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "streamId": "str_9e7109be-1512-44e1-a388-d2dbaee21f77",
             "startMs": 0,
             "endMs": 1
           },
           {
             "modality": "frames",
-            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "streamId": "str_9e7109be-1512-44e1-a388-d2dbaee21f77",
             "startMs": 1000,
             "endMs": 1001
           }
@@ -559,7 +559,7 @@
         "audio_event"
       ],
       "audioEvidenceIds": [
-        "evd_1ede8267-4fac-4153-916c-37068dd33031"
+        "evd_c7d50cb0-65e6-413c-9f6a-331fbc24eea0"
       ],
       "coverageUnknown": true,
       "missingCodes": [
@@ -656,7 +656,7 @@
       }
     }
   },
-  "finishedAt": "2026-12-22T15:58:49.670Z",
+  "finishedAt": "2026-12-22T16:05:56.781Z",
   "passed": true,
   "cleanup": {
     "inspectTempEntriesAfterStop": 0,

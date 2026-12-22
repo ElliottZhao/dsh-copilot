@@ -1,10 +1,10 @@
 # 工单 #22 实现说明：media_inspect（帧采样、裁剪、图像能力门控与请求—交付）
 
-- 状态：已实现；自动测试 69/69 通过；真实 DSH 干净 profile 验收 31/31 通过（2026-12-22，DSH 0.3.0-rc.4 / Electron 44 / Node 24.22.3；shell Node v26.14.0；ffmpeg/ffprobe 9.0.1）
+- 状态：已实现；合并 #21 集成 tip 后自动测试 75/75 通过；真实 DSH 干净 profile 验收 31/31 通过（2026-12-22，DSH 0.3.0-rc.4 / Electron 44 / Node 24.22.3；shell Node v26.14.0；ffmpeg/ffprobe 9.0.1）
 - 对应：GitHub #22；父规格 #16（dsh-copilot-media v1）；阻塞 #20。
 - 工作分支：`ticket-22-media-inspect`（worktree `.agents/worktrees/media-integration-v1/.agents/worktrees/ticket-22-media-inspect`）
 - 真实验收证据：[`ticket-22-media-inspect-evidence.json`](./ticket-22-media-inspect-evidence.json)（31 checks，0 failures，`privacy.contentFree: true`）
-- 自动测试：`node --test packages/media/test/*.test.mjs` → tests 69 / pass 69 / fail 0（含 8 项 `inspect.test.mjs` 主接缝测试、3 项 `inspect-host.test.mjs` 宿主接线测试与真实 ffmpeg 小视频夹具）。
+- 自动测试：`node --test packages/media/test/*.test.mjs` → tests 75 / pass 75 / fail 0（含 8 项 `inspect.test.mjs` 主接缝测试、3 项 `inspect-host.test.mjs` 宿主接线测试与真实 ffmpeg 小视频夹具）。
 
 ## 完成范围
 
@@ -58,7 +58,7 @@
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json           # build OK
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit # OK
 node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit                # root OK
-node --test packages/media/test/*.test.mjs                                    # tests 69 / pass 69 / fail 0
+node --test packages/media/test/*.test.mjs                                    # tests 75 / pass 75 / fail 0
 node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json # 31/31 PASS
 ```
 

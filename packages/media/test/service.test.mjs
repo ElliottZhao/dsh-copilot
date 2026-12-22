@@ -586,32 +586,30 @@ test('media_overview enforces fixed item limits, range filtering, ordering and s
   }
 });
 
-test('search stays an honest unimplemented result; inspect validates inputs and read reports coverage gaps without a speech analyzer', async () => {
+test('search reports no hits in indexed scope; inspect validates inputs and read reports coverage gaps without a speech analyzer', async () => {
   const w = workspace();
   const probe = makeFakeProbe(audioProbeResult({ durationMs: 1200 }));
   const { service } = makeService({ dataDir: w.dataDir, probe, analyzers: [makeAudioAnalyzer()] });
   try {
     const opened = await service.openMedia({ path: w.wav }, auth([w.wav]));
     const before = service.getStatus().counts;
-    const results = [await service.searchMedia({ mediaId: opened.mediaId, query: 'hello' })];
-    const expectedTools = ['media_search'];
-    for (let i = 0; i < results.length; i += 1) {
-      const result = results[i];
-      assert.equal(result.contractVersion, 1);
-      assert.equal(result.ok, false);
-      assert.equal(result.tool, expectedTools[i]);
-      assert.equal(result.status, 'unimplemented');
-      assert.equal(result.error.code, 'MEDIA_NOT_IMPLEMENTED');
-      assert.equal(result.error.category, 'capability');
-      assert.equal(result.error.retryable, false);
-      assert.equal(result.coverageUnknown, true);
-      assert.match(result.error.message, /not implemented in this build/);
-      assert.match(result.notice, /not implemented in this build/i);
-      assert.match(result.notice, /no coverage was added/i);
-      assert.equal(Object.isFrozen(result), true);
-      assert.equal(Object.isFrozen(result.error), true);
-    }
-    assert.deepEqual(service.getStatus().counts, before, 'unimplemented tools must not add evidence, coverage or requests');
+    const noHits = await service.searchMedia({ mediaId: opened.mediaId, query: 'hello' });
+    assert.equal(noHits.contractVersion, 1);
+    assert.equal(noHits.ok, true);
+    assert.equal(noHits.tool, 'media_search');
+    assert.equal(noHits.status, 'no_hits');
+    assert.equal(noHits.returned, 0);
+    assert.deepEqual(noHits.hits, []);
+    assert.equal(noHits.truncated, false);
+    assert.equal(noHits.coverage.complete, false);
+    assert.equal(noHits.coverage.status, 'none');
+    assert.ok(noHits.coverage.gaps.length > 0);
+    assert.equal(noHits.coverageUnknown, true);
+    assert.match(noHits.coverageStatement, /No hits in indexed scope/i);
+    assert.match(noHits.coverageStatement, /incomplete|unknown/i);
+    assert.equal(Object.isFrozen(noHits), true);
+    assert.equal(Object.isFrozen(noHits.coverage), true);
+    assert.deepEqual(service.getStatus().counts, before, 'derived-index search and invalid inspect validation must not add authoritative evidence, coverage, tasks or requests');
     const gapRead = await service.readMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500, modalities: ['speech'] });
     assert.equal(gapRead.ok, true);
     assert.equal(gapRead.status, 'gap');

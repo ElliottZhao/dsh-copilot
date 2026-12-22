@@ -54,7 +54,7 @@ test('plugin boots without optional host services: ctx.copilotMedia, one SQLite 
     assert.equal(status.ready, true);
     assert.equal(status.schemaVersion, 3);
     assert.equal(status.features.toolsRegistered, false);
-    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: false, read: true, inspect: true, heavyAnalysis: false, runtimeManagement: true, speech: false });
+    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: true, read: true, inspect: true, heavyAnalysis: false, runtimeManagement: true, speech: false });
     for (const reason of ['missing-service:tools', 'missing-service:attachments', 'missing-service:llm']) assert.equal(status.degraded.includes(reason), true, `expected degraded ${reason}`);
     assert.equal(status.storage.singleFile, true);
     assert.equal(status.storage.journalMode, 'wal');
@@ -113,7 +113,8 @@ test('registers exactly the five media tools with supported schemas, writes only
     assert.equal(tools.get('media_search').isConcurrencySafe({}), true);
     assert.equal(tools.get('media_read').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_inspect').isConcurrencySafe({}), false);
-    assert.match(tools.get('media_search').description, /NOT IMPLEMENTED/);
+    assert.doesNotMatch(tools.get('media_search').description, /NOT IMPLEMENTED/);
+    assert.doesNotMatch(tools.get('media_inspect').description, /NOT IMPLEMENTED/);
     assert.doesNotMatch(tools.get('media_read').description, /NOT IMPLEMENTED/);
     assert.doesNotMatch(tools.get('media_inspect').description, /NOT IMPLEMENTED/);
     const status = service.getStatus();
@@ -221,17 +222,21 @@ test('host wiring authorizes current-turn user paths/attachments, maps tools to 
     assert.equal(ranged.structural.total, 1);
     assert.deepEqual(ranged.structural.items[0].interval, { startMs: 2000, endMs: 4000 }, 'range filtering selects overlapping evidence without rewriting its observed interval');
     assertToolOutputConforms(overviewTool, ranged);
-    // Search remains a real registered tool with a structured unimplemented result.
     {
       const tool = tools.get('media_search');
+      const args = { mediaId: opened.mediaId, query: 'hello' };
       const before = mounted.service.getStatus().counts;
-      const result = await tool.execute({ mediaId: opened.mediaId, query: 'hello' }, exec);
-      assert.equal(result.ok, false);
-      assert.equal(result.status, 'unimplemented');
-      assert.equal(result.error.code, 'MEDIA_NOT_IMPLEMENTED');
+      const result = await tool.execute(args, exec);
+      assert.equal(result.ok, true);
+      assert.equal(result.tool, 'media_search');
+      assert.equal(result.status, 'no_hits');
+      assert.equal(result.returned, 0);
+      assert.equal(result.coverage.complete, false);
+      assert.ok(result.coverage.gaps.length > 0);
+      assert.match(result.coverageStatement, /No hits in indexed scope/);
       assertToolOutputConforms(tool, result);
-      assert.match(renderText(tool, result, {}), /not implemented in this build/i);
-      assert.deepEqual(mounted.service.getStatus().counts, before);
+      assert.match(renderText(tool, result, args), /No hits in indexed scope/);
+      assert.deepEqual(mounted.service.getStatus().counts, before, 'first search may build a derived index but never authoritative rows');
     }
     // media_read is implemented: it delivers time-sorted rows and records normalized requested/delivered.
     const readBefore = mounted.service.getStatus().counts;
