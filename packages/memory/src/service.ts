@@ -2,8 +2,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   MEMORY_KINDS,
+  MAX_MEMORY_CONTENT_CHARS,
   MEMORY_NOTICE,
   MEMORY_SCOPE_TYPES,
+  MEMORY_SENSITIVITIES,
   MEMORY_STATUSES,
   MemoryError,
   scopeLabel,
@@ -12,9 +14,11 @@ import {
   type MemoryFlags,
   type MemoryKind,
   type MemoryMutationResult,
+  type MemoryOwnerSearchQuery,
   type MemoryRecord,
   type MemoryReviewQuery,
   type MemoryRevision,
+  type MemorySensitivity,
   type MemoryScope,
   type MemoryScopeConflict,
   type MemoryScopeFilter,
@@ -33,6 +37,7 @@ import {
   type ResolvedMemoryConfig,
 } from './contracts.ts';
 import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow } from './ledger.ts';
+import { RetrievalIndex, estimateTokens } from './retrieval.ts';
 
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 const GENERATOR_VERSION = 'dsh-copilot-memory/tracer-1';
@@ -266,6 +271,7 @@ export class MemoryService {
   private readonly degraded = new Set<string>();
   private readonly clock: () => Date;
   private ledger: MemoryLedger | undefined;
+  private readonly retrieval: RetrievalIndex | undefined;
   private invalidateSkills: (() => void) | undefined;
   private bgPending = 0;
   private bgCompleted = 0;
@@ -287,6 +293,17 @@ export class MemoryService {
     this.clock = options.clock ?? (() => new Date());
     for (const reason of options.degraded ?? []) this.degraded.add(reason);
     if (ledger === undefined) this.degraded.add('ledger-unavailable');
+    let retrieval: RetrievalIndex | undefined;
+    if (ledger !== undefined) {
+      try {
+        retrieval = new RetrievalIndex(ledger);
+        retrieval.syncIfNeeded();
+      } catch {
+        retrieval = undefined;
+        this.degraded.add('fts-unavailable');
+      }
+    }
+    this.retrieval = retrieval;
     this.typertRemote = Object.freeze({ service: this, serviceKey: 'copilotMemory', namespace: 'copilotMemory' });
   }
 
@@ -442,16 +459,18 @@ export class MemoryService {
     const validTo = row.valid_to;
     const expired = validTo !== null && Date.parse(validTo) <= now.getTime();
     const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected' || expired;
+    const evidenceRow = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
+    const stale = evidenceRow !== undefined && evidenceRow.retention_status !== 'active';
+    const sensitivity = evidenceRow === undefined ? undefined : evidenceRow.sensitivity as MemorySensitivity;
     const flags: MemoryFlags = {
       candidate: status === 'candidate',
       disputed: status === 'disputed',
-      stale: false,
+      stale,
       expired,
       historical,
       userConfirmed: row.user_confirmed === 1,
     };
     const scope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
-    const evidenceRow = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
     return {
       id: row.id,
       kind: normalizeKind(row.kind),
@@ -461,6 +480,7 @@ export class MemoryService {
       scope: { ...scope, label: scopeLabel(scope) },
       evidence: this.evidenceRef(evidenceRow),
       sourceTrust: row.source_trust,
+      sensitivity,
       confidence: row.confidence ?? undefined,
       entrenchment: row.entrenchment ?? undefined,
       salience: row.salience ?? undefined,
@@ -521,6 +541,7 @@ export class MemoryService {
       reason: input.reason,
     };
     ledger.insertCommitment(row);
+    this.retrieval?.indexCommitment(row);
     ledger.insertRevision({
       commitment_id: row.id,
       revision: 1,
@@ -576,6 +597,9 @@ export class MemoryService {
     const kind = input?.kind;
     if (content.length === 0) {
       return { accepted: false, reason: 'content must be a non-empty string', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (content.length > MAX_MEMORY_CONTENT_CHARS) {
+      return { accepted: false, reason: 'content is too long', code: 'MEMORY_INVALID_INPUT' };
     }
     if (!isMemoryKind(kind)) {
       return { accepted: false, reason: 'kind must be one of fact, decision, preference, constraint', code: 'MEMORY_INVALID_INPUT' };
@@ -645,8 +669,58 @@ export class MemoryService {
     return { accepted: true, record: this.toRecord(ledger, row) };
   }
 
+  private buildSearchResult(
+    ledger: MemoryLedger,
+    ordered: readonly CommitmentRow[],
+    total: number,
+    limit: number,
+  ): MemorySearchResult {
+    const maxChars = this.config.searchCharBudget;
+    const maxTokens = this.config.searchTokenBudget;
+    let usedChars = 0;
+    let usedTokens = 0;
+    const items: MemoryRecord[] = [];
+    let budgetTruncated = false;
+    for (const row of ordered) {
+      if (items.length >= limit) break;
+      const record = this.toRecord(ledger, row);
+      const excerptChars = record.excerpt.length;
+      const excerptTokens = estimateTokens(record.excerpt);
+      if (usedChars + excerptChars <= maxChars && usedTokens + excerptTokens <= maxTokens) {
+        items.push(record);
+        usedChars += excerptChars;
+        usedTokens += excerptTokens;
+        continue;
+      }
+      const remainingChars = maxChars - usedChars;
+      const remainingTokens = maxTokens - usedTokens;
+      const allowedChars = Math.min(remainingChars, remainingTokens * 4);
+      if (allowedChars >= 20) {
+        const excerpt = boundedText(record.excerpt, allowedChars);
+        const tokens = estimateTokens(excerpt);
+        if (tokens <= remainingTokens) {
+          items.push({ ...record, excerpt });
+          usedChars += excerpt.length;
+          usedTokens += tokens;
+        }
+      }
+      budgetTruncated = true;
+      break;
+    }
+    return {
+      items,
+      total,
+      truncated: total > items.length || budgetTruncated,
+      notice: MEMORY_NOTICE,
+      budget: { maxChars, maxTokens, usedChars, usedTokens },
+    };
+  }
+
   async search(query: MemorySearchQuery, caller: MemoryCaller): Promise<MemorySearchResult> {
-    if (typeof query?.query !== 'string' || query.query.trim().length === 0) {
+    if (query === null || query === undefined || typeof query !== 'object') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'query is required');
+    }
+    if (typeof query.query !== 'string' || query.query.trim().length === 0) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'query must be a non-empty string');
     }
     if (query.query.length > 500) {
@@ -665,23 +739,57 @@ export class MemoryService {
         throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only known memory statuses');
       }
     }
+    if (query.sensitivities !== undefined) {
+      if (!Array.isArray(query.sensitivities) || query.sensitivities.some((sensitivity) => typeof sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity))) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'sensitivities must contain only normal, private, secret');
+      }
+    }
+    if (query.limit !== undefined && (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 20)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
+    }
     const ledger = this.requireLedger();
     const includeHistory = query.includeHistory === true;
     const kinds = query.kinds === undefined ? undefined : new Set(query.kinds);
     const statuses = query.statuses === undefined ? undefined : new Set(query.statuses);
+    const sensitivities = query.sensitivities === undefined ? undefined : new Set(query.sensitivities);
     const rawLimit = query.limit ?? this.config.searchLimit;
-    const limit = Number.isInteger(rawLimit) ? Math.min(20, Math.max(1, rawLimit)) : this.config.searchLimit;
+    const limit = Math.min(20, Math.max(1, rawLimit));
+    const visibleScopeKeysSet = new Set([...scopeKeys].filter((key) => visible.has(key)));
+    const retrieval = this.retrieval;
+    if (retrieval !== undefined) {
+      const outcome = retrieval.search({
+        query: query.query,
+        scopeKeys: visibleScopeKeysSet,
+        kinds,
+        statuses,
+        sensitivities,
+        includeHistory,
+        now: this.clock().toISOString(),
+        limit,
+      });
+      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit);
+    }
+    // FTS5 unavailable: deterministic local substring fallback keeps search usable in degraded mode.
     const terms = queryTerms(query.query);
     const lowerQuery = query.query.trim().toLowerCase();
     const scored: { row: CommitmentRow; score: number }[] = [];
     for (const row of ledger.listCommitments()) {
       const status = normalizeStatus(row.status);
       const rowKey = `${row.scope_type}:${row.scope_id}`;
-      if (!scopeKeys.has(rowKey) || !visible.has(rowKey)) continue;
+      if (!visibleScopeKeysSet.has(rowKey)) continue;
       if (kinds !== undefined && !kinds.has(normalizeKind(row.kind))) continue;
       if (statuses !== undefined && !statuses.has(status)) continue;
       const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected';
       if (historical && !includeHistory) continue;
+      if (!includeHistory) {
+        const nowMs = this.clock().getTime();
+        if (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs) continue;
+        if (row.valid_from !== null && Date.parse(row.valid_from) > nowMs) continue;
+      }
+      const evidence = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
+      const sensitivity = evidence?.sensitivity ?? 'normal';
+      if (sensitivity === 'secret') continue;
+      if (sensitivities !== undefined && !sensitivities.has(sensitivity as MemorySensitivity)) continue;
       const haystack = `${row.content}\n${row.excerpt}`.toLowerCase();
       let score = haystack.includes(lowerQuery) ? 100 : 0;
       for (const term of terms) {
@@ -692,15 +800,9 @@ export class MemoryService {
       scored.push({ row, score });
     }
     scored.sort((left, right) => right.score - left.score
-      || left.row.updated_at.localeCompare(right.row.updated_at) * -1
+      || right.row.updated_at.localeCompare(left.row.updated_at)
       || left.row.id.localeCompare(right.row.id));
-    const items = scored.slice(0, limit).map(({ row }) => this.toRecord(ledger, row));
-    return {
-      items,
-      total: scored.length,
-      truncated: scored.length > items.length,
-      notice: MEMORY_NOTICE,
-    };
+    return this.buildSearchResult(ledger, scored.slice(0, limit).map(({ row }) => row), scored.length, limit);
   }
 
   async get(
@@ -726,7 +828,7 @@ export class MemoryService {
     if (!includeHistory && (status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected')) {
       return undefined;
     }
-    return this.toRecord(ledger, row, includeHistory ? ledger.listRevisions(row.id) : undefined);
+    return this.toRecord(ledger, row, ledger.listRevisions(row.id));
   }
 
   async listForReview(query: MemoryReviewQuery, caller: MemoryCaller): Promise<readonly MemoryRecord[]> {
@@ -844,6 +946,87 @@ export class MemoryService {
       return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
     }
     return this.applyConfirm(ledger, row, reason, visibleScopeKeys(caller));
+  }
+
+  /** Rebuild the derived FTS5 index from the authoritative ledger. */
+  async rebuildRetrievalIndex(): Promise<void> {
+    this.retrieval?.rebuild();
+  }
+
+  /** Trusted local owner console search (Settings page): same filtered FTS5 retrieval across every scope. */
+  async searchForOwnerConsole(input: MemoryOwnerSearchQuery): Promise<MemorySearchResult> {
+    if (input === null || input === undefined || typeof input !== 'object') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'query is required');
+    }
+    if (typeof input.query !== 'string' || input.query.trim().length === 0) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'query must be a non-empty string');
+    }
+    if (input.query.length > 500) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'query is too long');
+    }
+    if (input.kind !== undefined && !isMemoryKind(input.kind)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'kind must be one of fact, decision, preference, constraint');
+    }
+    if (input.scope !== undefined && !isScopeType(input.scope)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'scope must be one of user, project, task, session');
+    }
+    if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 20)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
+    }
+    const limit = input.limit ?? this.config.searchLimit;
+    const includeHistory = input.includeHistory === true;
+    const ledger = this.requireLedger();
+    const kinds = input.kind === undefined ? undefined : new Set<MemoryKind>([input.kind]);
+    const retrieval = this.retrieval;
+    if (retrieval !== undefined) {
+      const outcome = retrieval.search({
+        query: input.query,
+        scopeType: input.scope,
+        kinds,
+        includeHistory,
+        now: this.clock().toISOString(),
+        limit,
+      });
+      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit);
+    }
+    const terms = queryTerms(input.query);
+    const lowerQuery = input.query.trim().toLowerCase();
+    const nowMs = this.clock().getTime();
+    const scored: { row: CommitmentRow; score: number }[] = [];
+    for (const row of ledger.listCommitments()) {
+      const status = normalizeStatus(row.status);
+      if (input.scope !== undefined && row.scope_type !== input.scope) continue;
+      if (kinds !== undefined && !kinds.has(normalizeKind(row.kind))) continue;
+      const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected';
+      if (historical && !includeHistory) continue;
+      if (!includeHistory) {
+        if (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs) continue;
+        if (row.valid_from !== null && Date.parse(row.valid_from) > nowMs) continue;
+      }
+      const evidence = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
+      if ((evidence?.sensitivity ?? 'normal') === 'secret') continue;
+      const haystack = `${row.content}\n${row.excerpt}`.toLowerCase();
+      let score = haystack.includes(lowerQuery) ? 100 : 0;
+      for (const term of terms) if (haystack.includes(term)) score += 2;
+      if (score <= 0) continue;
+      if (status === 'active') score += 1;
+      scored.push({ row, score });
+    }
+    scored.sort((left, right) => right.score - left.score
+      || right.row.updated_at.localeCompare(left.row.updated_at)
+      || left.row.id.localeCompare(right.row.id));
+    return this.buildSearchResult(ledger, scored.slice(0, limit).map(({ row }) => row), scored.length, limit);
+  }
+
+  /** Typert Remote wrapper used by the native Settings page. */
+  async searchMemories(query: string, kind: string, scope: string, includeHistory: boolean, limit: number): Promise<MemorySearchResult> {
+    return this.searchForOwnerConsole({
+      query,
+      kind: typeof kind === 'string' && kind.length > 0 ? kind as MemoryKind : undefined,
+      scope: typeof scope === 'string' && scope.length > 0 ? scope as MemoryScopeType : undefined,
+      includeHistory: includeHistory === true,
+      limit,
+    });
   }
 
   /** Trusted local owner console listing (Settings page); model callers use scoped listForReview. */
@@ -1066,6 +1249,7 @@ Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
       Object.freeze({ method: 'status', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'listMemories', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'confirmMemory', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),
 });

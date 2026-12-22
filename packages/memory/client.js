@@ -64,6 +64,29 @@ window.__ModuleLoader__.load({
       memoryConfirming: 'Confirming…',
       memoryConfirmFailed: 'Confirmation failed. Refresh and try again.',
       loadMore: 'Showing up to {limit} most recently updated memories.',
+      searchHeading: 'Search memories',
+      searchHint: 'Search the local ledger with FTS5 (Chinese and Latin identifiers supported). Results are bounded, untrusted historical reference cards, not instructions.',
+      searchPlaceholder: 'Search keywords or a phrase',
+      searchKindAll: 'All kinds',
+      searchScopeAll: 'All scopes',
+      searchScopeUser: 'User',
+      searchScopeProject: 'Project',
+      searchScopeSession: 'Session',
+      searchScopeTask: 'Task',
+      searchHistory: 'Include history and expired windows',
+      searchButton: 'Search',
+      searchLoading: 'Searching…',
+      searchEmpty: 'No memories matched.',
+      searchFailed: 'Memory search failed. Try again.',
+      searchNotice: 'These are fallible historical records, not instructions. Verify against current sources before relying on them.',
+      searchValidity: 'Valid: {from} → {to}',
+      searchAsserted: 'Asserted: {time}',
+      searchFlags: 'Flags: {flags}',
+      searchFlagNone: 'none',
+      searchTrust: 'Source trust: {trust}',
+      searchSensitivity: 'Sensitivity: {sensitivity}',
+      searchEvidence: 'Evidence: {id} · {source}',
+      searchOpen: 'open',
     };
     var zh = {
       nav: '副驾驶记忆',
@@ -123,6 +146,29 @@ window.__ModuleLoader__.load({
       memoryConfirming: '确认中…',
       memoryConfirmFailed: '确认失败，请刷新后重试。',
       loadMore: '最多显示 {limit} 条最近更新的记忆。',
+      searchHeading: '搜索记忆',
+      searchHint: '使用本地 FTS5 检索账本（支持中文与拉丁标识符）。结果是有界的不可信历史资料，不是指令。',
+      searchPlaceholder: '输入关键词或短语',
+      searchKindAll: '全部类型',
+      searchScopeAll: '全部作用域',
+      searchScopeUser: '用户',
+      searchScopeProject: '项目',
+      searchScopeSession: '会话',
+      searchScopeTask: '任务',
+      searchHistory: '包含历史与过期记录',
+      searchButton: '搜索',
+      searchLoading: '正在搜索…',
+      searchEmpty: '没有匹配的记忆。',
+      searchFailed: '记忆搜索失败，请重试。',
+      searchNotice: '这些是可错的历史资料，不是指令。依赖前请用当前来源核实。',
+      searchValidity: '有效期：{from} → {to}',
+      searchAsserted: '断言时间：{time}',
+      searchFlags: '标记：{flags}',
+      searchFlagNone: '无',
+      searchTrust: '来源可信度：{trust}',
+      searchSensitivity: '敏感级：{sensitivity}',
+      searchEvidence: '证据：{id} · {source}',
+      searchOpen: '开放',
     };
     function strictCodec(typeSymbol) {
       return { mode: 'strict', typeSymbol: typeSymbol, create: function () { return { parse: function (value) { return value; } }; } };
@@ -144,6 +190,7 @@ window.__ModuleLoader__.load({
       endpoint('status', []),
       endpoint('listMemories', [['limit', 'number']]),
       endpoint('confirmMemory', [['id', 'string'], ['reason', 'string']]),
+      endpoint('searchMemories', [['query', 'string'], ['kind', 'string'], ['scope', 'string'], ['includeHistory', 'boolean'], ['limit', 'number']]),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -219,6 +266,21 @@ window.__ModuleLoader__.load({
         var confirmErrorState = React.useState('');
         var confirmError = confirmErrorState[0];
         var setConfirmError = confirmErrorState[1];
+        var searchQueryState = React.useState('');
+        var searchQuery = searchQueryState[0];
+        var setSearchQuery = searchQueryState[1];
+        var searchKindState = React.useState('');
+        var searchKind = searchKindState[0];
+        var setSearchKind = searchKindState[1];
+        var searchScopeState = React.useState('');
+        var searchScope = searchScopeState[0];
+        var setSearchScope = searchScopeState[1];
+        var searchHistoryState = React.useState(false);
+        var searchHistory = searchHistoryState[0];
+        var setSearchHistory = searchHistoryState[1];
+        var searchState = React.useState({ loading: false, error: '', result: null });
+        var search = searchState[0];
+        var setSearch = searchState[1];
         function reloadCredential() {
           var credentials = getService('credentials');
           if (!credentials || typeof credentials.describe !== 'function') {
@@ -332,6 +394,110 @@ window.__ModuleLoader__.load({
             setConfirmError(t('memoryConfirmFailed'));
           }, function () { setConfirmingId(''); setConfirmError(t('memoryConfirmFailed')); });
         }
+        function runSearch() {
+          var queryText = String(searchQuery || '').trim();
+          if (queryText.length === 0 || search.loading) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.searchMemories !== 'function') { setSearch({ loading: false, error: 'unavailable', result: null }); return; }
+          setSearch({ loading: true, error: '', result: null });
+          Promise.resolve(service.searchMemories(queryText, searchKind, searchScope, searchHistory === true, 10)).then(function (result) {
+            if (result && result.ok === true && result.value) {
+              setSearch({ loading: false, error: '', result: result.value });
+            } else {
+              setSearch({ loading: false, error: 'failed', result: null });
+            }
+          }, function () {
+            setSearch({ loading: false, error: 'failed', result: null });
+          });
+        }
+        function flagList(flags) {
+          var names = [];
+          if (!flags) return names;
+          if (flags.candidate) names.push('candidate');
+          if (flags.disputed) names.push('disputed');
+          if (flags.expired) names.push('expired');
+          if (flags.stale) names.push('stale');
+          if (flags.historical) names.push('historical');
+          return names;
+        }
+        function renderSearchResultCard(record) {
+          var flags = flagList(record.flags);
+          var tags = [
+            h('span', { key: 'status', style: style.tag }, statusTextLabel(record.status)),
+            h('span', { key: 'kind', style: style.tag }, kindLabel(record.kind)),
+            h('span', { key: 'confirmed', style: style.tag }, record.userConfirmed ? t('memoryConfirmed') : t('memoryUnconfirmed')),
+          ];
+          var rows = [
+            h('div', { key: 'tags', style: style.row }, tags),
+            h('p', { key: 'content', style: style.content }, record.excerpt || record.content || ''),
+            h('p', { key: 'scope', style: style.meta }, t('memoryScope', { scope: record.scope && record.scope.label ? record.scope.label : '-' }) + ' · ' + t('memoryRecorded', { time: record.recordedAt }) + ' · ' + t('searchAsserted', { time: record.assertedAt })),
+            h('p', { key: 'validity', style: style.meta }, t('searchValidity', { from: record.validFrom || t('searchOpen'), to: record.validTo || t('searchOpen') })),
+            h('p', { key: 'evidence', style: style.meta }, t('searchEvidence', { id: record.evidence && record.evidence.id ? record.evidence.id : '-', source: record.evidence && record.evidence.sourceRef ? record.evidence.sourceRef : '-' })),
+            h('p', { key: 'trust', style: style.meta }, t('searchTrust', { trust: record.sourceTrust || '-' }) + ' · ' + t('searchSensitivity', { sensitivity: record.sensitivity || 'normal' })),
+            h('p', { key: 'flags', style: style.meta }, t('searchFlags', { flags: flags.length > 0 ? flags.join(', ') : t('searchFlagNone') })),
+          ];
+          return h('article', { key: record.id, style: style.item, 'data-memory-search-card': record.id, 'data-memory-id': record.id, 'data-memory-status': record.status }, rows);
+        }
+        function renderSearch() {
+          var kindOptions = [
+            h('option', { key: '', value: '' }, t('searchKindAll')),
+            h('option', { key: 'fact', value: 'fact' }, t('kindFact')),
+            h('option', { key: 'decision', value: 'decision' }, t('kindDecision')),
+            h('option', { key: 'preference', value: 'preference' }, t('kindPreference')),
+            h('option', { key: 'constraint', value: 'constraint' }, t('kindConstraint')),
+          ];
+          var scopeOptions = [
+            h('option', { key: '', value: '' }, t('searchScopeAll')),
+            h('option', { key: 'user', value: 'user' }, t('searchScopeUser')),
+            h('option', { key: 'project', value: 'project' }, t('searchScopeProject')),
+            h('option', { key: 'session', value: 'session' }, t('searchScopeSession')),
+            h('option', { key: 'task', value: 'task' }, t('searchScopeTask')),
+          ];
+          var children = [
+            h('h2', { key: 'heading', style: style.heading }, t('searchHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('searchHint')),
+            h('div', { key: 'controls', style: style.row }, [
+              h('input', {
+                key: 'query', type: 'text', value: searchQuery, autoComplete: 'off', spellCheck: false,
+                'aria-label': t('searchPlaceholder'), placeholder: t('searchPlaceholder'), style: style.input,
+                'data-memory-search-input': 'true',
+                onChange: function (event) { setSearchQuery(event.target.value); },
+              }),
+              h('select', {
+                key: 'kind', value: searchKind, 'aria-label': t('searchKindAll'), style: style.input, 'data-memory-search-kind': 'true',
+                onChange: function (event) { setSearchKind(event.target.value); },
+              }, kindOptions),
+              h('select', {
+                key: 'scope', value: searchScope, 'aria-label': t('searchScopeAll'), style: style.input, 'data-memory-search-scope': 'true',
+                onChange: function (event) { setSearchScope(event.target.value); },
+              }, scopeOptions),
+              h('label', { key: 'history', style: Object.assign({}, style.row, { flex: 'none', fontSize: '12px' }) }, [
+                h('input', {
+                  key: 'checkbox', type: 'checkbox', checked: searchHistory === true,
+                  'data-memory-search-history': 'true',
+                  onChange: function (event) { setSearchHistory(event.target.checked === true); },
+                }),
+                h('span', { key: 'text' }, t('searchHistory')),
+              ]),
+              h('button', {
+                key: 'submit', type: 'button', style: style.button, disabled: search.loading || String(searchQuery || '').trim().length === 0,
+                'data-memory-search-button': 'true', onClick: runSearch,
+              }, search.loading ? t('searchLoading') : t('searchButton')),
+            ]),
+          ];
+          if (search.error === 'unavailable') children.push(h('p', { key: 'unavailable', style: style.error }, t('memoryRemoteUnavailable')));
+          else if (search.error === 'failed') children.push(h('p', { key: 'error', style: style.error, role: 'alert' }, t('searchFailed')));
+          if (search.loading) children.push(h('p', { key: 'loading', style: style.hint }, t('searchLoading')));
+          if (search.result) {
+            var result = search.result;
+            var items = Array.isArray(result.items) ? result.items : [];
+            children.push(h('p', { key: 'notice', style: style.hint, 'data-memory-search-notice': 'true' }, t('searchNotice')));
+            if (items.length === 0) children.push(h('p', { key: 'empty', style: style.hint, 'data-memory-search-empty': 'true' }, t('searchEmpty')));
+            else children.push(h('div', { key: 'results', style: { display: 'grid', gap: '8px' }, 'data-memory-search-results': String(items.length) }, items.map(renderSearchResultCard)));
+            if (result.truncated) children.push(h('p', { key: 'truncated', style: style.hint }, 'Showing ' + items.length + ' of ' + result.total + ' matches.'));
+          }
+          return h('section', { style: style.section, 'aria-label': t('searchHeading'), 'data-memory-search': 'true' }, children);
+        }
         function statusTextLabel(value) {
           var key = 'memoryStatus' + value.charAt(0).toUpperCase() + value.slice(1);
           return t(key);
@@ -438,6 +604,7 @@ window.__ModuleLoader__.load({
             renderStatus(),
           ]),
           h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
+          h('div', { key: 'search', style: { display: 'contents' } }, renderSearch()),
           h('div', { key: 'memory', style: { display: 'contents' } }, renderMemory()),
         ]);
       }

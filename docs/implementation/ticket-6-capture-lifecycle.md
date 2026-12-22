@@ -70,7 +70,7 @@
 
 ## 7. 验证命令与结果
 
-- `pnpm --filter dsh-copilot-memory test` → 27 tests / 27 pass（含新增 9 个捕获生命周期场景）。
+- `pnpm --filter dsh-copilot-memory test` → 合并 #7 前 27/27；合并最新集成 tip `55a61b0`（#7）后 33/33（含新增 9 个捕获生命周期场景与 #7 的 6 个检索场景）。
 - `pnpm typecheck`（根）→ pass；`pnpm build`（根）→ pass；`pnpm test`（根）→ pass。
 - 未访问真实网络或真实模型；测试使用确定性 fake `ctx.llm`、最小 `Context` 宿主夹具与临时 SQLite。
 
@@ -82,4 +82,4 @@
 4. **巩固/过期检查当前只计数与扫描**：`consolidation` 状态字段是新增可观察面；真正的候选 TTL、stale 标记、派生索引失效在 #4/#5/#7/#11 实现，本工单不修改这些语义。
 5. **内存快照有界**（800 事件）：极长 turn 在无 `readEvents` 的夹具里可能丢失 `turn/start`；真实宿主优先用 `session.readEvents(firstLiveSeq)`，避免依赖事件缓冲。
 6. **子代理捕获不在本工单**：`header.origin === 'subagent'` / delegationDepth 的 session 目前不做 turn 捕获（#12 负责 task experience 与 activation 幂等）。
-7. **并发分支**：新增 `capture.ts`、`llm-extraction.ts`、`consolidation.ts` 保持模块隔离；对 `service.ts` 只做增量字段/方法与 `ingestTurn` 的 `sourceKind` 扩展，`contracts.ts` 新增配置与抽取输入类型，便于 #4/#7 合并。
+7. **并发分支**：新增 `capture.ts`、`llm-extraction.ts`、`consolidation.ts` 保持模块隔离；对 `service.ts` 只做增量字段/方法与 `ingestTurn` 的 `sourceKind` 扩展，`contracts.ts` 新增配置与抽取输入类型，便于 #4/#7 合并。已合并最新集成分支 tip `55a61b0`（#7 本地检索）：`ingestTurn` 经 `createCommitment` 自动写入 `RetrievalIndex`，新增的 assistant/tool/file 证据可被 FTS5 检索；README 冲突保留 #7 检索条目与 #6 生命周期条目，全部 33 项测试通过。
