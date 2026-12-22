@@ -109,6 +109,8 @@ getUser(fromAny({ body: { id: 123 } }));
    - Are they dealing with large objects where only some properties matter?
    - Do they need to pass intentionally wrong data for error testing?
 
+   When the host provides `ask_user_question`, ask these in one call; leave the file list open to a custom answer and use options only for the genuinely binary follow-ups.
+
 2. **Install and migrate**:
    - [ ] Install: `npm i @total-typescript/shoehorn`
    - [ ] Find test files with `as` assertions: `grep -r " as [A-Z]" --include="*.test.ts" --include="*.spec.ts"`

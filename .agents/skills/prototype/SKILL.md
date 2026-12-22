@@ -9,7 +9,7 @@ A prototype is **throwaway code that answers a question**. The question decides 
 
 ## Pick a branch
 
-Identify which question is being answered, using the user's prompt, the surrounding code, or by asking if the user is around:
+Identify which question is being answered, using the user's prompt, the surrounding code, or by asking if the user is around. When the host provides `ask_user_question` and the user is present, use it for this choice, with the two branches as options and your recommended branch first:
 
 - **"Does this logic / state model feel right?"** → read [LOGIC.md](LOGIC.md).
 - **"What should this look like?"** → read [UI.md](UI.md).

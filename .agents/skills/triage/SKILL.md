@@ -8,6 +8,8 @@ disable-model-invocation: true
 
 Move issues on the project issue tracker through a small state machine of triage roles.
 
+When this skill asks the maintainer to pick, confirm, or choose a direction, use `ask_user_question` if the host provides it: put the recommended option first and mark it `(Recommended)`, keep the alternatives as options, and leave room for a custom reply. A skipped answer is not approval.
+
 If this repo treats external pull requests as a request surface (see the issue-tracker config), triage covers them too: **a PR is an issue with attached code**, using the same roles, same states, and same machine, with a few deltas marked "for a PR" below. Resolve a bare `#42` to an issue or PR per the tracker config.
 
 Every comment or issue posted to the issue tracker during triage **must** start with this disclaimer:

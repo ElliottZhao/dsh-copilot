@@ -53,7 +53,7 @@ Ask the user:
 - Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
 - Should any tickets be merged or split further?
 
-Iterate until the user approves the breakdown.
+When the host provides `ask_user_question`, use it for this checkpoint: keep the numbered breakdown in your message, ask for approval with an approve option plus options for revising granularity, blocking edges, or merging/splitting, and leave room for a custom reply. Otherwise ask in text. Iterate until the user approves the breakdown; a skipped answer is not approval.
 
 ### 5. Publish the tickets to the configured tracker
 
