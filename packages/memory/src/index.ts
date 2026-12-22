@@ -27,6 +27,12 @@ export {
 } from './contracts.ts';
 export type * from './contracts.ts';
 export { MemoryService, SKILL_PROVIDER_NAME, visibleScopesFor } from './service.ts';
+export {
+  evaluateAutoActivation,
+  getPredicatePolicy,
+  listPredicatePolicies,
+  listPredicatePolicyVersions,
+} from './policy.ts';
 export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
 export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
 
