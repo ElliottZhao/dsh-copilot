@@ -335,6 +335,22 @@ export interface MemoryRecordPrivacyAuditOptions {
 export interface MemoryRecordDeletionCounts {
   readonly records: number;
   readonly versions: number;
+  /** Cascade counters for derived evaluation records cleared with the same hard delete. */
+  readonly recallAttributions?: number | undefined;
+  readonly memoryCredit?: number | undefined;
+  readonly memoryUse?: number | undefined;
+  readonly promotionEvidence?: number | undefined;
+  readonly policyDecisions?: number | undefined;
+  readonly decisionRuns?: number | undefined;
+  readonly correctionProposals?: number | undefined;
+  readonly counterfactualRuns?: number | undefined;
+  readonly pagesStale?: number | undefined;
+  readonly observationsStale?: number | undefined;
+  readonly validationContracts?: number | undefined;
+  readonly verificationSkillDependencies?: number | undefined;
+  readonly verificationRevalidations?: number | undefined;
+  readonly verificationAuditEvents?: number | undefined;
+  readonly verificationRuns?: number | undefined;
 }
 
 export interface MemoryRecordDeletionResult {

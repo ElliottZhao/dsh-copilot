@@ -282,7 +282,7 @@ test('the host ctx.copilotMemory service exposes explicit envelopes without addi
       assert.equal(result.ok, true, JSON.stringify(result));
       assert.equal((await service.getEnvelope(result.envelope.id, caller))?.id, result.envelope.id);
       assert.deepEqual((await service.listEnvelopes(caller, { sourceKind: 'local_file' })).map((env) => env.id), [result.envelope.id]);
-      assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_search']);
+      assert.deepEqual([...tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
       assert.equal(tools.get('memory_ingest'), undefined, 'no new model tool is exposed');
       assert.equal(service.getStatus().schemaVersion, 10);
     } finally {

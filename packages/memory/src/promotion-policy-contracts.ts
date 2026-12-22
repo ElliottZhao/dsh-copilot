@@ -61,6 +61,7 @@ export interface PromotionEvidenceRecord {
 
 export const POLICY_DECISION_KINDS = [
   'promotion', 'demotion', 'protected', 'denied', 'weak_update', 'no_change', 'clarification_gate', 'legacy_migration',
+  'correction', 'retraction',
 ] as const;
 export type PolicyDecisionKind = (typeof POLICY_DECISION_KINDS)[number];
 
