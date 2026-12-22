@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MemoryLedger } from '../dist/ledger.js';
 import { RetrievalIndex } from '../dist/retrieval.js';
+import { getLedgerDatabase } from '../dist/ledger-database.js';
 
 const jsonOutput = process.argv.includes('--json');
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -63,7 +64,7 @@ try {
     const retrieval = new RetrievalIndex(productionLedger);
     report.productionLoad.vectorAvailable = retrieval.vectorAvailable;
     report.productionLoad.processListsDll = loadedVecPaths().length > 0;
-    report.productionLoad.extensionVersion = version(productionLedger.database());
+    report.productionLoad.extensionVersion = version(getLedgerDatabase(productionLedger));
   } finally {
     productionLedger.close();
   }

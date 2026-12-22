@@ -162,6 +162,9 @@ export async function forget(host: MemoryServiceHost,
     return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found', commitmentId: id, deleted: false };
   }
   void reason; // free-text reasons are intentionally not persisted in the contentless audit
+  // Fence background derivations before purging: in-flight embeddings must not write a vector
+  // for this row and a consolidation planned from it must not record a fresh artifact.
+  host.fenceRetrievalSync();
   const outcome = purgeCommitment(ledger, host.retrieval, row, {
     actor: 'user', reasonCode: 'scoped_hard_delete', now: nowIso(host.clock), auditId: host.newId('del'),
   });
@@ -176,6 +179,7 @@ export async function forgetForOwnerConsole(host: MemoryServiceHost, id: string,
   const ledger = host.requireLedger();
   const row = ledger.getCommitment(id);
   if (row === undefined) return deletionAlreadyGone(host, id, ledger);
+  host.fenceRetrievalSync();
   const outcome = purgeCommitment(ledger, host.retrieval, row, {
     actor: 'owner', reasonCode: 'owner_console_hard_delete', now: nowIso(host.clock), auditId: host.newId('del'),
   });

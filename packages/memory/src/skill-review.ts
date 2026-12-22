@@ -20,6 +20,7 @@ import {
   type TaskExperienceRecord,
 } from './contracts.ts';
 import type { MemoryLedger, SkillAuditRow, SkillRow } from './ledger.ts';
+import { scopeLabel } from './scope.ts';
 import { boundedText, containsSecretLikeText } from './safety.ts';
 import {
   SKILL_NAME_PATTERN,
@@ -191,7 +192,7 @@ function memorySkillScopeFromRow(row: SkillRow): MemorySkillScope {
   const type: MemorySkillScopeType = row.scope_type === 'user' || row.scope_type === 'project' || row.scope_type === 'task'
     ? row.scope_type : 'user';
   const id = typeof row.scope_id === 'string' && row.scope_id.length > 0 ? row.scope_id : 'owner';
-  const label = typeof row.scope_label === 'string' && row.scope_label.length > 0 ? row.scope_label : type + ':' + id;
+  const label = typeof row.scope_label === 'string' && row.scope_label.length > 0 ? row.scope_label : scopeLabel({ type, id });
   return { type, id, label };
 }
 

@@ -18,6 +18,7 @@ import type {
 import { writeMemorySkillFile } from './skill-files.ts';
 
 import { buildExportPayload, validateImportPayload } from './portability.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
 
 import {
   nowIso,
@@ -121,7 +122,7 @@ export async function deleteExportCopy(host: MemoryServiceHost, id: string): Pro
 
 export async function importMemories(host: MemoryServiceHost, payload: unknown): Promise<MemoryImportResult> {
   const ledger = host.requireLedger();
-  const db = ledger.database();
+  const db = getLedgerDatabase(ledger);
   const ids = (sql: string): Set<string> => {
     try { return new Set((db.prepare(sql).all() as unknown as { id: string }[]).map((row) => row.id)); } catch { return new Set(); }
   };

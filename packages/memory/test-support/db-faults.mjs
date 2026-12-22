@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { getMemoryServiceLedger } from '../dist/internal-bridge.js';
+import { getLedgerDatabase } from '../dist/ledger-database.js';
 
 export function ledgerFileForHome(home) {
   return join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite');
@@ -15,7 +16,7 @@ export function serviceLedger(service) {
 }
 /** Centralizes the remaining low-level SQLite-handle mechanics used only by explicitly scoped fault-injection tests. */
 export function rawLedgerDatabase(ledger) {
-  return ledger.database();
+  return getLedgerDatabase(ledger);
 }
 export function mutateLedgerHome(home, sql, params = [], busyTimeoutMs = 2000) {
   const db = openRawDb(ledgerFileForHome(home));

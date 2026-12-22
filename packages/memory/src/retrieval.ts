@@ -20,6 +20,7 @@ import { safeErrorCode } from './diagnostics.ts';
 import { fuseCandidates, type FusionCandidateInput, type RetrievalSource } from './fusion.ts';
 import { DEFAULT_GRAPH_DEPTH, GraphIndex, type GraphExpansionHit } from './graph-index.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
 import {
   EMBEDDING_BATCH_SIZE,
   EMBEDDING_TEXT_VERSION,
@@ -210,7 +211,7 @@ export class RetrievalIndex {
 
   constructor(ledger: MemoryLedger, options: RetrievalIndexOptions = {}) {
     this.ledger = ledger;
-    this.db = ledger.database();
+    this.db = getLedgerDatabase(ledger);
     this.clock = options.clock ?? (() => new Date());
     this.idGenerator = options.idGenerator ?? (() => randomUUID());
     try {
@@ -431,6 +432,32 @@ export class RetrievalIndex {
     return true;
   }
 
+  /**
+   * Re-read the authoritative commitment, its evidence sensitivity, current content hash and the
+   * provider's live policy gate. Called before each batch send and again inside every vector
+   * write transaction: a delete, content change or scope-policy change while a provider is hanging
+   * must never let an old snapshot write a vector or send the row in a later batch.
+   */
+  private freshEmbeddableRow(provider: MemoryEmbeddingProvider, commitmentId: string, contentHash: string): CommitmentRow | undefined {
+    const row = this.db.prepare(`
+      SELECT c.*, COALESCE(e.sensitivity, 'normal') AS evidence_sensitivity
+      FROM commitments c
+      LEFT JOIN evidence e ON e.id = c.evidence_id
+      WHERE c.id = ?
+    `).get(commitmentId) as (CommitmentRow & { evidence_sensitivity?: string | null }) | undefined;
+    if (row === undefined || row.content_hash !== contentHash || row.evidence_sensitivity === 'secret') return undefined;
+    if (!this.embeddableRow(provider, row)) return undefined;
+    return row;
+  }
+
+  /** Validator evaluated inside the vector write transaction (same SQLite connection as the ledger). */
+  private vectorItemStillAuthorized(provider: MemoryEmbeddingProvider, space: VectorSpaceInput, item: VectorBatchItem): boolean {
+    if (this.provider !== provider) return false;
+    const active = this.vectorIndex.activeSpace();
+    if (active === null || active.model !== space.model || active.dimension !== space.dimension || active.textVersion !== space.textVersion) return false;
+    return this.freshEmbeddableRow(provider, item.commitmentId, item.contentHash) !== undefined;
+  }
+
   private pendingFor(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): CommitmentRow[] {
     return this.vectorIndex.pendingCommitments(space).filter((row) => this.embeddableRow(provider, row));
   }
@@ -440,8 +467,13 @@ export class RetrievalIndex {
     if (pending.length === 0) return;
     const batchSize = this.embeddingBatchSize(provider);
     for (let start = 0; start < pending.length; start += batchSize) {
-      const batch = pending.slice(start, start + batchSize);
       if (signal?.aborted === true) throw new Error('embedding aborted');
+      // The pending list is only a hint: before sending every later batch, drop rows that no
+      // longer exist, changed content or are now out of policy.
+      const batch = pending.slice(start, start + batchSize)
+        .map((row) => this.freshEmbeddableRow(provider, row.id, row.content_hash))
+        .filter((row): row is CommitmentRow => row !== undefined);
+      if (batch.length === 0) continue;
       const raw = await provider.embed(batch.map((row) => embeddingText(row)), signal === undefined ? undefined : { signal });
       if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
       const items: VectorBatchItem[] = batch.map((row, index) => ({
@@ -450,7 +482,8 @@ export class RetrievalIndex {
         vector: validateVector(raw[index], space.dimension),
       }));
       const now = this.clock().toISOString();
-      this.vectorIndex.writeVectors(items, space, newVectorGeneration(this.idGenerator), now);
+      this.vectorIndex.writeVectors(items, space, newVectorGeneration(this.idGenerator), now,
+        (item) => this.vectorItemStillAuthorized(provider, space, item));
     }
   }
 
@@ -459,7 +492,10 @@ export class RetrievalIndex {
     const items: VectorBatchItem[] = [];
     const batchSize = this.embeddingBatchSize(provider);
     for (let start = 0; start < rows.length; start += batchSize) {
-      const batch = rows.slice(start, start + batchSize);
+      const batch = rows.slice(start, start + batchSize)
+        .map((row) => this.freshEmbeddableRow(provider, row.id, row.content_hash))
+        .filter((row): row is CommitmentRow => row !== undefined);
+      if (batch.length === 0) continue;
       const raw = await provider.embed(batch.map((row) => embeddingText(row)));
       if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
       batch.forEach((row, index) => {
@@ -467,8 +503,8 @@ export class RetrievalIndex {
       });
     }
     const now = this.clock().toISOString();
-    this.vectorIndex.replaceSpaceVectors(items, space, newVectorGeneration(this.idGenerator), now);
-    return items.length;
+    return this.vectorIndex.replaceSpaceVectors(items, space, newVectorGeneration(this.idGenerator), now,
+      (item) => this.vectorItemStillAuthorized(provider, space, item));
   }
 
   /** Embed commitments that have no fresh vector for the active space (write-side pending sync). */

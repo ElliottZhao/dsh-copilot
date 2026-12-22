@@ -19,6 +19,7 @@ import { boundedText, containsSecretLikeText, visibleScopesFor, type MemoryServi
 import { controlledLowRiskPredicateForUserStatement } from './policy.ts';
 import { raceBackgroundDeadline } from './deadline.ts';
 import type { SessionStore } from './session-store.ts';
+import { captureErrorCode } from './service-utils.ts';
 
 export type CaptureTaskKind = 'extraction' | 'consolidation' | 'task_experience';
 
@@ -47,6 +48,8 @@ export interface CaptureSchedulerDeps {
   readonly backgroundLlm: BackgroundLlmRuntime;
   readonly extractor?: MemoryExtractor | undefined;
   readonly isDisposed: () => boolean;
+  /** Deferred in-process retry of durable recoverable jobs after a later live capture succeeds. */
+  readonly retryRecoverable?: (() => void) | undefined;
 }
 
 export interface CaptureScheduler {
@@ -80,15 +83,6 @@ const CONSOLIDATION_LLM_GENERATOR_VERSION = 'dsh-copilot-memory/consolidation-ll
 const CONSOLIDATION_DETERMINISTIC_GENERATOR_VERSION = 'dsh-copilot-memory/consolidation-deterministic-1';
 const CONSOLIDATION_FALLBACK_WITH_INPUTS = 'Deterministic local consolidation reviewed the eligible active/candidate memory inputs; their references are recorded separately. No generative summary was available, and the authoritative ledger is unchanged.';
 const CONSOLIDATION_FALLBACK_EMPTY = 'Deterministic local consolidation found no eligible active/candidate memory inputs; the authoritative ledger is unchanged.';
-
-function captureErrorCode(error: unknown): string {
-  if (error !== null && typeof error === 'object') {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/u.test(code)) return code;
-  }
-  const name = error instanceof Error && /^[A-Za-z0-9_]{1,64}$/u.test(error.name) ? error.name : 'Error';
-  return `MEMORY_CAPTURE_FAILED_${name.toUpperCase()}`;
-}
 
 export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureScheduler {
   const { service, runtime, store, backgroundLlm } = deps;
@@ -329,7 +323,12 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
       },
       onSettled: (ok) => {
         activeRuns.delete(runKey);
-        if (ok) rememberCompleted(runKey);
+        if (ok) {
+          rememberCompleted(runKey);
+          // A later live capture that succeeds is a safe point to retry jobs that failed
+          // transiently earlier in this process; the retry is deferred and bounded by attempts.
+          deps.retryRecoverable?.();
+        }
       },
     });
   };
@@ -344,6 +343,9 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
         service.noteConsolidationCheck(signal);
         const liveConfig = service.config;
         if (deps.isDisposed() || !liveConfig.captureEnabled) return true;
+        // Captured before any await: a hard delete while this consolidation is in flight advances
+        // the epoch and makes recordConsolidationArtifact drop the stale summary.
+        const deletionEpoch = service.getDeletionEpoch();
         let records: readonly { readonly id: string; readonly updatedAt: string; readonly sensitivity: string; readonly excerpt: string; readonly scope: { readonly label: string }; readonly kind: string; readonly status: string }[] = [];
         try {
           const caller = runtime.callerFromSession(session, undefined);
@@ -383,7 +385,7 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
           } catch { /* deterministic fallback below; external failure is fail-open */ }
         }
         if (deps.isDisposed()) return true;
-        await service.recordConsolidationArtifact({ sessionId, summary, generatorVersion, inputRefs });
+        await service.recordConsolidationArtifact({ sessionId, summary, generatorVersion, inputRefs, deletionEpoch });
         return true;
       },
     });

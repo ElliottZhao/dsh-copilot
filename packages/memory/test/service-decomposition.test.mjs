@@ -31,13 +31,19 @@ test('structural: MemoryService is a thin facade over cohesive internal collabor
     assert.equal(existsSync(join(here, '..', 'src', moduleName)), true, `${moduleName} must exist`);
   }
   // No hand-written `${type}:${id}` scope keys remain in the facade or its internal collaborators.
-  const rawKeyTemplate = /\$\{[^}\n]*scope_type[^}\n]*\}:\$\{[^}\n]*scope_id/;
+  const rawKeyTemplates = [
+    /\$\{[^}\n]*scope_type[^}\n]*\}:\$\{[^}\n]*scope_id/,
+    /\$\{[^}\n]*scope\.type[^}\n]*\}:\$\{[^}\n]*scope\.id/,
+    /\btype\s*\+\s*['"]:['"]\s*\+\s*id\b/,
+  ];
   for (const moduleName of [
     'service.ts', 'scope-authorization.ts', 'memory-governance.ts', 'memory-retrieval-service.ts',
     'memory-portability-service.ts', 'memory-retention-service.ts', 'memory-task-experience-service.ts',
-    'memory-skill-service.ts', 'memory-turn-ingest.ts',
+    'memory-skill-service.ts', 'memory-turn-ingest.ts', 'tools.ts', 'skill-review.ts',
   ]) {
-    assert.equal(rawKeyTemplate.test(src(moduleName)), false, `${moduleName} must build scope keys through the typed ScopeKey helper`);
+    for (const rawKeyTemplate of rawKeyTemplates) {
+      assert.equal(rawKeyTemplate.test(src(moduleName)), false, `${moduleName} must build scope keys/labels through the typed scope helper`);
+    }
   }
 });
 

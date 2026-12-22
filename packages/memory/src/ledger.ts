@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { MemoryError, type MemoryKind, type MemoryStatus, type MemoryStorageMaintenanceReport } from './contracts.ts';
 import { safeErrorCode } from './diagnostics.ts';
 import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
+import { registerLedgerDatabase } from './ledger-database.ts';
 
 export const CURRENT_SCHEMA_VERSION = 8;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
@@ -619,6 +620,7 @@ export class MemoryLedger {
         if (code === 'MEMORY_LEDGER_WRITE_FAILED') this.writesFailed += 1;
       },
     });
+    registerLedgerDatabase(this, this.db);
   }
 
   private migrate(rawDb: SqliteDatabase): number {
@@ -830,11 +832,6 @@ export class MemoryLedger {
       failureCode: this.failureCode,
       failureDiagnostic: this.failureDiagnostic,
     };
-  }
-
-  /** @internal Low-level handle for derived-index modules; not exposed to plugin callers. */
-  database(): SqliteDatabase {
-    return this.db;
   }
 
   transaction<T>(fn: () => T): T {

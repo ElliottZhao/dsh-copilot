@@ -6,6 +6,7 @@ import { MemoryError, type MemoryEmbeddingProvider, type MemoryEmbeddingSpace, t
 import { safeErrorCode } from './diagnostics.ts';
 import { buildHardFilterSql, type HardFilterInput } from './filters.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
 
 export const EMBEDDING_TEXT_VERSION = 'commitment.content.v1';
 export const MAX_VECTOR_DIMENSION = 4096;
@@ -34,6 +35,9 @@ export interface VectorBatchItem {
   readonly contentHash: string;
   readonly vector: readonly number[];
 }
+
+/** Re-validates one freshly embedded item against the authoritative ledger inside the write transaction. */
+export type VectorBatchValidator = (item: VectorBatchItem) => boolean;
 
 const VECTOR_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS vector_spaces (
@@ -116,7 +120,7 @@ export class VectorIndex {
 
   constructor(ledger: MemoryLedger) {
     this.ledger = ledger;
-    this.db = ledger.database();
+    this.db = getLedgerDatabase(ledger);
     this.ensureReady();
   }
 
@@ -217,7 +221,18 @@ export class VectorIndex {
     this.db.prepare('DELETE FROM vector_entries WHERE rowid = ?').run(rowid);
   }
 
-  private insertEntry(item: VectorBatchItem, space: VectorSpaceInput, generation: string, now: string): void {
+  private spaceIsActive(space: VectorSpaceInput): boolean {
+    const row = this.db.prepare(
+      'SELECT active FROM vector_spaces WHERE model = ? AND dimension = ? AND text_version = ?',
+    ).get(space.model, space.dimension, space.textVersion) as { active?: number | bigint } | undefined;
+    return row !== undefined && Number(row.active) === 1;
+  }
+
+  private insertEntry(item: VectorBatchItem, space: VectorSpaceInput, generation: string, now: string, accepts: VectorBatchValidator): boolean {
+    // A delete, content change or policy revocation can land while the provider is awaiting the
+    // network. The caller's validator re-reads the authoritative row and current policy in the
+    // same SQLite transaction as this insert, so a stale result is dropped instead of resurrected.
+    if (!accepts(item)) return false;
     const vector = validateVector(item.vector, space.dimension);
     const table = this.ensureVecTable(space.dimension);
     const existing = this.db.prepare(
@@ -231,25 +246,37 @@ export class VectorIndex {
     // node:sqlite binds JS numbers as floats; vec0 primary keys must be bound as BigInt.
     const rowid = BigInt(result.lastInsertRowid);
     this.db.prepare(`INSERT INTO ${table}(rowid, embedding) VALUES (?, ?)`).run(rowid, JSON.stringify(vector));
+    return true;
   }
 
-  /** Insert or replace one batch of vectors for a space and advance its generation label. */
-  writeVectors(items: readonly VectorBatchItem[], space: VectorSpaceInput, generation: string, now: string): void {
-    if (!this.ready) return;
+  /** Insert or replace one validated batch of vectors for an active space and advance its generation label. */
+  writeVectors(items: readonly VectorBatchItem[], space: VectorSpaceInput, generation: string, now: string, accepts: VectorBatchValidator): number {
+    if (!this.ready) return 0;
     this.ensureVecTable(space.dimension);
+    let written = 0;
     this.ledger.transaction(() => {
-      for (const item of items) this.insertEntry(item, space, generation, now);
-      this.db.prepare(
-        'UPDATE vector_spaces SET generation = ?, updated_at = ? WHERE model = ? AND dimension = ? AND text_version = ?',
-      ).run(generation, now, space.model, space.dimension, space.textVersion);
+      if (!this.spaceIsActive(space)) return;
+      for (const item of items) {
+        if (this.insertEntry(item, space, generation, now, accepts)) written += 1;
+      }
+      // A skipped-only batch (all rows deleted, changed or now out of policy) must not advance
+      // the space generation or its updated_at timestamp.
+      if (written > 0) {
+        this.db.prepare(
+          'UPDATE vector_spaces SET generation = ?, updated_at = ? WHERE model = ? AND dimension = ? AND text_version = ?',
+        ).run(generation, now, space.model, space.dimension, space.textVersion);
+      }
     });
+    return written;
   }
 
-  /** Replace every vector of one space (full recompute) inside one transaction. */
-  replaceSpaceVectors(items: readonly VectorBatchItem[], space: VectorSpaceInput, generation: string, now: string): void {
-    if (!this.ready) return;
+  /** Replace every vector of one active space (full recompute) inside one transaction, skipping invalid rows. */
+  replaceSpaceVectors(items: readonly VectorBatchItem[], space: VectorSpaceInput, generation: string, now: string, accepts: VectorBatchValidator): number {
+    if (!this.ready) return 0;
     this.ensureVecTable(space.dimension);
+    let written = 0;
     this.ledger.transaction(() => {
+      if (!this.spaceIsActive(space)) return;
       const table = vecTableName(space.dimension);
       // Remove vec0 rows that have no metadata (for example after a crash or a partial old delete)
       // so a full rebuild cannot leave invisible orphan rows behind.
@@ -268,11 +295,16 @@ export class VectorIndex {
       for (const row of old) delVec.run(BigInt(row.rowid));
       this.db.prepare('DELETE FROM vector_entries WHERE model = ? AND dimension = ? AND text_version = ?')
         .run(space.model, space.dimension, space.textVersion);
-      for (const item of items) this.insertEntry(item, space, generation, now);
-      this.db.prepare(
-        'UPDATE vector_spaces SET generation = ?, active = 1, updated_at = ? WHERE model = ? AND dimension = ? AND text_version = ?',
-      ).run(generation, now, space.model, space.dimension, space.textVersion);
+      for (const item of items) {
+        if (this.insertEntry(item, space, generation, now, accepts)) written += 1;
+      }
+      if (written > 0) {
+        this.db.prepare(
+          'UPDATE vector_spaces SET generation = ?, active = 1, updated_at = ? WHERE model = ? AND dimension = ? AND text_version = ?',
+        ).run(generation, now, space.model, space.dimension, space.textVersion);
+      }
     });
+    return written;
   }
 
   /** KNN over the hard-filtered candidate set only; other spaces and stale rows are excluded by SQL. */
