@@ -54,6 +54,6 @@ If the worktree tools are not available in this Session, stop and tell the user 
 
 7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Call `subagent` for one fresh **implementer** to fix all issues raised by the code review, using the same worktree protocol with its own name (e.g. `review-fixes`).
 
-8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
+8. If a draft PR exists, rewrite its body (keeping the closing references), comment the code review's reports on it and mark it ready for review. Before handoff, remove active triage state labels (especially `ready-for-agent`) from every issue its closing references will close. Otherwise, resolve each ticket (and the parent spec issue) the way the issue tracker closes work — remove `ready-for-agent` and any other active state label before closing, and verify no closed issue still carries an active state label — and report the integration branch.
 
 9. Clean up all **implementer subagent** worktrees. Once a ticket branch is merged and its implementer has exited, run from the source checkout `git worktree remove <path>` (the `path` returned by `enter_worktree`), then `git branch -d <name>`. `exit_worktree` leaves both in place. Remove only clean checkouts of merged branches, and clean up the review-fix worktree the same way.
