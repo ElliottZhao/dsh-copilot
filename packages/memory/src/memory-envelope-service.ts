@@ -181,7 +181,7 @@ function toEnvelope(ledger: MemoryLedger, row: EnvelopeRow): MemoryEnvelope {
   return deepFreeze(envelope);
 }
 
-interface NormalizedEnvelopeBlock {
+export interface NormalizedEnvelopeBlock {
   readonly content: string;
   readonly locator: string;
   readonly language?: string | undefined;
@@ -195,7 +195,7 @@ function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();
 }
 
-function computeSourceHash(blocks: readonly NormalizedEnvelopeBlock[]): string {
+export function computeSourceHash(blocks: readonly NormalizedEnvelopeBlock[]): string {
   const canonical = blocks.map((block) => ({
     content: block.content,
     locator: block.locator,
