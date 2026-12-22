@@ -348,8 +348,8 @@ export async function ingestEnvelope(
       if (error instanceof MemoryError) return failure(error.code, error.message);
       throw error;
     }
-    if (scope.type === 'project' || scope.type === 'user') {
-      return failure('MEMORY_PROMOTION_REQUIRES_CONFIRMATION', 'explicit project or user envelope scope is not available without the confirmation flow');
+    if ((scope.type === 'project' || scope.type === 'user') && input.scopeConfirmed !== true) {
+      return failure('MEMORY_PROMOTION_REQUIRES_CONFIRMATION', 'explicit project or user envelope scope requires scopeConfirmed: true from a trusted adapter');
     }
   } else if (typeof resolvedCaller.taskId === 'string' && resolvedCaller.taskId.length > 0) {
     scope = { type: 'task', id: resolvedCaller.taskId };
