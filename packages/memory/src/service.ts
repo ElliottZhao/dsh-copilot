@@ -14,6 +14,7 @@ import {
   type MemoryEnvelopeIngestResult,
   type MemoryEnvelopeInput,
   type MemoryEnvelopeListOptions,
+  type MemoryEnvelopeStaleResult,
   type MemoryConsolidationArtifact,
   type MemoryConsolidationInputRef,
   type MemoryEvidenceRef,
@@ -169,6 +170,7 @@ import {
   getEnvelope,
   ingestEnvelope,
   listEnvelopes,
+  markEnvelopeStale,
 } from './memory-envelope-service.ts';
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
@@ -1071,6 +1073,11 @@ export class MemoryService {
   /** Bounded newest-first envelope listing for the caller's visible scopes. */
   async listEnvelopes(caller: MemoryCaller, options: MemoryEnvelopeListOptions = {}): Promise<readonly MemoryEnvelope[]> {
     return listEnvelopes(this, caller, options);
+  }
+
+  /** Mark one visible envelope stale; repeated calls preserve the first reason and never rewrite content. */
+  async markEnvelopeStale(id: string, reason: string, caller: MemoryCaller): Promise<MemoryEnvelopeStaleResult> {
+    return markEnvelopeStale(this, id, reason, caller);
   }
 
   /**

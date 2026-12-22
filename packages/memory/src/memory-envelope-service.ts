@@ -14,6 +14,7 @@ import {
   type MemoryEnvelopeListOptions,
   type MemoryEnvelopeSensitivity,
   type MemoryEnvelopeSourceKind,
+  type MemoryEnvelopeStaleResult,
   type MemoryScope,
 } from './contracts.ts';
 import type { EnvelopeBlockRow, EnvelopeRow, MemoryLedger } from './ledger.ts';
@@ -39,6 +40,7 @@ const MAX_TOOL_CHARS = 128;
 const MAX_MODEL_CHARS = 128;
 const MAX_VERSION_CHARS = 64;
 const MAX_PARAMS_HASH_CHARS = 128;
+const MAX_STALE_REASON_CHARS = 256;
 
 const EXTERNAL_SOURCE_KINDS: ReadonlySet<string> = new Set(['web_page', 'local_file', 'audio', 'video']);
 const ENVELOPE_INPUT_KEYS: ReadonlySet<string> = new Set([
@@ -427,67 +429,82 @@ export async function ingestEnvelope(
   const sourceHash = input.sourceHash !== undefined ? input.sourceHash : computeSourceHash(normalizedBlocks);
   const completeness: MemoryEnvelopeCompleteness = input.completeness === 'partial' ? 'partial' : 'complete';
   const ledger = host.requireLedger();
-  const maxChars = host.config.maxExcerptChars;
-  const envelopeId = host.newId('env');
-  const createdAt = now;
-  let remainingBudget = maxChars * MAX_ENVELOPE_BLOCKS;
-  let anyTruncated = normalizedBlocks.length > MAX_ENVELOPE_BLOCKS;
-  const blockRows: EnvelopeBlockRow[] = [];
-  for (let ordinal = 0; ordinal < normalizedBlocks.length && ordinal < MAX_ENVELOPE_BLOCKS; ordinal += 1) {
-    const block = normalizedBlocks[ordinal];
-    if (block === undefined) break;
-    const blockBudget = Math.min(maxChars, remainingBudget);
-    if (blockBudget <= 0) { anyTruncated = true; break; }
-    const wasTruncated = block.content.length > blockBudget;
-    const content = wasTruncated ? boundedText(block.content, blockBudget) : block.content;
-    if (wasTruncated) anyTruncated = true;
-    remainingBudget -= content.length;
-    const evidenceId = host.newId('ev');
-    blockRows.push({
-      id: host.newId('blk'),
-      envelope_id: envelopeId,
-      ordinal,
-      content,
-      content_hash: hashText(content),
-      locator: block.locator,
-      language: block.language ?? null,
-      occurred_at: block.occurredAt ?? null,
-      valid_from: block.validFrom ?? null,
-      valid_to: block.validTo ?? null,
-      source_trust: block.sourceTrust,
-      truncated: wasTruncated ? 1 : 0,
-      retention_status: 'active',
-      evidence_id: evidenceId,
-      created_at: createdAt,
-    });
-  }
-  const envelopeRow: EnvelopeRow = {
-    id: envelopeId,
-    schema_version: MEMORY_ENVELOPE_SCHEMA_VERSION,
-    source_kind: input.sourceKind,
-    source_id: sourceId,
-    source_locator: sourceLocator,
-    source_hash: sourceHash,
-    previous_envelope_id: null,
-    recorded_at: recordedAt,
-    occurred_at: occurredAt,
-    valid_from: validFrom,
-    valid_to: validTo,
-    source_trust: sourceTrust,
-    sensitivity,
-    scope_type: scope.type,
-    scope_id: scope.id,
-    retention_status: 'active',
-    stale: 0,
-    stale_reason: null,
-    completeness,
-    flags_json: JSON.stringify(flagsResult.value),
-    derivation_json: JSON.stringify(derivationResult.value),
-    truncated: anyTruncated ? 1 : 0,
-    created_at: createdAt,
-    updated_at: createdAt,
+  const snapshotKey = {
+    scopeType: scope.type,
+    scopeId: scope.id,
+    sourceKind: input.sourceKind,
+    sourceId,
+    sourceLocator,
+    sourceHash,
   };
-  ledger.transaction(() => {
+  const existing = ledger.findActiveEnvelopeBySnapshot(snapshotKey);
+  if (existing !== undefined) return { ok: true, reused: true, envelope: toEnvelope(ledger, existing) };
+  const maxChars = host.config.maxExcerptChars;
+  const createdAt = now;
+  const outcome: { readonly reused: boolean; readonly envelopeId: string } = ledger.transaction(() => {
+    const raced = ledger.findActiveEnvelopeBySnapshot(snapshotKey);
+    if (raced !== undefined) return { reused: true, envelopeId: raced.id };
+    const sourceKey = { scopeType: scope.type, scopeId: scope.id, sourceKind: input.sourceKind, sourceId };
+    const previous = ledger.getLatestEnvelopeForSource(sourceKey);
+    if (previous !== undefined) ledger.markSourceEnvelopesStale(sourceKey, 'newer_snapshot', createdAt);
+    const envelopeId = host.newId('env');
+    let remainingBudget = maxChars * MAX_ENVELOPE_BLOCKS;
+    let anyTruncated = normalizedBlocks.length > MAX_ENVELOPE_BLOCKS;
+    const blockRows: EnvelopeBlockRow[] = [];
+    for (let ordinal = 0; ordinal < normalizedBlocks.length && ordinal < MAX_ENVELOPE_BLOCKS; ordinal += 1) {
+      const block = normalizedBlocks[ordinal];
+      if (block === undefined) break;
+      const blockBudget = Math.min(maxChars, remainingBudget);
+      if (blockBudget <= 0) { anyTruncated = true; break; }
+      const wasTruncated = block.content.length > blockBudget;
+      const content = wasTruncated ? boundedText(block.content, blockBudget) : block.content;
+      if (wasTruncated) anyTruncated = true;
+      remainingBudget -= content.length;
+      const evidenceId = host.newId('ev');
+      blockRows.push({
+        id: host.newId('blk'),
+        envelope_id: envelopeId,
+        ordinal,
+        content,
+        content_hash: hashText(content),
+        locator: block.locator,
+        language: block.language ?? null,
+        occurred_at: block.occurredAt ?? null,
+        valid_from: block.validFrom ?? null,
+        valid_to: block.validTo ?? null,
+        source_trust: block.sourceTrust,
+        truncated: wasTruncated ? 1 : 0,
+        retention_status: 'active',
+        evidence_id: evidenceId,
+        created_at: createdAt,
+      });
+    }
+    const envelopeRow: EnvelopeRow = {
+      id: envelopeId,
+      schema_version: MEMORY_ENVELOPE_SCHEMA_VERSION,
+      source_kind: input.sourceKind,
+      source_id: sourceId,
+      source_locator: sourceLocator,
+      source_hash: sourceHash,
+      previous_envelope_id: previous?.id ?? null,
+      recorded_at: recordedAt,
+      occurred_at: occurredAt,
+      valid_from: validFrom,
+      valid_to: validTo,
+      source_trust: sourceTrust,
+      sensitivity,
+      scope_type: scope.type,
+      scope_id: scope.id,
+      retention_status: 'active',
+      stale: 0,
+      stale_reason: null,
+      completeness,
+      flags_json: JSON.stringify(flagsResult.value),
+      derivation_json: JSON.stringify(derivationResult.value),
+      truncated: anyTruncated ? 1 : 0,
+      created_at: createdAt,
+      updated_at: createdAt,
+    };
     ledger.insertEnvelope(envelopeRow);
     for (const block of blockRows) {
       ledger.insertEvidence({
@@ -510,10 +527,11 @@ export async function ingestEnvelope(
       });
       ledger.insertEnvelopeBlock(block);
     }
+    return { reused: false, envelopeId };
   });
-  const row = ledger.getEnvelope(envelopeId);
+  const row = ledger.getEnvelope(outcome.envelopeId);
   if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory envelope was not persisted');
-  return { ok: true, reused: false, envelope: toEnvelope(ledger, row) };
+  return { ok: true, reused: outcome.reused, envelope: toEnvelope(ledger, row) };
 }
 
 export async function getEnvelope(
@@ -533,6 +551,74 @@ export async function getEnvelope(
   if (row === undefined) return undefined;
   if (!visibleScopeKeys(resolvedCaller).has(scopeKeyOfRow(row))) return undefined;
   return toEnvelope(ledger, row);
+}
+
+function staleFailure(code: string, reason: string): MemoryEnvelopeStaleResult {
+  return { ok: false, code, reason, changed: false };
+}
+
+type StaleReasonValidation =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly result: MemoryEnvelopeStaleResult };
+
+function validateStaleReason(reason: unknown): StaleReasonValidation {
+  if (typeof reason !== 'string') {
+    return { ok: false, result: staleFailure('MEMORY_INVALID_INPUT', 'stale reason must be a non-empty bounded string') };
+  }
+  const trimmed = reason.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_STALE_REASON_CHARS) {
+    return { ok: false, result: staleFailure('MEMORY_INVALID_INPUT', 'stale reason must be a non-empty bounded string') };
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(trimmed)) {
+    return { ok: false, result: staleFailure('MEMORY_INVALID_INPUT', 'stale reason must not contain control characters') };
+  }
+  if (containsSecretLikeText(trimmed)) {
+    return { ok: false, result: staleFailure('MEMORY_CONTENT_BLOCKED', 'a stale reason looks like a credential or secret and is not stored') };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export async function markEnvelopeStale(
+  host: MemoryServiceHost,
+  id: string,
+  reason: string,
+  caller: MemoryCaller,
+): Promise<MemoryEnvelopeStaleResult> {
+  const reasonResult = validateStaleReason(reason);
+  if (!reasonResult.ok) return reasonResult.result;
+  let resolvedCaller: MemoryCaller;
+  try {
+    resolvedCaller = requireCaller(caller);
+  } catch (error) {
+    if (error instanceof MemoryError) return staleFailure(error.code, error.message);
+    throw error;
+  }
+  if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    return staleFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  }
+  const ledger = host.requireLedger();
+  const visible = visibleScopeKeys(resolvedCaller);
+  const row = ledger.getEnvelope(id);
+  if (row === undefined || !visible.has(scopeKeyOfRow(row))) {
+    return staleFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  }
+  if (row.stale === 1) {
+    return {
+      ok: true, changed: false, stale: true,
+      ...(row.stale_reason === null ? {} : { staleReason: row.stale_reason }),
+      envelope: toEnvelope(ledger, row),
+    };
+  }
+  const changed = ledger.transaction(() => ledger.markEnvelopeStale(id, reasonResult.value, nowIso(host.clock)));
+  const updated = ledger.getEnvelope(id);
+  if (updated === undefined) return staleFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  return {
+    ok: true,
+    changed,
+    stale: updated.stale === 1,
+    ...(updated.stale_reason === null ? {} : { staleReason: updated.stale_reason }),
+    envelope: toEnvelope(ledger, updated),
+  };
 }
 
 export async function listEnvelopes(

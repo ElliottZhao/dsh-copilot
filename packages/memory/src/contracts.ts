@@ -239,6 +239,17 @@ export interface MemoryEnvelopeIngestResult {
   readonly reason?: string | undefined;
 }
 
+export interface MemoryEnvelopeStaleResult {
+  readonly ok: boolean;
+  readonly envelope?: MemoryEnvelope | undefined;
+  /** True only when this call changed the envelope from non-stale to stale. */
+  readonly changed?: boolean | undefined;
+  readonly stale?: boolean | undefined;
+  readonly staleReason?: string | undefined;
+  readonly code?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
 export interface MemoryEnvelopeListOptions {
   readonly limit?: number | undefined;
   readonly sourceId?: string | undefined;
