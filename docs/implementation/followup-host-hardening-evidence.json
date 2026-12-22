@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-host-hardening-evidence",
+  "date": "2026-12-22",
+  "host": {
+    "dsh": "0.3.0-rc.4",
+    "platform": "win32",
+    "isolatedFreshWebProfile": true,
+    "linkedCheckout": "followup-host-hardening"
+  },
+  "errorIdentity": {
+    "mechanism": "MemoryError directly extends @deepseek-ai/dsh-error HarnessError; package declares dsh-error in peerDependencies + devDependencies and not dependencies. DSH linked-checkout runtime resolution selects the installation copy for declared peers; standalone tests use the matching dev copy.",
+    "observer": "verification-only isolated profile plugin on tools/result (not shipped)",
+    "prompt": "standard session asks memory_search with query \" \"",
+    "turnEnded": true,
+    "turnEndReason": "completed",
+    "observed": {
+      "tool": "memory_search",
+      "isError": true,
+      "name": "MemoryError",
+      "code": "MEMORY_INVALID_INPUT"
+    },
+    "earlierHeuristicObservedSame": true
+  },
+  "crashRecovery": {
+    "method": "actual isolated DSH web host on local Magpie model route; standard session completed a turn; host process force-killed while the extraction capture job was active; same profile restarted twice",
+    "beforeKill": {
+      "jobKey": "extraction:session-edf7421a-e230-470c-9b81-d2abc70ebc58:turn:1",
+      "jobStatus": "active",
+      "attempts": 1,
+      "extractionRuns": 0,
+      "evidence": 1,
+      "commitments": 1,
+      "turn": 1,
+      "turnEndSeq": 29,
+      "turnEndReason": "completed",
+      "toolCallsBeforeKill": [
+        "memory_remember",
+        "memory_remember"
+      ]
+    },
+    "sessionArtifact": {
+      "format": "DSH session.v4.jsonl.zstd",
+      "bytes": 31807,
+      "completedTurnEndSeqs": [
+        29
+      ],
+      "survivedForceKill": true
+    },
+    "afterFirstRestart": {
+      "jobStatus": "completed",
+      "attempts": 2,
+      "lastErrorCode": null,
+      "extractionRuns": 1,
+      "runKey": "session-edf7421a-e230-470c-9b81-d2abc70ebc58:turn:1",
+      "runStatus": "completed",
+      "runEvidenceCount": 1,
+      "runCandidateCount": 1,
+      "evidence": 2,
+      "commitments": 2
+    },
+    "afterSecondRestart": {
+      "jobStatus": "completed",
+      "attempts": 2,
+      "extractionRuns": 1,
+      "evidence": 2,
+      "commitments": 2,
+      "unchanged": true
+    },
+    "passed": true
+  },
+  "deterministicProcessCoverage": {
+    "test": "packages/memory/test/recovery-process.test.mjs",
+    "method": "producer child mounts plugin with a hanging host LLM, emits a completed turn from a real DSH v4 zstd JSONL file, persists an active job in real SQLite, then is SIGKILLed; two consumer child processes recover from the on-disk artifact via sessionQuery and verify public candidates plus mechanics-only SQLite counts.",
+    "asserts": [
+      "job active attempts=1 and extraction_runs=0 before kill",
+      "on-disk session artifact round-trips through zstd",
+      "first recovery completes one run with candidate_count/evidence_count > 0 and job attempts=2",
+      "second recovery leaves records, evidence, commitments, jobs and runs unchanged"
+    ]
+  },
+  "verificationScope": {
+    "realHostRun": "single isolated linked-checkout web profile on win32 with local Magpie gateway; verification observer plugin outside the repo",
+    "notCovered": [
+      "registry-installed/published plugin copy where pnpm may install a local peer copy",
+      "multi-host concurrent writers or power-loss filesystem durability beyond process SIGKILL",
+      "automatic real-host run in default pnpm test (requires installed DSH + model credentials/network)"
+    ]
+  }
+}

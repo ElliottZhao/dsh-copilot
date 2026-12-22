@@ -237,17 +237,18 @@ export async function search(host: MemoryServiceHost,
   const scopeKeys = new Set(requestedScopes.map(scopeLabel));
   const visible = visibleScopeKeys(caller);
   if (query.kinds !== undefined) {
-    if (!Array.isArray(query.kinds) || query.kinds.some((kind) => !isMemoryKind(kind))) {
+    // Array.from visits sparse holes as undefined instead of skipping them like Array.prototype.some.
+    if (!Array.isArray(query.kinds) || Array.from(query.kinds).some((kind) => !isMemoryKind(kind))) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'kinds must contain only fact, decision, preference, constraint');
     }
   }
   if (query.statuses !== undefined) {
-    if (!Array.isArray(query.statuses) || query.statuses.some((status) => !isMemoryStatus(status))) {
+    if (!Array.isArray(query.statuses) || Array.from(query.statuses).some((status) => !isMemoryStatus(status))) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only known memory statuses');
     }
   }
   if (query.sensitivities !== undefined) {
-    if (!Array.isArray(query.sensitivities) || query.sensitivities.some((sensitivity) => typeof sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity))) {
+    if (!Array.isArray(query.sensitivities) || Array.from(query.sensitivities).some((sensitivity) => typeof sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity))) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'sensitivities must contain only normal, private, secret');
     }
   }
@@ -387,7 +388,7 @@ export async function listForReview(host: MemoryServiceHost, query: MemoryReview
   const requestedScopes = resolveScopeFilter(query.scope, caller);
   const scopeKeys = new Set(requestedScopes.map(scopeLabel));
   if (query.statuses !== undefined) {
-    if (!Array.isArray(query.statuses) || query.statuses.some((status) => !isMemoryStatus(status))) {
+    if (!Array.isArray(query.statuses) || Array.from(query.statuses).some((status) => !isMemoryStatus(status))) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only known memory statuses');
     }
   }
