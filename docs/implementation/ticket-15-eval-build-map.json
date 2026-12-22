@@ -1,49 +1,79 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "dsh-copilot-memory-eval-build-revision-map",
-  "note": "Product revision is the integration tip whose built dist/plugin the run used. The worktree branch additionally contains eval/test/docs-only commits. The formal post-fix 24-run real DSH and 120-sample network benchmark were collected on fe3c324 and were not re-collected later. Final-build smoke/memory_get probe were re-run on each later tip: 04af78b, ce3bf3a, aa6f1fb, and now b94bdb9 (latest, storage hardening). No full 24-run was re-collected after fe3c324.",
-  "integrationTipMerged": "b94bdb9",
-  "branch": "followup-eval-expansion",
+  "note": "Product revision is the integration tip whose built dist/plugin the run used. The worktree branch (followup-final-eval) adds eval/docs evidence only and starts from 1bb0435. Final canonical reports (real DSH 24-run, diagnostics, 120-sample/op SiliconFlow benchmark, final smoke, memory_get probe) were all collected on product revision 1bb0435 and now map to it. Earlier results are kept as archives with their own product revisions.",
+  "integrationTipMerged": "1bb0435",
+  "branch": "followup-final-eval",
   "reports": [
     {
       "path": "docs/implementation/ticket-15-real-dsh-report.json",
-      "what": "post-fix 24-run real DSH (4 tasks x 3 trials x 2 arms)",
-      "productRevision": "fe3c324",
-      "status": "formal-sample"
+      "what": "final 24-run real DSH (4 tasks x 3 trials x 2 arms)",
+      "productRevision": "1bb0435",
+      "status": "canonical-formal-sample"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-diagnostics.json",
-      "what": "post-fix content-free session diagnostics",
-      "productRevision": "fe3c324",
-      "status": "derived-from-formal-sample"
+      "what": "final content-free session diagnostics for the 24-run",
+      "productRevision": "1bb0435",
+      "status": "canonical-derived-from-formal-sample"
     },
     {
       "path": "docs/implementation/ticket-15-real-network-benchmark.json",
-      "what": "post-fix 120-sample/operation SiliconFlow benchmark",
-      "productRevision": "fe3c324",
-      "status": "formal-sample"
+      "what": "final 120-sample/operation SiliconFlow benchmark",
+      "productRevision": "1bb0435",
+      "status": "canonical-formal-sample"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-final-smoke.json",
       "what": "final-build real-host smoke, pagination 1 trial both arms",
-      "productRevision": "b94bdb9",
-      "status": "final-build-validation"
+      "productRevision": "1bb0435",
+      "status": "canonical-final-build-validation"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe.json",
       "what": "final-build real-host memory_get probe",
+      "productRevision": "1bb0435",
+      "status": "canonical-final-build-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-report-fe3c324.json",
+      "what": "post-recall/get-fix 24-run real DSH (previous canonical)",
+      "productRevision": "fe3c324",
+      "status": "archived-formal-sample"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-diagnostics-fe3c324.json",
+      "what": "post-recall/get-fix session diagnostics (previous canonical)",
+      "productRevision": "fe3c324",
+      "status": "archived-derived-from-formal-sample"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-network-benchmark-fe3c324.json",
+      "what": "post-recall/get-fix 120-sample network benchmark (previous canonical)",
+      "productRevision": "fe3c324",
+      "status": "archived-formal-sample"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-b94bdb9.json",
+      "what": "previous final-build smoke",
       "productRevision": "b94bdb9",
-      "status": "final-build-validation"
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-b94bdb9.json",
+      "what": "previous final-build memory_get probe",
+      "productRevision": "b94bdb9",
+      "status": "archived-validation"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-final-smoke-aa6f1fb.json",
-      "what": "previous final-build smoke",
+      "what": "earlier final-build smoke",
       "productRevision": "aa6f1fb",
       "status": "archived-validation"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-aa6f1fb.json",
-      "what": "previous final-build memory_get probe",
+      "what": "earlier final-build memory_get probe",
       "productRevision": "aa6f1fb",
       "status": "archived-validation"
     },
@@ -55,7 +85,7 @@
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-final-duration-delta.json",
-      "what": "ce3bf3a-stage duration-task delta, 1 trial both arms (not re-run on later tips)",
+      "what": "ce3bf3a-stage duration-task delta, 1 trial both arms",
       "productRevision": "ce3bf3a",
       "status": "archived-validation"
     },

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "dsh-copilot-memory-real-dsh-session-diagnostics",
-  "derivedFrom": "isolated DSH_HOME session logs of the post-fix multi-trial report run (product revision fe3c324, merge 6a3ed70 recall/get fix); counts and booleans only",
+  "derivedFrom": "isolated DSH_HOME session logs of the final multi-trial run on integration tip 1bb0435 (4 tasks x 3 trials x 2 arms); counts and booleans only",
   "privacy": {
     "contentFree": true,
     "messageTextStored": false

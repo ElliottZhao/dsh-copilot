@@ -39,51 +39,51 @@
     "plannedMeasuredIterations": 120,
     "embedding": {
       "samples": 120,
-      "minMs": 124.86,
-      "p50Ms": 152.86,
-      "p95Ms": 232.1,
-      "p99Ms": 263.78,
-      "maxMs": 293.08,
-      "meanMs": 163.31,
+      "minMs": 122.71,
+      "p50Ms": 138.3,
+      "p95Ms": 186.89,
+      "p99Ms": 215.12,
+      "maxMs": 225.1,
+      "meanMs": 144.9,
       "confidenceIntervals": {
         "p50Ms": {
           "fraction": 0.5,
           "confidence": 0.95,
           "resamples": 2000,
-          "lowMs": 142.11,
-          "highMs": 164.5
+          "lowMs": 135.26,
+          "highMs": 140.32
         },
         "p95Ms": {
           "fraction": 0.95,
           "confidence": 0.95,
           "resamples": 2000,
-          "lowMs": 217.02,
-          "highMs": 244.82
+          "lowMs": 172.03,
+          "highMs": 198.3
         }
       }
     },
     "rerank": {
       "samples": 120,
-      "minMs": 130.7,
-      "p50Ms": 142.5,
-      "p95Ms": 166.38,
-      "p99Ms": 232.38,
-      "maxMs": 238.01,
-      "meanMs": 146.68,
+      "minMs": 126.31,
+      "p50Ms": 141.42,
+      "p95Ms": 211.53,
+      "p99Ms": 297.58,
+      "maxMs": 341.06,
+      "meanMs": 152,
       "confidenceIntervals": {
         "p50Ms": {
           "fraction": 0.5,
           "confidence": 0.95,
           "resamples": 2000,
-          "lowMs": 140.96,
-          "highMs": 143.29
+          "lowMs": 140.28,
+          "highMs": 142.8
         },
         "p95Ms": {
           "fraction": 0.95,
           "confidence": 0.95,
           "resamples": 2000,
-          "lowMs": 160.02,
-          "highMs": 181.48
+          "lowMs": 176.4,
+          "highMs": 257.47
         }
       }
     },
@@ -99,7 +99,7 @@
         "failures": 0
       }
     },
-    "deepExternalP95Ms": 398.48,
+    "deepExternalP95Ms": 398.42,
     "deepExternalP95Computation": "rough estimate = embedding sample p95 + rerank sample p95; a sum of marginal quantiles is not a joint quantile of the sum",
     "recallBudgetAdequate": true,
     "deepBudgetAdequate": true,
@@ -113,8 +113,8 @@
       "failures": 0,
       "timeouts": 0,
       "skipped": 0,
-      "totalLatencyMs": 24145,
-      "lastLatencyMs": 171,
+      "totalLatencyMs": 21032,
+      "lastLatencyMs": 133,
       "totalTokens": 3600,
       "lastErrorCode": null,
       "lastDegradedReason": null
@@ -125,8 +125,8 @@
       "failures": 0,
       "timeouts": 0,
       "skipped": 0,
-      "totalLatencyMs": 21055,
-      "lastLatencyMs": 160,
+      "totalLatencyMs": 21737,
+      "lastLatencyMs": 182,
       "totalTokens": 0,
       "lastErrorCode": null,
       "lastDegradedReason": null
