@@ -60,7 +60,7 @@ node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit
 node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
 node --test packages/media/test/*.test.mjs
-# 本分支合并前：tests 75 / pass 75 / fail 0（含 tags.test 8 + tags-adapter 3 + tags-host 1）
+# 合并 #22 当前集成 tip 后：tests 86 / pass 86 / fail 0（含 #22 inspect 的 11 项与 #24 tags 的 12 项）
 ```
 
 测试只经 `MediaService` 公共契约或 `apply(ctx, config)` 工具注册 seam；使用真实临时 SQLite、生成的 WAV 夹具、确定性假标签器/假探针/假时钟/假 ID，不访问网络、不加载真实模型。`tags-host.test.mjs` 使用真实 `apply` 注册与真实小 WAV 文件。
@@ -76,8 +76,8 @@ node packages/media/eval/ticket-24-sound-music-tags.mjs --cpu --report docs/impl
 
 - 夹具：`docs/implementation/media/phase0b/fixture/master48k.wav`，10.24s、983,118 B、SHA-256 `bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a`；合成 TTS 语音 + 440Hz 正弦 + 白噪 + 静音（不是人类音乐/质量基准）。
 - 运行时/模型：`@huggingface/transformers@4.3.2`，解析 `onnxruntime-node@1.30.0`；AST `onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX/onnx/model_quantized.onnx`（q8，模型目录来自阶段 0B 受控 HF 缓存，不复制进仓库/不下载）；ffmpeg 9.0.1；Node 26.14.0，Windows x64。
-- DML 记录（28/28 checks，`ok:true`）：实际 `runtimeObserved:'dml:1'`；timings open 173ms / 首次标签读取（含模型加载+单窗推理）4840ms / 标签命中检索 24ms / 重跑追加 1146ms；进程 RSS 峰值 378.1 MiB。观察到的 top-5 标签（原始标签、modality、分析器分数）：Sine wave 0.4431、Speech 0.1944、Busy signal 0.1393、Dial tone 0.1278、White noise 0.0340（均 `audio_event`）。与阶段 0B raw 记录的标签集合/排序一致，分数数值有差异（HF 快照/处理器/解码路径差异，本记录以本次实跑为准，不作校准/质量阈值）。
-- CPU 回退记录（28/28 checks，`ok:true`）：实际 `runtimeObserved:'cpu'`；timings open 142ms / 首次标签读取 7154ms / 标签命中检索 29ms / 重跑 7522ms；RSS 峰值 424.1 MiB；标签：Sine wave 0.4787、Speech 0.1756、Busy signal 0.1420、Dial tone 0.1151、White noise 0.0304。
+- DML 记录（28/28 checks，`ok:true`，合并后重跑）：实际 `runtimeObserved:'dml:1'`；timings open 215ms / 首次标签读取（含模型加载+单窗推理）4534ms / 标签命中检索 29ms / 重跑追加 1390ms；进程 RSS 峰值 367.4 MiB。观察到的 top-5 标签（原始标签、modality、分析器分数）：Sine wave 0.4431、Speech 0.1944、Busy signal 0.1393、Dial tone 0.1278、White noise 0.0340（均 `audio_event`）。与阶段 0B raw 记录的标签集合/排序一致，分数数值有差异（HF 快照/处理器/解码路径差异，本记录以本次实跑为准，不作校准/质量阈值）。
+- CPU 回退记录（28/28 checks，`ok:true`，合并后重跑）：实际 `runtimeObserved:'cpu'`；timings open 124ms / 首次标签读取 6836ms / 标签命中检索 49ms / 重跑 6435ms；RSS 峰值 416.6 MiB；标签：Sine wave 0.4787、Speech 0.1756、Busy signal 0.1420、Dial tone 0.1151、White noise 0.0304。
 - 验收检查覆盖：fixture SHA/大小、运行时/ORT 版本、模型快照存在、受控 analyzer 配置、`media_open` 轻量（无标签证据/覆盖）、`media_read(modalities:['audio_event','music'], confirm:true)` 产出 `window=[0,10240)` 的窗口级标签证据（payload 标记、rawLabel、runtime、paramsHash、samplingPlanId、analyzer 版本/模型）、每窗一 plan 且不含模型输出、`audio_event`+`music` 两条 sampled 覆盖 full/无缺口、标签检索命中（同 evidenceId、inferred/summary_or_inference）、覆盖完整时无命中措辞、显式 `rerunTagAnalysis` 仅追加新 evidence/plan（旧 evidence 仍在，计数翻倍）、音乐领域 work/recording/link/export（标签只在 fragment observation，work 无自动属性）。
 - 真机验收只经 `MediaService` + 真实 `createFfprobeProbe` + 真实 AST 单窗推理；不是干净 DSH GUI profile 验收（宿主工具接缝由离线 `tags-host.test.mjs` 与既有 #19–#26 真实验收脚本覆盖）。模型/运行时目录、fixture 绝对路径与临时 dataDir 不写入 JSON 报告。
 
@@ -89,7 +89,7 @@ node packages/media/eval/ticket-24-sound-music-tags.mjs --cpu --report docs/impl
 - **质量**：AST 是固定 10.24s clip-level 分类器，不是强监督事件检测；只验证固定合成样本上的标签合理性（speech/tone/noise/silence 可分辨），不验证真实音乐曲风/乐器/歌词/噪声鲁棒性/精确时间定位。分数是分析器输出（softmax/zero-shot score），未经校准，不应当作概率或作品属性。CLAP 仅提供显式可选零样本工厂，本记录未运行 CLAP；`MUQ-JEV`/`MT3`/`MERT`/`MuQ` 等未默认启用。
 - **标签检索**：同转写 FTS，使用确定性词法分词/评分，不做 embedding 语义检索/同义词/模糊匹配；`speakerId`/`embedding` 仍返回 `MEDIA_NOT_IMPLEMENTED`。默认搜索范围只在已有标签覆盖/证据时加入标签模态；未分析过标签的媒体默认范围仍仅 speech（要查标签覆盖缺口请显式传 `audio_event`/`music` 或先用 `media_read` 请求标签）。
 - **音乐领域**：只做契约/显式登记/导出与派生片段观察，不自动识别作品/录音版本、不做作品级消歧、不做自动链接；`deleteMedia` 级联删除录音—媒体链接与媒体派生证据，但显式已登记的作品/录音实体保留。没有 memory bridge 写入；`exportMusicDomain` 的 notes 只有说明文字，不包含任何账本写操作。
-- **历史/合并**：本票未修改其它 ticket worktree/branch；共享文件（contracts/store/service/tools/index/README/locale/client）是追加式修改，集成时需保留双方字段与测试。测试基线中的 schema version/feature 列表/builder 版本断言随本票更新为 v4/builder 2。
+- **历史/合并**：已合并当时的 `feat/dsh-copilot-media-v1` tip（`6908caf`，含 #22 media_inspect）。冲突仅在共享的 contracts/store/service/tools/index/README/locale/client/tests：保留双方功能与测试；schema 统一为 v4（v3 = #22 inspect/采样计划扩展 + FTS，v4 = #24 音乐领域表），`sampling_plans` 公共 DTO 统一承载 inspect 与标签行；features 为 `inspect:true, tags:<configured>`，capabilities 同时含 `frameInspection` 与 `soundMusicLabels`；合并后 86/86 tests 通过且两份真机标签记录重跑仍 28/28。测试基线中的 schema version/feature 列表/builder 版本断言随本票更新为 v4/builder 2。
 
 ## 结论
 

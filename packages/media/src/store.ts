@@ -209,6 +209,34 @@ const V2_SQL = `
 `;
 
 const V3_SQL = `
+  ALTER TABLE sampling_plans ADD COLUMN modality TEXT;
+  ALTER TABLE sampling_plans ADD COLUMN executed INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sampling_plans ADD COLUMN request_id TEXT;
+  CREATE INDEX idx_sampling_plans_media ON sampling_plans(media_id, created_at);
+  CREATE TABLE media_inspect_frames (
+    artifact_id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT NOT NULL REFERENCES media_streams(stream_id) ON DELETE CASCADE,
+    evidence_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    pts INTEGER NOT NULL,
+    frame_index INTEGER,
+    target_ms INTEGER,
+    media_type TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    byte_length INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    analyzer_id TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_inspect_frames_key ON media_inspect_frames(media_id, request_key, batch_id);
+  CREATE INDEX idx_inspect_frames_evidence ON media_inspect_frames(evidence_id);
   ${MEDIA_SEARCH_META_SQL}
   ${MEDIA_SEARCH_FTS_SQL}
 `;
@@ -247,7 +275,7 @@ const V4_SQL = `
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
   Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
-  Object.freeze({ version: 3, name: 'media-search-fts-v3', sql: V3_SQL }),
+  Object.freeze({ version: 3, name: 'media-search-and-inspect-v3', sql: V3_SQL }),
   Object.freeze({ version: 4, name: 'media-music-domain-v4', sql: V4_SQL }),
 ]);
 
@@ -453,6 +481,7 @@ export interface MediaSamplingPlanRow {
   readonly plan_id: string;
   readonly media_id: string;
   readonly stream_id: string | null;
+  readonly modality: string | null;
   readonly window_start_ms: number | null;
   readonly window_end_ms: number | null;
   readonly fps: number | null;
@@ -463,6 +492,8 @@ export interface MediaSamplingPlanRow {
   readonly reason: string | null;
   readonly params_hash: string | null;
   readonly plan_version: number;
+  readonly executed: number;
+  readonly request_id: string | null;
   readonly created_at: string;
 }
 
@@ -492,6 +523,38 @@ export interface MediaMusicRecordingLinkRow {
   readonly end_ms: number | null;
   readonly source_json: string;
   readonly created_at: string;
+}
+
+export interface MediaInspectFrameRow {
+  readonly artifact_id: string;
+  readonly batch_id: string;
+  readonly request_key: string;
+  readonly media_id: string;
+  readonly stream_id: string;
+  readonly evidence_id: string;
+  readonly plan_id: string;
+  readonly at_ms: number;
+  readonly pts: number;
+  readonly frame_index: number | null;
+  readonly target_ms: number | null;
+  readonly media_type: string;
+  readonly width: number;
+  readonly height: number;
+  readonly byte_length: number;
+  readonly sha256: string;
+  readonly file_name: string;
+  readonly analyzer_id: string;
+  readonly analyzer_version: string;
+  readonly created_at: string;
+}
+
+export interface MediaInspectBundle {
+  readonly updatedAt: string;
+  readonly plans: readonly MediaSamplingPlanRow[];
+  readonly evidence: readonly MediaEvidenceRow[];
+  readonly coverage: readonly MediaCoverageRow[];
+  readonly frames: readonly MediaInspectFrameRow[];
+  readonly request: MediaRequestWrite | null;
 }
 
 function asNumber(value: unknown, fallback = 0): number {
@@ -555,7 +618,7 @@ export class MediaStore {
     if (version > CURRENT_MEDIA_SCHEMA_VERSION) {
       throw new MediaError('MEDIA_MIGRATION_FAILED', 'media store schema is newer than this plugin supports');
     }
-    if (version === CURRENT_MEDIA_SCHEMA_VERSION) return version;
+    if (version === CURRENT_MEDIA_SCHEMA_VERSION) { this.ensureAdditiveInspectObjects(db); return version; }
     try {
       db.exec('BEGIN IMMEDIATE');
       for (const migration of MEDIA_SCHEMA_MIGRATIONS) {
@@ -576,7 +639,31 @@ export class MediaStore {
       if (error instanceof MediaError) throw error;
       throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration failed');
     }
+    this.ensureAdditiveInspectObjects(db);
     return version;
+  }
+
+  /** Repair the additive v3 inspect objects for databases that were already at the old v3 FTS-only schema. */
+  private ensureAdditiveInspectObjects(db: SqliteDatabase): void {
+    try {
+      const rows = db.prepare('PRAGMA table_info(sampling_plans)').all() as { name?: unknown }[];
+      const columns = new Set(rows.map((row) => typeof row.name === 'string' ? row.name : ''));
+      if (!columns.has('modality')) db.exec('ALTER TABLE sampling_plans ADD COLUMN modality TEXT');
+      if (!columns.has('executed')) db.exec('ALTER TABLE sampling_plans ADD COLUMN executed INTEGER NOT NULL DEFAULT 0');
+      if (!columns.has('request_id')) db.exec('ALTER TABLE sampling_plans ADD COLUMN request_id TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sampling_plans_media ON sampling_plans(media_id, created_at)');
+      db.exec(`CREATE TABLE IF NOT EXISTS media_inspect_frames (
+        artifact_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, request_key TEXT NOT NULL,
+        media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+        stream_id TEXT NOT NULL REFERENCES media_streams(stream_id) ON DELETE CASCADE,
+        evidence_id TEXT NOT NULL, plan_id TEXT NOT NULL, at_ms INTEGER NOT NULL, pts INTEGER NOT NULL,
+        frame_index INTEGER, target_ms INTEGER, media_type TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+        byte_length INTEGER NOT NULL, sha256 TEXT NOT NULL, file_name TEXT NOT NULL,
+        analyzer_id TEXT NOT NULL, analyzer_version TEXT NOT NULL, created_at TEXT NOT NULL
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_inspect_frames_key ON media_inspect_frames(media_id, request_key, batch_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_inspect_frames_evidence ON media_inspect_frames(evidence_id)');
+    } catch { throw new MediaError('MEDIA_MIGRATION_FAILED', 'media store additive schema repair failed'); }
   }
 
   private assertOpen(): void {
@@ -738,6 +825,64 @@ export class MediaStore {
 
   findLatestReadRequest(mediaId: string, requestedHash: string): MediaRequestRow | undefined {
     return this.query(() => this.db.prepare("SELECT * FROM media_requests WHERE media_id = ? AND tool = 'media_read' AND requested_hash = ? ORDER BY rowid DESC LIMIT 1").get(mediaId, requestedHash) as MediaRequestRow | undefined);
+  }
+
+  findLatestRequest(mediaId: string, tool: string, requestedHash: string): MediaRequestRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_requests WHERE media_id = ? AND tool = ? AND requested_hash = ? ORDER BY rowid DESC LIMIT 1').get(mediaId, tool, requestedHash) as MediaRequestRow | undefined);
+  }
+
+  listSamplingPlans(mediaId: string, limit = 500): MediaSamplingPlanRow[] {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.query(() => this.db.prepare('SELECT * FROM sampling_plans WHERE media_id = ? ORDER BY rowid ASC LIMIT ?').all(mediaId, bounded) as MediaSamplingPlanRow[]);
+  }
+
+  /** Newest extraction batch for one normalized inspect request key (rows newest first). */
+  listInspectFramesByKey(mediaId: string, requestKey: string): MediaInspectFrameRow[] {
+    return this.query(() => {
+      const rows = this.db.prepare('SELECT * FROM media_inspect_frames WHERE media_id = ? AND request_key = ? ORDER BY rowid DESC LIMIT 128').all(mediaId, requestKey) as MediaInspectFrameRow[];
+      const batch = rows[0]?.batch_id;
+      return batch === undefined ? [] : rows.filter((row) => row.batch_id === batch);
+    });
+  }
+
+  getInspectFrameByEvidence(mediaId: string, evidenceId: string): MediaInspectFrameRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_inspect_frames WHERE media_id = ? AND evidence_id = ? LIMIT 1').get(mediaId, evidenceId) as MediaInspectFrameRow | undefined);
+  }
+
+  listInspectFrameEvidence(mediaId: string): MediaInspectFrameRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_inspect_frames WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as MediaInspectFrameRow[]);
+  }
+
+  /** Atomically persist inspect sampling plan(s), frame/audio evidence, sampled coverage, frame cache metadata and request record. */
+  commitInspect(bundle: MediaInspectBundle): void {
+    this.write(() => {
+      for (const plan of bundle.plans) {
+        this.db.prepare(`INSERT INTO sampling_plans(plan_id, media_id, stream_id, window_start_ms, window_end_ms, fps, width, height, crop_json, budget_json, reason, params_hash, plan_version, created_at, modality, executed, request_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          plan.plan_id, plan.media_id, plan.stream_id, plan.window_start_ms, plan.window_end_ms, plan.fps, plan.width, plan.height,
+          plan.crop_json, plan.budget_json, plan.reason, plan.params_hash, plan.plan_version, plan.created_at, plan.modality, plan.executed, plan.request_id,
+        );
+      }
+      for (const e of bundle.evidence) this.insertEvidenceRow(e);
+      for (const c of bundle.coverage) {
+        this.db.prepare(`INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, evidence_ids_json, representative_frames_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.coverage_id, c.media_id, c.stream_id, c.coverage_kind, c.modality, c.start_ms, c.end_ms, c.strategy, c.analyzer_id, c.analyzer_version, c.evidence_ids_json, c.representative_frames_json, c.updated_at);
+      }
+      for (const f of bundle.frames) {
+        this.db.prepare(`INSERT INTO media_inspect_frames(artifact_id, batch_id, request_key, media_id, stream_id, evidence_id, plan_id, at_ms, pts, frame_index, target_ms, media_type, width, height, byte_length, sha256, file_name, analyzer_id, analyzer_version, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          f.artifact_id, f.batch_id, f.request_key, f.media_id, f.stream_id, f.evidence_id, f.plan_id, f.at_ms, f.pts, f.frame_index, f.target_ms,
+          f.media_type, f.width, f.height, f.byte_length, f.sha256, f.file_name, f.analyzer_id, f.analyzer_version, f.created_at,
+        );
+      }
+      if (bundle.request !== null) {
+        const r = bundle.request;
+        this.db.prepare(`INSERT INTO media_requests(request_id, media_id, tool, status, requested_ms_json, delivered_json, coverage_unknown, error_code, created_at, requested_hash, reused)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(r.requestId, r.mediaId, r.tool, r.status, r.requestedJson, r.deliveredJson, r.coverageUnknown ? 1 : 0, r.errorCode, r.createdAt, r.requestedHash, r.reused ? 1 : 0);
+      }
+      const mediaId = bundle.request?.mediaId ?? bundle.plans[0]?.media_id ?? bundle.frames[0]?.media_id ?? bundle.evidence[0]?.media_id ?? bundle.coverage[0]?.media_id;
+      if (mediaId !== undefined) this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(bundle.updatedAt, mediaId);
+    });
   }
 
   // ---- Derived full-text search index (disposable; never authoritative) ----
@@ -919,16 +1064,12 @@ export class MediaStore {
 
   insertSamplingPlan(row: MediaSamplingPlanRow): void {
     this.write(() => {
-      this.db.prepare(`INSERT INTO sampling_plans(plan_id, media_id, stream_id, window_start_ms, window_end_ms, fps, width, height, crop_json, budget_json, reason, params_hash, plan_version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      this.db.prepare(`INSERT INTO sampling_plans(plan_id, media_id, stream_id, window_start_ms, window_end_ms, fps, width, height, crop_json, budget_json, reason, params_hash, plan_version, created_at, modality, executed, request_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         row.plan_id, row.media_id, row.stream_id, row.window_start_ms, row.window_end_ms, row.fps, row.width, row.height,
-        row.crop_json, row.budget_json, row.reason, row.params_hash, row.plan_version, row.created_at,
+        row.crop_json, row.budget_json, row.reason, row.params_hash, row.plan_version, row.created_at, row.modality, row.executed, row.request_id,
       );
     });
-  }
-
-  listSamplingPlans(mediaId: string): MediaSamplingPlanRow[] {
-    return this.query(() => this.db.prepare('SELECT * FROM sampling_plans WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as MediaSamplingPlanRow[]);
   }
 
   // ---- Reserved music domain registry: works and recordings are explicitly declared, never auto-created from labels ----

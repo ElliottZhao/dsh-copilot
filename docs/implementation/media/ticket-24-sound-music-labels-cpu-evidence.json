@@ -1,7 +1,7 @@
 {
   "schema": "ticket-24.sound-music-labels-acceptance.v1",
-  "generatedAt": "2026-12-22T16:22:58.566Z",
-  "startedAt": "2026-12-22T16:22:43.547Z",
+  "generatedAt": "2026-12-22T16:31:37.933Z",
+  "startedAt": "2026-12-22T16:31:24.306Z",
   "ok": true,
   "checks": [
     {
@@ -109,16 +109,7 @@
       }
     },
     {
-      "id": "evidence-shape-evd_19727f9f",
-      "passed": true,
-      "detail": {
-        "modality": "audio_event",
-        "rawLabel": "White noise",
-        "runtime": "cpu"
-      }
-    },
-    {
-      "id": "evidence-shape-evd_5f6e7df9",
+      "id": "evidence-shape-evd_06edf47e",
       "passed": true,
       "detail": {
         "modality": "audio_event",
@@ -127,7 +118,16 @@
       }
     },
     {
-      "id": "evidence-shape-evd_9389484e",
+      "id": "evidence-shape-evd_157189c6",
+      "passed": true,
+      "detail": {
+        "modality": "audio_event",
+        "rawLabel": "White noise",
+        "runtime": "cpu"
+      }
+    },
+    {
+      "id": "evidence-shape-evd_580dbd2f",
       "passed": true,
       "detail": {
         "modality": "audio_event",
@@ -136,7 +136,7 @@
       }
     },
     {
-      "id": "evidence-shape-evd_d9f1d084",
+      "id": "evidence-shape-evd_7905c3df",
       "passed": true,
       "detail": {
         "modality": "audio_event",
@@ -145,7 +145,7 @@
       }
     },
     {
-      "id": "evidence-shape-evd_f41ba09e",
+      "id": "evidence-shape-evd_91530c88",
       "passed": true,
       "detail": {
         "modality": "audio_event",
@@ -159,14 +159,14 @@
       "detail": {
         "labels": [
           [
-            "White noise",
-            "audio_event",
-            0.03041110187768936
-          ],
-          [
             "Dial tone",
             "audio_event",
             0.1150950938463211
+          ],
+          [
+            "White noise",
+            "audio_event",
+            0.03041110187768936
           ],
           [
             "Busy signal",
@@ -226,9 +226,9 @@
       "id": "music-export-labels-attach-to-fragment-only",
       "passed": true,
       "detail": {
-        "workId": "mwk_76d2bdda-1a88-4b43-af5b-7663fb3ffce3",
-        "recordingId": "rec_5182a192-1e96-47da-915f-0d08b81df6d1",
-        "fragmentId": "frag_b7a663f810dad52eddbf768f",
+        "workId": "mwk_5b0aeaf9-fd2f-4807-b903-8c4eda62c7f9",
+        "recordingId": "rec_e3a2d132-c45d-4aa0-ae4d-f8bb1ccd71cc",
+        "fragmentId": "frag_1d8f4e96efbb9aa1d71cda2f",
         "observations": 10
       }
     },
@@ -271,17 +271,17 @@
   "runtimeObserved": "cpu",
   "labelsObserved": [
     {
-      "label": "White noise",
-      "modality": "audio_event",
-      "kind": "sound_label",
-      "confidence": 0.03041110187768936,
-      "runtime": "cpu"
-    },
-    {
       "label": "Dial tone",
       "modality": "audio_event",
       "kind": "sound_label",
       "confidence": 0.1150950938463211,
+      "runtime": "cpu"
+    },
+    {
+      "label": "White noise",
+      "modality": "audio_event",
+      "kind": "sound_label",
+      "confidence": 0.03041110187768936,
       "runtime": "cpu"
     },
     {
@@ -307,12 +307,12 @@
     }
   ],
   "timings": {
-    "openMs": 142,
-    "firstTagReadMs": 7154,
-    "hitSearchMs": 29,
-    "rerunMs": 7522
+    "openMs": 124,
+    "firstTagReadMs": 6836,
+    "hitSearchMs": 49,
+    "rerunMs": 6435
   },
-  "peakRssMiB": 424.1,
+  "peakRssMiB": 416.6,
   "limitations": [
     "Fixed synthetic phase 0B master only: speech/tone/noise/silence are plausible AudioSet classes; this does not measure real music genre/instrument accuracy, noise robustness, event localization or calibrated probabilities.",
     "AST is clip-level classification; production evidence covers exactly the sampled 10.24s window and never claims a precise event boundary.",

@@ -156,7 +156,7 @@ test('speech analyzer is wired from #26 installed pinned Whisper artifacts witho
       assert.equal(status.features.speech, true, 'installed preferred Whisper artifacts configure the default speech analyzer');
       assert.equal(status.features.heavyAnalysis, true);
       assert.equal(status.ready, true);
-  assert.equal(status.schemaVersion, 4);
+      assert.equal(status.schemaVersion, 4);
     } finally { await service.close(); }
     // Without the pinned artifact pair installed there is no invented capability.
     const emptyData = join(dir, 'empty-data');

@@ -1,29 +1,30 @@
 # dsh-copilot-media
 
-DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-copilot-media`，插件行 `copilot-media`）。它登记用户明确给出的本地媒体、产生不可变结构证据与逐流覆盖，按需对查询范围运行本地 Whisper 分段转写和窗口级声音/音乐标签分析，并提供原生 Settings 模型/运行时管理页（#26）。
+DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-copilot-media`，插件行 `copilot-media`）。它登记用户明确给出的本地媒体、产生不可变结构证据与逐流覆盖，按需对查询范围运行本地 Whisper 分段转写与窗口级声音/音乐标签分析，按采样计划用 ffmpeg/ffprobe 抽帧并在当前会话模型支持图像时以宿主图像块交付，并提供原生 Settings 模型/运行时管理页（#26）。
 
-> 当前进度：`media_open` / `media_overview` / `media_read` 已实现（#19/#20），`media_search` 已实现（#21：由媒体证据派生、可重建的 SQLite FTS5 转写全文索引与带覆盖说明的有界命中）；本地声音/音乐标签分析与标签检索、采样计划覆盖、音乐作品/录音版本/媒体资产契约已实现（#24）；`media_inspect` 仍按固定五工具面注册并只返回结构化 `MEDIA_NOT_IMPLEMENTED`（留给 #22）。模型配置页/硬件自适应模型管理已实现（#26），下载、校验、安装与最小运行时 smoke test 已接通。
+> 当前进度：`media_open` / `media_overview` / `media_read` / `media_inspect` 已实现（#19/#20/#22），`media_search` 已实现（#21：由媒体证据派生、可重建的 SQLite FTS5 转写全文索引与带覆盖说明的有界命中）；本地声音/音乐标签分析与标签检索、采样计划覆盖、音乐作品/录音版本/媒体资产契约已实现（#24）；五个固定工具面均已实现并提供真实宿主验收记录。模型配置页/硬件自适应模型管理已实现（#26），下载、校验、安装与最小运行时 smoke test 已接通。
 >
-> `media_open` 只做来源授权、内容哈希、ffprobe 探测与 ffmpeg 轻量结构分析，不加载模型、不跑 ASR/标签器。`media_read` 或带范围/确认的 `media_overview` 对尚未覆盖的语音窗口触发有界本地转写：小窗口可自动完成；整片索引或超过自动阈值的工作先返回成本/覆盖估算并要求 `confirm: true`。本地语音分析器来自 (a) 显式注入/环境覆盖，或 (b) #26 已安装并校验的固定 Whisper 制品；缺模型时不伪造能力，语音覆盖保持 unknown。声音/音乐标签只在 `media_read` 显式请求 `audio_event`/`music` 时对未覆盖窗口采样（`media_overview` 的确认分析也调度标签）；标签是窗口级、未校准的分析器推断，缺标签器/失败只降级标签覆盖，不影响转写与词法检索。`media_search` 检索已存在的转写与标签证据，支持模态与精确标签过滤，返回确定性排序的有界命中与覆盖说明；它从不触发转写或标签分析。索引缺失、过期或损坏时自动从权威媒体证据重建；重建失败只返回安全的 `MEDIA_SEARCH_INDEX_UNAVAILABLE`，不改写证据。
+> `media_open` 只做来源授权、内容哈希、ffprobe 探测与 ffmpeg 轻量结构分析，不加载模型、不跑 ASR/标签器。`media_read` 或带范围/确认的 `media_overview` 对尚未覆盖的语音窗口触发有界本地转写：小窗口可自动完成；整片索引或超过自动阈值的工作先返回成本/覆盖估算并要求 `confirm: true`。本地语音分析器来自 (a) 显式注入/环境覆盖，或 (b) #26 已安装并校验的固定 Whisper 制品；缺模型时不伪造能力，语音覆盖保持 unknown。声音/音乐标签只在 `media_read` 显式请求 `audio_event`/`music` 时对未覆盖窗口采样（`media_overview` 的确认分析也调度标签）；标签是窗口级、未校准的分析器推断，缺标签器/失败只降级标签覆盖，不影响转写与词法检索。`media_search` 检索已存在的转写与标签证据，支持模态与精确标签过滤，返回确定性排序的有界命中与覆盖说明；它从不触发转写或标签分析。索引缺失、过期或损坏时自动从权威媒体证据重建；重建失败只返回安全的 `MEDIA_SEARCH_INDEX_UNAVAILABLE`，不改写证据。`media_inspect` 按请求区间/模态以 ffmpeg/ffprobe 抽帧、裁剪/缩放并记录 requested/delivered 与采样计划，缓存复用标明 reused；仅当当前会话模型路由报告支持图像且宿主保存为附件时返回图像块，否则返回明确纯文字降级。
 
 ## 结构
 
 | 文件 | 作用 |
 | --- | --- |
 | `model-manifest.json` | 固定清单：阶段 0A/0B 选定模型/运行时的精确来源 URL、版本、字节数、SHA-256、许可证、观测显存/磁盘估计、可选/未验证标记与 NO-GO 排除项。 |
-| `src/contracts.ts` | 版本化公共契约：媒体资产/流/证据/覆盖/语音任务/读取 DTO、标签分析器/采样计划/标签覆盖 DTO、音乐作品/录音版本/媒体资产稳定标识与导出 DTO、硬件与模型管理 DTO、稳定错误、可注入的 `MediaSpeechAnalyzer` / `MediaTagAnalyzer` 与 fetch/hardware/runtime/timer 接缝。 |
-| `src/store.ts` | 单文件 SQLite（`<DSH_HOME>/data/dsh-copilot-media/media.sqlite`）：显式 `user_version` + 有序迁移 v1→v4（v2 语音任务/请求复用；v3 派生 FTS5 索引与索引元数据；v4 音乐作品/录音/录音—媒体显式链接；随媒体删除级联清理媒体派生行）、WAL、外键、证据不可变触发器。`sampling_plans` 记录窗口/预算/理由但不含模型输出。 |
-| `src/service.ts` | `MediaService`（`ctx.copilotMedia`）：来源授权、去重、探测、结构证据/覆盖、overview、后台语音任务（队列/进度/取消/检查点续跑/幂等去重）、不可变转写证据、窗口级标签证据/采样覆盖计划（同步有界、按 analyzer 身份记录覆盖）、`media_read`（时间排序/游标/maxChars/请求-交付）、`media_search`（有界排序命中、覆盖说明、索引校验/自动重建与维护 API）、显式标签重跑、音乐领域登记/链接/导出、删除、状态与配置页 Remote 意图。 |
+| `src/contracts.ts` | 版本化公共契约：媒体资产/流/证据/覆盖/语音任务/读取/搜索/采样计划/检查请求-交付 DTO、标签分析器/标签覆盖 DTO、音乐作品/录音版本/媒体资产稳定标识与导出 DTO、硬件与模型管理 DTO、稳定错误、可注入的 `MediaSpeechAnalyzer` / `MediaTagAnalyzer` / `MediaFrameExtractor` 与 fetch/hardware/runtime/timer 接缝。 |
+| `src/store.ts` | 单文件 SQLite（`<DSH_HOME>/data/dsh-copilot-media/media.sqlite`）：显式 `user_version` + 有序迁移 v1→v4（v2 语音任务/请求 hash；v3 FTS5 索引/索引元数据 + `sampling_plans` 模态/执行标记 + `media_inspect_frames` 帧缓存元数据；v4 音乐作品/录音/录音—媒体显式链接；均随媒体删除级联清理媒体派生行）、WAL、外键、证据不可变触发器。`sampling_plans` 记录窗口/预算/理由/执行标记但不含模型输出。 |
+| `src/service.ts` | `MediaService`（`ctx.copilotMedia`）：来源授权、去重、探测、结构证据/覆盖、overview、后台语音任务（队列/进度/取消/检查点续跑/幂等去重）、不可变转写证据、窗口级标签证据/采样覆盖计划（同步有界、按 analyzer 身份记录覆盖）、`media_read`、`media_search`（有界排序命中、覆盖说明、索引校验/自动重建与维护 API）、`media_inspect`（参数/预算/裁剪、采样计划、不可变 frame 证据、requested/delivered、缓存复用、图像能力门控、临时清理）、显式标签重跑、音乐领域登记/链接/导出、删除、状态与配置页 Remote 意图。 |
 | `src/speech.ts` | 默认语音分析器：阶段 0A 选定的官方 whisper.cpp v1.9.2 CUDA 12.4 `whisper-cli.exe` + Whisper large-v3-turbo ggml Q5_0。ffmpeg 只抽请求窗口（16 kHz mono WAV）；绝对可执行路径 + argv 数组、`windowsHide`、`shell:false`；AbortSignal/超时 + `taskkill /T /F` 进程树清理；跨进程 GPU 锁目录。解析 `-oj` 段级 offsets（无词级时间戳承诺）。 |
 | `src/tags.ts` | 本地声音/音乐标签适配器：阶段 0B 选定的 AST AudioSet ONNX q8 经 `@huggingface/transformers@4.3.2`（实际解析 `onnxruntime-node@1.30.0`），Windows 自动尝试显式 DirectML 设备（默认 deviceId 1，可配）并回退 CPU；每窗用 ffmpeg 解码为 16 kHz mono f32 后惰性加载模型。保留 `createClapZeroShotTagAnalyzer` 可选封闭候选集零样本路线；明确限制：运行时不随包强装、快照/模块由受控环境提供，缺任一即禁用标签器，不自动下载、不重试、不用 Python。 |
-| `src/tools.ts` | 固定五个 `media_*` 工具的 schema、参数校验、结构化错误、纯 `render`；`media_read`/`media_overview` 接受显式 `confirm` 并诚实声明会调度分析（非并发安全）；`media_search` 成功/错误 schema 与渲染包含命中、分数/匹配原因、时间、evidence ID、来源、覆盖缺口和索引版本。 |
-| `src/search.ts` | 确定性的转写全文分词/排序/短引文/索引签名：汉字单字+相邻二元组、拉丁标识符整体/分隔片段/camelCase/字母数字分段、NFKC+小写；固定词法评分公式与稳定平局规则；无 I/O。 |
+| `src/inspect.ts` | 生产 `MediaFrameExtractor`：ffprobe 读取真实帧 PTS（流 timebase/startPts），按采样目标选择真实帧后用 ffmpeg `select` 按精确 PTS 抽取、先源像素 crop 再 scale；绝对路径、argv 数组、`windowsHide`、无 shell、超时/取消进程树清理、临时目录 finally 清理；从 JPEG/PNG 字节验证实际尺寸。 |
+| `src/search.ts` | 确定性的转写/标签词法分词/排序/短引文/索引签名：汉字单字+相邻二元组、拉丁标识符整体/分隔片段/camelCase/字母数字分段、NFKC+小写；固定词法评分公式与稳定平局规则；无 I/O。 |
+| `src/tools.ts` | 固定五个 `media_*` 工具的 schema、参数校验、结构化错误、纯 `render`；`media_read`/`media_overview` 接受显式 `confirm` 并诚实声明会调度分析；`media_search` 成功/错误 schema 与渲染包含命中、分数/匹配原因、时间、evidence ID、来源、覆盖缺口和索引版本；`media_overview`/`media_read` 显示窗口级标签与 tagCoverage/tagAnalysis；`media_inspect` 仅在宿主路由报告 supported 且图像成功保存为附件时返回带时间/evidenceId 的图片 caption + host image 内容块，否则纯文字降级；并发安全为 false。 |
 | `src/host.ts` | 薄 Host 适配：当前 turn 直接用户消息/DSH 文件附件授权；`ctx.llm.resolveModelInfo` 图像能力。 |
-| `src/index.ts` | `apply(ctx, config, runtimeOptions)`：初始化服务、提供 `ctx.copilotMedia`、注册五个工具；按 dataDir/环境装配默认语音分析器；卸载/热重载释放。 |
+| `src/index.ts` | `apply(ctx, config, runtimeOptions)`：初始化服务、提供 `ctx.copilotMedia`、注册五个工具；按 dataDir/环境装配默认语音分析器、受控标签分析器与 ffmpeg 帧提取器；工具层把交付帧保存进宿主 attachment store 生成 image content blocks，缺少附件服务时将图像能力降级为 unknown；卸载/热重载释放。 |
 | `src/probe.ts` / `src/analyzers.ts` / `src/hardware.ts` | ffprobe/ffmpeg 轻量适配与只读硬件探测。 |
 | `src/manifest.ts` / `src/downloader.ts` / `src/models.ts` / `src/runtime.ts` | #26：清单严格校验、流式下载 + SHA-256 校验、安全 ZIP 解压与清理、确认门控的下载/取消/重试/档位/运行时切换/清理/最小 smoke test、GPU 串行运行时监督者与空闲 TTL。 |
-| `client.js` / `locale/*.json` | 原生 `settings.section` `copilot-media`：只读状态 + 动态显示是否配置本地语音分析器；#26 模型管理页（硬件、档位、进度/确认、清理、smoke test）。 |
-| `test/` | 仅经 `MediaService` 公共契约 / `apply(ctx, config)` 接缝的 `node:test`；`search.test.mjs`/`search-host.test.mjs` 覆盖中英混合固定夹具、排序/过滤、无命中覆盖措辞、缺/坏索引重建、版本保留、限量截断与真实工具接线；speech adapter 导出纯函数与真实子进程清理测试；模型下载/运行时测试使用假 fetch/假 spawn 与真临时目录。 |
+| `client.js` / `locale/*.json` | 原生 `settings.section` `copilot-media`：只读状态 + 动态显示是否配置本地语音/标签分析器与抽帧能力；#26 模型管理页（硬件、档位、进度/确认、清理、smoke test）。 |
+| `test/` | 仅经 `MediaService` 公共契约 / `apply(ctx, config)` 接缝的 `node:test`；transcript/tag search 测试覆盖中英混合固定夹具、排序/过滤、无命中覆盖措辞、缺/坏索引重建、版本保留、限量截断与真实工具接线；`tags*.test.mjs` 覆盖窗口级标签/计划/降级/新版本追加/音乐契约；`inspect*.test.mjs` 覆盖真实 ffmpeg 小视频抽帧/裁剪/缓存/图像门控；speech adapter 导出纯函数与真实子进程清理测试；模型下载/运行时测试使用假 fetch/假 spawn 与真临时目录。 |
 
 ## 模型与运行时清单（#26）
 
@@ -45,6 +46,9 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 - `service.listSamplingPlans(mediaId)`：读取不可变采样计划（`planId`、流、窗口、预算、理由、paramsHash、版本、时间），不含任何模型输出。标签证据 payload 带 `samplingPlanId`。
 - `service.rerunTagAnalysis(mediaId, { startMs?, endMs?, streamId? })`：显式以当前标签分析器重新采样并追加新的 run/证据/覆盖/计划；旧证据永不改写。未覆盖窗口的标签分析以 analyzer id/version/model/paramsHash 作为覆盖身份，新版本会为新身份追加证据。
 - `service.listRequests(mediaId)`：读取已持久化的 `media_read` 请求-交付记录。
+- `service.inspectMedia({ mediaId, startMs?, endMs?, modalities?, fps?, resolution?, size?, crop? }, options)`：`media_inspect`。默认 `modalities:['frames']`、`fps:1`；range 左闭右开且必须在规范时长内；`resolution` (`WxH`) 与 `size` (`Np` 高度保比例) 二选一；`crop` 为源像素且必须在视频尺寸内。默认硬预算（可配置）：单次时长 30s、帧数 8（最多可配 24）、单帧 1920×1080 等值像素、总像素 16,588,800、单帧字节 2MB、音频重听范围 15s、抽取超时 45s。返回 `requested` 与 `delivered` 的区间/模态/FPS/实际尺寸/裁剪、`frames`（`evidenceId`,`atMs`,`pts`,`frameIndex`,`width`,`height`,`mediaType`,`artifactId`,`samplingPlanId`,`analyzer`,`reused`，仅 Host 可补 `hostImage`）与 `audio` 本地文字证据、`missing` 条目、`coverageUnknown`、`requestId`、`reused`/`reusedFromRequestId`、`planIds`、`imageCapability`、`imageDelivery` 与说明。`imageCapability` 仅来自 `options`（Host 从当前会话模型路由解析）；非 `supported` 时不解码不返回图像块/占位，只返回明确纯文字降级与 coverage unknown。相同参数命中持久帧缓存（含服务重开后），标明 reused 且不追加证据/覆盖；改参数从原媒体重新抽取并生成新 evidenceId。只有实际交付的帧写 `visual/frame` point 证据与 `sampled` 覆盖；缺失/截断/失败/仅诊断不写入覆盖并保持 coverage unknown。
+- `service.listSamplingPlans(mediaId)`：读取每次实际/尝试/降级 inspect 的采样计划（窗口、fps、目标尺寸、裁剪、预算、理由、executed、paramsHash）；`service.getInspectFrameImage(mediaId, evidenceId)` 是仅供薄工具层获取缓存图像字节的公共接缝（不含路径、不进入模型可见 DTO）。
+- `media_inspect` 的音频模态只返回范围重叠的本地文字证据（`speech` 转写与 `audio_event` 活动标签等），可能为未覆盖窗口触发有界本地重听/重转写（`inspectAudioMaxDurationMs` 硬上限；显式 inspect 即针对该范围的有界请求），不返回原始音频/二进制块，不调用云端音频；无本地分析器时返回 `audio_not_configured` 与 coverage unknown。帧/转写文字按不可信媒体数据处理。
 - 后台任务：`listTasks()` 合并语音任务（`kind:'speech_transcript'`，`queued|running|partial|complete|failed|cancelled`，progress、diagnosticCode）；`cancelSpeechJob(jobId)`、`resumeSpeechJob(jobId)`（只重试未完成窗口）、`rerunSpeechAnalysis(mediaId, { startMs?, endMs?, streamId? })`（显式新 run，追加证据，不改旧证据）。
 - 幂等键：`sha256(contentHash + analyzer id/version/model + paramsHash + streamId + 窗口列表)`。同覆盖窗口/同 analyzer 重复请求复用已有覆盖或同一 in-flight job；新版本在未覆盖窗口或显式重跑时产生新 run/证据，旧证据保持可读。
 - `service.getRuntimeStatus()` / Remote `status()`：只读硬件 + `tiers`/`artifacts`/`downloads`/`runtimes`/`runtime`/`models`/`recommendation`/`policy` + `speech` 与 `tag` 状态（路线、analyzer/model、`windowLevelOnly:true`、`scoresCalibrated:false`）与动态 `capabilities.speechRecognition` / `capabilities.soundMusicLabels`；标签器未配置时 `degraded` 含 `tag-analyzer-unavailable`，不影响语音与词法检索。
@@ -85,7 +89,7 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 
 ## 配置项（起始值，不是 SLA）
 
-- 媒体/语音/标签：`sourceMaxBytes=8 GiB`、`toolTimeoutMs=120000`、`probeTimeoutMs=15000`、`structuralTimeoutMs=60000`、`hardwareProbeTimeoutMs=2000`、`overviewDefaultItems=8`、`overviewMaxItems=20`、上述 speech 预算字段与 `tagEnabled:true`、`tagWindowMs:10240`、`tagAutoConfirmMs:15000`、`tagMaxDurationMsPerRequest:600000`、`tagMaxWindowsPerRequest:60`、`tagWindowTimeoutMs:120000`、`tagMinFreeVramBytes:1 GiB`。
+- 媒体/语音/抽帧/标签：`sourceMaxBytes=8 GiB`、`toolTimeoutMs=120000`、`probeTimeoutMs=15000`、`structuralTimeoutMs=60000`、`hardwareProbeTimeoutMs=2000`、`overviewDefaultItems=8`、`overviewMaxItems=20`、上述 speech 预算字段、`inspectDefaultFps=1`、`inspectMaxFrames=8`、`inspectMaxDurationMs=30000`、`inspectMaxFramePixels=2073600`、`inspectMaxTotalPixels=16588800`、`inspectMaxFrameBytes=2000000`、`inspectAudioMaxDurationMs=15000`、`inspectTimeoutMs=45000`，以及 `tagEnabled:true`、`tagWindowMs:10240`、`tagAutoConfirmMs:15000`、`tagMaxDurationMsPerRequest:600000`、`tagMaxWindowsPerRequest:60`、`tagWindowTimeoutMs:120000`、`tagMinFreeVramBytes:1 GiB`。
 - #26：`smokeTimeoutMs=30000`、`downloadTimeoutMs=1800000`、`idleTtlMs=300000`、`vramSafetyMarginBytes=536870912`、`minFreeDiskBytes=1073741824`。均可在宿主配置中覆盖；`vramEstimate` 来自阶段 0 单次整卡观测增量，含桌面噪声且可能漏尖峰。
 
 ## 测试与验收
@@ -95,11 +99,12 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 ```sh
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json        # build
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
-node --test packages/media/test/*.test.mjs                                  # 75 pass / 0 fail（#24 合并前基线；含 tags* 新增，不含真实模型）
+node --test packages/media/test/*.test.mjs                                  # 86 pass / 0 fail（#24 + #22 合并后，含 inspect 真实 ffmpeg 抽帧与 tags*，不含真实模型）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json
 node packages/media/eval/ticket-21-fts-search.mjs --report docs/implementation/media/ticket-21-fts-search-evidence.json
+node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json
 node packages/media/eval/ticket-24-sound-music-tags.mjs --report docs/implementation/media/ticket-24-sound-music-labels-evidence.json
 ```
 
 独立克隆中也可用 `pnpm --filter dsh-copilot-media build|typecheck|test` 与根 `pnpm build|typecheck|test`。真实 DSH 验收均为手动、干净隔离 profile、非 CI：
-`real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-21-fts-search.mjs`（#21 真实本地 Whisper 转写后的 FTS 检索/覆盖/缺索引重建，36/36 检查，真实 CUDA Q5_0）、`ticket-24-sound-music-tags.mjs`（#24 阶段 0B AST q8 对固定 10.24s 样本的真实标签/计划/覆盖/检索验收，非 CI）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 仅用于生成 WAV 的离线探测/结构分析（#19 基线另有真实生成 WAV 的轻量探测测试）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-21-fts-search.md](../../docs/implementation/media/ticket-21-fts-search.md)、[ticket-24-sound-music-labels.md](../../docs/implementation/media/ticket-24-sound-music-labels.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)。
+`real-dsh.mjs`（#19 基础）、`ticket-20-asr-read.mjs`（#20 真实本地 Whisper 转写/读取，35/35 检查，真实 CUDA Q5_0）、`ticket-21-fts-search.mjs`（#21 真实本地 Whisper 转写后的 FTS 检索/覆盖/缺索引重建，36/36 检查，真实 CUDA Q5_0）、`ticket-22-media-inspect.mjs`（#22 干净 profile 的真实宿主图像路由门控 + 真实 ffmpeg 小视频抽帧/裁剪/缩放/缓存复用，31/31 检查）、`ticket-24-sound-music-tags.mjs`（#24 阶段 0B AST q8 对固定 10.24s 样本的真实标签/计划/覆盖/检索验收，DML 与 CPU 各 28/28 checks，非 CI）、`ticket-26-dsh.mjs`（#26 模型配置真实下载/取消/清理，访问网络）。离线自动测试不访问真实网络/真实模型/GPU 下载；真实 ffprobe/ffmpeg 用于生成 WAV/小视频的离线探测、结构分析、抽帧、裁剪与标签窗口解码（#22 真实小视频夹具；#24 真实 phase 0B 固定样本为手动非 CI 验收）。完整说明与限制见 [ticket-19-host-tracer.md](../../docs/implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../../docs/implementation/media/ticket-20-asr-read.md)、[ticket-21-fts-search.md](../../docs/implementation/media/ticket-21-fts-search.md)、[ticket-22-media-inspect.md](../../docs/implementation/media/ticket-22-media-inspect.md)、[ticket-24-sound-music-labels.md](../../docs/implementation/media/ticket-24-sound-music-labels.md)、[ticket-26-model-settings.md](../../docs/implementation/media/ticket-26-model-settings.md)。
