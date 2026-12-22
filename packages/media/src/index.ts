@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   MEDIA_DATA_DIR_NAME,
+  MediaError,
   resolveMediaConfig,
   type MediaConfig,
   type MediaDependencies,
@@ -12,6 +13,9 @@ import {
   type MediaOverviewResult,
   type MediaReadResult,
   type MediaRequestRecord,
+  type MediaInspectResult,
+  type MediaSamplingPlan,
+  type MediaHostImageRef,
   type MediaRuntimeStatus,
   type MediaServiceStatus,
   type MediaUnavailableResult,
@@ -24,6 +28,8 @@ import { createSystemHardwareProbe } from './hardware.ts';
 import { authorizationFromExec, createImageCapabilityResolver } from './host.ts';
 import { createManagedSpeechAnalyzer } from './speech.ts';
 import { createManagedDiarizationAnalyzer } from './diarization.ts';
+import { createFfmpegFrameExtractor } from './inspect.ts';
+import type { MediaInspectImageUpload } from './tools.ts';
 
 export const name = 'dsh-copilot-media';
 
@@ -53,6 +59,8 @@ export type { MediaToolExecContext, MediaToolHost, ToolDefinitionLike } from './
 export { createFfprobeProbe, normalizeFfprobeJson } from './probe.ts';
 export { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 export { buildFfmpegWindowArgs, buildWhisperCppArgs, createManagedSpeechAnalyzer, createWhisperCppSpeechAnalyzer, parseWhisperCppJson, runToolProcess } from './speech.ts';
+export { FRAME_EXTRACTOR_ID, FRAME_EXTRACTOR_VERSION, buildInspectFfmpegArgs, createFfmpegFrameExtractor, parseFfprobeFrameFacts, parseShowinfoPts, planFrameTargets, readImageDimensions, selectInspectFrames } from './inspect.ts';
+export type { FfmpegFrameExtractorOptions, FfprobeFrameFact, SelectedInspectFrame } from './inspect.ts';
 export type { ParsedWhisperCpp, ToolProcessOptions, ToolProcessResult, WhisperCppSpeechAnalyzerOptions } from './speech.ts';
 export { buildDiarizationFfmpegArgs, createManagedDiarizationAnalyzer, createSherpaOnnxDiarizationAnalyzer, parseDiarizationWorkerOutput } from './diarization.ts';
 export type { DiarizationWorkerJob, SherpaOnnxDiarizationAnalyzerOptions } from './diarization.ts';
@@ -115,6 +123,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
     speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
     diarizationAnalyzer: injected.diarizationAnalyzer ?? createManagedDiarizationAnalyzer(dataDir),
+    frameExtractor: injected.frameExtractor ?? createFfmpegFrameExtractor(),
   };
   const service = new MediaService({ dataDir, config: resolvedConfig, dependencies, ...(runtimeOptions.manifest === undefined ? {} : { manifest: runtimeOptions.manifest }) });
 
@@ -125,10 +134,28 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
 
   const host = ctx as unknown as InjectHostLike;
   const imageCapability = createImageCapabilityResolver(ctx);
+  const resolveImageCapability = async (exec: MediaToolExecContext, signal: AbortSignal): Promise<'supported' | 'unsupported' | 'unknown'> => {
+    const attachmentStore = host.get('attachments') as { saveImages?: unknown } | undefined;
+    if (attachmentStore === undefined || typeof attachmentStore.saveImages !== 'function') return 'unknown';
+    return imageCapability(exec, signal);
+  };
   const tools = createMediaTools(service, {
     authorize: (exec: MediaToolExecContext) => authorizationFromExec(ctx, exec),
-    resolveImageCapability: imageCapability,
+    resolveImageCapability,
     toolTimeoutMs: () => resolvedConfig.toolTimeoutMs,
+    publishInspectImages: async (_exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]> => {
+      const attachmentStore = host.get('attachments') as {
+        saveImages?(inputs: readonly { readonly data: Uint8Array; readonly mediaType: 'image/jpeg' | 'image/png'; readonly name?: string }[]): Promise<readonly MediaHostImageRef[]>;
+      } | undefined;
+      if (attachmentStore === undefined || typeof attachmentStore.saveImages !== 'function') {
+        throw new MediaError('MEDIA_UNAVAILABLE', 'host image attachments are unavailable');
+      }
+      const refs = await attachmentStore.saveImages(uploads.map((upload) => ({ data: upload.data, mediaType: upload.mediaType, name: upload.name })));
+      if (!Array.isArray(refs) || refs.length !== uploads.length) {
+        throw new MediaError('MEDIA_UNAVAILABLE', 'host image attachments could not be saved');
+      }
+      return refs;
+    },
   });
 
   const initialTools = host.get('tools');
@@ -160,4 +187,4 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
   });
 }
 
-export type { MediaOpenResult, MediaOverviewResult, MediaReadResult, MediaRequestRecord, MediaRuntimeStatus, MediaServiceStatus, MediaUnavailableResult };
+export type { MediaOpenResult, MediaOverviewResult, MediaReadResult, MediaRequestRecord, MediaInspectResult, MediaSamplingPlan, MediaRuntimeStatus, MediaServiceStatus, MediaUnavailableResult };

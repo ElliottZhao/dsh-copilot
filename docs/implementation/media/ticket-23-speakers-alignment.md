@@ -29,7 +29,7 @@
 | `packages/media/src/store.ts` | schema v4 迁移、`media_diarization_jobs` 读写、按插入序读取证据、任务计数。 |
 | `packages/media/src/service.ts` | diarization jobs/取消/续跑/重跑、turn/alignment 证据生成、读/概览/搜索的注解与过滤、speaker 覆盖、降级、失败安全、并发补齐对齐。 |
 | `packages/media/src/tools.ts` | 五个工具描述/参数枚举（读模态含 speaker/alignment）、search speakerId 行为说明、渲染 speaker turns/annotations/conflicts/unassigned/speaker coverage；无第六工具。 |
-| `packages/media/src/index.ts` | apply 注入 `diarizationAnalyzer`（默认 `createManagedDiarizationAnalyzer(dataDir)`），导出适配器。 |
+| `packages/media/src/index.ts` | 与 #22 `frameExtractor` 共存地注入 `diarizationAnalyzer`（默认 `createManagedDiarizationAnalyzer(dataDir)`），导出适配器。 |
 | `packages/media/test/speakers.test.mjs` / `speakers-host.test.mjs` | MediaService 主接缝与 apply/工具接缝的确定性假 diarizer 测试。 |
 | `packages/media/eval/ticket-23-speakers-alignment.mjs` | 固定样本真实分离器验收脚本（可 `--speech real|truth`）。 |
 | `packages/media/model-manifest.json`、`packages/media/README.md`、根 README、locale/client 提示 | 说明 diarization 已接线但运行时包不由插件下载/随包；仍为可选组件，不把未提供运行时说成可用。 |
@@ -45,7 +45,7 @@ node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
 node --test packages/media/test/*.test.mjs
 ```
 
-- 全套 `node --test packages/media/test/*.test.mjs`：**70 pass / 0 fail**（原 64 项保持通过/按新行为更新旧“未实现”断言；新增 6 项）。
+- 全套 `node --test packages/media/test/*.test.mjs`（合并当前集成 tip #22 `media_inspect` 后）：**81 pass / 0 fail**（合并前单独运行本票为 70 pass / 0 fail；原 64 项保持通过/按新行为更新旧“未实现”断言，新增 6 项；#22 的 11 项全部保持通过）。
 - 新增确定性假 diarizer 覆盖：
   - 重叠：同一转写被两个说话人轮次实质覆盖 → 明确 conflict、两个候选 ID 均保留、`speakerId:null`；单个 turn 覆盖 → assigned；
   - 无重叠 → unassigned `no_overlap`；仅弱重叠（12% / 120ms）→ unassigned `low_confidence`；
@@ -72,10 +72,10 @@ node packages/media/eval/ticket-23-speakers-alignment.mjs --speech real --report
 - 真实运行时：`sherpa-onnx-node@2.0.4` CPU OfflineSpeakerDiarization，`pyannote segmentation 3.0 ONNX` + `3D-Speaker ERes2Net base zh-cn ONNX embedding`，`numClusters=-1, threshold=0.5, minDurationOn=0.3, minDurationOff=0.5, threads=4`；模型文件大小/SHA-256 与清单一致（segmentation 5,992,913 B / `220ad67c…e1079`；embedding 39,593,762 B / `f1ee61be…1498`）。真实 Whisper 路线同时运行：官方 whisper.cpp v1.9.2 CUDA 12.4 `whisper-cli.exe` + `ggml-large-v3-turbo-q5_0.bin`，使用 `C:\Users\ellio\.dsh\media-spike\gpu.lock` 互斥锁，由分析器在 finally 中释放。
 - 真实分离输出：**8 个匿名轮次**（两簇），标注 `SPEAKER_01`/`SPEAKER_02`；与阶段 0A 的 8 段边界一致（318–3929、4722–7608、7928–8975、9683–13868、14257–16501、17294–22272、22660–26170、26828–29225 ms）。来源：`sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn`，`sherpa-onnx-node OfflineSpeakerDiarization` 未返回分数 → 轮次 confidence=0 且 payload `confidenceProvided:false`（诚实表示未提供，不是 0 分高置信）。
 - 近似帧 DER（250 ms collar，10 ms 步长，仅本合成样本诊断）：`0.115806`；聚类纯度 `1.0`；两簇；4 个真值轮次映射一致（raw 0→SPK_A，raw 1→SPK_B）。与阶段 0A 的 0.115415 的微小差异来自本次实现把秒级边界四舍五入到毫秒。
-- 真实转写：8 段（0–3780、4680–7460、7960–8740、9700–13680、14280–16360、17300–22180、22640–25820、26820–29020 ms），中英文文本与 fixture truth 一致（检测语言显示 en，但中文文本保留，不是翻译）；语音分析 3907 ms、分离 12649 ms（测量环境有其他并发工作，仅记录本次墙钟）。
+- 真实转写：8 段（0–3780、4680–7460、7960–8740、9700–13680、14280–16360、17300–22180、22640–25820、26820–29020 ms），中英文文本与 fixture truth 一致（检测语言显示 en，但中文文本保留，不是翻译）；语音分析 3597 ms、分离 12866 ms（合并当前集成 tip 后复跑；测量环境有其他并发工作，仅记录本次墙钟）。
 - 对齐结果：8 条独立 alignment 证据（每条 transcript 一条），全部 `inferred`，`method:'time_overlap_v1'`，`derivedFrom` 含 transcript id 与对应 turn id；8 条转写全部 assigned（`SPEAKER_01` 的中文轮次、`SPEAKER_02` 的英文轮次），0 conflict / 0 unassigned；每条 turn/alignment 均经 `getEvidence` 读取验证：流、区间、匿名标签、confidence、basis、analyzer/model/version/runId/paramsHash 完整且 DTO frozen。
 - 搜索过滤：真实转写中 `SPEAKER_01` 查询“大家”返回 1 条 assigned 命中（该转写 evidence id），`SPEAKER_02` 查询“Thanks”返回 1 条 assigned 命中；无交叉误配；未知 `SPEAKER_09` 返回 `no_hits`、`speakerCoverage.complete:true` 且给出“仅索引范围无命中、冲突/未分配不归属、不是从未说话证明”的覆盖措辞；搜索后权威计数不变。
-- 幂等复读：再次 `media_read` 同范围不新增 evidence/coverage/task，仅新增一条请求记录（`reused:true`）。计时：语音 3907 ms、分离 12649 ms、read 墙钟 16678 ms（仅记录）。
+- 幂等复读：再次 `media_read` 同范围不新增 evidence/coverage/task，仅新增一条请求记录（`reused:true`）。计时：语音 3597 ms、分离 12866 ms、read 墙钟 16587 ms（仅记录）。
 
 补充记录：`docs/implementation/media/ticket-23-speakers-alignment-truth-speech-evidence.json`（`--speech truth`，**38/38 通过**）使用 fixture truth 的 4 条转写文本/时间戳作为确定性“语音”输入，仅用于隔离对齐验证；同一真实 sherpa 分离器仍运行，2 簇 / DER 0.115806 / 纯度 1.0 / 4 个真值轮次一致，4 条转写全部 assigned，8 个 turns。
 
@@ -97,6 +97,6 @@ node packages/media/eval/ticket-23-speakers-alignment.mjs --speech truth --repor
 2. **模型置信度**：真实 sherpa 输出只有 cluster 与起止，不提供分数，所以真实轮次 confidence=0 且 `confidenceProvided:false`；`confidence` 字段始终存在并保持 [0,1]（分析器分数语义，非校准概率）。对齐 confidence 是时间重叠分数（覆盖转写的比例），不是概率；阈值 0.25 / 100ms 是可配置初值，未在真实会议/噪声/重叠语料上标定。
 3. **标签范围**：`SPEAKER_NN` 在单个 diarization run（同一 analyzer/model/version/paramsHash 的完整分析范围）内按首次出现顺序确定性分配，并在该 run 的所有 turns/alignments 中稳定；跨不同参数/模型/版本的 rerun 是新 run，可能重新排序标签，旧证据保留旧标签，不声称跨 run 的生物身份一致。标签永不绑定画面人物、真实姓名、真实身份、声纹或外部人物库；写 memory 为零。
 4. **重叠/低音频**：合成固定样本没有真实重叠说话人；冲突/低置信/无重叠/空结果由确定性假 diarizer 测试验证；真实分离器在低音频/静音下可能返回零段（本票不把“零段”当作失败，记录覆盖并标 degraded no-speaker-turns，不强行归属）。
-5. **验证范围**：本票真实验收只在本地固定 WAV 上经 `MediaService` 跑真实 sherpa/Whisper/ffmpeg 公共契约，不带完整 DSH profile / Client 设置页 / 浏览器验收；`media_inspect` 仍是既有固定五工具面中的未实现占位（留给 #22），本票未修改它。真实 DSH 的说话人 UI 未做（本票不新增 UI）。
+5. **验证范围**：本票真实验收只在本地固定 WAV 上经 `MediaService` 跑真实 sherpa/Whisper/ffmpeg 公共契约，不带完整 DSH profile / Client 设置页 / 浏览器验收。合并当前集成 tip 后已保留 #22 的真实 `media_inspect`（81 项测试全过），本票未新增/修改抽帧行为或 UI；真实 DSH 的说话人 UI 未做（本票不新增 UI）。
 6. **取消/超时**：真实 sherpa 适配器是独立 worker 子进程，超时/取消经 `runToolProcess` 的进程树 taskkill 立即终止，不是模型内部优雅中止；本票真实验收记录的是正常完成路径，取消由服务接缝 fake hanging diarizer 测试验证。超时/取消后无部分 turn/alignment/coverage 追加。
 7. **不兼容旧 `media_search` 测试**：此前“speakerId/speaker modality 必返回 MEDIA_NOT_IMPLEMENTED”的断言已按本票实现更新为：合法匿名标签/模态可检索（无对齐时诚实 no_hits + speaker coverage unknown），真实姓名样式的 speakerId 返回 `MEDIA_INVALID_INPUT`；`label`/embedding/audio_event/music/visual 等仍未实现并继续诚实返回 `MEDIA_NOT_IMPLEMENTED`。原词法排序、短引文、覆盖措辞未改。

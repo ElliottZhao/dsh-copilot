@@ -576,7 +576,7 @@ export class MediaModelManager {
     const modelState: MediaModelStateDto = Object.freeze({
       state: this.runtimeErrorCode !== null || supervisor.state === 'error' ? 'error' : activeModel !== null ? 'ready' : 'not_ready',
       activeModel, installedModels, installedRuntimes, installedComponents, selectedTier: this.selectedTier, selectedRuntimeId: this.selectedRuntimeId,
-      message: activeModel !== null ? 'Selected tier artifacts are installed; use the minimal smoke test before relying on the runtime.' : selectedTierSpec.requires.length === 0 ? 'No verified local speech or vision model is installed. Light tier is built in; speech recognition, semantic search and frame inspection are not implemented in this build.' : 'The selected tier is missing one or more pinned artifacts.',
+      message: activeModel !== null ? 'Selected tier artifacts are installed; use the minimal smoke test before relying on the runtime.' : selectedTierSpec.requires.length === 0 ? 'No verified local speech model is installed. Light tier is built in; speech recognition needs a local analyzer, while frame inspection uses ffmpeg/ffprobe and the current session image-capable model when the host route supports image input. Semantic search is not implemented in this build.' : 'The selected tier is missing one or more pinned artifacts.',
     });
     const runtime: MediaRuntimeStateDto = Object.freeze({
       state: runtimeState, runtimeId: selectedTierSpec.requires.length === 0 ? null : this.selectedRuntimeId, modelId: activeModel,
@@ -585,7 +585,7 @@ export class MediaModelManager {
       message: this.runtimeMessage, lastSmoke: this.lastSmoke,
     });
     const capabilities = {
-      lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: false,
+      lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: true,
       modelDownload: true, runtimeManagement: true, smokeTest: true,
     } as const;
     const manifest = Object.freeze({ schemaVersion: 1 as const, artifactCount: this.manifest.artifacts.length, excludedCount: this.manifest.excluded.length, notice: this.manifest.notice });

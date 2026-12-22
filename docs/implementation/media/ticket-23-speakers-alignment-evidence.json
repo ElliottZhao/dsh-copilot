@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "ticket": 23,
   "branch": "ticket-23-speakers-alignment",
-  "startedAt": "2026-12-22T16:21:57.249Z",
-  "finishedAt": "2026-12-22T16:22:14.354Z",
+  "startedAt": "2026-12-22T16:28:02.762Z",
+  "finishedAt": "2026-12-22T16:28:19.744Z",
   "status": "passed",
   "route": {
     "diarizer": "sherpa-onnx-node@2.0.4 OfflineSpeakerDiarization CPU, pyannote segmentation 3.0 ONNX + 3D-Speaker ERes2Net base zh-cn ONNX, numClusters=-1 threshold=0.5",
@@ -162,7 +162,7 @@
       "id": "allTurnsObservedWithProvenance",
       "ok": true,
       "detail": {
-        "sample": "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+        "sample": "evd_2d106217-f9ce-4030-abce-1ed1f57c4780"
       }
     },
     {
@@ -182,7 +182,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7",
+      "id": "turnEvidenceShape:evd_2d106217-f9ce-4030-abce-1ed1f57c4780",
       "ok": true,
       "detail": {
         "startMs": 318,
@@ -192,7 +192,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4",
+      "id": "turnEvidenceShape:evd_77b3cc72-2521-4a82-8d73-b18ba0095caa",
       "ok": true,
       "detail": {
         "startMs": 4722,
@@ -202,7 +202,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_d105c1f5-b93b-475e-9dab-701a0bd606cf",
+      "id": "turnEvidenceShape:evd_5a100430-d525-4ab2-992e-4c1be0287a7d",
       "ok": true,
       "detail": {
         "startMs": 7928,
@@ -212,7 +212,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4",
+      "id": "turnEvidenceShape:evd_2202a0ec-1aca-4316-a734-965ebf6c6ad4",
       "ok": true,
       "detail": {
         "startMs": 9683,
@@ -222,7 +222,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_1b50995a-382f-458d-a051-b67115174c96",
+      "id": "turnEvidenceShape:evd_71e999b9-edad-4ef3-bdfc-dc66bf1177bf",
       "ok": true,
       "detail": {
         "startMs": 14257,
@@ -232,7 +232,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_99c40451-db22-4d06-8491-df466cfcd34f",
+      "id": "turnEvidenceShape:evd_e7b2b6e7-8d03-45c3-a1ba-86a1af1c0397",
       "ok": true,
       "detail": {
         "startMs": 17294,
@@ -242,7 +242,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813",
+      "id": "turnEvidenceShape:evd_cf370281-3160-40d5-87e0-6781fb89b5c3",
       "ok": true,
       "detail": {
         "startMs": 22660,
@@ -252,7 +252,7 @@
       }
     },
     {
-      "id": "turnEvidenceShape:evd_cc963dc6-8dcb-406f-a04b-b588df12474f",
+      "id": "turnEvidenceShape:evd_859ace9a-176a-41bb-900e-e08496995b2e",
       "ok": true,
       "detail": {
         "startMs": 26828,
@@ -262,7 +262,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_220f42d8-28a4-4289-b165-8649626d94e1",
+      "id": "alignmentEvidenceShape:evd_ae7f314d-3f8c-412a-8457-987eb304cd1f",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -270,7 +270,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_7b9b6dc9-6311-4955-a8f5-eca236bed32d",
+      "id": "alignmentEvidenceShape:evd_bdc9ea8d-734b-4e57-b9d9-d77c48d6cd66",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -278,7 +278,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_1b644bbc-98a3-48e2-bfec-718702161a9d",
+      "id": "alignmentEvidenceShape:evd_17761202-d1e7-4f94-87a4-fd60ba0529a6",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -286,7 +286,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_3a79945b-92ec-4d2a-a83d-d40a866c2de9",
+      "id": "alignmentEvidenceShape:evd_7fc2feeb-c0a0-4df4-be84-4c14bc44ef7a",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -294,7 +294,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_83ee2aba-303c-4d90-b87e-330de712c3df",
+      "id": "alignmentEvidenceShape:evd_c09f498d-3ef0-41a7-b44d-cc15bff0d28b",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -302,7 +302,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_32668d70-ebe0-4626-b541-15964a3ed277",
+      "id": "alignmentEvidenceShape:evd_dcab57f9-0f9b-43b9-a002-683e6a910d93",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -310,7 +310,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_b20c085b-7249-42d5-8e14-047bded8c04d",
+      "id": "alignmentEvidenceShape:evd_4a0be763-b9af-4f7c-a114-56210197457b",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -318,7 +318,7 @@
       }
     },
     {
-      "id": "alignmentEvidenceShape:evd_c728dca5-6cb4-4f13-9e3b-3e15157bc858",
+      "id": "alignmentEvidenceShape:evd_a7d9307a-0f9c-485e-84b9-886cd25eabdf",
       "ok": true,
       "detail": {
         "status": "assigned",
@@ -397,9 +397,9 @@
       "id": "speakerFilterFindsAssignedTranscript:SPEAKER_01",
       "ok": true,
       "detail": {
-        "expected": "evd_18178206-2767-4054-b4cd-6e3440bb752c",
+        "expected": "evd_8a04473c-83bc-44fe-bb4d-5add144e7e77",
         "actual": [
-          "evd_18178206-2767-4054-b4cd-6e3440bb752c"
+          "evd_8a04473c-83bc-44fe-bb4d-5add144e7e77"
         ]
       }
     },
@@ -416,9 +416,9 @@
       "id": "speakerFilterFindsAssignedTranscript:SPEAKER_02",
       "ok": true,
       "detail": {
-        "expected": "evd_4b51d358-5958-4a96-8305-d424160fbd09",
+        "expected": "evd_0ee86091-bf1e-4795-93f1-616a9b63228c",
         "actual": [
-          "evd_4b51d358-5958-4a96-8305-d424160fbd09"
+          "evd_0ee86091-bf1e-4795-93f1-616a9b63228c"
         ]
       }
     },
@@ -464,24 +464,24 @@
       "ok": true,
       "detail": {
         "reused": true,
-        "reusedFromRequestId": "req_83beba31-bc31-45a9-9179-bdbbef65ecd4"
+        "reusedFromRequestId": "req_d8363775-ca9f-4184-8f6e-5eb636379671"
       }
     }
   ],
   "timing": {
     "speech": {
-      "wallMs": 3907,
+      "wallMs": 3597,
       "segments": 8,
       "language": "en"
     },
     "diarization": {
-      "wallMs": 12649,
+      "wallMs": 12866,
       "segments": 8
     },
-    "readWallMs": 16678
+    "readWallMs": 16587
   },
   "evidence": {
-    "mediaId": "med_ba10da7f-0ea1-4191-aeb4-92292bec1e58",
+    "mediaId": "med_7f5ecbe0-835f-43aa-b23e-d6a265bb0ff3",
     "durationMs": 29860,
     "counts": {
       "assets": 1,
@@ -506,7 +506,7 @@
     },
     "turns": [
       {
-        "evidenceId": "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7",
+        "evidenceId": "evd_2d106217-f9ce-4030-abce-1ed1f57c4780",
         "speakerId": "SPEAKER_01",
         "startMs": 318,
         "endMs": 3929,
@@ -516,12 +516,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4",
+        "evidenceId": "evd_77b3cc72-2521-4a82-8d73-b18ba0095caa",
         "speakerId": "SPEAKER_01",
         "startMs": 4722,
         "endMs": 7608,
@@ -531,12 +531,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf",
+        "evidenceId": "evd_5a100430-d525-4ab2-992e-4c1be0287a7d",
         "speakerId": "SPEAKER_02",
         "startMs": 7928,
         "endMs": 8975,
@@ -546,12 +546,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4",
+        "evidenceId": "evd_2202a0ec-1aca-4316-a734-965ebf6c6ad4",
         "speakerId": "SPEAKER_02",
         "startMs": 9683,
         "endMs": 13868,
@@ -561,12 +561,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_1b50995a-382f-458d-a051-b67115174c96",
+        "evidenceId": "evd_71e999b9-edad-4ef3-bdfc-dc66bf1177bf",
         "speakerId": "SPEAKER_01",
         "startMs": 14257,
         "endMs": 16501,
@@ -576,12 +576,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_99c40451-db22-4d06-8491-df466cfcd34f",
+        "evidenceId": "evd_e7b2b6e7-8d03-45c3-a1ba-86a1af1c0397",
         "speakerId": "SPEAKER_01",
         "startMs": 17294,
         "endMs": 22272,
@@ -591,12 +591,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813",
+        "evidenceId": "evd_cf370281-3160-40d5-87e0-6781fb89b5c3",
         "speakerId": "SPEAKER_02",
         "startMs": 22660,
         "endMs": 26170,
@@ -606,12 +606,12 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       },
       {
-        "evidenceId": "evd_cc963dc6-8dcb-406f-a04b-b588df12474f",
+        "evidenceId": "evd_859ace9a-176a-41bb-900e-e08496995b2e",
         "speakerId": "SPEAKER_02",
         "startMs": 26828,
         "endMs": 29225,
@@ -621,14 +621,14 @@
           "id": "sherpa-onnx-offline-speaker-diarization",
           "version": "1",
           "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
-          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "runId": "run_38a4f5e2-04f3-463d-a1c8-9624421bd2a9",
           "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
         }
       }
     ],
     "transcripts": [
       {
-        "evidenceId": "evd_18178206-2767-4054-b4cd-6e3440bb752c",
+        "evidenceId": "evd_8a04473c-83bc-44fe-bb4d-5add144e7e77",
         "startMs": 0,
         "endMs": 3780,
         "text": "大家好,欢迎参加今天的项目评审。",
@@ -640,10 +640,10 @@
             "SPEAKER_01"
           ],
           "turnEvidenceIds": [
-            "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+            "evd_2d106217-f9ce-4030-abce-1ed1f57c4780"
           ],
           "alignmentEvidenceIds": [
-            "evd_220f42d8-28a4-4289-b165-8649626d94e1"
+            "evd_ae7f314d-3f8c-412a-8457-987eb304cd1f"
           ],
           "method": "time_overlap_v1",
           "confidence": 0.915873,
@@ -651,7 +651,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_220f42d8-28a4-4289-b165-8649626d94e1",
+          "evidenceId": "evd_ae7f314d-3f8c-412a-8457-987eb304cd1f",
           "status": "assigned",
           "speakerId": "SPEAKER_01",
           "speakerIds": [
@@ -660,15 +660,15 @@
           "confidence": 0.915873,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_18178206-2767-4054-b4cd-6e3440bb752c",
-            "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+            "evd_8a04473c-83bc-44fe-bb4d-5add144e7e77",
+            "evd_2d106217-f9ce-4030-abce-1ed1f57c4780"
           ],
           "turnEvidenceIds": [
-            "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+            "evd_2d106217-f9ce-4030-abce-1ed1f57c4780"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7",
+              "turnEvidenceId": "evd_2d106217-f9ce-4030-abce-1ed1f57c4780",
               "speakerId": "SPEAKER_01",
               "turnStartMs": 318,
               "turnEndMs": 3929,
@@ -679,7 +679,7 @@
         }
       },
       {
-        "evidenceId": "evd_6d7cecc3-0f56-4fef-9664-8b6e769c3992",
+        "evidenceId": "evd_231949d6-6f9d-4f13-b987-3d5562191cfe",
         "startMs": 4680,
         "endMs": 7460,
         "text": "我们先确认本季度的交付目标。",
@@ -691,10 +691,10 @@
             "SPEAKER_01"
           ],
           "turnEvidenceIds": [
-            "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4"
+            "evd_77b3cc72-2521-4a82-8d73-b18ba0095caa"
           ],
           "alignmentEvidenceIds": [
-            "evd_7b9b6dc9-6311-4955-a8f5-eca236bed32d"
+            "evd_bdc9ea8d-734b-4e57-b9d9-d77c48d6cd66"
           ],
           "method": "time_overlap_v1",
           "confidence": 0.984892,
@@ -702,7 +702,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_7b9b6dc9-6311-4955-a8f5-eca236bed32d",
+          "evidenceId": "evd_bdc9ea8d-734b-4e57-b9d9-d77c48d6cd66",
           "status": "assigned",
           "speakerId": "SPEAKER_01",
           "speakerIds": [
@@ -711,15 +711,15 @@
           "confidence": 0.984892,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_6d7cecc3-0f56-4fef-9664-8b6e769c3992",
-            "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4"
+            "evd_231949d6-6f9d-4f13-b987-3d5562191cfe",
+            "evd_77b3cc72-2521-4a82-8d73-b18ba0095caa"
           ],
           "turnEvidenceIds": [
-            "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4"
+            "evd_77b3cc72-2521-4a82-8d73-b18ba0095caa"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4",
+              "turnEvidenceId": "evd_77b3cc72-2521-4a82-8d73-b18ba0095caa",
               "speakerId": "SPEAKER_01",
               "turnStartMs": 4722,
               "turnEndMs": 7608,
@@ -730,7 +730,7 @@
         }
       },
       {
-        "evidenceId": "evd_4b51d358-5958-4a96-8305-d424160fbd09",
+        "evidenceId": "evd_0ee86091-bf1e-4795-93f1-616a9b63228c",
         "startMs": 7960,
         "endMs": 8740,
         "text": "Thanks everyone.",
@@ -742,10 +742,10 @@
             "SPEAKER_02"
           ],
           "turnEvidenceIds": [
-            "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf"
+            "evd_5a100430-d525-4ab2-992e-4c1be0287a7d"
           ],
           "alignmentEvidenceIds": [
-            "evd_1b644bbc-98a3-48e2-bfec-718702161a9d"
+            "evd_17761202-d1e7-4f94-87a4-fd60ba0529a6"
           ],
           "method": "time_overlap_v1",
           "confidence": 1,
@@ -753,7 +753,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_1b644bbc-98a3-48e2-bfec-718702161a9d",
+          "evidenceId": "evd_17761202-d1e7-4f94-87a4-fd60ba0529a6",
           "status": "assigned",
           "speakerId": "SPEAKER_02",
           "speakerIds": [
@@ -762,15 +762,15 @@
           "confidence": 1,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_4b51d358-5958-4a96-8305-d424160fbd09",
-            "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf"
+            "evd_0ee86091-bf1e-4795-93f1-616a9b63228c",
+            "evd_5a100430-d525-4ab2-992e-4c1be0287a7d"
           ],
           "turnEvidenceIds": [
-            "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf"
+            "evd_5a100430-d525-4ab2-992e-4c1be0287a7d"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf",
+              "turnEvidenceId": "evd_5a100430-d525-4ab2-992e-4c1be0287a7d",
               "speakerId": "SPEAKER_02",
               "turnStartMs": 7928,
               "turnEndMs": 8975,
@@ -781,7 +781,7 @@
         }
       },
       {
-        "evidenceId": "evd_73b3b4fd-4f33-43dd-bb36-fc0cd996b8dd",
+        "evidenceId": "evd_5d1d44f9-6d1e-4f2b-bf78-5ad96f0f50d6",
         "startMs": 9700,
         "endMs": 13680,
         "text": "Please review the local audio evidence and note the exact time of each decision.",
@@ -793,10 +793,10 @@
             "SPEAKER_02"
           ],
           "turnEvidenceIds": [
-            "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4"
+            "evd_2202a0ec-1aca-4316-a734-965ebf6c6ad4"
           ],
           "alignmentEvidenceIds": [
-            "evd_3a79945b-92ec-4d2a-a83d-d40a866c2de9"
+            "evd_7fc2feeb-c0a0-4df4-be84-4c14bc44ef7a"
           ],
           "method": "time_overlap_v1",
           "confidence": 1,
@@ -804,7 +804,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_3a79945b-92ec-4d2a-a83d-d40a866c2de9",
+          "evidenceId": "evd_7fc2feeb-c0a0-4df4-be84-4c14bc44ef7a",
           "status": "assigned",
           "speakerId": "SPEAKER_02",
           "speakerIds": [
@@ -813,15 +813,15 @@
           "confidence": 1,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_73b3b4fd-4f33-43dd-bb36-fc0cd996b8dd",
-            "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4"
+            "evd_5d1d44f9-6d1e-4f2b-bf78-5ad96f0f50d6",
+            "evd_2202a0ec-1aca-4316-a734-965ebf6c6ad4"
           ],
           "turnEvidenceIds": [
-            "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4"
+            "evd_2202a0ec-1aca-4316-a734-965ebf6c6ad4"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4",
+              "turnEvidenceId": "evd_2202a0ec-1aca-4316-a734-965ebf6c6ad4",
               "speakerId": "SPEAKER_02",
               "turnStartMs": 9683,
               "turnEndMs": 13868,
@@ -832,7 +832,7 @@
         }
       },
       {
-        "evidenceId": "evd_a6468a7f-de80-4679-90dd-524221901134",
+        "evidenceId": "evd_83ac3456-edd0-4d39-812f-62c013b66d9b",
         "startMs": 14280,
         "endMs": 16360,
         "text": "第二项议题是模型部署。",
@@ -844,10 +844,10 @@
             "SPEAKER_01"
           ],
           "turnEvidenceIds": [
-            "evd_1b50995a-382f-458d-a051-b67115174c96"
+            "evd_71e999b9-edad-4ef3-bdfc-dc66bf1177bf"
           ],
           "alignmentEvidenceIds": [
-            "evd_83ee2aba-303c-4d90-b87e-330de712c3df"
+            "evd_c09f498d-3ef0-41a7-b44d-cc15bff0d28b"
           ],
           "method": "time_overlap_v1",
           "confidence": 1,
@@ -855,7 +855,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_83ee2aba-303c-4d90-b87e-330de712c3df",
+          "evidenceId": "evd_c09f498d-3ef0-41a7-b44d-cc15bff0d28b",
           "status": "assigned",
           "speakerId": "SPEAKER_01",
           "speakerIds": [
@@ -864,15 +864,15 @@
           "confidence": 1,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_a6468a7f-de80-4679-90dd-524221901134",
-            "evd_1b50995a-382f-458d-a051-b67115174c96"
+            "evd_83ac3456-edd0-4d39-812f-62c013b66d9b",
+            "evd_71e999b9-edad-4ef3-bdfc-dc66bf1177bf"
           ],
           "turnEvidenceIds": [
-            "evd_1b50995a-382f-458d-a051-b67115174c96"
+            "evd_71e999b9-edad-4ef3-bdfc-dc66bf1177bf"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_1b50995a-382f-458d-a051-b67115174c96",
+              "turnEvidenceId": "evd_71e999b9-edad-4ef3-bdfc-dc66bf1177bf",
               "speakerId": "SPEAKER_01",
               "turnStartMs": 14257,
               "turnEndMs": 16501,
@@ -883,7 +883,7 @@
         }
       },
       {
-        "evidenceId": "evd_e5fbfee1-4a26-431c-8c92-198cae3981b6",
+        "evidenceId": "evd_59434e69-7425-4190-b9b1-ef48c56c553c",
         "startMs": 17300,
         "endMs": 22180,
         "text": "我们要验证离线环境中的速度、准确率和显存占用。",
@@ -895,10 +895,10 @@
             "SPEAKER_01"
           ],
           "turnEvidenceIds": [
-            "evd_99c40451-db22-4d06-8491-df466cfcd34f"
+            "evd_e7b2b6e7-8d03-45c3-a1ba-86a1af1c0397"
           ],
           "alignmentEvidenceIds": [
-            "evd_32668d70-ebe0-4626-b541-15964a3ed277"
+            "evd_dcab57f9-0f9b-43b9-a002-683e6a910d93"
           ],
           "method": "time_overlap_v1",
           "confidence": 1,
@@ -906,7 +906,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_32668d70-ebe0-4626-b541-15964a3ed277",
+          "evidenceId": "evd_dcab57f9-0f9b-43b9-a002-683e6a910d93",
           "status": "assigned",
           "speakerId": "SPEAKER_01",
           "speakerIds": [
@@ -915,15 +915,15 @@
           "confidence": 1,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_e5fbfee1-4a26-431c-8c92-198cae3981b6",
-            "evd_99c40451-db22-4d06-8491-df466cfcd34f"
+            "evd_59434e69-7425-4190-b9b1-ef48c56c553c",
+            "evd_e7b2b6e7-8d03-45c3-a1ba-86a1af1c0397"
           ],
           "turnEvidenceIds": [
-            "evd_99c40451-db22-4d06-8491-df466cfcd34f"
+            "evd_e7b2b6e7-8d03-45c3-a1ba-86a1af1c0397"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_99c40451-db22-4d06-8491-df466cfcd34f",
+              "turnEvidenceId": "evd_e7b2b6e7-8d03-45c3-a1ba-86a1af1c0397",
               "speakerId": "SPEAKER_01",
               "turnStartMs": 17294,
               "turnEndMs": 22272,
@@ -934,7 +934,7 @@
         }
       },
       {
-        "evidenceId": "evd_e4dedfc3-25e1-4066-9a09-1833a1ce4181",
+        "evidenceId": "evd_5e80c6ad-867e-4db8-a8eb-772a04db6bec",
         "startMs": 22640,
         "endMs": 25820,
         "text": "We tested version 12.4 on the laptop GPU.",
@@ -946,10 +946,10 @@
             "SPEAKER_02"
           ],
           "turnEvidenceIds": [
-            "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813"
+            "evd_cf370281-3160-40d5-87e0-6781fb89b5c3"
           ],
           "alignmentEvidenceIds": [
-            "evd_b20c085b-7249-42d5-8e14-047bded8c04d"
+            "evd_4a0be763-b9af-4f7c-a114-56210197457b"
           ],
           "method": "time_overlap_v1",
           "confidence": 0.993711,
@@ -957,7 +957,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_b20c085b-7249-42d5-8e14-047bded8c04d",
+          "evidenceId": "evd_4a0be763-b9af-4f7c-a114-56210197457b",
           "status": "assigned",
           "speakerId": "SPEAKER_02",
           "speakerIds": [
@@ -966,15 +966,15 @@
           "confidence": 0.993711,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_e4dedfc3-25e1-4066-9a09-1833a1ce4181",
-            "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813"
+            "evd_5e80c6ad-867e-4db8-a8eb-772a04db6bec",
+            "evd_cf370281-3160-40d5-87e0-6781fb89b5c3"
           ],
           "turnEvidenceIds": [
-            "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813"
+            "evd_cf370281-3160-40d5-87e0-6781fb89b5c3"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813",
+              "turnEvidenceId": "evd_cf370281-3160-40d5-87e0-6781fb89b5c3",
               "speakerId": "SPEAKER_02",
               "turnStartMs": 22660,
               "turnEndMs": 26170,
@@ -985,7 +985,7 @@
         }
       },
       {
-        "evidenceId": "evd_00cc0cea-7ae2-41bb-a9f7-2fbc0c06297f",
+        "evidenceId": "evd_20dc1a4a-e53c-48d4-bd8c-5e587dc3cc75",
         "startMs": 26820,
         "endMs": 29020,
         "text": "The final deadline is Friday afternoon.",
@@ -997,10 +997,10 @@
             "SPEAKER_02"
           ],
           "turnEvidenceIds": [
-            "evd_cc963dc6-8dcb-406f-a04b-b588df12474f"
+            "evd_859ace9a-176a-41bb-900e-e08496995b2e"
           ],
           "alignmentEvidenceIds": [
-            "evd_c728dca5-6cb4-4f13-9e3b-3e15157bc858"
+            "evd_a7d9307a-0f9c-485e-84b9-886cd25eabdf"
           ],
           "method": "time_overlap_v1",
           "confidence": 0.996364,
@@ -1008,7 +1008,7 @@
         },
         "textEvidenceUnchangedByAlignment": true,
         "alignment": {
-          "evidenceId": "evd_c728dca5-6cb4-4f13-9e3b-3e15157bc858",
+          "evidenceId": "evd_a7d9307a-0f9c-485e-84b9-886cd25eabdf",
           "status": "assigned",
           "speakerId": "SPEAKER_02",
           "speakerIds": [
@@ -1017,15 +1017,15 @@
           "confidence": 0.996364,
           "method": "time_overlap_v1",
           "derivedFrom": [
-            "evd_00cc0cea-7ae2-41bb-a9f7-2fbc0c06297f",
-            "evd_cc963dc6-8dcb-406f-a04b-b588df12474f"
+            "evd_20dc1a4a-e53c-48d4-bd8c-5e587dc3cc75",
+            "evd_859ace9a-176a-41bb-900e-e08496995b2e"
           ],
           "turnEvidenceIds": [
-            "evd_cc963dc6-8dcb-406f-a04b-b588df12474f"
+            "evd_859ace9a-176a-41bb-900e-e08496995b2e"
           ],
           "candidates": [
             {
-              "turnEvidenceId": "evd_cc963dc6-8dcb-406f-a04b-b588df12474f",
+              "turnEvidenceId": "evd_859ace9a-176a-41bb-900e-e08496995b2e",
               "speakerId": "SPEAKER_02",
               "turnStartMs": 26828,
               "turnEndMs": 29225,
@@ -1093,7 +1093,7 @@
         "returned": 1,
         "total": 1,
         "evidenceIds": [
-          "evd_18178206-2767-4054-b4cd-6e3440bb752c"
+          "evd_8a04473c-83bc-44fe-bb4d-5add144e7e77"
         ],
         "speakers": [
           "SPEAKER_01"
@@ -1110,7 +1110,7 @@
         "returned": 1,
         "total": 1,
         "evidenceIds": [
-          "evd_4b51d358-5958-4a96-8305-d424160fbd09"
+          "evd_0ee86091-bf1e-4795-93f1-616a9b63228c"
         ],
         "speakers": [
           "SPEAKER_02"
@@ -1129,9 +1129,9 @@
       "total": 3,
       "coverageComplete": true,
       "evidenceIds": [
-        "evd_18178206-2767-4054-b4cd-6e3440bb752c",
-        "evd_6d7cecc3-0f56-4fef-9664-8b6e769c3992",
-        "evd_e5fbfee1-4a26-431c-8c92-198cae3981b6"
+        "evd_8a04473c-83bc-44fe-bb4d-5add144e7e77",
+        "evd_231949d6-6f9d-4f13-b987-3d5562191cfe",
+        "evd_59434e69-7425-4190-b9b1-ef48c56c553c"
       ],
       "speakerStatuses": [
         "assigned",
