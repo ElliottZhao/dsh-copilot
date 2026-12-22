@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-real-host-memory-get-probe",
+  "productRevision": "aa6f1fb",
+  "status": "completed",
+  "exitCode": 0,
+  "durationMs": 7619,
+  "newSessionLogs": 1,
+  "sessionsParsed": 1,
+  "memoryGetCalls": 1,
+  "memoryGetResults": 1,
+  "memoryGetSuccesses": 1,
+  "memoryGetErrors": 0,
+  "errorCodes": {},
+  "resultContainedSeedMarker": true,
+  "recallMessagesInSession": 1,
+  "assistantMessagePresent": true,
+  "privacy": {
+    "contentFree": true,
+    "messageTextStored": false
+  }
+}

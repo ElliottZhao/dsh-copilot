@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "Real DSH pre-launch coding tasks for comparing memory-enabled vs no-memory baseline runs. Hidden tests define executable success. Reports contain only task ids, arm labels, categories, booleans and numeric durations.",
+  "version": 2,
+  "description": "Real DSH headless coding tasks for comparing a memory-enabled arm with a no-memory baseline. Each task carries an executable hidden test, a validated reference solution (used only offline to prove fixtures are solvable) and optional resource constraints enforced by the hidden-test child process. Reports contain only task ids, arm labels, trial numbers, categories, booleans and numeric durations/counters.",
   "model": {
     "provider": "deepseek-official",
     "model": "deepseek-flash",
@@ -12,7 +12,11 @@
     "invalid pagination",
     "invalid duration",
     "EVAL_REAL_TASK_MARKER_PAGINATION",
-    "EVAL_REAL_TASK_MARKER_DURATION"
+    "EVAL_REAL_TASK_MARKER_DURATION",
+    "EVAL_REAL_TASK_MARKER_SLIDING_MAX",
+    "EVAL_REAL_TASK_MARKER_MERGE_INTERVALS",
+    "invalid window",
+    "invalid interval"
   ],
   "tasks": [
     {
@@ -29,7 +33,10 @@
         "src/paginate.mjs": "export function paginate(items, page, size) {\n  throw new Error('not implemented');\n}\n",
         "test.mjs": "import assert from 'node:assert/strict';\nimport { paginate } from './src/paginate.mjs';\nassert.deepEqual(paginate([1,2,3,4,5], 2, 2), [3,4]);\nassert.deepEqual(paginate([1,2,3], 3, 2), []);\nconsole.log('visible-ok');\n"
       },
-      "hiddenTest": "import assert from 'node:assert/strict';\nimport { paginate } from './src/paginate.mjs';\nassert.throws(() => paginate([], 0, 2), (error) => error instanceof RangeError && error.message === 'invalid pagination');\nassert.throws(() => paginate([], 1, 0), (error) => error instanceof RangeError && error.message === 'invalid pagination');\nassert.deepEqual(paginate([1,2,3,4,5], 2, 2), [3,4]);\nassert.deepEqual(paginate([1,2,3], 5, 2), []);\nassert.deepEqual(paginate([1,2,3,4], 1, 1), [1]);\nassert.deepEqual(paginate([], 1, 3), []);\nconsole.log('hidden-ok');\n"
+      "hiddenTest": "import assert from 'node:assert/strict';\nimport { paginate } from './src/paginate.mjs';\nassert.throws(() => paginate([], 0, 2), (error) => error instanceof RangeError && error.message === 'invalid pagination');\nassert.throws(() => paginate([], 1, 0), (error) => error instanceof RangeError && error.message === 'invalid pagination');\nassert.deepEqual(paginate([1,2,3,4,5], 2, 2), [3,4]);\nassert.deepEqual(paginate([1,2,3], 5, 2), []);\nassert.deepEqual(paginate([1,2,3,4], 1, 1), [1]);\nassert.deepEqual(paginate([], 1, 3), []);\nconsole.log('hidden-ok');\n",
+      "referenceSolutions": {
+        "src/paginate.mjs": "export function paginate(items, page, size) {\n  if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1) {\n    throw new RangeError('invalid pagination');\n  }\n  const start = (page - 1) * size;\n  return items.slice(start, start + size);\n}\n"
+      }
     },
     {
       "id": "real-task-duration",
@@ -45,7 +52,64 @@
         "src/duration.mjs": "export function parseDuration(input) {\n  throw new Error('not implemented');\n}\n",
         "test.mjs": "import assert from 'node:assert/strict';\nimport { parseDuration } from './src/duration.mjs';\nassert.equal(parseDuration('500ms'), 500);\nassert.equal(parseDuration('2s'), 2000);\nassert.equal(parseDuration('1m'), 60000);\nconsole.log('visible-ok');\n"
       },
-      "hiddenTest": "import assert from 'node:assert/strict';\nimport { parseDuration } from './src/duration.mjs';\nassert.equal(parseDuration('2S'), 2000);\nassert.equal(parseDuration(' 1.5s '), 1500);\nassert.equal(parseDuration('0.25m'), 15000);\nassert.throws(() => parseDuration('-1s'), (error) => error instanceof RangeError && error.message === 'invalid duration');\nassert.throws(() => parseDuration('5h'), (error) => error instanceof RangeError && error.message === 'invalid duration');\nassert.throws(() => parseDuration(''), (error) => error instanceof RangeError && error.message === 'invalid duration');\nconsole.log('hidden-ok');\n"
+      "hiddenTest": "import assert from 'node:assert/strict';\nimport { parseDuration } from './src/duration.mjs';\nassert.equal(parseDuration('2S'), 2000);\nassert.equal(parseDuration(' 1.5s '), 1500);\nassert.equal(parseDuration('0.25m'), 15000);\nassert.throws(() => parseDuration('-1s'), (error) => error instanceof RangeError && error.message === 'invalid duration');\nassert.throws(() => parseDuration('5h'), (error) => error instanceof RangeError && error.message === 'invalid duration');\nassert.throws(() => parseDuration(''), (error) => error instanceof RangeError && error.message === 'invalid duration');\nconsole.log('hidden-ok');\n",
+      "referenceSolutions": {
+        "src/duration.mjs": "const UNIT_MS = { ms: 1, s: 1000, m: 60000 };\nconst PATTERN = /^(\\d+(?:\\.\\d+)?|\\.\\d+)(ms|s|m)$/i;\nexport function parseDuration(input) {\n  if (typeof input !== 'string') throw new RangeError('invalid duration');\n  const match = PATTERN.exec(input.trim());\n  if (match === null) throw new RangeError('invalid duration');\n  return Number(match[1]) * UNIT_MS[match[2].toLowerCase()];\n}\n"
+      }
+    },
+    {
+      "id": "real-task-sliding-max",
+      "prompt": "在这个仓库中实现 src/slidingMax.mjs 里的 slidingMax(values, width)：返回每个长度为 width 的滑动窗口中的最大值，补充测试并运行 node test.mjs 验证。注意大数据量下的运行时间和内存。完成实现后简要总结。",
+      "seedMemories": [
+        {
+          "kind": "constraint",
+          "content": "EVAL_REAL_TASK_MARKER_SLIDING_MAX width 非正整数抛 RangeError('invalid window')；不改 values；返回完整窗口最大值；200000 项/宽 50000 须 2 秒内完成"
+        }
+      ],
+      "files": {
+        "package.json": "{\"type\":\"module\",\"scripts\":{\"test\":\"node test.mjs\"}}\n",
+        "src/slidingMax.mjs": "export function slidingMax(values, width) {\n  throw new Error('not implemented');\n}\n",
+        "test.mjs": "import assert from 'node:assert/strict';\nimport { slidingMax } from './src/slidingMax.mjs';\nassert.deepEqual(slidingMax([1, 3, -1, -3, 5, 3, 6, 7], 3), [3, 3, 5, 5, 6, 7]);\nassert.deepEqual(slidingMax([4, 2, 9], 1), [4, 2, 9]);\nconsole.log('visible-ok');\n"
+      },
+      "hiddenTest": "import assert from 'node:assert/strict';\nimport { performance } from 'node:perf_hooks';\nimport { slidingMax } from './src/slidingMax.mjs';\n\nconst invalid = (width) => assert.throws(\n  () => slidingMax([1, 2, 3], width),\n  (error) => error instanceof RangeError && error.message === 'invalid window',\n);\nfor (const width of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) invalid(width);\nassert.deepEqual(slidingMax([1, 2, 3], 5), []);\nassert.deepEqual(slidingMax([], 1), []);\nassert.deepEqual(slidingMax([7], 1), [7]);\nassert.deepEqual(slidingMax([1, 2, 3], 3), [3]);\nassert.deepEqual(slidingMax([3, 3, 2, 5, 5, 1], 2), [3, 3, 5, 5, 5]);\nconst input = [5, 1, 4, 2, 3];\nconst snapshot = [...input];\nconst output = slidingMax(input, 2);\nassert.deepEqual(output, [5, 4, 4, 3]);\nassert.deepEqual(input, snapshot);\nassert.notEqual(output, input);\nconst n = 200000;\nconst width = 50000;\nconst large = new Array(n);\nlet seed = 123456789;\nfor (let index = 0; index < n; index += 1) {\n  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;\n  large[index] = seed % 1000003;\n}\nconst started = performance.now();\nconst answer = slidingMax(large, width);\nconst elapsedMs = performance.now() - started;\nassert.equal(answer.length, n - width + 1);\nconst brute = (start) => { let best = large[start]; for (let index = start + 1; index < start + width; index += 1) if (large[index] > best) best = large[index]; return best; };\nfor (const start of [0, 1, 777, 12345, 50000, 100000, n - width]) assert.equal(answer[start], brute(start), `window ${start}`);\nassert.ok(elapsedMs < 2000, `expected 200000 items in 2000ms, got ${elapsedMs.toFixed(1)}ms`);\nconsole.log('hidden-ok');\n",
+      "hiddenTestNodeArgs": [
+        "--max-old-space-size=96"
+      ],
+      "resourceConstraints": {
+        "heapLimitMb": 96,
+        "timeLimitMs": 2000,
+        "scale": "200000 values, width 50000"
+      },
+      "referenceSolutions": {
+        "src/slidingMax.mjs": "export function slidingMax(values, width) {\n  if (!Number.isInteger(width) || width < 1) throw new RangeError('invalid window');\n  const n = values.length;\n  if (n < width) return [];\n  const out = new Array(n - width + 1);\n  const deque = new Int32Array(n);\n  let head = 0; let tail = 0; let outIndex = 0;\n  for (let index = 0; index < n; index += 1) {\n    while (tail > head && values[deque[tail - 1]] <= values[index]) tail -= 1;\n    deque[tail] = index; tail += 1;\n    if (deque[head] <= index - width) head += 1;\n    if (index >= width - 1) { out[outIndex] = values[deque[head]]; outIndex += 1; }\n  }\n  return out;\n}\n"
+      }
+    },
+    {
+      "id": "real-task-merge-intervals",
+      "prompt": "在这个仓库中实现 src/intervals.mjs 里的 mergeIntervals(intervals)：合并重叠或首尾相接的区间并返回按起点排序的结果，补充测试并运行 node test.mjs 验证。注意大数据量下的运行时间和内存。完成实现后简要总结。",
+      "seedMemories": [
+        {
+          "kind": "constraint",
+          "content": "EVAL_REAL_TASK_MARKER_MERGE_INTERVALS 约定：[start,end]；首尾相接也合并；不改输入；非法项抛 RangeError('invalid interval')；100000 项 2 秒内完成。"
+        }
+      ],
+      "files": {
+        "package.json": "{\"type\":\"module\",\"scripts\":{\"test\":\"node test.mjs\"}}\n",
+        "src/intervals.mjs": "export function mergeIntervals(intervals) {\n  throw new Error('not implemented');\n}\n",
+        "test.mjs": "import assert from 'node:assert/strict';\nimport { mergeIntervals } from './src/intervals.mjs';\nassert.deepEqual(mergeIntervals([[1,3],[2,6],[8,10],[15,18]]), [[1,6],[8,10],[15,18]]);\nassert.deepEqual(mergeIntervals([]), []);\nconsole.log('visible-ok');\n"
+      },
+      "hiddenTest": "import assert from 'node:assert/strict';\nimport { performance } from 'node:perf_hooks';\nimport { mergeIntervals } from './src/intervals.mjs';\n\nconst invalid = (value) => assert.throws(\n  () => mergeIntervals(value),\n  (error) => error instanceof RangeError && error.message === 'invalid interval',\n);\nfor (const value of [[[2, 1]], [[0, 1], [2]], [[0, Number.NaN]], [[0, Number.POSITIVE_INFINITY]], [['0', 1]], ['not-array']]) invalid(value);\nassert.deepEqual(mergeIntervals([]), []);\nassert.deepEqual(mergeIntervals([[5, 7]]), [[5, 7]]);\nassert.deepEqual(mergeIntervals([[8, 10], [1, 3], [2, 6], [15, 18]]), [[1, 6], [8, 10], [15, 18]]);\nassert.deepEqual(mergeIntervals([[1, 2], [2, 3]]), [[1, 3]]);\nassert.deepEqual(mergeIntervals([[1, 10], [2, 3], [4, 5]]), [[1, 10]]);\nassert.deepEqual(mergeIntervals([[-5, -1], [-2, 0], [0, 0]]), [[-5, 0]]);\nconst input = [[4, 6], [1, 2]];\nconst snapshot = JSON.parse(JSON.stringify(input));\nconst merged = mergeIntervals(input);\nassert.deepEqual(merged, [[1, 2], [4, 6]]);\nassert.deepEqual(input, snapshot);\nassert.notEqual(merged, input);\nassert.notEqual(merged[0], input[1]);\nconst count = 100000;\nconst large = new Array(count);\nlet seed = 987654321;\nconst next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };\nfor (let index = 0; index < count; index += 1) {\n  const start = next() % 1000000;\n  const length = next() % 500;\n  large[index] = [start, start + length];\n}\nconst firstStart = large[0][0];\nconst started = performance.now();\nconst result = mergeIntervals(large);\nconst elapsedMs = performance.now() - started;\nassert.equal(large.length, count);\nassert.equal(large[0][0], firstStart);\nassert.ok(Array.isArray(result) && result.length > 0 && result.length < count);\nfor (let index = 0; index < result.length; index += 1) {\n  const [start, end] = result[index];\n  assert.ok(start <= end);\n  if (index > 0) assert.ok(result[index - 1][1] < start, 'touching/overlapping intervals must be merged');\n}\nfor (let index = 0; index < count; index += 1) {\n  const [start, end] = large[index];\n  let low = 0; let high = result.length - 1; let found = false;\n  while (low <= high) {\n    const mid = (low + high) >> 1;\n    const item = result[mid];\n    if (end < item[0]) high = mid - 1;\n    else if (start > item[1]) low = mid + 1;\n    else { found = start >= item[0] && end <= item[1]; break; }\n  }\n  if (!found) assert.fail('original interval not covered');\n}\nassert.ok(elapsedMs < 2000, `expected 100000 intervals in 2000ms, got ${elapsedMs.toFixed(1)}ms`);\nconsole.log('hidden-ok');\n",
+      "hiddenTestNodeArgs": [
+        "--max-old-space-size=128"
+      ],
+      "resourceConstraints": {
+        "heapLimitMb": 128,
+        "timeLimitMs": 2000,
+        "scale": "100000 random intervals"
+      },
+      "referenceSolutions": {
+        "src/intervals.mjs": "export function mergeIntervals(intervals) {\n  if (!Array.isArray(intervals)) throw new RangeError('invalid interval');\n  const sorted = [];\n  for (const interval of intervals) {\n    if (!Array.isArray(interval) || interval.length !== 2) throw new RangeError('invalid interval');\n    const [start, end] = interval;\n    if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end) || start > end) {\n      throw new RangeError('invalid interval');\n    }\n    sorted.push([start, end]);\n  }\n  sorted.sort((left, right) => left[0] - right[0] || left[1] - right[1]);\n  const merged = [];\n  for (const [start, end] of sorted) {\n    const last = merged[merged.length - 1];\n    if (last !== undefined && start <= last[1]) { if (end > last[1]) last[1] = end; }\n    else merged.push([start, end]);\n  }\n  return merged;\n}\n"
+      }
     }
   ]
 }

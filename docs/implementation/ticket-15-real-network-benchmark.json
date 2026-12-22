@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "dsh-copilot-memory-real-network-benchmark",
   "status": "completed",
   "blocker": null,
@@ -11,9 +11,13 @@
     "credentialConfigured": true
   },
   "parameters": {
-    "rounds": 3,
-    "queriesPerRound": 3,
-    "warmupRounds": 1
+    "rounds": 10,
+    "queriesPerRound": 12,
+    "warmupRounds": 2,
+    "plannedMeasuredIterations": 120,
+    "plannedMeasuredSamplesPerOperation": 120,
+    "availableSyntheticQueryProbes": 12,
+    "syntheticDocumentCandidates": 6
   },
   "model": {
     "embedding": "BAAI/bge-m3",
@@ -25,26 +29,78 @@
     "deepSearchBudgetMs": 3000
   },
   "limitations": [
-    "Real network timing varies by region, load and model rollout; this is a sample, not a hard latency guarantee.",
-    "The probe set is small and synthetic; it measures request latency only, not retrieval quality.",
-    "Automatic tests remain offline; this script is run explicitly with a credential in the child environment."
+    "Real network timing varies by region, provider load and model rollout; this is a sample, not a hard latency guarantee.",
+    "The fixed synthetic probes are non-sensitive latency inputs only; this does not measure retrieval quality.",
+    "Repeated rounds reuse the same probe strings, so provider-side caches or warm paths may shorten later requests.",
+    "Confidence intervals are deterministic nonparametric percentile bootstrap 95% CIs over observed successful samples; they do not cover model rollout or network regime changes.",
+    "Automatic tests remain offline; this script is run explicitly with a credential only in the child environment."
   ],
   "summary": {
+    "plannedMeasuredIterations": 120,
     "embedding": {
-      "samples": 9,
-      "minMs": 130.12,
-      "p50Ms": 144.6,
-      "p95Ms": 318.96,
-      "maxMs": 318.96
+      "samples": 120,
+      "minMs": 124.86,
+      "p50Ms": 152.86,
+      "p95Ms": 232.1,
+      "p99Ms": 263.78,
+      "maxMs": 293.08,
+      "meanMs": 163.31,
+      "confidenceIntervals": {
+        "p50Ms": {
+          "fraction": 0.5,
+          "confidence": 0.95,
+          "resamples": 2000,
+          "lowMs": 142.11,
+          "highMs": 164.5
+        },
+        "p95Ms": {
+          "fraction": 0.95,
+          "confidence": 0.95,
+          "resamples": 2000,
+          "lowMs": 217.02,
+          "highMs": 244.82
+        }
+      }
     },
     "rerank": {
-      "samples": 9,
-      "minMs": 138.1,
-      "p50Ms": 143.69,
-      "p95Ms": 185.69,
-      "maxMs": 185.69
+      "samples": 120,
+      "minMs": 130.7,
+      "p50Ms": 142.5,
+      "p95Ms": 166.38,
+      "p99Ms": 232.38,
+      "maxMs": 238.01,
+      "meanMs": 146.68,
+      "confidenceIntervals": {
+        "p50Ms": {
+          "fraction": 0.5,
+          "confidence": 0.95,
+          "resamples": 2000,
+          "lowMs": 140.96,
+          "highMs": 143.29
+        },
+        "p95Ms": {
+          "fraction": 0.95,
+          "confidence": 0.95,
+          "resamples": 2000,
+          "lowMs": 160.02,
+          "highMs": 181.48
+        }
+      }
     },
-    "deepExternalP95Ms": 504.65,
+    "attempts": {
+      "embedding": {
+        "attempts": 120,
+        "successes": 120,
+        "failures": 0
+      },
+      "rerank": {
+        "attempts": 120,
+        "successes": 120,
+        "failures": 0
+      }
+    },
+    "deepExternalP95Ms": 398.48,
+    "deepExternalP95Computation": "rough estimate = embedding sample p95 + rerank sample p95; a sum of marginal quantiles is not a joint quantile of the sum",
     "recallBudgetAdequate": true,
     "deepBudgetAdequate": true,
     "recommendation": "retain-default-budgets",
@@ -52,25 +108,25 @@
   },
   "operations": {
     "embedding": {
-      "requests": 12,
-      "successes": 12,
+      "requests": 144,
+      "successes": 144,
       "failures": 0,
       "timeouts": 0,
       "skipped": 0,
-      "totalLatencyMs": 2309,
-      "lastLatencyMs": 152,
-      "totalTokens": 268,
+      "totalLatencyMs": 24145,
+      "lastLatencyMs": 171,
+      "totalTokens": 3600,
       "lastErrorCode": null,
       "lastDegradedReason": null
     },
     "rerank": {
-      "requests": 12,
-      "successes": 12,
+      "requests": 144,
+      "successes": 144,
       "failures": 0,
       "timeouts": 0,
       "skipped": 0,
-      "totalLatencyMs": 1782,
-      "lastLatencyMs": 151,
+      "totalLatencyMs": 21055,
+      "lastLatencyMs": 160,
       "totalTokens": 0,
       "lastErrorCode": null,
       "lastDegradedReason": null
@@ -88,7 +144,7 @@
       "lastDegradedReason": null
     }
   },
-  "conclusion": "Synthetic real-network probes fit within the provisional 800ms query-embedding and 3000ms deep-search budgets; retain defaults with fail-open behavior.",
+  "conclusion": "For this synthetic sample only, the observed query-embedding and deep-external latency estimates fit within the provisional 800ms/3000ms budgets; this is not a latency guarantee and does not establish behavior in other regions, loads or model revisions.",
   "privacy": {
     "contentFree": true,
     "keyLeaked": false,

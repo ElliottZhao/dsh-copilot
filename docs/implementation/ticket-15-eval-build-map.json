@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-eval-build-revision-map",
+  "note": "Product revision is the integration tip whose built dist/plugin the run used. The worktree branch additionally contains eval/test/docs-only commits. The formal post-fix 24-run real DSH and 120-sample network benchmark were collected on fe3c324 and were not re-collected later. Final-build smoke/memory_get probe were re-run on each later tip: 04af78b, ce3bf3a, aa6f1fb, and now b94bdb9 (latest, storage hardening). No full 24-run was re-collected after fe3c324.",
+  "integrationTipMerged": "b94bdb9",
+  "branch": "followup-eval-expansion",
+  "reports": [
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-report.json",
+      "what": "post-fix 24-run real DSH (4 tasks x 3 trials x 2 arms)",
+      "productRevision": "fe3c324",
+      "status": "formal-sample"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-diagnostics.json",
+      "what": "post-fix content-free session diagnostics",
+      "productRevision": "fe3c324",
+      "status": "derived-from-formal-sample"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-network-benchmark.json",
+      "what": "post-fix 120-sample/operation SiliconFlow benchmark",
+      "productRevision": "fe3c324",
+      "status": "formal-sample"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke.json",
+      "what": "final-build real-host smoke, pagination 1 trial both arms",
+      "productRevision": "b94bdb9",
+      "status": "final-build-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe.json",
+      "what": "final-build real-host memory_get probe",
+      "productRevision": "b94bdb9",
+      "status": "final-build-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-aa6f1fb.json",
+      "what": "previous final-build smoke",
+      "productRevision": "aa6f1fb",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-aa6f1fb.json",
+      "what": "previous final-build memory_get probe",
+      "productRevision": "aa6f1fb",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-ce3bf3a.json",
+      "what": "earlier final-build smoke",
+      "productRevision": "ce3bf3a",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-duration-delta.json",
+      "what": "ce3bf3a-stage duration-task delta, 1 trial both arms (not re-run on later tips)",
+      "productRevision": "ce3bf3a",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-ce3bf3a.json",
+      "what": "earlier final-build memory_get probe",
+      "productRevision": "ce3bf3a",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-04af78b.json",
+      "what": "earlier final-build smoke",
+      "productRevision": "04af78b",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-04af78b.json",
+      "what": "earlier final-build memory_get probe",
+      "productRevision": "04af78b",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-report-pre-recall-fix-v2.json",
+      "what": "pre-fix 24-run real DSH",
+      "productRevision": "b1f564b",
+      "status": "archived-prefix"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-diagnostics-pre-recall-fix.json",
+      "what": "pre-fix session diagnostics",
+      "productRevision": "b1f564b",
+      "status": "archived-prefix"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-network-benchmark-pre-recall-fix-v2.json",
+      "what": "pre-fix 120-sample network benchmark",
+      "productRevision": "b1f564b",
+      "status": "archived-prefix"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-report-single-trial-v1.json",
+      "what": "early single-trial real DSH (2 tasks x 1 trial x 2 arms)",
+      "productRevision": "b1f564b",
+      "status": "archived-early"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-network-benchmark-9-sample-v1.json",
+      "what": "early 9-sample/operation network benchmark",
+      "productRevision": "b1f564b",
+      "status": "archived-early"
+    }
+  ]
+}
