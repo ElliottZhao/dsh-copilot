@@ -97,7 +97,7 @@
   - 状态：`账本就绪 · Schema 版本：5`，`生效记忆：0 · 候选：3 · 总计：3`；
   - 新增“深查重排（SiliconFlow）”区：`模型：BAAI/bge-reranker-v2-m3`、`端点：http://127.0.0.1:9/v1/rerank`、`候选数：12 · 文档字符：500 · 查询字符：500 · 超时：300 ms · 重试：0`、`深查预算：1200 ms · 外部调用并发上限：2 · 进行中 0 · 排队 0` 与明确说明“只有显式主动深查才会调用重排，自动召回绝不会调用”；
   - 新增“外部调用、成本与降级观测”区：`外部向量：2 次请求 / 0 成功 / 2 失败 / 0 超时 / 0 跳过 / 0 降级 · 0 tokens · 最近 1 ms`、`重排：0 次请求 / ...`、`宿主 LLM：0 次请求 / ...`、`最近外部错误：embedding-network-error`；凭据状态 `已配置：是 · 来源：env · 可写：是`。
-- 证据文件：截图 `impl-t10-real-page-rerank.png`（位于 implementation-notes 根目录）与页面文本 `impl-t10-real-page.txt`；DOM 文本未包含 `T10_UI_FAKE_PAGE_KEY` 明文。
+- 合并最终 tip `21b0c5b` 后（commit `52f6cce`）重新构建并在同一隔离 profile 再次打开真实页面：`深查重排（SiliconFlow）` 区与“外部调用、成本与降级观测”仍正常渲染（`重排：0 次请求 / ...`、`宿主 LLM：0 次请求 / ...`），同时 #13 的“记忆技能审阅”区也正常加载；DOM 文本未包含 `T10_UI_FAKE_PAGE_KEY` 明文。证据文件：最终截图 `impl-t10-real-page-rerank-final.png`、最终页面文本 `impl-t10-real-page-final.txt`（以及首次截图 `impl-t10-real-page-rerank.png` / `impl-t10-real-page.txt`），位于 implementation-notes 根目录。
 - 工具 seam：测试 4/5/6/7 通过真实插件注册的 `memory_search` 工具（`deep` 默认 true / `deep:false` / `signal`）验证排序、回退与诊断字段；辅助直接调用 `service.search(deep:true)` 与 `service.searchForOwnerConsole` 验证非深查不触发 rerank。
 
 ## 10. 风险与限制
