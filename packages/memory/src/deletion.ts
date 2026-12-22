@@ -6,6 +6,7 @@ import { rewriteExportPayloadForDeletion } from './portability.ts';
 import type { RetrievalIndex } from './retrieval.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import type { SqliteDatabase } from './sqlite-backend.ts';
+import { countMemoryRecordEvidenceReferences, purgeMemoryRecordsForEvidence } from './memory-record-service.ts';
 
 export interface PurgeCommitmentOptions {
   readonly actor: string;
@@ -187,6 +188,12 @@ export function purgeCommitment(
         }
       }
     }
+
+    // Context-rich records lose their evidence basis when that evidence is hard-deleted; the
+    // whole logical record and all immutable versions cascade in the same transaction.
+    const purgedRecords = deletedEvidenceIds.length === 0
+      ? { records: 0, versions: 0 }
+      : purgeMemoryRecordsForEvidence(db, deletedEvidenceIds, options.now);
     for (const envelopeId of affectedEnvelopes) {
       if (ledger.listEnvelopeBlocks(envelopeId).length === 0) {
         if (ledger.deleteEnvelope(envelopeId)) envelopes += 1;
@@ -253,6 +260,7 @@ export function purgeCommitment(
       commitments, evidence, revisions, commitmentEvidence, otherRevisionsRemoved, clearedReferences,
       fts, vectorEntries, vectorRows, graphEdges, relations, exportCopiesRewritten, exportCopiesDeleted,
       envelopeBlocks, envelopes,
+      ...(purgedRecords.records > 0 ? { memoryRecords: purgedRecords.records, memoryRecordVersions: purgedRecords.versions } : {}),
     };
 
     ledger.insertDeletionAudit({
@@ -302,6 +310,8 @@ export function purgeEnvelope(
     for (const evidenceId of evidenceIds) {
       if (ledger.listCommitmentsByEvidence(evidenceId).length > 0) referenced.add(evidenceId);
     }
+    const recordRefs = countMemoryRecordEvidenceReferences(db, evidenceIds);
+    for (const evidenceId of recordRefs.referencedEvidenceIds) referenced.add(evidenceId);
     if (referenced.size > 0) {
       blocked = true;
       referencedEvidenceCount = referenced.size;

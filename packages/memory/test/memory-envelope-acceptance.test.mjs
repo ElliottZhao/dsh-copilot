@@ -173,7 +173,7 @@ test('acceptance fixture: five source kinds, reuse, corroboration, version chain
     const { service } = mounted;
     assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined, 'no model-facing ingest tool is added');
-    assert.equal(service.getStatus().schemaVersion, 9);
+    assert.equal(service.getStatus().schemaVersion, 10);
     assert.equal(service.getStatus().counts.total, 0);
 
     const ingested = new Map();

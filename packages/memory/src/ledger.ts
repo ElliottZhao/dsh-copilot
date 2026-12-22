@@ -5,8 +5,9 @@ import { MemoryError, type MemoryKind, type MemoryStatus, type MemoryStorageMain
 import { safeErrorCode } from './diagnostics.ts';
 import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
 import { registerLedgerDatabase } from './ledger-database.ts';
+import { RECORDS_SCHEMA_V10_SQL } from './records-schema.ts';
 
-export const CURRENT_SCHEMA_VERSION = 9;
+export const CURRENT_SCHEMA_VERSION = 10;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 /** Bound on automatic WAL growth: 512 pages (~2 MiB at SQLite's default 4 KiB page size). */
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
@@ -408,6 +409,11 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_memory_envelope_blocks_envelope ON memory_envelope_blocks(envelope_id, ordinal);
       CREATE INDEX IF NOT EXISTS idx_memory_envelope_blocks_evidence ON memory_envelope_blocks(evidence_id);
     `,
+  },
+  {
+    version: 10,
+    name: 'context-memory-records',
+    sql: RECORDS_SCHEMA_V10_SQL,
   },
 ];
 

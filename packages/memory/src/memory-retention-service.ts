@@ -33,6 +33,7 @@ import {
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { appendRevision } from './commitment-records.ts';
 import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
+import { sweepMemoryRecordRetention } from './memory-record-service.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -46,6 +47,7 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
   const expiredCandidates: string[] = [];
   const expiredEvidence: string[] = [];
   const expiredEnvelopes: string[] = [];
+  let recordSweep = { expiredMemoryRecordCount: 0, expiredMemoryRecordVersionCount: 0, expiredTaskStateCount: 0 };
   let expiredEnvelopeBlockCount = 0;
   const DAY_MS = 86_400_000;
   ledger.transaction(() => {
@@ -110,6 +112,7 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     // Derived consolidation artifacts are rebuildable views: apply the current bounded retention
     // even when the config was lowered without a following compaction.
     ledger.pruneConsolidationArtifacts(host.config.consolidationArtifactRetention, MAX_CONSOLIDATION_ARTIFACTS);
+    recordSweep = sweepMemoryRecordRetention(host, ledger, ranAt);
   });
   // Expired excerpts are cleared in-page by secure_delete; a bounded checkpoint also drops old
   // WAL frames that still hold the pre-expiry excerpt. Busy readers are reported in storage status.
@@ -125,6 +128,7 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     expiredCandidates,
     expiredEvidence,
     expiredEnvelopes,
+    ...recordSweep,
   };
 }
 

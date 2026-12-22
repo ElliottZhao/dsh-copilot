@@ -49,6 +49,7 @@ export {
   resolveMemoryConfig,
 } from './contracts.ts';
 export type * from './contracts.ts';
+export * from './record-contracts.ts';
 export { MemoryService, SKILL_PROVIDER_NAME, visibleScopesFor } from './service.ts';
 export {
   evaluateAutoActivation,

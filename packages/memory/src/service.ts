@@ -5,6 +5,19 @@ import {
   MemoryError,
   type CommitmentProposal,
   type MemoryCaller,
+  type ContextMemoryRecord,
+  type MemoryRecordAdmissionInput,
+  type MemoryRecordAdmissionResult,
+  type MemoryRecordListOptions,
+  type MemoryRecordMergeInput,
+  type MemoryRecordPrivacyAuditEntry,
+  type MemoryRecordPrivacyAuditOptions,
+  type MemoryRecordReadOptions,
+  type MemoryRecordRevisionInput,
+  type MemoryRecordDeletionResult,
+  type MemoryUnitView,
+  type TaskState,
+  type TaskStateListOptions,
   type MemoryEmbeddingProvider,
   type MemoryAuditEntry,
   type MemoryCorrectionInput,
@@ -167,6 +180,18 @@ import {
 import {
   ingestTurn,
 } from './memory-turn-ingest.ts';
+import {
+  admitMemoryRecord,
+  forgetMemoryRecord,
+  getMemoryRecord,
+  getMemoryUnitView,
+  listMemoryRecordPrivacyAudit,
+  listMemoryRecords,
+  listMemoryUnitViews,
+  listTaskStates,
+  mergeMemoryRecords,
+  reviseMemoryRecord,
+} from './memory-record-service.ts';
 import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
 import {
   forgetEnvelope,
@@ -1332,6 +1357,55 @@ export class MemoryService {
   }
 
   // ---- Typert Remote methods exposed to the Settings page ----
+
+  // ---- Context-rich MemoryRecord public seam (Spec #37 T03) ----
+
+  /** Admit a context-rich record; task-progress statements route only to TaskState. */
+  async admitMemoryRecord(input: MemoryRecordAdmissionInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    return admitMemoryRecord(this, input, caller);
+  }
+
+  /** Append an immutable revision under the same stable logicalId. */
+  async reviseMemoryRecord(input: MemoryRecordRevisionInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    return reviseMemoryRecord(this, input, caller);
+  }
+
+  /** Merge two or more visible source versions into a new logical record with provenance.mergedFrom. */
+  async mergeMemoryRecords(input: MemoryRecordMergeInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    return mergeMemoryRecords(this, input, caller);
+  }
+
+  /** Resolve a logicalId (latest or explicit version) or an immutable versionId inside caller scope. */
+  async getMemoryRecord(ref: string, caller: MemoryCaller, options: MemoryRecordReadOptions = {}): Promise<ContextMemoryRecord | undefined> {
+    return getMemoryRecord(this, ref, caller, options);
+  }
+
+  async listMemoryRecords(caller: MemoryCaller, options: MemoryRecordListOptions = {}): Promise<readonly ContextMemoryRecord[]> {
+    return listMemoryRecords(this, caller, options);
+  }
+
+  async getMemoryUnitView(ref: string, caller: MemoryCaller, options: MemoryRecordReadOptions = {}): Promise<MemoryUnitView | undefined> {
+    return getMemoryUnitView(this, ref, caller, options);
+  }
+
+  async listMemoryUnitViews(caller: MemoryCaller, options: MemoryRecordListOptions = {}): Promise<readonly MemoryUnitView[]> {
+    return listMemoryUnitViews(this, caller, options);
+  }
+
+  /** Ephemeral task-state read path; progress statements never appear in memory records or views. */
+  async listTaskStates(caller: MemoryCaller, options: TaskStateListOptions = {}): Promise<readonly TaskState[]> {
+    return listTaskStates(this, caller, options);
+  }
+
+  /** Contentless secret/PII block/redact audit, scoped to the caller. */
+  async listMemoryRecordPrivacyAudit(caller: MemoryCaller, options: MemoryRecordPrivacyAuditOptions = {}): Promise<readonly MemoryRecordPrivacyAuditEntry[]> {
+    return listMemoryRecordPrivacyAudit(this, caller, options);
+  }
+
+  /** Explicit user/host hard delete of a logical record and all its versions; rewrites export copies. */
+  async forgetMemoryRecord(ref: string, reason: string, caller: MemoryCaller, scope?: MemoryScopeFilter): Promise<MemoryRecordDeletionResult> {
+    return forgetMemoryRecord(this, ref, reason, caller, scope);
+  }
 
   async status(): Promise<MemoryStatusInfo> {
     return this.getStatus();
