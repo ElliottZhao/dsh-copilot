@@ -2,13 +2,13 @@
 
 - 状态：已实现；单测/类型检查/构建与真实 DSH 页面实测通过（2026-12-22）。
 - 对应工单：GitHub #11；规格 #1。
-- 分支/工作树：`ticket/11-retention-deletion-export` / `dsh-copilot-worktrees/ticket-11`（基线 `ccdcdd5`；收尾前合并集成分支 tip `b4b2bae`，包含 #12 竞态修复；未改动集成分支）。
-- 主要新增/修改文件：`packages/memory/src/retention` 逻辑位于 `service.ts`（`runRetention`）、`portability.ts`、`deletion.ts`、`sensitive.ts`、`ledger.ts`（schema v5）、`retrieval.ts` / `vector-index.ts` / `graph-index.ts`（事务内 purge 接缝）、`index.ts`（周期清扫 effect）、`contracts.ts`、`client.js`；测试 `test/retention-deletion-export.test.mjs`、`test/client.test.mjs`、`test/boot.test.mjs`、`test/commitment-governance.test.mjs`。
+- 分支/工作树：`ticket/11-retention-deletion-export` / `dsh-copilot-worktrees/ticket-11`（基线 `ccdcdd5`；收尾合并集成分支 tip `b4b2bae`（#12 竞态修复）后又合并 `c8a24cf`（#9 外部向量与凭据），冲突已解决并回归；未改动集成分支）。
+- 主要新增/修改文件：`packages/memory/src/retention` 逻辑位于 `service.ts`（`runRetention`）、`portability.ts`、`deletion.ts`（凭证检测复用 #9 `secrets.ts`）、`ledger.ts`（schema v5）、`retrieval.ts` / `vector-index.ts` / `graph-index.ts`（事务内 purge 接缝）、`index.ts`（周期清扫 effect）、`contracts.ts`、`client.js`；测试 `test/retention-deletion-export.test.mjs`、`test/client.test.mjs`、`test/boot.test.mjs`、`test/commitment-governance.test.mjs`。
 - 兼容性：保留 #2–#8/#12 的公共方法与 `MemoryService` / `ctx.copilotMemory` 接缝；schema 从 v4 升至 v5（仅新增 `deletion_audit` 与 `export_copies` 两张表）。未改动 `MemoryLedger.removeCommitment` 等既有调用方的语义；`MemoryLedger.transaction` 在嵌套调用时改用 savepoint，使一次物理删除可以覆盖账本与派生索引。
 
 ## 1. 保留期（可控时钟）
 
-- `MemoryConfig` / `ResolvedMemoryConfig` 新增 `candidateRetentionDays`（默认 14）与 `evidenceRetentionDays`（默认 30），均可配置；`0` 表示关闭对应策略。`getStatus().retention` 暴露当前取值。
+- `MemoryConfig` / `ResolvedMemoryConfig` 新增 `candidateRetentionDays`（默认 14）与 `evidenceRetentionDays`（默认 30），均可配置；`0` 表示关闭对应策略。两个字段同时登记进 #9 的 Cordis `Config` schema 并标记 `.volatile()`（热更新；`MemoryService.config` 每次读取新值），`getStatus().retention` 暴露当前取值。
 - `MemoryService.runRetention()` 用注入时钟计算：
   - **未确认候选**：`status === 'candidate'` 且 `user_confirmed = 0` 且 `retention_status !== 'expired'`，`recorded_at + candidateRetentionDays <= now` 时关闭 `valid_to`（取到期时刻与既有 `valid_to` 的较早者），`retention_status='expired'`，追加 `candidate → candidate`、`decisionCode='candidate_expired'` 的不可变修订。状态仍是 `candidate`（不是 rejected/retracted/archived/删除），默认查询/读取不可见，`includeHistory: true` 可查询并带 `flags.expired`。
   - **证据摘录**：`evidence.retention_status='active'` 且 excerpt 非空，`recorded_at + evidenceRetentionDays <= now` 时把 `excerpt` 置空（`content_hash`、`source_ref`、时间等元数据保留）、`retention_status='expired'`，并给关联承诺追加 `decisionCode='evidence_retention_expired'` 的修订。证据引用上可直接观察到 `retentionStatus: 'expired'` 且 `excerpt: ''`，关联承诺 `flags.stale=true`。
@@ -67,7 +67,7 @@
 
 ### 6.1 自动测试
 
-- `pnpm --filter dsh-copilot-memory test`：合并 `b4b2bae`（#12 竞态修复新增 2 项子代理测试）后 **74/74 通过**（含新增 `test/retention-deletion-export.test.mjs` 7 项与 `test/client.test.mjs` 新增 1 项；原有 64 项全部保持通过，2 处 boot schema 断言更新为 5）。
+- `pnpm --filter dsh-copilot-memory test`：合并 `c8a24cf`（#9 外部向量/凭据，含 #12 竞态修复）并解决冲突后 **86/86 通过**（含新增 `test/retention-deletion-export.test.mjs` 7 项与 `test/client.test.mjs` 新增 1 项；原有测试与 #9 新增 `test/external-embeddings.test.mjs` 测试全部通过，2 处 boot schema 断言更新为 5）。
 - `pnpm --filter dsh-copilot-memory typecheck` / 根 `pnpm typecheck` 通过；`pnpm --filter dsh-copilot-memory build` / 根 `pnpm build` 通过。
 - 新测试覆盖（均经 `ctx.copilotMemory` / `MemoryService` 与真实临时 SQLite + FTS5/sqlite-vec 公共契约，不访问真实网络/LLM）：
   1. 可控时钟：14 天候选过期边界、30 天证据摘录清除、`active` 400 天仍可用、重复清扫幂等、`candidateRetentionDays/evidenceRetentionDays` 配置生效与 status 呈现。
@@ -109,4 +109,4 @@
 - **副本**：导出/备份副本存放在插件账本 `export_copies` 表（纯内容 JSON，不含删除审计）；若副本 JSON 损坏无法重写则整条删除。导出不包含任务经验与记忆技能（本工单验收聚焦承诺/证据/修订/关系）；备份用于记忆账本恢复，不替代宿主会话日志备份。
 - **导入合并**：当前导入仅支持向不含相同 id 的账本合并；重复 id 作为校验错误返回，不做覆盖/替换；schema 旧于当前可接受（结构仍需满足当前校验），新于当前直接拒绝。
 - **真实页面**：本工单真实页面验证使用隔离 DSH_HOME/profile 与 headless Chrome；未验证真实网络 embedding/rerank（#9/#10 范围）。
-- **合并提示**：`service.ts`、`contracts.ts`、`ledger.ts`、`index.ts`、`client.js` 与 #9 的 embedding/凭据配置可能有文本冲突；保留本报告的 `retention/export/deletion` 公共方法、Remote 标记、client DESCRIPTORS/locale key 以及 `RetrievalIndex.purgeCommitment` 调用。`index.ts` 新增的 effect 计时器在热卸载时清理；与 #14 的运维状态可并存。
+- **与 #9 合并结果**：`contracts.ts` 的冲突均为 additive（保留 retention 与 embedding/external-inference 配置字段，并在 #9 的 `Config` schema 增加两个 volatile retention 字段）；`service.ts` 合并双方导入块，凭证检测统一复用 #9 的 `secrets.ts`（删除本分支临时的 `sensitive.ts` 重复实现），`MemoryService(ledger, readConfig)` 的配置 getter 使 retention 天数可随 volatile config 热更新；`index.ts` 保留我们的 effect 托管周期清扫计时器并同时保留 #9 的 `ExternalEmbeddingRuntime` 接线；`client.js` 的 #9 embedding 区与 #11 数据治理区均保留（client DESCRIPTORS/locale key 测试通过）。后续合并仍应保留本报告的公共方法、Remote 标记、client DESCRIPTORS/locale key 与 `RetrievalIndex.purgeCommitment` 调用。

@@ -13,6 +13,7 @@ import {
   type RetrievalRebuildReport,
 } from './contracts.ts';
 import { buildHardFilterSql, type HardFilterInput } from './filters.ts';
+import { containsSecretLikeText } from './secrets.ts';
 import { fuseCandidates, type FusionCandidateInput, type RetrievalSource } from './fusion.ts';
 import { DEFAULT_GRAPH_DEPTH, GraphIndex, type GraphExpansionHit } from './graph-index.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
@@ -394,11 +395,40 @@ export class RetrievalIndex {
     }
   }
 
+  /** Per-request batch size for this provider (never above the hard cap of 32). */
+  private embeddingBatchSize(provider: MemoryEmbeddingProvider): number {
+    const requested = provider.batchSize;
+    if (typeof requested === 'number' && Number.isInteger(requested) && requested > 0) {
+      return Math.min(EMBEDDING_BATCH_SIZE, requested);
+    }
+    return EMBEDDING_BATCH_SIZE;
+  }
+
+  /** External-inference gate for one commitment: never secret sensitivity, credential-shaped text or an off scope. */
+  private embeddableRow(provider: MemoryEmbeddingProvider, row: CommitmentRow): boolean {
+    if (row.sensitivity === 'secret') return false;
+    const text = embeddingText(row);
+    if (containsSecretLikeText(text)) return false;
+    if (provider.allowsText !== undefined) {
+      try {
+        if (provider.allowsText(text, { scopeType: row.scope_type, scopeId: row.scope_id }) === false) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private pendingFor(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): CommitmentRow[] {
+    return this.vectorIndex.pendingCommitments(space).filter((row) => this.embeddableRow(provider, row));
+  }
+
   private async syncPendingVectorsInternal(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): Promise<void> {
-    const pending = this.vectorIndex.pendingCommitments(space);
+    const pending = this.pendingFor(provider, space);
     if (pending.length === 0) return;
-    for (let start = 0; start < pending.length; start += EMBEDDING_BATCH_SIZE) {
-      const batch = pending.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const batchSize = this.embeddingBatchSize(provider);
+    for (let start = 0; start < pending.length; start += batchSize) {
+      const batch = pending.slice(start, start + batchSize);
       const raw = await provider.embed(batch.map((row) => embeddingText(row)));
       if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
       const items: VectorBatchItem[] = batch.map((row, index) => ({
@@ -412,10 +442,11 @@ export class RetrievalIndex {
   }
 
   private async recomputeVectorsInternal(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): Promise<number> {
-    const rows = this.vectorIndex.allCommitments();
+    const rows = this.vectorIndex.allCommitments().filter((row) => this.embeddableRow(provider, row));
     const items: VectorBatchItem[] = [];
-    for (let start = 0; start < rows.length; start += EMBEDDING_BATCH_SIZE) {
-      const batch = rows.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const batchSize = this.embeddingBatchSize(provider);
+    for (let start = 0; start < rows.length; start += batchSize) {
+      const batch = rows.slice(start, start + batchSize);
       const raw = await provider.embed(batch.map((row) => embeddingText(row)));
       if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
       batch.forEach((row, index) => {
@@ -504,9 +535,24 @@ export class RetrievalIndex {
         await this.syncEmbeddings();
         activeSpace = this.vectorIndex.activeSpace();
         if (activeSpace !== null) {
-          const queryVector = await this.queryVectorFor(provider, input.query, activeSpace);
-          if (queryVector !== undefined) {
-            vectorHits = this.vectorIndex.search(queryVector, activeSpace, input, pool);
+          let queryAllowed = !containsSecretLikeText(input.query);
+          if (queryAllowed && provider.allowsQuery !== undefined) {
+            try {
+              queryAllowed = provider.allowsQuery(
+                input.scopeKeys === undefined ? undefined : [...input.scopeKeys],
+                input.scopeType,
+              ) !== false;
+            } catch {
+              queryAllowed = false;
+            }
+          }
+          if (queryAllowed) {
+            const queryVector = await this.queryVectorFor(provider, input.query, activeSpace);
+            if (queryVector !== undefined) {
+              vectorHits = this.vectorIndex.search(queryVector, activeSpace, input, pool);
+            }
+          } else {
+            degraded.push('external-inference-off');
           }
         }
       } catch {
@@ -592,7 +638,12 @@ export class RetrievalIndex {
 
   status(): MemoryRetrievalStatus {
     const activeSpace = this.provider === undefined ? null : this.vectorIndex.activeSpace();
-    const counts = this.vectorIndex.counts(activeSpace);
+    const baseCounts = this.vectorIndex.counts(activeSpace);
+    let pending = baseCounts.pending;
+    if (activeSpace !== null && this.provider !== undefined) {
+      try { pending = this.pendingFor(this.provider, activeSpace).length; } catch { /* keep raw pending count */ }
+    }
+    const counts = { fresh: baseCounts.fresh, stale: baseCounts.stale, pending };
     let indexed = 0;
     try { if (this.ftsAvailable) indexed = this.count('SELECT COUNT(*) AS n FROM commitment_fts'); } catch { /* unavailable */ }
     return {

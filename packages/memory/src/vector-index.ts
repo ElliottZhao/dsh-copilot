@@ -8,7 +8,7 @@ import type { CommitmentRow, MemoryLedger } from './ledger.ts';
 
 export const EMBEDDING_TEXT_VERSION = 'commitment.content.v1';
 export const MAX_VECTOR_DIMENSION = 4096;
-export const EMBEDDING_BATCH_SIZE = 16;
+export const EMBEDDING_BATCH_SIZE = 32;
 const EMBEDDING_MODEL_PATTERN = /^[A-Za-z0-9._:/@+-]{1,200}$/;
 const TEXT_VERSION_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 
@@ -179,16 +179,25 @@ export class VectorIndex {
     if (!this.ready) return [];
     return this.db.prepare(`
       SELECT c.* FROM commitments c
+      LEFT JOIN evidence e ON e.id = c.evidence_id
       LEFT JOIN vector_entries v ON v.commitment_id = c.id
         AND v.model = ? AND v.dimension = ? AND v.text_version = ? AND v.stale = 0
-      WHERE v.rowid IS NULL OR v.content_hash <> c.content_hash
+      WHERE COALESCE(c.sensitivity, 'normal') <> 'secret'
+        AND COALESCE(e.sensitivity, 'normal') <> 'secret'
+        AND (v.rowid IS NULL OR v.content_hash <> c.content_hash)
       ORDER BY c.id ASC
     `).all(space.model, space.dimension, space.textVersion) as unknown as CommitmentRow[];
   }
 
   allCommitments(): CommitmentRow[] {
     if (!this.ready) return [];
-    return this.db.prepare('SELECT * FROM commitments ORDER BY id ASC').all() as unknown as CommitmentRow[];
+    return this.db.prepare(`
+      SELECT c.* FROM commitments c
+      LEFT JOIN evidence e ON e.id = c.evidence_id
+      WHERE COALESCE(c.sensitivity, 'normal') <> 'secret'
+        AND COALESCE(e.sensitivity, 'normal') <> 'secret'
+      ORDER BY c.id ASC
+    `).all() as unknown as CommitmentRow[];
   }
 
   private deleteEntryRow(rowid: number, dimension: number): void {
@@ -258,6 +267,7 @@ export class VectorIndex {
       JOIN commitments c ON c.id = m2.commitment_id
       LEFT JOIN evidence e ON e.id = c.evidence_id
       WHERE m2.model = ? AND m2.dimension = ? AND m2.text_version = ? AND m2.stale = 0
+        AND m2.content_hash = c.content_hash
         AND ${where.clauses.join(' AND ')}
     `;
     const candidateCount = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM (${subquery})`).get(

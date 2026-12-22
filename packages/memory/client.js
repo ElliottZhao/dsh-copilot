@@ -19,6 +19,21 @@ window.__ModuleLoader__.load({
       statusSkills: 'Skill provider: {provider} · {count} skill(s)',
       statusNoProvider: 'not registered',
       statusDegradedReasons: 'Degraded reasons: {reasons}',
+      embeddingHeading: 'External embedding (SiliconFlow)',
+      embeddingHint: 'Non-sensitive settings come from the plugin config and apply without a restart. The credential is always resolved by reference per operation; failed or disabled calls fall back to local retrieval.',
+      embeddingEnabledOn: 'Switch: enabled',
+      embeddingEnabledOff: 'Switch: disabled',
+      embeddingExternalOn: 'External inference: allowed outside off scopes',
+      embeddingExternalOff: 'External inference: off (local only)',
+      embeddingModel: 'Model: {model} ({dimension} dimensions)',
+      embeddingEndpoint: 'Endpoint: {endpoint}/v1/embeddings',
+      embeddingLimits: 'Batch: {batch} · timeout: {timeout} ms · retries: {retries}',
+      embeddingOffScopes: 'External inference off for: {scopes}',
+      embeddingOffScopesNone: 'none',
+      embeddingActive: 'Active vector space: {model} ({dimension} dims) · fresh {fresh} · pending {pending} · stale {stale}',
+      embeddingNotActive: 'No active vector space (no credential or external inference off). Local retrieval stays available.',
+      embeddingError: 'Last embedding error: {error}',
+      embeddingUsage: 'Only the current query text and individual memory snippets are sent; never full ledgers, system prompts, full tool outputs or credentials.',
       credentialHeading: 'SiliconFlow credential',
       credentialHint: 'The key is stored by DSH credentials under the shared reference SILICONFLOW_API_KEY. It is not written into plugin configuration, is never displayed in plaintext, and is resolved per operation. Memory enhancements fall back to local retrieval when it is absent.',
       credentialConfigured: 'Configured: yes',
@@ -187,6 +202,21 @@ window.__ModuleLoader__.load({
       statusSkills: '技能提供方：{provider} · {count} 个技能',
       statusNoProvider: '未注册',
       statusDegradedReasons: '降级原因：{reasons}',
+      embeddingHeading: '外部向量（SiliconFlow）',
+      embeddingHint: '非敏感设置来自插件配置，修改后无需重启即可生效。凭据始终按引用在每次操作时解析；失败或停用时自动回退本地检索。',
+      embeddingEnabledOn: '开关：已启用',
+      embeddingEnabledOff: '开关：已停用',
+      embeddingExternalOn: '外部推理：关闭范围之外允许',
+      embeddingExternalOff: '外部推理：已关闭（仅本地）',
+      embeddingModel: '模型：{model}（{dimension} 维）',
+      embeddingEndpoint: '端点：{endpoint}/v1/embeddings',
+      embeddingLimits: '批大小：{batch} · 超时：{timeout} ms · 重试：{retries}',
+      embeddingOffScopes: '关闭外部推理的范围：{scopes}',
+      embeddingOffScopesNone: '无',
+      embeddingActive: '当前向量空间：{model}（{dimension} 维）· 新鲜 {fresh} · 待处理 {pending} · 过期 {stale}',
+      embeddingNotActive: '当前没有激活的向量空间（无凭据或外部推理已关闭）。本地检索仍然可用。',
+      embeddingError: '最近一次向量错误：{error}',
+      embeddingUsage: '只发送当前查询文本与单条记忆片段；绝不发送整本账本、系统提示、完整工具输出或凭据。',
       credentialHeading: 'SiliconFlow 凭据',
       credentialHint: '密钥由 DSH 凭据服务保存在共享引用 SILICONFLOW_API_KEY 下，不写入插件配置、任何位置不回显明文，并按操作解析。缺少凭据时记忆增强自动回退本地检索。',
       credentialConfigured: '已配置：是',
@@ -987,6 +1017,28 @@ window.__ModuleLoader__.load({
           if (credentialMessage.length > 0) children.push(h('p', { key: 'message', style: style.ok, role: 'status' }, credentialMessage));
           return h('section', { style: style.section, 'aria-label': t('credentialHeading') }, children);
         }
+        function renderEmbedding() {
+          if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
+          if (status.error === 'unavailable') return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var config = status.externalEmbedding;
+          if (!config) return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var vectors = (status.retrieval && status.retrieval.vectors) || {};
+          var children = [
+            h('p', { key: 'switch', style: style.meta, 'data-embedding-enabled': config.enabled ? 'true' : 'false' }, (config.enabled ? t('embeddingEnabledOn') : t('embeddingEnabledOff')) + ' · ' + (config.externalInference ? t('embeddingExternalOn') : t('embeddingExternalOff'))),
+            h('p', { key: 'model', style: style.meta, 'data-embedding-model': config.model }, t('embeddingModel', { model: config.model, dimension: config.dimension })),
+            h('p', { key: 'endpoint', style: style.meta }, t('embeddingEndpoint', { endpoint: config.endpoint })),
+            h('p', { key: 'limits', style: style.meta }, t('embeddingLimits', { batch: config.batchSize, timeout: config.timeoutMs, retries: config.maxRetries })),
+            h('p', { key: 'off-scopes', style: style.meta }, t('embeddingOffScopes', { scopes: (config.offScopes && config.offScopes.length > 0) ? config.offScopes.join(', ') : t('embeddingOffScopesNone') })),
+            h('p', { key: 'usage', style: style.hint }, t('embeddingUsage')),
+          ];
+          if (vectors && vectors.active) {
+            children.push(h('p', { key: 'active', style: style.meta, 'data-embedding-active': vectors.active.model }, t('embeddingActive', { model: vectors.active.model, dimension: vectors.active.dimension, fresh: vectors.fresh || 0, pending: vectors.pending || 0, stale: vectors.stale || 0 })));
+          } else {
+            children.push(h('p', { key: 'inactive', style: style.meta, 'data-embedding-active': 'none' }, t('embeddingNotActive')));
+          }
+          if (vectors.error) children.push(h('p', { key: 'error', style: style.error }, t('embeddingError', { error: String(vectors.error) })));
+          return h('div', { style: { display: 'grid', gap: '2px' }, 'data-memory-embedding': 'true' }, children);
+        }
         function formatTrust(value) {
           return value === null || value === undefined ? t('memoryTrustNone') : String(value);
         }
@@ -1223,6 +1275,11 @@ window.__ModuleLoader__.load({
           h('section', { key: 'status', style: style.section, 'aria-label': t('statusHeading') }, [
             h('h2', { key: 'heading', style: style.heading }, t('statusHeading')),
             renderStatus(),
+          ]),
+          h('section', { key: 'embedding', style: style.section, 'aria-label': t('embeddingHeading') }, [
+            h('h2', { key: 'heading', style: style.heading }, t('embeddingHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('embeddingHint')),
+            renderEmbedding(),
           ]),
           h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
           h('div', { key: 'search', style: { display: 'contents' } }, renderSearch()),
