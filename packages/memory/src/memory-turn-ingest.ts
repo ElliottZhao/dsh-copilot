@@ -38,6 +38,11 @@ import {
 } from './service-utils.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { adjudicateWrite, appendRevision, createCommitment } from './commitment-records.ts';
+import {
+  persistSessionLogEnvelopes,
+  type ProducedTurnEvidence,
+  type SessionLogCaptureInfo,
+} from './session-log-envelope.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -48,6 +53,8 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
   readonly taskId?: string | undefined;
   readonly cwd?: string | undefined;
   readonly projectId?: string | undefined;
+  /** Truthful capture metadata for the session_log envelope (never part of candidate content). */
+  readonly captureInfo?: SessionLogCaptureInfo | undefined;
   readonly candidates: readonly {
     readonly kind: MemoryKind;
     readonly content: string;
@@ -81,6 +88,7 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
   let skippedRun = false;
   ledger.transaction(() => {
     if (ledger.getExtractionRun(input.runKey) !== undefined) { skippedRun = true; return; }
+    const producedEvidence: ProducedTurnEvidence[] = [];
     const caller: MemoryCaller = {
       userId: 'owner',
       sessionId: input.sessionId,
@@ -173,6 +181,7 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
         || candidate.sourceKind === 'user_statement'
         ? candidate.sourceKind
         : 'user_statement';
+      const contentHash = hashText(content);
       ledger.insertEvidence({
         id: evidenceId,
         scope_type: scope.type,
@@ -183,7 +192,7 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
         source_message_id: candidate.messageId,
         source_ref: sourceRef,
         excerpt: content,
-        content_hash: hashText(content),
+        content_hash: contentHash,
         occurred_at: occurredAt,
         recorded_at: now,
         source_trust: candidate.sourceTrust,
@@ -192,6 +201,16 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
         created_at: now,
       });
       evidenceCount += 1;
+      producedEvidence.push({
+        evidenceId,
+        scope,
+        content,
+        contentHash,
+        locator: sourceRef,
+        occurredAt,
+        sourceTrust: candidate.sourceTrust,
+        sensitivity,
+      });
       const confidence = optionalUnitInterval(candidate.confidence);
       const entrenchment = optionalUnitInterval(candidate.entrenchment);
       const salience = optionalUnitInterval(candidate.salience);
@@ -241,6 +260,17 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
         });
       }
       candidateCount += 1;
+    }
+    // Session Log adapter (#34): the same transaction turns the evidence produced by this
+    // successful turn into one session_log envelope, reusing these existing evidence rows.
+    if (evidenceCount > 0) {
+      persistSessionLogEnvelopes(host, ledger, {
+        sessionId: input.sessionId,
+        turn: input.turn,
+        runKey: input.runKey,
+        recordedAt: now,
+        ...(input.captureInfo === undefined ? {} : { captureInfo: input.captureInfo }),
+      }, producedEvidence);
     }
     ledger.insertExtractionRun(input.runKey, input.sessionId, input.turn, now, evidenceCount, candidateCount);
   });

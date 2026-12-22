@@ -166,6 +166,7 @@ import {
 import {
   ingestTurn,
 } from './memory-turn-ingest.ts';
+import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
 import {
   getEnvelope,
   ingestEnvelope,
@@ -1289,6 +1290,7 @@ export class MemoryService {
     readonly taskId?: string | undefined;
     readonly cwd?: string | undefined;
     readonly projectId?: string | undefined;
+    readonly captureInfo?: SessionLogCaptureInfo | undefined;
     readonly candidates: readonly {
       readonly kind: MemoryKind;
       readonly content: string;
