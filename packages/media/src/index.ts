@@ -57,6 +57,9 @@ export {
   MEDIA_SEARCH_TOKENIZER_ID,
   MEDIA_TAG_NOTICE,
   MEDIA_TAG_UNCONFIGURED_NOTE,
+  MEDIA_CLEANUP_BOUNDARY_NOTICE,
+  MEDIA_SOURCE_STALE_NOTICE,
+  MEDIA_RETENTION_NOTICE,
   MEDIA_EMBEDDING_DEFAULT_MODE,
   MEDIA_EMBEDDING_INDEX_ID,
   MEDIA_EMBEDDING_INDEX_SCHEMA_VERSION,
@@ -170,8 +173,10 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
   };
   const service = new MediaService({ dataDir, config: resolvedConfig, dependencies, ...(runtimeOptions.manifest === undefined ? {} : { manifest: runtimeOptions.manifest }) });
 
-  // Close the SQLite handle after registrations/listeners unwind.
-  ctx.effect(() => () => service.close(), 'dsh-copilot-media: store');
+  // Scheduler and store are owned by the plugin lifecycle: starting the plugin starts maintenance,
+  // dispose/stop/dispose clears the timer and closes the SQLite handle after registrations/listeners unwind.
+  service.startMaintenance();
+  ctx.effect(() => () => { service.stopMaintenance(); return service.close(); }, 'dsh-copilot-media: store');
 
   ctx.effect(() => ctx.provide('copilotMedia', service), 'dsh-copilot-media: service');
 
