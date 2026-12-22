@@ -10,15 +10,18 @@ import {
   type MemoryStatus,
   type MemoryVectorEntry,
   type MemoryRelation,
+  type RetrievalConsistencyReport,
   type RetrievalRebuildReport,
 } from './contracts.ts';
 import { buildHardFilterSql, type HardFilterInput } from './filters.ts';
 import { containsSecretLikeText } from './secrets.ts';
+import { safeErrorCode } from './diagnostics.ts';
 import { fuseCandidates, type FusionCandidateInput, type RetrievalSource } from './fusion.ts';
 import { DEFAULT_GRAPH_DEPTH, GraphIndex, type GraphExpansionHit } from './graph-index.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
 import {
   EMBEDDING_BATCH_SIZE,
+  EMBEDDING_TEXT_VERSION,
   VectorIndex,
   embeddingText,
   newVectorGeneration,
@@ -151,7 +154,7 @@ function fallbackTerms(query: string): string[] {
 }
 
 function errorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : 'retrieval failure').slice(0, 200);
+  return safeErrorCode(error, 'retrieval-failed');
 }
 
 export interface RetrievalSearchInput extends HardFilterInput {
@@ -683,6 +686,7 @@ export class RetrievalIndex {
     let fts: RetrievalRebuildReport['fts'] = { ok: false, indexed: 0 };
     try {
       // A rebuild recreates the derived FTS5 table even if it was dropped or corrupted.
+      this.db.exec('DROP TABLE IF EXISTS commitment_fts');
       this.db.exec(FTS_SCHEMA_SQL);
       this.ftsAvailable = true;
       this.rebuildFts();
@@ -699,8 +703,9 @@ export class RetrievalIndex {
       graph = { ok: false, edges: this.graphIndex.edgeCount(), error: errorMessage(error) };
     }
     let vectors: RetrievalRebuildReport['vectors'] = { ok: true, indexed: 0, skipped: true };
-    if (this.provider !== undefined && this.vectorIndex.available) {
+    if (this.provider !== undefined) {
       try {
+        if (!this.vectorIndex.ensureReady()) throw new Error('vector-index-unavailable');
         const space = normalizeEmbeddingSpace(this.provider);
         const active = this.vectorIndex.activeSpace();
         const sameSpace = active !== null && active.model === space.model && active.dimension === space.dimension && active.textVersion === space.textVersion;
@@ -722,5 +727,163 @@ export class RetrievalIndex {
     let ledgerIntact = true;
     try { ledgerIntact = this.ledgerSnapshot() === before; } catch { ledgerIntact = false; }
     return { fts, graph, vectors, ledgerIntact };
+  }
+
+  /** Read-only comparison of FTS5, vec0 metadata/rows and typed graph against authoritative rows. */
+  verifyConsistency(): RetrievalConsistencyReport {
+    const checkedAt = this.clock().toISOString();
+    let before: string | undefined;
+    try { before = this.ledgerSnapshot(); } catch { before = undefined; }
+    const issues: string[] = [];
+    const ledgerRows = this.db.prepare('SELECT id FROM commitments ORDER BY id ASC').all() as unknown as { id: string }[];
+    const expectedIds = new Set(ledgerRows.map((row) => row.id));
+
+    let fts: RetrievalConsistencyReport['fts'];
+    try {
+      const rows = this.db.prepare('SELECT commitment_id, COUNT(*) AS n FROM commitment_fts GROUP BY commitment_id').all() as unknown as {
+        commitment_id: string; n: number | bigint;
+      }[];
+      const actualCounts = new Map(rows.map((row) => [row.commitment_id, Number(row.n)]));
+      const missing = [...expectedIds].filter((id) => !actualCounts.has(id)).slice(0, 50);
+      const extra = [...actualCounts.keys()].filter((id) => !expectedIds.has(id)).slice(0, 50);
+      let duplicates = 0;
+      let indexed = 0;
+      for (const count of actualCounts.values()) {
+        indexed += count;
+        if (count > 1) duplicates += 1;
+      }
+      const ok = missing.length === 0 && extra.length === 0 && duplicates === 0 && indexed === expectedIds.size;
+      if (missing.length > 0) issues.push(`fts-missing:${missing.length}`);
+      if (extra.length > 0) issues.push(`fts-extra:${extra.length}`);
+      if (duplicates > 0) issues.push(`fts-duplicates:${duplicates}`);
+      if (indexed < expectedIds.size) issues.push(`fts-indexed-mismatch:${indexed}<${expectedIds.size}`);
+      fts = { ok, expected: expectedIds.size, indexed, missing, extra, duplicates };
+    } catch (error) {
+      const code = errorMessage(error);
+      issues.push('fts-unavailable');
+      fts = { ok: false, expected: expectedIds.size, indexed: 0, missing: [], extra: [], duplicates: 0, error: code };
+    }
+
+    let graph: RetrievalConsistencyReport['graph'];
+    try {
+      const compared = this.graphIndex.consistency();
+      const ok = compared.signatureOk && compared.missingEdges === 0 && compared.extraEdges === 0
+        && compared.expectedEdges === compared.indexedEdges;
+      if (compared.missingEdges > 0) issues.push(`graph-missing-edges:${compared.missingEdges}`);
+      if (compared.extraEdges > 0) issues.push(`graph-extra-edges:${compared.extraEdges}`);
+      if (!compared.signatureOk) issues.push('graph-signature-mismatch');
+      if (compared.expectedEdges !== compared.indexedEdges && compared.missingEdges === 0 && compared.extraEdges === 0) {
+        issues.push('graph-edge-count-mismatch');
+      }
+      graph = { ok, ...compared };
+    } catch (error) {
+      const code = errorMessage(error);
+      issues.push('graph-unavailable');
+      graph = { ok: false, expectedEdges: 0, indexedEdges: 0, missingEdges: 0, extraEdges: 0, signatureOk: false, error: code };
+    }
+
+    let vectors: RetrievalConsistencyReport['vectors'];
+    try {
+      const available = this.vectorIndex.available;
+      if (!available) {
+        issues.push('vectors-unavailable');
+        vectors = {
+          ok: false, available: false, active: null,
+          providerModel: this.provider?.model ?? null, providerDimension: this.provider?.dimension ?? null,
+          expected: 0, fresh: 0, stale: 0, pending: 0, hashMismatches: 0, orphanEntries: 0, rowMismatch: 0,
+          error: this.vectorIndex.error ?? 'vector-index-unavailable',
+        };
+      } else {
+        const provider = this.provider;
+        const active = this.vectorIndex.activeSpace();
+        const rawCounts = this.vectorIndex.counts(active);
+        const all = this.vectorIndex.allCommitments();
+        let allowed = all;
+        if (provider !== undefined) {
+          try { allowed = all.filter((row) => this.embeddableRow(provider, row)); } catch { allowed = []; }
+        }
+        let pending = 0;
+        if (active !== null) {
+          if (provider !== undefined) {
+            try { pending = this.pendingFor(provider, active).length; } catch { pending = Math.max(0, allowed.length - rawCounts.fresh); }
+          } else {
+            pending = Math.max(0, allowed.length - rawCounts.fresh);
+          }
+        }
+        const hashMismatches = Number((this.db.prepare(`
+          SELECT COUNT(*) AS n FROM vector_entries v
+          JOIN commitments c ON c.id = v.commitment_id
+          WHERE v.stale = 0 AND v.content_hash <> c.content_hash
+        `).get() as { n?: number | bigint } | undefined)?.n ?? 0);
+        const orphanEntries = Number((this.db.prepare(`
+          SELECT COUNT(*) AS n FROM vector_entries v
+          LEFT JOIN commitments c ON c.id = v.commitment_id
+          WHERE c.id IS NULL
+        `).get() as { n?: number | bigint } | undefined)?.n ?? 0);
+        let rowMismatch = 0;
+        const dimensions = this.db.prepare('SELECT dimension, COUNT(*) AS n FROM vector_entries GROUP BY dimension').all() as unknown as {
+          dimension: number; n: number | bigint;
+        }[];
+        for (const row of dimensions) {
+          try {
+            const vectorRows = this.vectorIndex.vectorRowCount(Number(row.dimension));
+            rowMismatch += Math.abs(Number(row.n) - vectorRows);
+          } catch {
+            rowMismatch += Number(row.n);
+          }
+        }
+        const providerModel = provider?.model ?? null;
+        const providerDimension = provider?.dimension ?? null;
+        let spaceMatches = true;
+        let providerTextVersion = EMBEDDING_TEXT_VERSION;
+        if (provider !== undefined) {
+          try {
+            const space = normalizeEmbeddingSpace(provider);
+            providerTextVersion = space.textVersion;
+            spaceMatches = active !== null && active.model === space.model && active.dimension === space.dimension && active.textVersion === space.textVersion;
+          } catch {
+            spaceMatches = false;
+          }
+        }
+        const expected = active === null ? 0 : allowed.length;
+        const ok = spaceMatches && pending === 0 && hashMismatches === 0 && orphanEntries === 0 && rowMismatch === 0;
+        if (!spaceMatches) issues.push('vectors-space-mismatch');
+        if (pending > 0) issues.push(`vectors-pending:${pending}`);
+        if (hashMismatches > 0) issues.push(`vectors-hash-mismatch:${hashMismatches}`);
+        if (orphanEntries > 0) issues.push(`vectors-orphan-entries:${orphanEntries}`);
+        if (rowMismatch > 0) issues.push(`vectors-row-mismatch:${rowMismatch}`);
+        vectors = {
+          ok, available: true, active,
+          providerModel, providerDimension,
+          expected, fresh: rawCounts.fresh, stale: rawCounts.stale, pending,
+          hashMismatches, orphanEntries, rowMismatch,
+          ...(provider !== undefined && active !== null && active.textVersion !== providerTextVersion ? { error: 'vectors-space-mismatch' } : {}),
+        };
+      }
+    } catch (error) {
+      const code = errorMessage(error);
+      issues.push('vectors-unavailable');
+      vectors = {
+        ok: false, available: false, active: null,
+        providerModel: this.provider?.model ?? null, providerDimension: this.provider?.dimension ?? null,
+        expected: 0, fresh: 0, stale: 0, pending: 0, hashMismatches: 0, orphanEntries: 0, rowMismatch: 0,
+        error: code,
+      };
+    }
+
+    let after: string | undefined;
+    try { after = this.ledgerSnapshot(); } catch { after = undefined; }
+    const ledgerIntact = before !== undefined && after !== undefined && before === after;
+    if (!ledgerIntact) issues.push('ledger-changed-during-verification');
+    const uniqueIssues = [...new Set(issues)];
+    return {
+      ok: uniqueIssues.length === 0 && fts.ok && vectors.ok && graph.ok && ledgerIntact,
+      checkedAt,
+      issues: uniqueIssues,
+      ledgerIntact,
+      fts,
+      vectors,
+      graph,
+    };
   }
 }

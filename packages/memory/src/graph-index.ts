@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MemoryRelation } from './contracts.ts';
 import type { MemoryLedger } from './ledger.ts';
+import { safeErrorCode } from './diagnostics.ts';
 
 export const DEFAULT_GRAPH_DEPTH = 2;
 export const MAX_GRAPH_DEPTH = 3;
@@ -61,7 +62,7 @@ function claimEntityId(scopeType: string, scopeId: string, key: string): string 
 }
 
 function errorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : 'graph index failure').slice(0, 200);
+  return safeErrorCode(error, 'graph-index-failed');
 }
 
 export class GraphIndex {
@@ -88,6 +89,21 @@ export class GraphIndex {
   get available(): boolean { return this.ready; }
   get error(): string | undefined { return this.loadError; }
 
+  /** Recreate the derived graph schema after corruption/drop and report whether it is usable. */
+  ensureReady(): boolean {
+    if (this.ready) return true;
+    try {
+      this.db.exec(GRAPH_SCHEMA_SQL);
+      this.ready = true;
+      this.loadError = undefined;
+      return true;
+    } catch (error) {
+      this.ready = false;
+      this.loadError = errorMessage(error);
+      return false;
+    }
+  }
+
   private signature(): string {
     const row = this.db.prepare(`
       SELECT
@@ -110,7 +126,7 @@ export class GraphIndex {
 
   /** Derived graph can be rebuilt at any time; resync when the ledger or relation set changed. */
   syncIfNeeded(): void {
-    if (!this.ready) return;
+    if (!this.ensureReady()) return;
     if (this.storedSignature() !== this.signature()) this.rebuild();
   }
 
@@ -121,37 +137,80 @@ export class GraphIndex {
     `).run(srcId, relation, dstId, weight, origin);
   }
 
-  /** Rebuild every typed edge from authoritative commitments and stored relations in one transaction. */
-  rebuild(): void {
-    if (!this.ready) return;
-    this.ledger.transaction(() => {
-      this.db.exec('DELETE FROM graph_edges');
-      const rows = this.db.prepare(
-        'SELECT id, content, scope_type, scope_id, supersedes_id, superseded_by_id, evidence_id FROM commitments ORDER BY id ASC',
-      ).all() as unknown as {
-        id: string; content: string; scope_type: string; scope_id: string;
-        supersedes_id: string | null; superseded_by_id: string | null; evidence_id: string | null;
-      }[];
-      for (const row of rows) {
-        if (row.supersedes_id !== null) this.insertEdge(row.id, 'supersedes', row.supersedes_id, 1, 'derived');
-        if (row.superseded_by_id !== null) this.insertEdge(row.id, 'superseded_by', row.superseded_by_id, 1, 'derived');
-        if (row.evidence_id !== null) this.insertEdge(row.id, 'supported_by', `evidence:${row.evidence_id}`, 1, 'derived');
-        if (this.claimKey !== undefined) {
-          const claim = this.claimKey(row.content);
-          if (claim !== undefined && claim.key.length > 0) {
-            this.insertEdge(row.id, 'about', claimEntityId(row.scope_type, row.scope_id, claim.key), 1, 'derived');
-          }
+  private edgeKey(srcId: string, relation: string, dstId: string): string {
+    return `${srcId}\u0000${relation}\u0000${dstId}`;
+  }
+
+  private expectedEdges(): Map<string, { readonly srcId: string; readonly relation: string; readonly dstId: string; readonly weight: number; readonly origin: string }> {
+    const expected = new Map<string, { srcId: string; relation: string; dstId: string; weight: number; origin: string }>();
+    const add = (srcId: string, relation: string, dstId: string, weight: number, origin: string): void => {
+      expected.set(this.edgeKey(srcId, relation, dstId), { srcId, relation, dstId, weight, origin });
+    };
+    const rows = this.db.prepare(
+      'SELECT id, content, scope_type, scope_id, supersedes_id, superseded_by_id, evidence_id FROM commitments ORDER BY id ASC',
+    ).all() as unknown as {
+      id: string; content: string; scope_type: string; scope_id: string;
+      supersedes_id: string | null; superseded_by_id: string | null; evidence_id: string | null;
+    }[];
+    for (const row of rows) {
+      if (row.supersedes_id !== null) add(row.id, 'supersedes', row.supersedes_id, 1, 'derived');
+      if (row.superseded_by_id !== null) add(row.id, 'superseded_by', row.superseded_by_id, 1, 'derived');
+      if (row.evidence_id !== null) add(row.id, 'supported_by', `evidence:${row.evidence_id}`, 1, 'derived');
+      if (this.claimKey !== undefined) {
+        const claim = this.claimKey(row.content);
+        if (claim !== undefined && claim.key.length > 0) {
+          add(row.id, 'about', claimEntityId(row.scope_type, row.scope_id, claim.key), 1, 'derived');
         }
       }
-      const relations = this.db.prepare('SELECT from_id, relation, to_id, weight FROM memory_relations ORDER BY id ASC').all() as unknown as {
-        from_id: string; relation: string; to_id: string; weight: number;
-      }[];
-      for (const relation of relations) {
-        this.insertEdge(relation.from_id, relation.relation, relation.to_id, Number(relation.weight), 'explicit');
+    }
+    const relations = this.db.prepare('SELECT from_id, relation, to_id, weight FROM memory_relations ORDER BY id ASC').all() as unknown as {
+      from_id: string; relation: string; to_id: string; weight: number;
+    }[];
+    for (const relation of relations) {
+      add(relation.from_id, relation.relation, relation.to_id, Number(relation.weight), 'explicit');
+    }
+    return expected;
+  }
+
+  /** Rebuild every typed edge from authoritative commitments and stored relations in one transaction. */
+  rebuild(): void {
+    if (!this.ready) throw new Error(this.loadError ?? 'graph-index-unavailable');
+    this.ledger.transaction(() => {
+      this.db.exec('DELETE FROM graph_edges');
+      for (const edge of this.expectedEdges().values()) {
+        this.insertEdge(edge.srcId, edge.relation, edge.dstId, edge.weight, edge.origin);
       }
       this.db.prepare("INSERT INTO graph_meta(key, value) VALUES ('signature', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         .run(this.signature());
     });
+  }
+
+  /** Compare stored derived edges and signature against the authoritative expected set. */
+  consistency(): {
+    readonly expectedEdges: number;
+    readonly indexedEdges: number;
+    readonly missingEdges: number;
+    readonly extraEdges: number;
+    readonly signatureOk: boolean;
+  } {
+    if (!this.ensureReady()) throw new Error(this.loadError ?? 'graph-index-unavailable');
+    const expected = this.expectedEdges();
+    const actual = this.db.prepare('SELECT src_id, relation, dst_id FROM graph_edges').all() as unknown as {
+      src_id: string; relation: string; dst_id: string;
+    }[];
+    const actualKeys = new Set(actual.map((row) => this.edgeKey(row.src_id, row.relation, row.dst_id)));
+    let missingEdges = 0;
+    for (const key of expected.keys()) if (!actualKeys.has(key)) missingEdges += 1;
+    let extraEdges = 0;
+    for (const key of actualKeys) if (!expected.has(key)) extraEdges += 1;
+    const stored = this.storedSignature();
+    return {
+      expectedEdges: expected.size,
+      indexedEdges: actual.length,
+      missingEdges,
+      extraEdges,
+      signatureOk: stored !== undefined && stored === this.signature(),
+    };
   }
 
   edgeCount(): number {

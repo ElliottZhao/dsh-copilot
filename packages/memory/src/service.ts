@@ -90,6 +90,7 @@ import {
   type RememberInput,
   type RememberResult,
   type ResolvedMemoryConfig,
+  type RetrievalConsistencyReport,
   type RetrievalRebuildReport,
 } from './contracts.ts';
 import type {
@@ -103,6 +104,7 @@ import type {
   SkillRow,
   TaskExperienceRow,
 } from './ledger.ts';
+import { CURRENT_SCHEMA_VERSION } from './ledger.ts';
 import { SKILL_PROVIDER_NAME } from './skill-files.ts';
 import {
   confirmMemorySkillRecord,
@@ -153,6 +155,7 @@ const POLICY_VERSION = GOVERNANCE_POLICY_VERSION;
 export { SKILL_PROVIDER_NAME };
 
 const MEMORY_SKILL_GENERATOR_VERSION = 'dsh-copilot-memory/skill-composer-1';
+type BackgroundTaskKind = 'extraction' | 'task_experience' | 'consolidation';
 
 export { containsSecretLikeText } from './secrets.ts';
 import { containsSecretLikeText } from './secrets.ts';
@@ -493,6 +496,10 @@ export interface MemoryServiceOptions {
   readonly clock?: () => Date;
   /** Plugin-owned writable skills directory; defaults to <ledger dir>/skills. */
   readonly skillsDir?: string | undefined;
+  /** Stable diagnostic code when the ledger could not be opened (for example migration failure). */
+  readonly ledgerFailureCode?: string | undefined;
+  /** Content-free diagnostic retained for status when initialization failed. */
+  readonly ledgerFailureDiagnostic?: string | undefined;
 }
 
 interface IncomingSnapshot {
@@ -669,6 +676,14 @@ export class MemoryService {
   private bgPending = 0;
   private bgCompleted = 0;
   private bgFailed = 0;
+  private bgQueued = 0;
+  private bgActive = 0;
+  private readonly bgQueuedByKind: Record<BackgroundTaskKind, number> = { extraction: 0, task_experience: 0, consolidation: 0 };
+  private readonly bgActiveByKind: Record<BackgroundTaskKind, number> = { extraction: 0, task_experience: 0, consolidation: 0 };
+  private readonly bgCompletedByKind: Record<BackgroundTaskKind, number> = { extraction: 0, task_experience: 0, consolidation: 0 };
+  private readonly bgFailedByKind: Record<BackgroundTaskKind, number> = { extraction: 0, task_experience: 0, consolidation: 0 };
+  private readonly ledgerFailureCode: string | undefined;
+  private readonly ledgerFailureDiagnostic: string | undefined;
   private consolidationChecks = 0;
   private derivedInvalidations = 0;
   private consolidationLastAt: string | null = null;
@@ -690,6 +705,8 @@ export class MemoryService {
       clock: this.clock,
     });
     this.skillsDir = options.skillsDir ?? (ledger === undefined ? undefined : join(dirname(ledger.file), 'skills'));
+    this.ledgerFailureCode = options.ledgerFailureCode;
+    this.ledgerFailureDiagnostic = options.ledgerFailureDiagnostic;
     for (const reason of options.degraded ?? []) this.degraded.add(reason);
     if (ledger === undefined) this.degraded.add('ledger-unavailable');
     let retrieval: RetrievalIndex | undefined;
@@ -718,11 +735,33 @@ export class MemoryService {
     this.invalidateSkills = invalidator;
   }
   setBackgroundDrain(drain: (() => Promise<void>) | undefined): void { this.backgroundDrain = drain; }
-  noteBackgroundScheduled(): void { this.bgPending += 1; }
-  noteBackgroundSettled(ok: boolean): void {
+  noteBackgroundScheduled(kind: BackgroundTaskKind = 'extraction'): void {
+    this.bgPending += 1;
+    this.bgQueued += 1;
+    this.bgQueuedByKind[kind] += 1;
+  }
+  noteBackgroundStarted(kind: BackgroundTaskKind = 'extraction'): void {
+    this.bgQueued = Math.max(0, this.bgQueued - 1);
+    this.bgActive += 1;
+    this.bgQueuedByKind[kind] = Math.max(0, this.bgQueuedByKind[kind] - 1);
+    this.bgActiveByKind[kind] += 1;
+  }
+  noteBackgroundSettled(ok: boolean, kind: BackgroundTaskKind = 'extraction', started = false): void {
     this.bgPending = Math.max(0, this.bgPending - 1);
-    if (ok) this.bgCompleted += 1;
-    else this.bgFailed += 1;
+    if (started) {
+      this.bgActive = Math.max(0, this.bgActive - 1);
+      this.bgActiveByKind[kind] = Math.max(0, this.bgActiveByKind[kind] - 1);
+    } else {
+      this.bgQueued = Math.max(0, this.bgQueued - 1);
+      this.bgQueuedByKind[kind] = Math.max(0, this.bgQueuedByKind[kind] - 1);
+    }
+    if (ok) {
+      this.bgCompleted += 1;
+      this.bgCompletedByKind[kind] += 1;
+    } else {
+      this.bgFailed += 1;
+      this.bgFailedByKind[kind] += 1;
+    }
   }
   private static subagentRunKey(childSessionId: string, runId: string): string {
     return `${childSessionId}:${runId}`;
@@ -777,7 +816,7 @@ export class MemoryService {
 
   private requireLedger(): MemoryLedger {
     if (this.ledger === undefined) {
-      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
+      throw new MemoryError(this.ledgerFailureCode ?? 'MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
     }
     return this.ledger;
   }
@@ -798,33 +837,43 @@ export class MemoryService {
 
   getStatus(): MemoryStatusInfo {
     const ledger = this.ledger;
-    const counts = ledger === undefined
-      ? { active: 0, candidate: 0, total: 0 }
-      : ledger.countCommitments();
+    const config = this.config;
+    const safe = <T>(read: (active: MemoryLedger) => T, fallback: T): T => {
+      if (ledger === undefined) return fallback;
+      try { return read(ledger); } catch { return fallback; }
+    };
+    const counts = safe((active) => active.countCommitments(), { active: 0, candidate: 0, total: 0 });
+    const skills = safe((active) => active.countSkillsByStatus(), { total: 0, candidate: 0, active: 0, rejected: 0, retracted: 0 });
+    const taskExperiences = safe((active) => active.countTaskExperiences(), { total: 0, candidate: 0, promoted: 0 });
+    const retrieval = this.getRetrievalStatus();
+    let ledgerStatus: ReturnType<MemoryLedger['operationalStatus']> | undefined;
+    try { ledgerStatus = ledger?.operationalStatus(); } catch { ledgerStatus = undefined; }
+    const degraded = new Set(this.degraded);
+    if (ledger === undefined) degraded.add('ledger-unavailable');
+    if (ledgerStatus?.closed === true) degraded.add('ledger-unavailable');
+    if (ledgerStatus?.failureCode === 'MEMORY_LEDGER_WRITE_FAILED') degraded.add('ledger-write-failed');
+    if (ledgerStatus?.failureCode === 'MEMORY_MIGRATION_FAILED') degraded.add('ledger-migration-failed');
+    const failureCode = ledgerStatus?.failureCode ?? this.ledgerFailureCode ?? (ledger === undefined ? 'MEMORY_LEDGER_UNAVAILABLE' : null);
     return {
-      ready: ledger !== undefined,
-      degraded: [...this.degraded].sort(),
-      schemaVersion: ledger === undefined ? null : ledger.schemaVersion,
+      ready: ledger !== undefined && ledgerStatus?.ready !== false && ledgerStatus?.closed !== true,
+      degraded: [...degraded].sort(),
+      schemaVersion: ledger?.schemaVersion ?? null,
       ledgerFile: ledger?.file ?? '',
       counts,
       features: {
         toolsRegistered: this.toolsRegistered,
         skillsProviderRegistered: this.skillsProviderRegistered,
-        recallEnabled: this.config.recallEnabled,
-        captureEnabled: this.config.captureEnabled,
+        recallEnabled: config.recallEnabled,
+        captureEnabled: config.captureEnabled,
       },
       skills: {
         provider: this.skillProviderName,
-        count: ledger?.countSkills() ?? 0,
-        ...(ledger === undefined
-          ? { total: 0, candidate: 0, active: 0, rejected: 0, retracted: 0 }
-          : ledger.countSkillsByStatus()),
+        count: safe((active) => active.countSkills(), 0),
+        ...skills,
       },
       background: { pending: this.bgPending, completed: this.bgCompleted, failed: this.bgFailed },
       subagents: { active: this.subagentRuns.size, completed: this.subagentCompleted.length },
-      taskExperiences: ledger === undefined
-        ? { total: 0, candidate: 0, promoted: 0 }
-        : ledger.countTaskExperiences(),
+      taskExperiences,
       consolidation: {
         checks: this.consolidationChecks,
         derivedInvalidations: this.derivedInvalidations,
@@ -832,13 +881,75 @@ export class MemoryService {
         expiredObserved: this.expiredObserved,
       },
       retention: {
-        candidateRetentionDays: this.config.candidateRetentionDays,
-        evidenceRetentionDays: this.config.evidenceRetentionDays,
+        candidateRetentionDays: config.candidateRetentionDays,
+        evidenceRetentionDays: config.evidenceRetentionDays,
       },
-      retrieval: this.getRetrievalStatus(),
+      retrieval,
       externalEmbedding: this.getExternalEmbeddingStatus(),
       externalRerank: this.getExternalRerankStatus(),
       externalInference: this.getExternalInferenceStatus(),
+      automation: {
+        captureEnabled: config.captureEnabled,
+        recallEnabled: config.recallEnabled,
+        capturePaused: !config.captureEnabled,
+        recallPaused: !config.recallEnabled,
+      },
+      storage: {
+        ready: ledger !== undefined && ledgerStatus?.ready !== false && ledgerStatus?.closed !== true,
+        closed: ledger === undefined || ledgerStatus?.closed === true,
+        journalMode: ledgerStatus?.journalMode ?? 'unavailable',
+        wal: ledgerStatus?.wal === true,
+        busyTimeoutMs: ledgerStatus?.busyTimeoutMs ?? config.busyTimeoutMs,
+        schemaVersion: ledger?.schemaVersion ?? null,
+        supportedSchemaVersion: CURRENT_SCHEMA_VERSION,
+        writesCommitted: ledgerStatus?.writesCommitted ?? 0,
+        writesFailed: ledgerStatus?.writesFailed ?? 0,
+        lastWriteAt: ledgerStatus?.lastWriteAt ?? null,
+        failureCode,
+        failureDiagnostic: ledgerStatus?.failureDiagnostic ?? this.ledgerFailureDiagnostic ?? null,
+      },
+      queues: {
+        backgroundPending: this.bgPending,
+        backgroundCompleted: this.bgCompleted,
+        backgroundFailed: this.bgFailed,
+        backgroundQueued: this.bgQueued,
+        backgroundActive: this.bgActive,
+        extractionQueued: this.bgQueuedByKind.extraction,
+        extractionActive: this.bgActiveByKind.extraction,
+        taskExperiencePending: this.bgQueuedByKind.task_experience + this.bgActiveByKind.task_experience,
+        consolidationPending: this.bgQueuedByKind.consolidation + this.bgActiveByKind.consolidation,
+        embeddingsPending: retrieval.vectors.pending,
+      },
+      budgets: {
+        recallLimit: config.recallLimit,
+        recallBudgetMs: config.recallBudgetMs,
+        extractionTimeoutMs: config.extractionTimeoutMs,
+        extractionMaxTokens: config.extractionMaxTokens,
+        searchLimit: config.searchLimit,
+        maxExcerptChars: config.maxExcerptChars,
+        searchCharBudget: config.searchCharBudget,
+        searchTokenBudget: config.searchTokenBudget,
+        candidateRetentionDays: config.candidateRetentionDays,
+        evidenceRetentionDays: config.evidenceRetentionDays,
+        externalMaxConcurrency: config.externalMaxConcurrency,
+        deepSearchBudgetMs: config.deepSearchBudgetMs,
+        embeddingMaxInputChars: config.embeddingMaxInputChars,
+        embeddingTimeoutMs: config.embeddingTimeoutMs,
+        embeddingBatchSize: config.embeddingBatchSize,
+        embeddingMaxRetries: config.embeddingMaxRetries,
+        rerankTimeoutMs: config.rerankTimeoutMs,
+        rerankMaxRetries: config.rerankMaxRetries,
+        rerankMaxCandidates: config.rerankMaxCandidates,
+        rerankMaxDocumentChars: config.rerankMaxDocumentChars,
+        rerankMaxQueryChars: config.rerankMaxQueryChars,
+        busyTimeoutMs: config.busyTimeoutMs,
+      },
+      services: {
+        tools: !degraded.has('missing-service:tools'),
+        skills: !degraded.has('missing-service:skills'),
+        credentials: !degraded.has('missing-service:credentials'),
+        llm: !degraded.has('missing-service:llm'),
+      },
     };
   }
 
@@ -3748,6 +3859,37 @@ export class MemoryService {
     return retrieval.rebuild();
   }
 
+  /** Read-only verification that every derived index still matches the authoritative ledger. */
+  async verifyRetrievalConsistency(): Promise<RetrievalConsistencyReport> {
+    const retrieval = this.retrieval;
+    if (retrieval === undefined) {
+      const code = this.ledgerFailureCode ?? (this.ledger === undefined ? 'MEMORY_LEDGER_UNAVAILABLE' : 'retrieval-unavailable');
+      return {
+        ok: false,
+        checkedAt: nowIso(this.clock),
+        issues: ['retrieval-unavailable'],
+        ledgerIntact: false,
+        fts: { ok: false, expected: 0, indexed: 0, missing: [], extra: [], duplicates: 0, error: code },
+        vectors: {
+          ok: false, available: false, active: null, providerModel: null, providerDimension: null,
+          expected: 0, fresh: 0, stale: 0, pending: 0, hashMismatches: 0, orphanEntries: 0, rowMismatch: 0, error: code,
+        },
+        graph: { ok: false, expectedEdges: 0, indexedEdges: 0, missingEdges: 0, extraEdges: 0, signatureOk: false, error: code },
+      };
+    }
+    return retrieval.verifyConsistency();
+  }
+
+  /** Settings/Plugins page action: rebuild derived FTS5, vec0 and graph indexes from the ledger. */
+  async rebuildRetrievalIndexForPage(): Promise<RetrievalRebuildReport> {
+    return this.rebuildRetrievalIndex();
+  }
+
+  /** Settings/Plugins page action: verify derived index consistency with the ledger. */
+  async verifyRetrievalConsistencyForPage(): Promise<RetrievalConsistencyReport> {
+    return this.verifyRetrievalConsistency();
+  }
+
   /** Configure (or clear) the optional query-embedding provider; switching spaces marks old vectors stale. */
   async setEmbeddingProvider(provider: MemoryEmbeddingProvider | undefined): Promise<MemoryRetrievalStatus> {
     const retrieval = this.retrieval;
@@ -4496,6 +4638,8 @@ Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
       Object.freeze({ method: 'getExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'runRetentionForPage', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'listDeletionAuditForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'rebuildRetrievalIndexForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'verifyRetrievalConsistencyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),
 });

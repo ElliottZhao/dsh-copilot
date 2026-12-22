@@ -2,18 +2,26 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { MemoryKind, MemoryStatus } from './contracts.ts';
+import { MemoryError, type MemoryKind, type MemoryStatus } from './contracts.ts';
+import { safeErrorCode } from './diagnostics.ts';
 
 export const CURRENT_SCHEMA_VERSION = 6;
+export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
+
+export interface MemoryLedgerOptions {
+  readonly busyTimeoutMs?: number | undefined;
+}
 
 interface Migration {
   readonly version: number;
+  readonly name: string;
   readonly sql: string;
 }
 
 const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
+    name: 'initial-ledger',
     sql: `
       CREATE TABLE schema_meta (
         key TEXT PRIMARY KEY,
@@ -103,6 +111,7 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 2,
+    name: 'evidence-scope',
     sql: `
       ALTER TABLE evidence ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'session';
       ALTER TABLE evidence ADD COLUMN scope_id TEXT NOT NULL DEFAULT '';
@@ -121,6 +130,7 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 3,
+    name: 'commitment-governance',
     sql: `
       ALTER TABLE commitments ADD COLUMN predicate TEXT;
       ALTER TABLE commitments ADD COLUMN policy_id TEXT;
@@ -145,6 +155,7 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 4,
+    name: 'task-experience',
     sql: `
       CREATE TABLE task_experiences (
         id TEXT PRIMARY KEY,
@@ -184,6 +195,7 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 5,
+    name: 'deletion-and-export',
     sql: `
       CREATE TABLE deletion_audit (
         id TEXT PRIMARY KEY,
@@ -212,6 +224,7 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 6,
+    name: 'memory-skill-review',
     sql: `
       CREATE TABLE memory_skill_records (
         id TEXT PRIMARY KEY,
@@ -272,6 +285,12 @@ const MIGRATIONS: readonly Migration[] = [
     `,
   },
 ];
+
+/** Public, ordered migration manifest (versions must be contiguous). */
+export const SCHEMA_MIGRATIONS = Object.freeze(MIGRATIONS.map((migration) => Object.freeze({
+  version: migration.version,
+  name: migration.name,
+})));
 
 export interface EvidenceRow {
   readonly id: string;
@@ -437,47 +456,156 @@ export interface ExportCopyRow {
 
 export class MemoryLedger {
   readonly file: string;
+  private readonly rawDb: DatabaseSync;
   private readonly db: DatabaseSync;
   schemaVersion: number;
   private transactionDepth = 0;
+  private closed = false;
+  private journalModeValue = 'unknown';
+  private busyTimeoutMsValue: number;
+  private writesCommitted = 0;
+  private writesFailed = 0;
+  private lastWriteAt: string | null = null;
+  private failureCode: string | null = null;
+  private failureDiagnostic: string | null = null;
 
-  constructor(file: string) {
+  constructor(file: string, options: MemoryLedgerOptions = {}) {
     this.file = file;
-    mkdirSync(dirname(file), { recursive: true });
-    // allowExtension is required for the derived sqlite-vec index loaded by RetrievalIndex.
-    this.db = new DatabaseSync(file, { allowExtension: true });
+    this.busyTimeoutMsValue = clampBusyTimeout(options.busyTimeoutMs);
     try {
-      this.db.exec('PRAGMA journal_mode = WAL');
-      this.db.exec('PRAGMA synchronous = NORMAL');
-      this.db.exec('PRAGMA foreign_keys = ON');
-      this.db.exec('PRAGMA busy_timeout = 2000');
-      this.schemaVersion = this.migrate();
+      mkdirSync(dirname(file), { recursive: true });
     } catch (error) {
-      this.db.close();
-      throw error;
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory ledger directory unavailable (${safeErrorCode(error, 'mkdir-failed')})`);
     }
+    let rawDb: DatabaseSync;
+    try {
+      // allowExtension is required for the derived sqlite-vec index loaded by RetrievalIndex.
+      rawDb = new DatabaseSync(file, { allowExtension: true });
+    } catch (error) {
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory ledger open failed (${safeErrorCode(error, 'open-failed')})`);
+    }
+    try {
+      const journal = rawDb.prepare('PRAGMA journal_mode = WAL').get() as { journal_mode?: unknown } | undefined;
+      this.journalModeValue = typeof journal?.journal_mode === 'string' ? journal.journal_mode.toLowerCase() : 'unknown';
+      rawDb.exec('PRAGMA synchronous = NORMAL');
+      rawDb.exec('PRAGMA foreign_keys = ON');
+      rawDb.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMsValue}`);
+      this.schemaVersion = this.migrate(rawDb);
+    } catch (error) {
+      try { rawDb.close(); } catch { /* best effort cleanup */ }
+      if (error instanceof MemoryError) throw error;
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory ledger initialization failed (${safeErrorCode(error, 'init-failed')})`);
+    }
+    this.rawDb = rawDb;
+    this.db = wrapLedgerDatabase(rawDb, {
+      isClosed: () => this.closed,
+      markClosed: () => { this.closed = true; },
+      onFailure: (code, error) => {
+        this.failureCode = code;
+        this.failureDiagnostic = code === 'MEMORY_LEDGER_WRITE_FAILED'
+          ? `memory ledger write failed (${safeErrorCode(error, 'sqlite-error')})`
+          : `memory ledger unavailable (${safeErrorCode(error, 'sqlite-error')})`;
+        if (code === 'MEMORY_LEDGER_WRITE_FAILED') this.writesFailed += 1;
+      },
+    });
   }
 
-  private migrate(): number {
-    const row = this.db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
+  private migrate(rawDb: DatabaseSync): number {
+    let expectedVersion = 0;
+    for (const migration of MIGRATIONS) {
+      if (migration.version !== expectedVersion + 1) {
+        throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migrations are not contiguously ordered at version ${migration.version}`);
+      }
+      expectedVersion = migration.version;
+    }
+    if (expectedVersion !== CURRENT_SCHEMA_VERSION) {
+      throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migration manifest does not reach supported version ${CURRENT_SCHEMA_VERSION}`);
+    }
+    const row = rawDb.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
     let version = typeof row?.user_version === 'number' ? row.user_version : 0;
     if (version > CURRENT_SCHEMA_VERSION) {
-      throw new Error(`memory ledger schema version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}`);
+      throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger schema version ${version} is newer than supported version ${CURRENT_SCHEMA_VERSION}`);
     }
-    for (const migration of MIGRATIONS) {
-      if (migration.version <= version) continue;
-      this.transaction(() => {
-        this.db.exec(migration.sql);
-        this.db.exec(`PRAGMA user_version = ${migration.version}`);
-      });
-      version = migration.version;
+    const known = new Set(MIGRATIONS.map((migration) => migration.version));
+    if (version !== 0 && !known.has(version)) {
+      throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger schema version ${version} has no ordered migration path`);
     }
-    this.schemaVersion = version;
-    return version;
+    if (version === CURRENT_SCHEMA_VERSION) return version;
+    rawDb.exec('BEGIN IMMEDIATE');
+    try {
+      for (const migration of MIGRATIONS) {
+        if (migration.version <= version) continue;
+        if (migration.version !== version + 1) {
+          throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migration ${migration.version} is out of order after version ${version}`);
+        }
+        try {
+          rawDb.exec(migration.sql);
+          rawDb.exec(`PRAGMA user_version = ${migration.version}`);
+        } catch (error) {
+          throw new MemoryError(
+            'MEMORY_MIGRATION_FAILED',
+            `memory ledger migration to schema version ${migration.version} failed (${safeErrorCode(error, 'sqlite-error')})`,
+          );
+        }
+        version = migration.version;
+      }
+      try {
+        rawDb.prepare("UPDATE schema_meta SET value = ? WHERE key = 'schema_version'").run(String(version));
+      } catch { /* schema_meta is diagnostic only; PRAGMA user_version remains authoritative */ }
+      rawDb.exec('COMMIT');
+      return version;
+    } catch (error) {
+      try { rawDb.exec('ROLLBACK'); } catch { /* preserve the original migration diagnostic */ }
+      if (error instanceof MemoryError) throw error;
+      throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migration failed (${safeErrorCode(error, 'sqlite-error')})`);
+    }
   }
 
   close(): void {
-    this.db.close();
+    if (this.closed) return;
+    this.closed = true;
+    this.rawDb.close();
+  }
+
+  get isClosed(): boolean { return this.closed; }
+  get journalMode(): string { return this.journalModeValue; }
+  get busyTimeoutMs(): number { return this.busyTimeoutMsValue; }
+  get walEnabled(): boolean { return this.journalModeValue === 'wal'; }
+
+  setBusyTimeout(value: number): void {
+    this.busyTimeoutMsValue = clampBusyTimeout(value);
+    if (this.closed) return;
+    try {
+      this.rawDb.exec(`PRAGMA busy_timeout = ${this.busyTimeoutMsValue}`);
+    } catch { /* retain the last applied value; degraded status reports failure separately */ }
+  }
+
+  operationalStatus(): {
+    readonly ready: boolean;
+    readonly closed: boolean;
+    readonly journalMode: string;
+    readonly wal: boolean;
+    readonly busyTimeoutMs: number;
+    readonly schemaVersion: number | null;
+    readonly writesCommitted: number;
+    readonly writesFailed: number;
+    readonly lastWriteAt: string | null;
+    readonly failureCode: string | null;
+    readonly failureDiagnostic: string | null;
+  } {
+    return {
+      ready: !this.closed,
+      closed: this.closed,
+      journalMode: this.journalModeValue,
+      wal: this.walEnabled,
+      busyTimeoutMs: this.busyTimeoutMsValue,
+      schemaVersion: this.schemaVersion,
+      writesCommitted: this.writesCommitted,
+      writesFailed: this.writesFailed,
+      lastWriteAt: this.lastWriteAt,
+      failureCode: this.failureCode,
+      failureDiagnostic: this.failureDiagnostic,
+    };
   }
 
   /** Internal low-level handle for derived-index modules; not exposed to plugin callers. */
@@ -486,6 +614,7 @@ export class MemoryLedger {
   }
 
   transaction<T>(fn: () => T): T {
+    if (this.closed) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
     if (this.transactionDepth > 0) {
       const savepoint = `memory_sp_${this.transactionDepth}`;
       this.db.exec(`SAVEPOINT ${savepoint}`);
@@ -506,8 +635,15 @@ export class MemoryLedger {
     try {
       const result = fn();
       this.db.exec('COMMIT');
+      this.writesCommitted += 1;
+      this.lastWriteAt = new Date().toISOString();
+      if (this.failureCode === 'MEMORY_LEDGER_WRITE_FAILED') {
+        this.failureCode = null;
+        this.failureDiagnostic = null;
+      }
       return result;
     } catch (error) {
+      this.lastWriteAt = new Date().toISOString();
       try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ }
       throw error;
     } finally {
@@ -831,3 +967,101 @@ export class MemoryLedger {
 }
 
 export type { MemoryKind };
+
+function clampBusyTimeout(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_BUSY_TIMEOUT_MS;
+  return Math.min(60_000, Math.max(0, Math.trunc(value)));
+}
+
+interface LedgerWrapHooks {
+  readonly isClosed: () => boolean;
+  readonly markClosed: () => void;
+  readonly onFailure: (code: string, error: unknown) => void;
+}
+
+function isWriteStatement(sql: string): boolean {
+  const normalized = sql.trimStart().toUpperCase();
+  if (normalized.startsWith('SELECT') || normalized.startsWith('WITH') || normalized.startsWith('EXPLAIN') || normalized.startsWith('VALUES')) {
+    return false;
+  }
+  if (normalized.startsWith('PRAGMA')) return normalized.includes('=');
+  return true;
+}
+
+function translateLedgerFailure(error: unknown, write: boolean, hooks: LedgerWrapHooks): never {
+  if (error instanceof MemoryError) throw error;
+  const code = write ? 'MEMORY_LEDGER_WRITE_FAILED' : 'MEMORY_LEDGER_UNAVAILABLE';
+  hooks.onFailure(code, error);
+  throw new MemoryError(code, write ? 'memory ledger write failed' : 'memory ledger is unavailable');
+}
+
+function ensureOpen(hooks: LedgerWrapHooks): void {
+  if (hooks.isClosed()) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
+}
+
+function wrapLedgerStatement(statement: object, write: boolean, hooks: LedgerWrapHooks): object {
+  return new Proxy(statement, {
+    get(target, property) {
+      if (property === 'run') {
+        return (...args: unknown[]): unknown => {
+          ensureOpen(hooks);
+          try { return (target as { run: (...values: unknown[]) => unknown }).run(...args); }
+          catch (error) { return translateLedgerFailure(error, true, hooks); }
+        };
+      }
+      if (property === 'get' || property === 'all') {
+        return (...args: unknown[]): unknown => {
+          ensureOpen(hooks);
+          try {
+            const method = property === 'get'
+              ? (target as { get: (...values: unknown[]) => unknown }).get
+              : (target as { all: (...values: unknown[]) => unknown }).all;
+            return method.apply(target, args);
+          }
+          catch (error) { return translateLedgerFailure(error, false, hooks); }
+        };
+      }
+      if (property === 'iterate') {
+        return (...args: unknown[]): unknown => {
+          ensureOpen(hooks);
+          try { return (target as { iterate: (...values: unknown[]) => unknown }).iterate(...args); }
+          catch (error) { return translateLedgerFailure(error, false, hooks); }
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+function wrapLedgerDatabase(db: DatabaseSync, hooks: LedgerWrapHooks): DatabaseSync {
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === 'exec') {
+        return (sql: string): void => {
+          ensureOpen(hooks);
+          try { target.exec(sql); }
+          catch (error) { translateLedgerFailure(error, true, hooks); }
+        };
+      }
+      if (property === 'prepare') {
+        return (sql: string): unknown => {
+          ensureOpen(hooks);
+          const write = isWriteStatement(sql);
+          let statement: object;
+          try { statement = target.prepare(sql); }
+          catch (error) { return translateLedgerFailure(error, write, hooks); }
+          return wrapLedgerStatement(statement, write, hooks);
+        };
+      }
+      if (property === 'close') {
+        return (): void => {
+          if (hooks.isClosed()) return;
+          try { target.close(); } finally { hooks.markClosed(); }
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}

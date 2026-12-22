@@ -6,6 +6,7 @@ import {
   resolveMemoryConfig,
   type MemoryConfig,
 } from './contracts.ts';
+import { safeErrorCode } from './diagnostics.ts';
 import { MemoryLedger } from './ledger.ts';
 import { SKILL_PROVIDER_NAME, MemoryService } from './service.ts';
 import { createMemoryTools } from './tools.ts';
@@ -44,7 +45,7 @@ export {
   listPredicatePolicyVersions,
 } from './policy.ts';
 export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
-export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
+export { CURRENT_SCHEMA_VERSION, DEFAULT_BUSY_TIMEOUT_MS, MemoryLedger, SCHEMA_MIGRATIONS } from './ledger.ts';
 export { EMBEDDING_TEXT_VERSION } from './vector-index.ts';
 export { MAX_GRAPH_DEPTH } from './graph-index.ts';
 export {
@@ -147,18 +148,30 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
   const readConfig = () => resolveMemoryConfig(config);
   const resolved = readConfig();
   let ledger: MemoryLedger | undefined;
+  let ledgerFailureCode: string | undefined;
+  let ledgerFailureDiagnostic: string | undefined;
   try {
-    ledger = new MemoryLedger(resolveLedgerFile());
+    ledger = new MemoryLedger(resolveLedgerFile(), { busyTimeoutMs: resolved.busyTimeoutMs });
   } catch (error) {
     ledger = undefined;
+    ledgerFailureCode = (error as { code?: unknown }).code === 'MEMORY_MIGRATION_FAILED'
+      ? 'MEMORY_MIGRATION_FAILED'
+      : 'MEMORY_LEDGER_UNAVAILABLE';
+    ledgerFailureDiagnostic = error instanceof Error && ledgerFailureCode === 'MEMORY_MIGRATION_FAILED'
+      ? error.message
+      : `memory ledger unavailable (${safeErrorCode(error, 'init-failed')})`;
     const logger = (ctx.get('logger') as HostLogger | undefined);
-    logger?.warn?.(typeof error === 'object' && error !== null && 'message' in error
-      ? `dsh-copilot-memory: ledger unavailable (${String((error as { message: unknown }).message).slice(0, 120)})`
-      : 'dsh-copilot-memory: ledger unavailable');
+    logger?.warn?.(`dsh-copilot-memory: ledger unavailable (${ledgerFailureCode})`);
   }
 
-  const service = new MemoryService(ledger, readConfig);
-  if (ledger === undefined) service.addDegraded('ledger-unavailable');
+  const service = new MemoryService(ledger, readConfig, {
+    ...(ledgerFailureCode === undefined ? {} : { ledgerFailureCode }),
+    ...(ledgerFailureDiagnostic === undefined ? {} : { ledgerFailureDiagnostic }),
+  });
+  if (ledger === undefined) {
+    service.addDegraded('ledger-unavailable');
+    if (ledgerFailureCode === 'MEMORY_MIGRATION_FAILED') service.addDegraded('ledger-migration-failed');
+  }
   const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
 
   // Dispose the ledger last, after registrations and listeners have been removed.
@@ -219,6 +232,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
   }
   const eventHost = ctx as unknown as EventHost;
   const refreshExternalProviders = (): void => {
+    try { ledger?.setBusyTimeout(readConfig().busyTimeoutMs); } catch { /* config runtime failure is fail-open */ }
     void embeddingRuntime.refresh();
     void rerankRuntime.refresh();
   };
@@ -243,6 +257,8 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
   if (initialSkills === undefined) service.addDegraded('missing-service:skills');
   const initialCredentials = ctx.get('credentials' as never);
   if (initialCredentials === undefined) service.addDegraded('missing-service:credentials');
+  const initialLlm = ctx.get('llm' as never);
+  if (initialLlm === undefined) service.addDegraded('missing-service:llm');
 
   injectHost.inject(['tools'], (toolsCtx) => {
     const tools = toolsCtx.get('tools' as never) as ToolsHost | undefined;
@@ -294,6 +310,13 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
       refreshExternalProviders();
       return () => { service.addDegraded('missing-service:credentials'); refreshExternalProviders(); };
     }, 'dsh-copilot-memory: optional credentials seam');
+  });
+
+  injectHost.inject(['llm'], (llmCtx) => {
+    llmCtx.effect(() => {
+      service.removeDegraded('missing-service:llm');
+      return () => { service.addDegraded('missing-service:llm'); };
+    }, 'dsh-copilot-memory: optional host LLM seam');
   });
 
   // Initial availability check uses describe() only; no secret is resolved or cached for this step.

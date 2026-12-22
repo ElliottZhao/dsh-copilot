@@ -3,7 +3,7 @@
 DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 `dsh-copilot-memory`）。
 
 - Host 入口：`apply(ctx, config)`（`dist/index.js`），提供 `ctx.copilotMemory`（`MemoryService`）。
-- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、显式 schema version 6 与迁移入口）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
+- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、单写者短事务、`busy_timeout`、显式 schema version 6 与单事务原子有序迁移；迁移失败回滚并降级拒绝写入）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
 - 作用域与身份：写入/检索/读取/审阅/确认的 scope 必填，且始终由宿主 caller 上下文解析（user / 规范化 git 项目含 worktrees / 会话 / 直接用户 turn 及其本地子代理 activation 树任务）；模型参数中的 cwd/scope id 不能覆盖。自动捕获只落在临时 session/task 作用域，不自动升格；跨作用域冲突显式返回 `MEMORY_SCOPE_CONFLICT` 并保持旧记录不被覆盖。详见 [工单 #3 实现说明](../../docs/implementation/ticket-3-scope-identity.md)。
 - 承诺治理（工单 #4）：版本化受控谓词策略（`src/policy.ts`）、确定性低风险用户直述自动生效门控、确认/拒绝/纠正/撤回/归档状态机、不可变修订审计链、追加式证据引用；纠正产生新 `active` 并把旧版标记 `superseded`；设置页审阅队列支持确认/拒绝/纠正并显示证据、作用域、状态与独立可信度维度。详见 [工单 #4 实现说明](../../docs/implementation/ticket-4-commitment-governance.md)。
 - 工具：`memory_search` / `memory_get` / `memory_remember`，全部 `host: 'independent'`；`memory_remember` 只提交候选，不自动生效。
@@ -15,7 +15,8 @@ DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 
 - 保留、删除与导出（工单 #11）：`src/portability.ts` / `src/deletion.ts`（凭证样式检测复用 #9 的 `src/secrets.ts`）。可控时钟 `runRetention()`：未确认候选默认 14 天过期（关闭有效期 + `retentionStatus=expired` + `candidate_expired` 修订，状态仍为 `candidate`），证据摘录默认 30 天清除并保留 hash/来源元数据（关联承诺追加 `evidence_retention_expired` 修订），`active` 承诺无固定 TTL；`candidateRetentionDays` / `evidenceRetentionDays` 可配置（0 关闭），Host 入口附带 effect 托管、unref 的周期保留期清扫。归档、撤回、拒绝、过期与物理删除语义独立、可按状态/历史/审计查询。`forget` / `forgetForOwnerConsole` 在单个 SQLite 事务（嵌套 savepoint）中级联清除承诺、独占证据、全部修订、FTS5、vec0 行与 `vector_entries`、图边、显式关系、其他承诺中引用已删除内容的修订引用以及插件自有导出/备份副本，只留下不含内容的数值型 `deletion_audit`；删除幂等、失败整体回滚。`exportMemories()` / `createExport()` / `createLocalBackup()` / `importMemories()` 保留 schema 版本、证据引用与修订关系，默认排除 `secret` 敏感级与凭证样式内容，导入校验失败返回稳定错误码且不部分写入。Settings 页新增保留期清理、导出/本地备份/导入、副本列表与最小删除审计，并明确提示 DSH 宿主 Session 日志与遥测不在插件删除能力内。详见 [工单 #11 实现说明](../../docs/implementation/ticket-11-retention-deletion-export.md)。
 - 子代理任务经验（工单 #12，`src/task-experience.ts`）：仅 `local === true` 的 in-process spawn/fork activation（child `header.origin === 'subagent'`）被自动记忆；配对 `subagent/start`–`subagent/end` 的 `(childSessionId, runId)` 幂等，忽略未配对 maintenance/冷恢复伪完成，不把 `turn/end` 或 `agent/disposed` 当作 completion。`subagent/end` 后仅用持久 child sessionId 异步读取 child 自己的 Session 日志（`ctx.sessionQuery.readSession`，回退 live Session/有界缓冲快照），按 fork `inheritedEventCount`/`firstLiveSeq`/activation 边界切片，生成含 lineage、stopReason、结果摘要、已验证发现、失败/经验教训与证据引用的任务经验记录（schema v4 `task_experiences` 表）。任务经验是标注清晰的候选/历史证据，不是 `active` 承诺；可按 caller 的任务谱系或项目范围检索，自动召回只注入当前任务谱系内**已提交**的祖先/兄弟经验。失败/取消只记录最小负例候选；任务经验升格必须走 `promoteTaskExperience` 的已验证规则或显式用户确认门控，生成独立的 active commitment。每个本地子代理新 activation 的首步由 child-scoped `agent/pre-step` 注册按自身当前任务输入召回（不读 fork 继承的父历史），注册在 `subagent/end`、`session/disposed` 与插件卸载时清理。详见 [工单 #12 实现说明](../../docs/implementation/ticket-12-subagent-experience.md)。
 - 记忆技能（工单 #13，`src/skill-review.ts` / `src/skill-files.ts` / `src/skills.ts`）：仅能从成功任务经验起草候选（确定性生成措辞与工具类别白名单，不复制摘要/发现/失败原因/教训等外部文本；负例、秘密样式文本与非法名称被拒绝）。候选只存在账本中、没有技能文件、宿主完全不可见；确认（`confirmMemorySkill` / owner Remote `confirmSkill`）才在插件自有数据目录 `<DSH_HOME>/data/dsh-copilot-memory/skills/<name>/SKILL.md` 原子写入带 frontmatter 的技能并调用注册的 `invalidate()`，绝不写用户/项目技能根或安装目录。新技能默认 `disable-model-invocation: true`（`modelInvocable:false,userInvocable:true`，仅 `/name`）；只有显式批准（`setMemorySkillModelInvocable(id,true)` 或 confirm 的显式 approve）才允许模型自动加载。唯一 provider `copilot-memory-skills` 直接读取插件自有 `SKILL.md`（文件是加载权威），候选/拒绝/撤回无文件故不可加载；确认、更新、模型策略变更、拒绝、撤回都调用 `control.invalidate()` 使宿主立即看到新定义；撤回/拒绝删除文件但保留账本与不可变 `memory_skill_audit`（drafted/confirmed/updated/model_invocation_approved/revoked/rejected/retracted 及旧 `memory_skills` 行迁移为未确认候选的审计）。技能状态与已确认承诺/任务经验完全独立，拒绝或撤回不改动有效承诺。provider 随插件 fiber 注销而卸载后技能文件保留，重挂载只列出仍确认的技能。Settings/Plugins 页面新增任务经验审阅（从成功经验“起草技能”）与记忆技能审阅（确认/拒绝/编辑更新/批准或撤销模型自动加载/撤回、来源/版本/范围/文件路径/审计显示）。详见 [工单 #13 实现说明](../../docs/implementation/ticket-13-memory-skills.md)。
-- Settings/Plugins 原生页：凭据状态（已配置/来源/可写性，不显示明文，通过宿主 `remote.credentials` 替换/清除）、运行状态、外部向量状态（模型/维度/端点/限额/关闭范围/当前向量空间与错误）、记忆搜索（FTS5 查询与证据卡）与审阅队列（确认/拒绝/纠正、证据与可信度维度、审计历史）、保留/删除/导出控制、外部向量状态、任务经验审阅与记忆技能审阅；浏览器半在 `client.js`。
+- 运维与恢复（工单 #14）：暂停/恢复自动捕获与自动召回通过 volatile Config（`recallEnabled`/`captureEnabled` 及预算/保留期/超时）热生效，生命周期在每个事件与 pre-step 读取 live `service.config`，暂停时不再触发新后台抽取/巩固/任务经验或召回注入；设置页由宿主 `configForms.get('dsh-copilot-memory')` 写 Config，不重挂插件。`getStatus()` 新增 `automation/storage/queues/budgets/services`，显示索引（FTS5/vec0/图）、降级、待处理 embedding 与后台任务队列、可配置预算/保留期、WAL/busy timeout、写入计数与安全故障诊断；缺失的可选宿主服务（tools/skills/credentials/llm）显式列入 `degraded` 仍可加载，LLM 缺失回退确定性抽取并在服务可用时自动解除降级。`verifyRetrievalConsistency()` / `rebuildRetrievalIndex()`（及页面 Remote `verifyRetrievalConsistencyForPage` / `rebuildRetrievalIndexForPage`）支持只读一致性校验与从账本全量重建 FTS5、vec0 与有类型图并清理孤立向量行；设置页新增“自动捕获与自动召回”与“索引、队列与恢复”区块。`MemoryLedger` 的单事务有序迁移失败（含版本过新/清单不连续）抛 `MEMORY_MIGRATION_FAILED` 并回滚全部 DDL/`user_version`，插件降级后工具稳定拒绝且自动钩子 fail-open；数据库不可用/读写失败经包装层映射为 `MEMORY_LEDGER_UNAVAILABLE`/`MEMORY_LEDGER_WRITE_FAILED`（提交成功后清除瞬态写失败降级）。错误/日志/指标只输出安全 code、计数与延迟，不含查询、记忆原文、密钥或路径。热卸载清理监听器/定时器/DB 句柄/重复注册。详见 [工单 #14 实现说明](../../docs/implementation/ticket-14-ops-recovery.md)。
+- Settings/Plugins 原生页：凭据状态（已配置/来源/可写性，不显示明文，通过宿主 `remote.credentials` 替换/清除）、运行状态（含存储/队列/预算/保留期/索引状态）、自动捕获与自动召回暂停/恢复、索引一致性校验与重建、外部向量状态（模型/维度/端点/限额/关闭范围/当前向量空间与错误）、记忆搜索（FTS5 查询与证据卡）与审阅队列（确认/拒绝/纠正、证据与可信度维度、审计历史）、保留/删除/导出控制、任务经验审阅与记忆技能审阅；浏览器半在 `client.js`。
 
 非敏感外部向量 Config（均可写入 profile 的插件行 `config`，embedding/外部推理字段为 volatile 热生效）：
 
@@ -34,8 +35,11 @@ DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 
     externalInference: true       # false 时所有范围不发外部请求
     externalInferenceOffScopes: [] # 例如 ['session:<id>', 'task', 'project:<git-project-id>']
     externalMaxConcurrency: 4     # embedding/rerank/宿主 LLM 共享的外部并发上限；volatile
+    busyTimeoutMs: 5000          # SQLite 单写者锁等待超时（0..60000）；volatile 热生效
     recallBudgetMs: 800           # 自动召回硬预算（超时 abort + fail-open）
     deepSearchBudgetMs: 3000      # 主动深查总外部预算；volatile
+    recallEnabled: true           # 自动召回开关；volatile，设置页暂停/恢复
+    captureEnabled: true          # 自动捕获开关；volatile，设置页暂停/恢复
     rerankEnabled: true           # 有 key 时显式深查才可重排；volatile
     rerankModel: BAAI/bge-reranker-v2-m3
     rerankEndpoint: https://api.siliconflow.cn  # 追加 /v1/rerank
@@ -47,7 +51,7 @@ DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 
 ```
 
  凭据 `SILICONFLOW_API_KEY` 不在 Config 中；不要添加 `apiKey` 等明文字段；宿主 `ctx.llm` 默认路由也不需要额外 SiliconFlow 凭据。模型切换（model/dimension 变化）由 `loader/volatile-update` 触发 `setEmbeddingProvider` 全量重算且旧空间 stale；仅端点/超时/批大小/重试/开关变化不会 remount 或重复全量计算。`MemoryService.getStatus()` 的 `externalEmbedding`、`externalRerank`、`externalInference` 与 `retrieval.vectors` 给出只读运行状态。
-- 可选宿主服务缺失时继续加载并进入明确降级状态（`getStatus().degraded`）。
+- 可选宿主服务缺失时继续加载并进入明确降级状态（`getStatus().degraded` 与 `getStatus().services`）；设置页的暂停/恢复与索引维护在真实 DSH 0.3.0-rc.4 隔离 profile 中验证，证据见 [工单 #14 实现说明](../../docs/implementation/ticket-14-ops-recovery.md)。
 
 开发：
 

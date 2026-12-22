@@ -41,7 +41,11 @@ test('registers three independent tools and one visible skill provider, and remo
     const skills = makeFakeSkills();
     const mounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
     const status = mounted.service.getStatus();
-    assert.deepEqual(status.degraded, []);
+    assert.deepEqual(status.degraded, ['missing-service:llm']);
+    assert.equal(status.services.tools, true);
+    assert.equal(status.services.skills, true);
+    assert.equal(status.services.credentials, true);
+    assert.equal(status.services.llm, false);
     assert.equal(status.features.toolsRegistered, true);
     assert.equal(status.features.skillsProviderRegistered, true);
     assert.equal(status.skills.provider, 'copilot-memory-skills');
