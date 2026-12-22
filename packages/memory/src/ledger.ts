@@ -1120,6 +1120,20 @@ export class MemoryLedger {
     return this.db.prepare('SELECT * FROM memory_envelope_blocks WHERE evidence_id = ?').get(evidenceId) as EnvelopeBlockRow | undefined;
   }
 
+  listEnvelopeBlocksByEvidence(evidenceId: string): EnvelopeBlockRow[] {
+    return this.db.prepare('SELECT * FROM memory_envelope_blocks WHERE evidence_id = ? ORDER BY envelope_id ASC, ordinal ASC').all(evidenceId) as unknown as EnvelopeBlockRow[];
+  }
+
+  deleteEnvelopeBlock(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM memory_envelope_blocks WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
+  deleteEnvelope(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM memory_envelopes WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
   insertCommitment(row: CommitmentRow): void {
     this.db.prepare(`
       INSERT INTO commitments(
@@ -1184,6 +1198,27 @@ export class MemoryLedger {
 
   expireEvidenceExcerpt(id: string): void {
     this.db.prepare("UPDATE evidence SET excerpt = '', retention_status = 'expired' WHERE id = ?").run(id);
+  }
+
+  listActiveEnvelopes(): EnvelopeRow[] {
+    return this.db.prepare(
+      "SELECT * FROM memory_envelopes WHERE retention_status = 'active' ORDER BY created_at ASC, rowid ASC",
+    ).all() as unknown as EnvelopeRow[];
+  }
+
+  /** Clear one block's content and mark it expired; metadata, hash, locator and evidence link survive. */
+  expireEnvelopeBlockContent(id: string): boolean {
+    const result = this.db.prepare(
+      "UPDATE memory_envelope_blocks SET content = '', retention_status = 'expired' WHERE id = ? AND (retention_status <> 'expired' OR content <> '')",
+    ).run(id);
+    return Number(result.changes) > 0;
+  }
+
+  expireEnvelope(id: string, updatedAt: string): boolean {
+    const result = this.db.prepare(
+      "UPDATE memory_envelopes SET retention_status = 'expired', updated_at = ? WHERE id = ? AND retention_status = 'active'",
+    ).run(updatedAt, id);
+    return Number(result.changes) > 0;
   }
 
   listCommitmentsByEvidence(evidenceId: string): CommitmentRow[] {

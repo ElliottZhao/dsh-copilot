@@ -11,6 +11,7 @@ import {
   type MemoryDeletionAuditEntry,
   type MemoryDeletionResult,
   type MemoryEnvelope,
+  type MemoryEnvelopeForgetResult,
   type MemoryEnvelopeIngestResult,
   type MemoryEnvelopeInput,
   type MemoryEnvelopeListOptions,
@@ -168,6 +169,7 @@ import {
 } from './memory-turn-ingest.ts';
 import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
 import {
+  forgetEnvelope,
   getEnvelope,
   ingestEnvelope,
   listEnvelopes,
@@ -1079,6 +1081,16 @@ export class MemoryService {
   /** Mark one visible envelope stale; repeated calls preserve the first reason and never rewrite content. */
   async markEnvelopeStale(id: string, reason: string, caller: MemoryCaller): Promise<MemoryEnvelopeStaleResult> {
     return markEnvelopeStale(this, id, reason, caller);
+  }
+
+  /**
+   * Explicitly forget one visible envelope when no commitment still references its evidence.
+   * Deletes the envelope, its blocks, linked evidence and plugin-owned export/backup copies in one
+   * transaction; referenced envelopes are refused with zero partial deletion and invisible ids
+   * are indistinguishable from missing ones. Original sources are never modified.
+   */
+  async forgetEnvelope(id: string, caller: MemoryCaller): Promise<MemoryEnvelopeForgetResult> {
+    return forgetEnvelope(this, id, caller);
   }
 
   /**

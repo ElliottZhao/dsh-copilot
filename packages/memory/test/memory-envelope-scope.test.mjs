@@ -428,3 +428,53 @@ test('existing envelope state changes stay scoped: invisible and missing ids yie
     assert.equal(afterStale.reason, missingForOther.reason, 'a stale envelope stays invisible to off-scope callers');
   } finally { h.dispose(); }
 });
+test('forgetEnvelope is host-visible only: invisible and missing ids yield the same not-found result without deleting anything', async () => {
+  const h = makeService();
+  try {
+    assert.equal(typeof h.service.forgetEnvelope, 'function');
+    const projectEnv = await h.service.ingestEnvelope(pageInput({
+      sourceId: 'forget-project-env', sourceLocator: 'https://example.test/forget-project',
+      scope: 'project', scopeConfirmed: true,
+    }), caller);
+    const userEnv = await h.service.ingestEnvelope(pageInput({
+      sourceId: 'forget-user-env', sourceLocator: 'https://example.test/forget-user',
+      scope: 'user', scopeConfirmed: true,
+    }), caller);
+    assert.equal(projectEnv.ok, true, JSON.stringify(projectEnv));
+    assert.equal(userEnv.ok, true, JSON.stringify(userEnv));
+    const projectId = projectEnv.envelope.id;
+    const userId = userEnv.envelope.id;
+    const missingForOther = await h.service.forgetEnvelope('env-does-not-exist', otherProject);
+    assert.equal(missingForOther.ok, false);
+    assert.equal(missingForOther.code, 'MEMORY_NOT_FOUND');
+    assert.equal(missingForOther.deleted, false);
+    for (const who of [otherProject, otherUser]) {
+      const invisible = await h.service.forgetEnvelope(projectId, who);
+      assert.deepEqual(invisible, missingForOther, 'an invisible project envelope is indistinguishable from a missing id');
+      const missing = await h.service.forgetEnvelope('env-does-not-exist', who);
+      assert.deepEqual(invisible, missing);
+    }
+    const invisibleUser = await h.service.forgetEnvelope(userId, otherUserSameProject);
+    const missingUser = await h.service.forgetEnvelope('env-does-not-exist', otherUserSameProject);
+    assert.equal(invisibleUser.ok, false);
+    assert.equal(invisibleUser.code, 'MEMORY_NOT_FOUND');
+    assert.equal(invisibleUser.deleted, false);
+    assert.deepEqual(invisibleUser, missingUser);
+    assert.ok(await h.service.getEnvelope(projectId, caller), 'off-scope forget never deletes the envelope');
+    assert.ok(await h.service.getEnvelope(userId, caller));
+    assert.ok(await h.service.getEvidence(projectEnv.envelope.evidenceIds[0], caller, { scope: 'project' }));
+    assert.ok(await h.service.getEvidence(userEnv.envelope.evidenceIds[0], caller, { scope: 'user' }));
+
+    const deletedProject = await h.service.forgetEnvelope(projectId, sameProjectOtherSession);
+    assert.equal(deletedProject.ok, true, JSON.stringify(deletedProject));
+    assert.equal(deletedProject.deleted, true);
+    assert.equal(deletedProject.counts.envelopes, 1);
+    assert.equal(await h.service.getEnvelope(projectId, caller), undefined);
+    const afterProject = await h.service.forgetEnvelope(projectId, otherProject);
+    assert.deepEqual(afterProject, missingForOther, 'a forgotten envelope stays indistinguishable from missing for off-scope callers');
+    assert.ok(await h.service.getEnvelope(userId, caller), 'the user envelope is untouched');
+    const deletedUser = await h.service.forgetEnvelope(userId, otherProject);
+    assert.equal(deletedUser.ok, true, JSON.stringify(deletedUser));
+    assert.equal(await h.service.getEnvelope(userId, otherUser), undefined);
+  } finally { h.dispose(); }
+});
