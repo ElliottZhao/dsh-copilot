@@ -18,4 +18,7 @@
 ## 验证
 - `pnpm typecheck`（repo root）通过。
 - `pnpm --filter dsh-copilot-memory typecheck` 通过。
-- `pnpm test`（repo root，memory 全量）：326 pass / 0 fail（含 10 个 T11 新测试）。
+- `pnpm test`（repo root，memory 全量，合并 T08 `cd928064` 后）：342 pass / 0 fail（含 10 个 T11 新测试）。
+
+## 合并
+- 已 merge 集成分支 tip `cd928064130b87b30b6918b8eaaf13dcc38f3d32`（T08 correct-forget）；冲突合并保留双方（工具清单同时含 `memory_list_entities` 与 T08 的 `memory_correct`/`memory_retract`/`memory_forget_request`/`memory_forget`，共 12 个工具；v10 迁移同时追加两份 DDL；record 遗忘同时保留 T08 级联计数与 T11 实体/冲突/实验清理）。
