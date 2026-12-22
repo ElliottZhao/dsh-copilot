@@ -33,9 +33,11 @@ function classifyKind(text: string): MemoryKind {
   return 'fact';
 }
 
-function scopeTypeFor(kind: MemoryKind, input: MemoryExtractionInput): MemoryScopeType {
-  if (kind === 'preference' || kind === 'constraint') return 'user';
-  return input.projectId !== undefined ? 'project' : 'session';
+function scopeTypeFor(_kind: MemoryKind, input: MemoryExtractionInput): MemoryScopeType {
+  // Automatic capture stays temporary: session scope is visible for the rest of the session (so the
+  // next direct turn can recall it) but is never auto-promoted to a project/user commitment.
+  void input;
+  return 'session';
 }
 
 export class TracerDeterministicExtractor implements MemoryExtractor {

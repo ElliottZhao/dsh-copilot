@@ -8,9 +8,9 @@ import {
   type MemoryRecord,
   type ResolvedMemoryConfig,
 } from './contracts.ts';
-import { callerFromSession, resolveProjectId, type AgentLike, type SessionLike } from './caller.ts';
+import { CallerScopeRuntime, resolveHostCwd, resolveProjectId, type AgentLike, type SessionLike } from './caller.ts';
 import { TracerDeterministicExtractor } from './extraction.ts';
-import { boundedText, type MemoryService } from './service.ts';
+import { boundedText, visibleScopesFor, type MemoryService } from './service.ts';
 
 interface SessionEventLike {
   readonly seq: number;
@@ -30,6 +30,7 @@ const MAX_RECALL_CARD_CHARS = 1_500;
 
 export interface LifecycleOptions {
   readonly extractor?: MemoryExtractor;
+  readonly scopeRuntime?: CallerScopeRuntime;
 }
 
 export interface LifecycleHandle {
@@ -99,6 +100,7 @@ export function attachLifecycle(
   options: LifecycleOptions = {},
 ): LifecycleHandle {
   const extractor = options.extractor ?? new TracerDeterministicExtractor();
+  const runtime = options.scopeRuntime ?? new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
   const buffers = new Map<string, SessionBuffer>();
   const recalledTurns = new Map<string, Set<number>>();
   const scheduledImmediates = new Map<ReturnType<typeof setImmediate>, { readonly runKey: string; readonly settle: (ok: boolean) => void }>();
@@ -150,12 +152,15 @@ export function attachLifecycle(
       const messageId = typeof data.id === 'string' && data.id.length > 0 ? data.id : `seq-${event.seq}`;
       userMessages.push({ seq: event.seq, messageId, time: event.time, text });
     }
-    const cwd = session.header?.cwd;
+    const cwd = runtime.resolveCwd(session);
+    const projectId = resolveProjectId(cwd);
+    const taskId = runtime.taskIdForTurn(session.id, turn);
     const drafts = await extractor.extract({
       sessionId: session.id,
       turn,
+      taskId,
       cwd,
-      projectId: resolveProjectId(cwd),
+      projectId,
       userMessages,
       maxExcerptChars: config.maxExcerptChars,
     });
@@ -164,8 +169,9 @@ export function attachLifecycle(
       runKey: `${session.id}:turn:${turn}`,
       sessionId: session.id,
       turn,
+      taskId,
       cwd,
-      projectId: resolveProjectId(cwd),
+      projectId,
       candidates: drafts.map((draft) => ({
         kind: draft.kind,
         content: draft.content,
@@ -207,6 +213,11 @@ export function attachLifecycle(
     try {
       if (disposed || session === undefined || typeof session.id !== 'string' || event === undefined) return;
       if (typeof event.seq !== 'number' || typeof event.type !== 'string') return;
+      const isSubagent = session.header?.origin === 'subagent'
+        || (typeof session.header?.delegationDepth === 'number' && session.header.delegationDepth > 0);
+      if (event.type === 'turn/start' && typeof event.data?.turn === 'number') {
+        runtime.noteTurnStart(session.id, event.data.turn, isSubagent);
+      }
       const buffer = getBuffer(session.id);
       if (buffer.seen.has(event.seq)) return;
       buffer.seen.add(event.seq);
@@ -219,6 +230,7 @@ export function attachLifecycle(
       if (event.type === 'turn/end' && event.data?.reason !== null && typeof event.data?.reason === 'object') {
         const reason = event.data.reason as { kind?: unknown };
         const turn = event.data.turn;
+        if (typeof turn === 'number') runtime.noteTurnEnd(session.id, turn, isSubagent);
         if (reason.kind === 'completed' && typeof turn === 'number') scheduleExtraction(session, turn);
       }
     } catch {
@@ -256,9 +268,9 @@ export function attachLifecycle(
       }
       const query = directMessages.map((message) => extractTextFromMessage(message)).join('\n').trim().slice(0, 500);
       if (query.length === 0) return decision;
-      const caller = callerFromSession(session, turn);
+      const caller = runtime.callerFromSession(session, turn);
       const result = await withDeadline(
-        service.search({ query, includeHistory: false, limit: config.recallLimit }, caller),
+        service.search({ query, includeHistory: false, limit: config.recallLimit, scope: visibleScopesFor(caller) }, caller),
         config.recallBudgetMs,
         payload.signal,
       );
@@ -286,6 +298,7 @@ export function attachLifecycle(
     readonly local?: boolean;
   } | undefined): void => {
     if (disposed || info === undefined || typeof info.runId !== 'string' || info.runId.length === 0) return;
+    runtime.noteSubagentStart(info);
     service.recordSubagentStart({
       runId: info.runId,
       provider: typeof info.provider === 'string' ? info.provider : '',
@@ -301,11 +314,15 @@ export function attachLifecycle(
     readonly stopReason?: string;
   } | undefined): void => {
     if (disposed || info === undefined || typeof info.runId !== 'string') return;
+    runtime.noteSubagentEnd(info);
     service.recordSubagentEnd(info.runId, typeof info.stopReason === 'string' ? info.stopReason : 'unknown', new Date().toISOString());
   };
 
   const onSessionDisposed = (session: SessionLike | undefined): void => {
-    if (typeof session?.id === 'string') clearSession(session.id);
+    if (typeof session?.id === 'string') {
+      runtime.clearSession(session.id);
+      clearSession(session.id);
+    }
   };
 
   interface EventHost {
@@ -345,6 +362,7 @@ export function attachLifecycle(
     await Promise.allSettled([...pending]);
     buffers.clear();
     recalledTurns.clear();
+    runtime.clearAll();
     service.clearRuntimeCaches();
   };
 

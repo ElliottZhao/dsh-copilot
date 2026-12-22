@@ -11,6 +11,7 @@ import { SKILL_PROVIDER_NAME, MemoryService } from './service.ts';
 import { createMemoryTools } from './tools.ts';
 import { createMemorySkillProvider } from './skills.ts';
 import { attachLifecycle } from './lifecycle.ts';
+import { CallerScopeRuntime, resolveHostCwd } from './caller.ts';
 
 export const name = 'dsh-copilot-memory';
 
@@ -24,8 +25,8 @@ export {
   resolveMemoryConfig,
 } from './contracts.ts';
 export type * from './contracts.ts';
-export { MemoryService, SKILL_PROVIDER_NAME } from './service.ts';
-export { resolveProjectId } from './caller.ts';
+export { MemoryService, SKILL_PROVIDER_NAME, visibleScopesFor } from './service.ts';
+export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
 export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
 
 function expandHome(path: string): string {
@@ -79,6 +80,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
 
   const service = new MemoryService(ledger, resolved);
   if (ledger === undefined) service.addDegraded('ledger-unavailable');
+  const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
 
   // Dispose the ledger last, after registrations and listeners have been removed.
   ctx.effect(() => () => {
@@ -86,7 +88,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
     try { ledger?.close(); } catch { /* handle already closed */ }
   }, 'dsh-copilot-memory: ledger');
 
-  const lifecycle = attachLifecycle(ctx, service, resolved);
+  const lifecycle = attachLifecycle(ctx, service, resolved, { scopeRuntime });
   ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
 
   ctx.effect(() => ctx.provide('copilotMemory', service), 'dsh-copilot-memory: service');
@@ -111,7 +113,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
     toolsCtx.effect(() => {
       const disposers: (() => void)[] = [];
       try {
-        for (const tool of createMemoryTools(service)) disposers.push(tools.register(tool));
+        for (const tool of createMemoryTools(service, scopeRuntime)) disposers.push(tools.register(tool));
       } catch (error) {
         for (const dispose of disposers.reverse()) {
           try { dispose(); } catch { /* ignore partial cleanup failure */ }

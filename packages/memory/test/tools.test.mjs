@@ -23,7 +23,7 @@ test('memory tools validate bounded arguments, derive caller scope from the agen
       const params = tool.parameters;
       assert.equal(params.type, 'object');
       assert.equal(params.additionalProperties, false);
-      assert.equal('scope' in params.properties, false);
+      assert.deepEqual(params.properties.scope.enum, ['user', 'project', 'session', 'task']);
       assert.equal('cwd' in params.properties, false);
     }
 

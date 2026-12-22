@@ -23,6 +23,18 @@ export interface MemoryScope {
   readonly id: string;
 }
 
+/**
+ * Scope input accepted at the public service boundary. The concrete id is always resolved from the
+ * host caller context; an explicitly supplied id is only accepted when it equals that resolved id.
+ */
+export interface MemoryScopeInputObject {
+  readonly type: MemoryScopeType;
+  readonly id?: string | undefined;
+}
+export type MemoryScopeInput = MemoryScopeType | MemoryScopeInputObject;
+/** One or more scopes for read/review operations. An array must be non-empty. */
+export type MemoryScopeFilter = MemoryScopeInput | readonly MemoryScopeInput[];
+
 /** Caller identity derived from the host Agent/Session context. */
 export interface MemoryCaller {
   readonly userId: string;
@@ -35,6 +47,7 @@ export interface MemoryCaller {
 
 export interface MemoryEvidenceRef {
   readonly id: string;
+  readonly scope: MemoryScope;
   readonly sourceKind: string;
   readonly sourceRef: string;
   readonly sourceTrust: string;
@@ -93,7 +106,10 @@ export interface MemoryRecord {
 
 export interface MemorySearchQuery {
   readonly query: string;
+  /** Required host-resolved scope filter. Arrays are intersected with the caller's visible scopes. */
+  readonly scope: MemoryScopeFilter;
   readonly kinds?: readonly MemoryKind[] | undefined;
+  readonly statuses?: readonly MemoryStatus[] | undefined;
   readonly includeHistory?: boolean | undefined;
   readonly limit?: number | undefined;
 }
@@ -108,6 +124,16 @@ export interface MemorySearchResult {
 export interface RememberInput {
   readonly content: string;
   readonly kind: MemoryKind;
+  /** Required host-resolved scope; an id supplied by a model is never trusted. */
+  readonly scope: MemoryScopeInput;
+}
+
+export interface MemoryScopeConflict {
+  readonly code: 'MEMORY_SCOPE_CONFLICT';
+  readonly reason: string;
+  readonly conflictingIds: readonly string[];
+  readonly conflictingScopes: readonly string[];
+  readonly resolution: string;
 }
 
 export interface RememberResult {
@@ -115,6 +141,7 @@ export interface RememberResult {
   readonly record?: MemoryRecord | undefined;
   readonly reason?: string | undefined;
   readonly code?: string | undefined;
+  readonly conflict?: MemoryScopeConflict | undefined;
 }
 
 export interface MemoryMutationResult {
@@ -122,6 +149,14 @@ export interface MemoryMutationResult {
   readonly record?: MemoryRecord | undefined;
   readonly code?: string | undefined;
   readonly reason?: string | undefined;
+  readonly conflict?: MemoryScopeConflict | undefined;
+}
+
+export interface MemoryReviewQuery {
+  /** Required host-resolved scope filter for the review queue. */
+  readonly scope: MemoryScopeFilter;
+  readonly statuses?: readonly MemoryStatus[] | undefined;
+  readonly limit?: number | undefined;
 }
 
 export interface MemorySubagentRun {
@@ -216,6 +251,8 @@ export type MemoryErrorCode =
   | 'MEMORY_LEDGER_UNAVAILABLE'
   | 'MEMORY_INVALID_TRANSITION'
   | 'MEMORY_SCOPE_INVALID'
+  | 'MEMORY_SCOPE_UNAVAILABLE'
+  | 'MEMORY_SCOPE_CONFLICT'
   | 'MEMORY_SKILL_INVALID';
 
 export class MemoryError extends Error {
@@ -263,6 +300,7 @@ export interface MemoryExtractor {
 export interface MemoryExtractionInput {
   readonly sessionId: string;
   readonly turn: number;
+  readonly taskId?: string | undefined;
   readonly cwd?: string | undefined;
   readonly projectId?: string | undefined;
   readonly userMessages: readonly { readonly seq: number; readonly messageId: string; readonly time: number; readonly text: string }[];
