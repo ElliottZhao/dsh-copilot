@@ -2,6 +2,7 @@
 
 - 日期：2026-12-22
 - 状态：访谈前沿已清空；设计决策已锁定（含 2026-12-22 记忆信封补充），尚未进入实现。
+- 后续目标（2026-12-22 grill）：[世界模型与价值模型目标设计](memory-world-value-model-target.md)、[ADR-0011](../adr/0011-explicit-world-and-value-models.md)；与本文件冲突处以后者为准。自递归审阅见 [V2 设计](memory-self-recursive-improvement.md) / [ADR-0012](../adr/0012-self-recursive-memory-loop.md)。
 - 背景：[记忆子插件前沿研究](../research/memory-subplugin-frontier.md)
 - 术语：[GLOSSARY.md](../../GLOSSARY.md)
 - ADR 索引：[0001](../adr/0001-native-in-process-memory.md)、[0002](../adr/0002-sqlite-single-file-memory-store.md)、[0003](../adr/0003-scoped-evidence-and-commitment-model.md)、[0004](../adr/0004-external-inference-and-credentials.md)、[0005](../adr/0005-lifecycle-capture-recall-deletion.md)、[0006](../adr/0006-host-skills-and-subagent-experience.md)、[0010](../adr/0010-unified-memory-envelope.md)
