@@ -5,3 +5,6 @@
     - id: dsh-copilot-memory
       name: 'dsh-copilot-memory'
       config: {}
+    - id: dsh-copilot-media
+      name: 'dsh-copilot-media'
+      config: {}
