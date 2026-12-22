@@ -52,9 +52,9 @@ test('plugin boots without optional host services: ctx.copilotMedia, one SQLite 
     const status = service.getStatus();
     assert.equal(status.contractVersion, 1);
     assert.equal(status.ready, true);
-    assert.equal(status.schemaVersion, 2);
+    assert.equal(status.schemaVersion, 3);
     assert.equal(status.features.toolsRegistered, false);
-    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: false, read: true, inspect: false, heavyAnalysis: false, runtimeManagement: true, speech: false });
+    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: true, read: true, inspect: false, heavyAnalysis: false, runtimeManagement: true, speech: false });
     for (const reason of ['missing-service:tools', 'missing-service:attachments', 'missing-service:llm']) assert.equal(status.degraded.includes(reason), true, `expected degraded ${reason}`);
     assert.equal(status.storage.singleFile, true);
     assert.equal(status.storage.journalMode, 'wal');
@@ -113,7 +113,8 @@ test('registers exactly the five media tools with supported schemas, writes only
     assert.equal(tools.get('media_search').isConcurrencySafe({}), true);
     assert.equal(tools.get('media_read').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_inspect').isConcurrencySafe({}), true);
-    for (const name of ['media_search', 'media_inspect']) assert.match(tools.get(name).description, /NOT IMPLEMENTED/);
+    assert.doesNotMatch(tools.get('media_search').description, /NOT IMPLEMENTED/);
+    assert.match(tools.get('media_inspect').description, /NOT IMPLEMENTED/);
     assert.doesNotMatch(tools.get('media_read').description, /NOT IMPLEMENTED/);
     const status = service.getStatus();
     assert.equal(status.features.toolsRegistered, true);
@@ -220,12 +221,10 @@ test('host wiring authorizes current-turn user paths/attachments, maps tools to 
     assert.equal(ranged.structural.total, 1);
     assert.deepEqual(ranged.structural.items[0].interval, { startMs: 2000, endMs: 4000 }, 'range filtering selects overlapping evidence without rewriting its observed interval');
     assertToolOutputConforms(overviewTool, ranged);
-    // Search / inspect remain real registered tools with structured unimplemented results.
-    for (const [name, args] of [
-      ['media_search', { mediaId: opened.mediaId, query: 'hello' }],
-      ['media_inspect', { mediaId: opened.mediaId, startMs: 0, endMs: 1000, modalities: ['frames'], fps: 1 }],
-    ]) {
-      const tool = tools.get(name);
+    // media_search is implemented over the derived lexical index; media_inspect remains an honest registered stub.
+    {
+      const tool = tools.get('media_inspect');
+      const args = { mediaId: opened.mediaId, startMs: 0, endMs: 1000, modalities: ['frames'], fps: 1 };
       const before = mounted.service.getStatus().counts;
       const result = await tool.execute(args, exec);
       assert.equal(result.ok, false);
@@ -234,6 +233,22 @@ test('host wiring authorizes current-turn user paths/attachments, maps tools to 
       assertToolOutputConforms(tool, result);
       assert.match(renderText(tool, result, args), /not implemented in this build/i);
       assert.deepEqual(mounted.service.getStatus().counts, before);
+    }
+    {
+      const tool = tools.get('media_search');
+      const args = { mediaId: opened.mediaId, query: 'hello' };
+      const before = mounted.service.getStatus().counts;
+      const result = await tool.execute(args, exec);
+      assert.equal(result.ok, true);
+      assert.equal(result.tool, 'media_search');
+      assert.equal(result.status, 'no_hits');
+      assert.equal(result.returned, 0);
+      assert.equal(result.coverage.complete, false);
+      assert.ok(result.coverage.gaps.length > 0);
+      assert.match(result.coverageStatement, /No hits in indexed scope/);
+      assertToolOutputConforms(tool, result);
+      assert.match(renderText(tool, result, args), /No hits in indexed scope/);
+      assert.deepEqual(mounted.service.getStatus().counts, before, 'first search may build a derived index but never authoritative rows');
     }
     // media_read is implemented: it delivers time-sorted rows and records normalized requested/delivered.
     const readBefore = mounted.service.getStatus().counts;
@@ -362,7 +377,7 @@ test('Settings RPC is read-only: real hardware from the injected probe, model no
     const before = service.getStatus().counts;
     const status = await service.status();
     assert.equal(status.contractVersion, 1);
-    assert.equal(status.schemaVersion, 2);
+    assert.equal(status.schemaVersion, 3);
     assert.equal(status.ready, true);
     assert.equal(status.models.state, 'not_ready');
     assert.equal(status.models.activeModel, null);
