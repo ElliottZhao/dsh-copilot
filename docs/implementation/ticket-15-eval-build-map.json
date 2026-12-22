@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "kind": "dsh-copilot-memory-eval-build-revision-map",
-  "note": "Product revision is the integration tip whose built dist/plugin the run used. The worktree branch additionally contains eval/test/docs-only commits. The formal post-fix 24-run real DSH and 120-sample network benchmark were collected on fe3c324; final-build smoke, duration delta and memory_get probe were collected on ce3bf3a. No full 24-run was re-collected on ce3bf3a.",
-  "integrationTipMerged": "ce3bf3a",
+  "note": "Product revision is the integration tip whose built dist/plugin the run used. The worktree branch additionally contains eval/test/docs-only commits. The formal post-fix 24-run real DSH and 120-sample network benchmark were collected on fe3c324 and were not re-collected later. Final-build smoke/memory_get probe were re-run on each later tip: 04af78b, ce3bf3a, and now aa6f1fb (latest). No full 24-run was re-collected after fe3c324.",
+  "integrationTipMerged": "aa6f1fb",
   "branch": "followup-eval-expansion",
   "reports": [
     {
@@ -26,30 +26,42 @@
     {
       "path": "docs/implementation/ticket-15-real-dsh-final-smoke.json",
       "what": "final-build real-host smoke, pagination 1 trial both arms",
-      "productRevision": "ce3bf3a",
-      "status": "final-build-validation"
-    },
-    {
-      "path": "docs/implementation/ticket-15-real-dsh-final-duration-delta.json",
-      "what": "final-build duration-task delta, 1 trial both arms",
-      "productRevision": "ce3bf3a",
+      "productRevision": "aa6f1fb",
       "status": "final-build-validation"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe.json",
       "what": "final-build real-host memory_get probe",
-      "productRevision": "ce3bf3a",
+      "productRevision": "aa6f1fb",
       "status": "final-build-validation"
     },
     {
-      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-04af78b.json",
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-ce3bf3a.json",
       "what": "previous final-build smoke",
+      "productRevision": "ce3bf3a",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-duration-delta.json",
+      "what": "ce3bf3a-stage duration-task delta, 1 trial both arms (not re-run on aa6f1fb)",
+      "productRevision": "ce3bf3a",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-ce3bf3a.json",
+      "what": "previous final-build memory_get probe",
+      "productRevision": "ce3bf3a",
+      "status": "archived-validation"
+    },
+    {
+      "path": "docs/implementation/ticket-15-real-dsh-final-smoke-04af78b.json",
+      "what": "earlier final-build smoke",
       "productRevision": "04af78b",
       "status": "archived-validation"
     },
     {
       "path": "docs/implementation/ticket-15-real-dsh-memory-get-probe-04af78b.json",
-      "what": "previous final-build memory_get probe",
+      "what": "earlier final-build memory_get probe",
       "productRevision": "04af78b",
       "status": "archived-validation"
     },

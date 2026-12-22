@@ -86,7 +86,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 21875,
+      "durationMs": 21154,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 1,
@@ -103,7 +103,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 20339,
+      "durationMs": 21148,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 2,
@@ -133,11 +133,11 @@
       },
       "durationMs": {
         "samples": 1,
-        "totalMs": 21875,
-        "minMs": 21875,
-        "p50Ms": 21875,
-        "meanMs": 21875,
-        "maxMs": 21875
+        "totalMs": 21154,
+        "minMs": 21154,
+        "p50Ms": 21154,
+        "meanMs": 21154,
+        "maxMs": 21154
       },
       "recallInjectedRuns": 0,
       "recallMessageCount": 0
@@ -159,11 +159,11 @@
       },
       "durationMs": {
         "samples": 1,
-        "totalMs": 20339,
-        "minMs": 20339,
-        "p50Ms": 20339,
-        "meanMs": 20339,
-        "maxMs": 20339
+        "totalMs": 21148,
+        "minMs": 21148,
+        "p50Ms": 21148,
+        "meanMs": 21148,
+        "maxMs": 21148
       },
       "recallInjectedRuns": 1,
       "recallMessageCount": 1
@@ -201,11 +201,11 @@
         },
         "durationMs": {
           "samples": 1,
-          "totalMs": 21875,
-          "minMs": 21875,
-          "p50Ms": 21875,
-          "meanMs": 21875,
-          "maxMs": 21875
+          "totalMs": 21154,
+          "minMs": 21154,
+          "p50Ms": 21154,
+          "meanMs": 21154,
+          "maxMs": 21154
         },
         "recallInjectedRuns": 0,
         "recallMessageCount": 0
@@ -227,11 +227,11 @@
         },
         "durationMs": {
           "samples": 1,
-          "totalMs": 20339,
-          "minMs": 20339,
-          "p50Ms": 20339,
-          "meanMs": 20339,
-          "maxMs": 20339
+          "totalMs": 21148,
+          "minMs": 21148,
+          "p50Ms": 21148,
+          "meanMs": 21148,
+          "maxMs": 21148
         },
         "recallInjectedRuns": 1,
         "recallMessageCount": 1
@@ -247,12 +247,12 @@
     "baselineEvaluated": 1,
     "memoryPassRate": 1,
     "baselinePassRate": 0,
-    "memoryDurationMs": 20339,
-    "baselineDurationMs": 21875,
+    "memoryDurationMs": 21148,
+    "baselineDurationMs": 21154,
     "passDelta": 1,
     "passRateDelta": 1,
-    "meanDurationDeltaMs": -1536,
-    "durationDeltaMs": -1536,
+    "meanDurationDeltaMs": -6,
+    "durationDeltaMs": -6,
     "taskOutcomes": {
       "memoryHigher": 1,
       "memoryLower": 0,
