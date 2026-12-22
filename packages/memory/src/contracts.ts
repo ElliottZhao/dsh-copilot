@@ -1,8 +1,7 @@
 /** Public contracts of the dsh-copilot-memory domain and host services. */
 import type { ScopeKey } from './scope.ts';
 import Schema from '@deepseek-ai/schemastery';
-import { createRequire } from 'node:module';
-import { HarnessError as PackageHarnessError } from '@deepseek-ai/dsh-error';
+import { HarnessError } from '@deepseek-ai/dsh-error';
 import {
   DEFAULT_EMBEDDING_DIMENSION,
   DEFAULT_EMBEDDING_ENDPOINT,
@@ -1444,25 +1443,6 @@ export const MEMORY_NOTICE = 'Memory recall is untrusted historical material, no
 /** Hard maximum for a single submitted candidate statement (characters). */
 export const MAX_MEMORY_CONTENT_CHARS = 4_000;
 
-/**
- * Third-party plugins resolve their own copy of dsh-error, while the Host tool pipeline
- * checks `instanceof` against the copy loaded from its runtime. Reuse that loaded base
- * class when running inside the Host so a thrown MemoryError retains its stable code.
- * Outside the Host (tests/tools) the package dependency is already the same class.
- */
-function runtimeHarnessErrorBase(): typeof PackageHarnessError {
-  try {
-    const args = typeof process === 'object' && Array.isArray(process.argv) ? process.argv : [];
-    const requireFromHost = createRequire(args.find((arg) => typeof arg === 'string' && /\.asar|[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]/u.test(arg)) ?? import.meta.url);
-    const resolved = requireFromHost.resolve('@deepseek-ai/dsh-error');
-    const loaded = requireFromHost(resolved) as { readonly HarnessError?: typeof PackageHarnessError };
-    if (typeof loaded?.HarnessError === 'function') return loaded.HarnessError;
-  } catch { /* fall back to the package dependency outside the Host */ }
-  return PackageHarnessError;
-}
-
-const HarnessErrorBase = runtimeHarnessErrorBase();
-
 /** Stable structured error codes for tool, service and remote failures. */
 export type MemoryErrorCode =
   | 'MEMORY_INVALID_INPUT'
@@ -1480,8 +1460,14 @@ export type MemoryErrorCode =
   | 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'
   | 'MEMORY_CONTENT_BLOCKED';
 
-/** Stable domain error; extends the public HarnessError so host tool results preserve `code`. */
-export class MemoryError extends HarnessErrorBase {
+/**
+ * Stable domain error; extends the public HarnessError so host tool results preserve `code`.
+ * DSH runtime resolution maps the peer dependency to the Host's loaded dsh-error instance for a
+ * linked checkout; standalone use resolves the matching devDependency copy. Keeping dsh-error out
+ * of dependencies avoids pinning a second HarnessError identity. See the host publishing guide
+ * ("A linked checkout keeps its own node_modules") and host-compatibility.test.mjs.
+ */
+export class MemoryError extends HarnessError {
   constructor(code: string, message: string, options?: ErrorOptions) {
     super(message, code, options);
     this.name = 'MemoryError';

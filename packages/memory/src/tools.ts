@@ -7,6 +7,7 @@ import {
   MEMORY_SENSITIVITIES,
   MEMORY_STATUSES,
   MemoryError,
+  type MemoryErrorCode,
   TASK_EXPERIENCE_NOTICE,
   type MemoryCaller,
   type TaskExperienceRecord,
@@ -345,9 +346,34 @@ function scopeFilterFor(rawScope: unknown, caller: MemoryCaller): readonly Memor
   return [resolveRequestedScope(rawScope as MemoryScopeType, caller)];
 }
 
-function toolErrorMessage(error: unknown): string {
-  if (error instanceof MemoryError) return error.message;
-  return 'memory operation failed';
+const STABLE_MEMORY_ERROR_CODES: ReadonlySet<string> = new Set<MemoryErrorCode>([
+  'MEMORY_INVALID_INPUT', 'MEMORY_CONTEXT_UNAVAILABLE', 'MEMORY_NOT_FOUND',
+  'MEMORY_LEDGER_UNAVAILABLE', 'MEMORY_LEDGER_WRITE_FAILED', 'MEMORY_MIGRATION_FAILED',
+  'MEMORY_INVALID_TRANSITION', 'MEMORY_SCOPE_INVALID', 'MEMORY_SCOPE_UNAVAILABLE',
+  'MEMORY_SCOPE_CONFLICT', 'MEMORY_SKILL_INVALID', 'MEMORY_SKILL_IO_FAILED',
+  'MEMORY_PROMOTION_REQUIRES_CONFIRMATION', 'MEMORY_CONTENT_BLOCKED',
+]);
+
+/**
+ * Total public error boundary. A thrown value may be null, a primitive, a foreign Error, or a
+ * hostile object whose code/message getters throw. Never inspect it outside this try/catch, and
+ * only pass through documented domain codes and MemoryError-authored messages. Unknown failures
+ * keep the caller's stable fallback code and a generic message.
+ */
+function toolError(error: unknown, fallbackCode: MemoryErrorCode): MemoryError {
+  let rawCode: unknown;
+  let message: string | undefined;
+  try {
+    if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+      rawCode = (error as { readonly code?: unknown }).code;
+    }
+    if (error instanceof MemoryError && typeof error.message === 'string' && error.message.length > 0) {
+      message = error.message;
+    }
+  } catch { /* hostile getters or instanceof traps are treated as an unknown failure */ }
+  const code = typeof rawCode === 'string' && STABLE_MEMORY_ERROR_CODES.has(rawCode)
+    ? rawCode as MemoryErrorCode : fallbackCode;
+  return new MemoryError(code, message !== undefined && code === rawCode ? message : 'memory operation failed');
 }
 
 function checkContext(exec: ToolRunContextLike, runtime: CallerScopeRuntime): MemoryCaller {
@@ -423,14 +449,15 @@ export function createMemoryTools(
         const limit = optionalLimit(raw.limit);
         let statuses: readonly string[] | undefined;
         if (raw.statuses !== undefined) {
-          if (!Array.isArray(raw.statuses) || raw.statuses.some((status) => typeof status !== 'string' || !(MEMORY_STATUSES as readonly string[]).includes(status))) {
+          // Array.from visits sparse holes as undefined; Array.prototype.some would skip them.
+          if (!Array.isArray(raw.statuses) || Array.from(raw.statuses).some((status) => typeof status !== 'string' || !(MEMORY_STATUSES as readonly string[]).includes(status))) {
             throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only known memory statuses');
           }
           statuses = raw.statuses as string[];
         }
         let sensitivities: readonly string[] | undefined;
         if (raw.sensitivities !== undefined) {
-          if (!Array.isArray(raw.sensitivities) || raw.sensitivities.some((sensitivity) => typeof sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity))) {
+          if (!Array.isArray(raw.sensitivities) || Array.from(raw.sensitivities).some((sensitivity) => typeof sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity))) {
             throw new MemoryError('MEMORY_INVALID_INPUT', 'sensitivities must contain only normal, private, secret');
           }
           sensitivities = raw.sensitivities as string[];
@@ -485,7 +512,7 @@ export function createMemoryTools(
           // Keeping only serializable card fields keeps the canonical value bounded.
         } as unknown as Record<string, unknown>;
       } catch (error) {
-        throw new MemoryError((error as { code?: string }).code ?? 'MEMORY_INVALID_INPUT', toolErrorMessage(error));
+        throw toolError(error, 'MEMORY_INVALID_INPUT');
       }
     },
   };
@@ -725,7 +752,7 @@ export function createMemoryTools(
         };
         return { notice: MEMORY_NOTICE, found: true, card };
       } catch (error) {
-        throw new MemoryError((error as { code?: string }).code ?? 'MEMORY_INVALID_INPUT', toolErrorMessage(error));
+        throw toolError(error, 'MEMORY_INVALID_INPUT');
       }
     },
   };
@@ -807,7 +834,7 @@ export function createMemoryTools(
         let evidenceRefs: string[] | undefined;
         if (raw.evidenceRefs !== undefined) {
           if (!Array.isArray(raw.evidenceRefs) || raw.evidenceRefs.length > 8
-            || raw.evidenceRefs.some((entry) => typeof entry !== 'string' || entry.length === 0 || entry.length > 128)) {
+            || Array.from(raw.evidenceRefs).some((entry) => typeof entry !== 'string' || entry.length === 0 || entry.length > 128)) {
             throw new MemoryError('MEMORY_INVALID_INPUT', 'evidenceRefs must be an array of up to 8 bounded evidence ids');
           }
           evidenceRefs = raw.evidenceRefs as string[];
@@ -819,7 +846,7 @@ export function createMemoryTools(
             ? resolveScopeForKind(kind as MemoryKind, caller)
             : resolveRequestedScope(raw.scope as MemoryScopeType, caller);
         } catch (error) {
-          throw new MemoryError((error as { code?: string }).code ?? 'MEMORY_SCOPE_INVALID', toolErrorMessage(error));
+          throw toolError(error, 'MEMORY_SCOPE_INVALID');
         }
         if (containsSecretLikeText(content)) {
           return {
@@ -868,7 +895,7 @@ export function createMemoryTools(
         if (result.conflict !== undefined) value.conflict = result.conflict;
         return value;
       } catch (error) {
-        throw new MemoryError((error as { code?: string }).code ?? 'MEMORY_INVALID_INPUT', toolErrorMessage(error));
+        throw toolError(error, 'MEMORY_INVALID_INPUT');
       }
     },
   };
