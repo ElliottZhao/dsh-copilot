@@ -1,15 +1,27 @@
-/** SiliconFlow embedding adapter plus host credential and per-scope external-inference gates. */
+/** SiliconFlow embedding adapter plus protocol-specific validation and gates over shared request/runtime helpers. */
 import { containsSecretLikeText } from './secrets.ts';
 import type { MemoryEmbeddingProvider, ResolvedMemoryConfig } from './contracts.ts';
 import {
-  acquireExternalSlot,
   allowsExternalScope,
-  ExternalInferenceConcurrencyError,
   safeRecord,
   type ExternalInferenceMonitorLike,
 } from './external-inference.ts';
-
-export const SILICONFLOW_CREDENTIAL_REF = 'SILICONFLOW_API_KEY';
+import {
+  boundedExternalText,
+  ExternalRequestError,
+  normalizeExternalEndpoint,
+  normalizeExternalModel,
+  performExternalRequest,
+  resolveSiliconFlowCredential,
+  runExternalRequestWithRetries,
+  signalIsAborted,
+  SILICONFLOW_CREDENTIAL_REF,
+  type SiliconFlowProviderDependencies,
+} from './external-request.ts';
+import { ExternalProviderRuntime } from './external-runtime.ts';
+import type { HostCredentialService } from './external-runtime.ts';
+export { SILICONFLOW_CREDENTIAL_REF };
+export type { HostCredentialService } from './external-runtime.ts';
 export const SILICONFLOW_PROVIDER_NAME = 'siliconflow';
 export const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-m3';
 export const DEFAULT_EMBEDDING_DIMENSION = 1024;
@@ -18,9 +30,7 @@ export const DEFAULT_EMBEDDING_TIMEOUT_MS = 8000;
 export const DEFAULT_EMBEDDING_MAX_RETRIES = 2;
 export const MAX_EMBEDDING_BATCH_SIZE = 32;
 
-const EMBEDDING_MODEL_PATTERN = /^[A-Za-z0-9._:/@+-]{1,200}$/;
 const SCOPE_TYPES = ['user', 'project', 'session', 'task'] as const;
-const CREDENTIAL_HEADER_PATTERN = /^[\x21-\x7e]+$/;
 
 export type EmbeddingFailureCode =
   | 'embedding-disabled'
@@ -36,15 +46,15 @@ export type EmbeddingFailureCode =
   | `embedding-http-${number}`;
 
 /** Sanitized adapter failure: the message never contains request text, credentials, URLs or response bodies. */
-export class EmbeddingRequestError extends Error {
-  readonly code: EmbeddingFailureCode;
-  readonly retryable: boolean;
+export class EmbeddingRequestError extends ExternalRequestError<EmbeddingFailureCode> {
   constructor(code: EmbeddingFailureCode, retryable: boolean) {
-    super(`SiliconFlow embedding failed (${code})`);
+    super('SiliconFlow embedding', code, retryable);
     this.name = 'EmbeddingRequestError';
-    this.code = code;
-    this.retryable = retryable;
   }
+}
+
+function embeddingFailure(code: string, retryable: boolean): EmbeddingRequestError {
+  return new EmbeddingRequestError(code as EmbeddingFailureCode, retryable);
 }
 
 export interface EmbeddingTextContext {
@@ -53,27 +63,11 @@ export interface EmbeddingTextContext {
 }
 
 export function normalizeEmbeddingModel(value: unknown): string {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (EMBEDDING_MODEL_PATTERN.test(trimmed)) return trimmed;
-  }
-  return DEFAULT_EMBEDDING_MODEL;
+  return normalizeExternalModel(value, DEFAULT_EMBEDDING_MODEL);
 }
 
 export function normalizeEmbeddingEndpoint(value: unknown): string {
-  if (typeof value !== 'string') return DEFAULT_EMBEDDING_ENDPOINT;
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > 2000) return DEFAULT_EMBEDDING_ENDPOINT;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return DEFAULT_EMBEDDING_ENDPOINT;
-    if (url.username !== '' || url.password !== '') return DEFAULT_EMBEDDING_ENDPOINT;
-    url.search = '';
-    url.hash = '';
-    return url.toString().replace(/\/+$/u, '');
-  } catch {
-    return DEFAULT_EMBEDDING_ENDPOINT;
-  }
+  return normalizeExternalEndpoint(value, DEFAULT_EMBEDDING_ENDPOINT);
 }
 
 export function normalizeExternalInferenceOffScopes(value: unknown): readonly string[] {
@@ -138,13 +132,7 @@ function scopeBlocked(settings: Pick<EmbeddingOperationSettings, 'externalInfere
   return !allowsExternalScope({ externalInference: settings.externalInference, offScopes: settings.offScopes }, keys);
 }
 
-export interface SiliconFlowEmbeddingDependencies {
-  readonly getConfig: () => ResolvedMemoryConfig;
-  readonly resolveCredential: (ref: string) => Promise<string | undefined>;
-  readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
-  readonly sleep?: ((ms: number) => Promise<void>) | undefined;
-  readonly monitor?: ExternalInferenceMonitorLike | undefined;
-}
+export interface SiliconFlowEmbeddingDependencies extends SiliconFlowProviderDependencies {}
 
 /**
  * External embedding provider backed by SiliconFlow's native /v1/embeddings protocol.
@@ -206,9 +194,9 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
     const url = embeddingRequestUrl(settings.endpoint);
     const results: (readonly number[])[] = [];
     for (let start = 0; start < texts.length; start += settings.batchSize) {
-      if (aborted(outerSignal)) throw new EmbeddingRequestError('embedding-aborted', false);
+      if (signalIsAborted(outerSignal)) throw new EmbeddingRequestError('embedding-aborted', false);
       const batch = texts.slice(start, start + settings.batchSize)
-        .map((text) => boundedEmbeddingText(text, settings.maxInputChars));
+        .map((text) => boundedExternalText(text, settings.maxInputChars));
       const vectors = await this.embedBatch(url, key, batch, settings, outerSignal);
       results.push(...vectors);
     }
@@ -216,159 +204,45 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
   }
 
   private async resolveKey(): Promise<string> {
-    let value: string | undefined;
-    try {
-      value = await this.deps.resolveCredential(SILICONFLOW_CREDENTIAL_REF);
-    } catch {
-      throw new EmbeddingRequestError('embedding-credential-error', false);
-    }
-    if (typeof value !== 'string') throw new EmbeddingRequestError('embedding-no-credential', false);
-    const key = value.trim();
-    if (key.length === 0) throw new EmbeddingRequestError('embedding-no-credential', false);
-    if (!CREDENTIAL_HEADER_PATTERN.test(key)) throw new EmbeddingRequestError('embedding-invalid-credential', false);
-    return key;
+    return await resolveSiliconFlowCredential({
+      resolveCredential: (ref) => this.deps.resolveCredential(ref),
+      failure: embeddingFailure,
+      credentialErrorCode: 'embedding-credential-error',
+      noCredentialCode: 'embedding-no-credential',
+      invalidCredentialCode: 'embedding-invalid-credential',
+    });
   }
 
   private async embedBatch(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings, outerSignal?: AbortSignal): Promise<(readonly number[])[]> {
-    for (let attempt = 0; attempt <= settings.maxRetries; attempt += 1) {
-      if (aborted(outerSignal)) throw new EmbeddingRequestError('embedding-aborted', false);
-      try {
-        return await this.requestOnce(url, key, batch, settings, outerSignal);
-      } catch (error) {
-        const failure = error instanceof EmbeddingRequestError
-          ? error : new EmbeddingRequestError('embedding-network-error', true);
-        if (!failure.retryable || attempt >= settings.maxRetries || aborted(outerSignal)) throw failure;
-        const delay = Math.min(1000, 100 * 2 ** attempt);
-        try {
-          if (this.deps.sleep !== undefined) await this.deps.sleep(delay);
-          else await new Promise<void>((resolve) => { setTimeout(resolve, delay); });
-        } catch { /* a failing sleep never leaks request material */ }
-      }
-    }
-    throw new EmbeddingRequestError('embedding-network-error', true);
+    return await runExternalRequestWithRetries({
+      maxRetries: settings.maxRetries,
+      attemptTimeoutMs: settings.timeoutMs,
+      ...(outerSignal === undefined ? {} : { signal: outerSignal }),
+      ...(this.deps.sleep === undefined ? {} : { sleep: this.deps.sleep }),
+      failure: embeddingFailure,
+      abortedCode: 'embedding-aborted',
+      timeoutCode: 'embedding-timeout',
+      networkErrorCode: 'embedding-network-error',
+    }, (timeoutMs) => performExternalRequest({
+      kind: 'embedding',
+      url,
+      apiKey: key,
+      body: { model: settings.model, input: batch },
+      timeoutMs,
+      ...(outerSignal === undefined ? {} : { signal: outerSignal }),
+      ...(this.deps.fetch === undefined ? {} : { fetch: this.deps.fetch }),
+      ...(this.deps.monitor === undefined ? {} : { monitor: this.deps.monitor }),
+      failure: embeddingFailure,
+      timeoutCode: 'embedding-timeout',
+      abortedCode: 'embedding-aborted',
+      networkErrorCode: 'embedding-network-error',
+      invalidResponseCode: 'embedding-invalid-response',
+      httpErrorCode: (status) => `embedding-http-${status}`,
+      timeoutIncludesQueueWait: true,
+      rejectOnAbort: true,
+      parse: (payload) => validateEmbeddingPayload(payload, batch.length, settings.dimension),
+    }));
   }
-
-  private async requestOnce(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings, outerSignal?: AbortSignal): Promise<(readonly number[])[]> {
-    const monitor = this.deps.monitor;
-    const startedAt = Date.now();
-    let release: (() => void) | undefined;
-    try {
-      release = await acquireExternalSlot(monitor, 'embedding', {
-        ...(outerSignal === undefined ? {} : { signal: outerSignal }),
-        timeoutMs: settings.timeoutMs,
-      });
-    } catch (error) {
-      if (error instanceof ExternalInferenceConcurrencyError) {
-        if (error.code === 'external-inference-aborted') throw new EmbeddingRequestError('embedding-aborted', false);
-        safeRecord(monitor, { kind: 'embedding', outcome: 'timeout', code: 'embedding-timeout', latencyMs: Date.now() - startedAt });
-        throw new EmbeddingRequestError('embedding-timeout', true);
-      }
-      throw new EmbeddingRequestError('embedding-network-error', true);
-    }
-    const remaining = settings.timeoutMs - (Date.now() - startedAt);
-    if (remaining <= 0) {
-      try { release(); } finally { /* released once */ }
-      throw new EmbeddingRequestError('embedding-timeout', true);
-    }
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onOuterAbort: (() => void) | undefined;
-    let timedOut = false;
-    let abortedByOuter = false;
-    const fetchImpl = this.deps.fetch ?? ((input: string, init: RequestInit) => globalThis.fetch(input, init));
-    try {
-      const timeout = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          try { controller.abort(); } catch { /* ignore */ }
-          reject(new EmbeddingRequestError('embedding-timeout', true));
-        }, remaining);
-      });
-      let abort: Promise<never> | undefined;
-      if (outerSignal !== undefined) {
-        abort = new Promise<never>((_resolve, reject) => {
-          onOuterAbort = () => {
-            abortedByOuter = true;
-            try { controller.abort(); } catch { /* ignore */ }
-            reject(new EmbeddingRequestError('embedding-aborted', false));
-          };
-          if (outerSignal.aborted) onOuterAbort();
-          else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
-        });
-      }
-      const races: Promise<never>[] = [timeout];
-      if (abort !== undefined) races.push(abort);
-      const response = await Promise.race([
-        fetchImpl(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-          body: JSON.stringify({ model: settings.model, input: batch }),
-          signal: controller.signal,
-        }),
-        ...races,
-      ]);
-      if (response === null || typeof response !== 'object' || typeof response.ok !== 'boolean') {
-        throw new EmbeddingRequestError('embedding-invalid-response', false);
-      }
-      if (!response.ok) {
-        const status = typeof response.status === 'number' ? response.status : 0;
-        try { await response.body?.cancel?.(); } catch { /* best effort drain */ }
-        const retryable = status === 408 || status === 429 || status >= 500;
-        throw new EmbeddingRequestError(`embedding-http-${status}`, retryable);
-      }
-      let payload: unknown;
-      try {
-        payload = await Promise.race([response.json(), ...races]);
-      } catch (error) {
-        if (error instanceof EmbeddingRequestError) throw error;
-        throw new EmbeddingRequestError('embedding-invalid-response', false);
-      }
-      const vectors = validateEmbeddingPayload(payload, batch.length, settings.dimension);
-      safeRecord(monitor, {
-        kind: 'embedding', outcome: 'success', latencyMs: Date.now() - startedAt,
-        ...(embeddingUsageTotalTokens(payload) === undefined ? {} : { totalTokens: embeddingUsageTotalTokens(payload) as number }),
-      });
-      return vectors;
-    } catch (error) {
-      let failure: EmbeddingRequestError;
-      if (error instanceof EmbeddingRequestError) failure = error;
-      else if (timedOut) failure = new EmbeddingRequestError('embedding-timeout', true);
-      else if (abortedByOuter || aborted(outerSignal)) failure = new EmbeddingRequestError('embedding-aborted', false);
-      else failure = new EmbeddingRequestError('embedding-network-error', true);
-      safeRecord(monitor, {
-        kind: 'embedding',
-        outcome: failure.code === 'embedding-timeout' ? 'timeout' : 'failure',
-        code: failure.code,
-        latencyMs: Date.now() - startedAt,
-      });
-      throw failure;
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      if (onOuterAbort !== undefined && outerSignal !== undefined) outerSignal.removeEventListener('abort', onOuterAbort);
-      try { release?.(); } catch { /* release is best effort */ }
-    }
-  }
-}
-
-function boundedEmbeddingText(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  return Array.from(text).slice(0, limit).join('');
-}
-
-function aborted(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true;
-}
-
-function embeddingUsageTotalTokens(payload: unknown): number | undefined {
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
-  const usage = (payload as { usage?: unknown }).usage;
-  if (usage === null || typeof usage !== 'object' || Array.isArray(usage)) return undefined;
-  const record = usage as Record<string, unknown>;
-  for (const key of ['total_tokens', 'totalTokens', 'prompt_tokens', 'promptTokens']) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
-  }
-  return undefined;
 }
 
 function validateEmbeddingPayload(payload: unknown, expectedCount: number, dimension: number): (readonly number[])[] {
@@ -408,12 +282,6 @@ function validateEmbeddingPayload(payload: unknown, expectedCount: number, dimen
   return ordered as (readonly number[])[];
 }
 
-/** Minimal host credentials seam (`ctx.credentials`); only non-secret facts and per-operation resolution are used. */
-export interface HostCredentialService {
-  resolve?(ref: string): Promise<{ readonly value?: unknown } | undefined>;
-  describe?(ref: string): Promise<{ readonly configured?: unknown } | undefined>;
-}
-
 export interface ExternalEmbeddingServiceTarget {
   setEmbeddingProvider(provider: MemoryEmbeddingProvider | undefined): Promise<unknown>;
 }
@@ -430,100 +298,21 @@ export interface ExternalEmbeddingRuntimeDependencies {
 
 /**
  * Host wiring between the non-sensitive config, the optional credentials service and MemoryService.
- * Availability checks use describe() (never the secret); every real embed operation resolves the ref again.
- * refresh() is serialized and never throws, so credential/config events cannot reject Host listeners.
+ * Shared reconciliation serializes refreshes, checks availability without reading the secret and never rejects Host listeners.
  */
-export class ExternalEmbeddingRuntime {
-  private readonly deps: ExternalEmbeddingRuntimeDependencies;
-  private pending: Promise<void> = Promise.resolve();
-  private active = false;
-  private disposed = false;
-
+export class ExternalEmbeddingRuntime extends ExternalProviderRuntime<SiliconFlowEmbeddingProvider> {
   constructor(deps: ExternalEmbeddingRuntimeDependencies) {
-    this.deps = deps;
-  }
-
-  /** Reconcile the registered provider with the current config and credential availability. */
-  refresh(): Promise<void> {
-    const run = this.pending.then(() => this.apply(), () => this.apply());
-    this.pending = run.then(() => undefined, () => undefined);
-    return run;
-  }
-
-  /** Wait for all refreshes started so far (including event-triggered ones). */
-  idle(): Promise<void> {
-    return this.pending;
-  }
-
-  dispose(): void {
-    this.disposed = true;
-  }
-
-  private async apply(): Promise<void> {
-    if (this.disposed) return;
-    const config = this.deps.getConfig();
-    if (!config.embeddingEnabled || !config.externalInference) {
-      await this.deactivate();
-      return;
-    }
-    let available = false;
-    try {
-      available = await this.credentialAvailable();
-    } catch {
-      available = false;
-    }
-    if (this.disposed) return;
-    if (!available) {
-      await this.deactivate();
-      return;
-    }
-    const provider = new SiliconFlowEmbeddingProvider({
-      getConfig: this.deps.getConfig,
-      resolveCredential: (ref) => this.resolveCredential(ref),
-      ...(this.deps.fetch === undefined ? {} : { fetch: this.deps.fetch }),
-      ...(this.deps.sleep === undefined ? {} : { sleep: this.deps.sleep }),
-      ...(this.deps.monitor === undefined ? {} : { monitor: this.deps.monitor }),
+    super({
+      getConfig: deps.getConfig,
+      getCredentials: deps.getCredentials,
+      env: deps.env,
+      fetch: deps.fetch,
+      sleep: deps.sleep,
+      monitor: deps.monitor,
+      credentialRef: SILICONFLOW_CREDENTIAL_REF,
+      isEnabled: (config) => config.embeddingEnabled && config.externalInference,
+      createProvider: (providerDeps) => new SiliconFlowEmbeddingProvider(providerDeps),
+      setProvider: (provider) => deps.service.setEmbeddingProvider(provider),
     });
-    try {
-      await this.deps.service.setEmbeddingProvider(provider);
-      this.active = true;
-    } catch {
-      this.active = false;
-    }
-  }
-
-  private async deactivate(): Promise<void> {
-    if (!this.active) return;
-    this.active = false;
-    try {
-      await this.deps.service.setEmbeddingProvider(undefined);
-    } catch { /* provider withdrawal is best effort */ }
-  }
-
-  private async credentialAvailable(): Promise<boolean> {
-    const ref = SILICONFLOW_CREDENTIAL_REF;
-    const service = this.deps.getCredentials();
-    if (service !== undefined) {
-      if (typeof service.describe !== 'function') return false;
-      const info = await service.describe(ref);
-      return info !== null && typeof info === 'object' && info.configured === true;
-    }
-    const env = this.deps.env ?? process.env;
-    const value = env[ref];
-    return typeof value === 'string' && value.trim().length > 0;
-  }
-
-  private async resolveCredential(ref: string): Promise<string | undefined> {
-    const service = this.deps.getCredentials();
-    if (service !== undefined) {
-      if (typeof service.resolve !== 'function') return undefined;
-      const resolved = await service.resolve(ref);
-      if (resolved === null || typeof resolved !== 'object') return undefined;
-      const value: unknown = resolved.value;
-      return typeof value === 'string' && value.length > 0 ? value : undefined;
-    }
-    const env = this.deps.env ?? process.env;
-    const value = env[ref];
-    return typeof value === 'string' && value.length > 0 ? value : undefined;
   }
 }
