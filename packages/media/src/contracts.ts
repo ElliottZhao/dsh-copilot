@@ -181,6 +181,12 @@ export interface MediaConfig {
   readonly idleTtlMs?: number | undefined;
   readonly vramSafetyMarginBytes?: number | undefined;
   readonly minFreeDiskBytes?: number | undefined;
+  /** Idle TTL for derived media data (evidence/coverage/indexes/cache). 0 disables TTL expiry; default 30 days. */
+  readonly retentionTtlMs?: number | undefined;
+  /** Automatic maintenance interval (TTL sweep + source invalidation check). 0 disables the scheduler; default 1 hour. */
+  readonly maintenanceIntervalMs?: number | undefined;
+  /** Maximum number of assets inspected by one maintenance run. */
+  readonly maintenanceBatchSize?: number | undefined;
 }
 
 export interface ResolvedMediaConfig {
@@ -249,6 +255,9 @@ export interface ResolvedMediaConfig {
   readonly idleTtlMs: number;
   readonly vramSafetyMarginBytes: number;
   readonly minFreeDiskBytes: number;
+  readonly retentionTtlMs: number;
+  readonly maintenanceIntervalMs: number;
+  readonly maintenanceBatchSize: number;
 }
 
 export const DEFAULT_MEDIA_CONFIG: ResolvedMediaConfig = Object.freeze({
@@ -317,6 +326,9 @@ export const DEFAULT_MEDIA_CONFIG: ResolvedMediaConfig = Object.freeze({
   idleTtlMs: 5 * 60_000,
   vramSafetyMarginBytes: 512 * 1024 * 1024,
   minFreeDiskBytes: 1024 * 1024 * 1024,
+  retentionTtlMs: 30 * 24 * 60 * 60 * 1000,
+  maintenanceIntervalMs: 60 * 60 * 1000,
+  maintenanceBatchSize: 100,
 });
 
 export const MEDIA_OVERVIEW_ABSOLUTE_MAX_ITEMS = 50;
@@ -415,6 +427,9 @@ export function resolveMediaConfig(input: unknown = undefined): ResolvedMediaCon
     idleTtlMs: configInt(raw.idleTtlMs, DEFAULT_MEDIA_CONFIG.idleTtlMs, 20, 24 * 60 * 60_000),
     vramSafetyMarginBytes: configInt(raw.vramSafetyMarginBytes, DEFAULT_MEDIA_CONFIG.vramSafetyMarginBytes, 0, 32 * 1024 * 1024 * 1024),
     minFreeDiskBytes: configInt(raw.minFreeDiskBytes, DEFAULT_MEDIA_CONFIG.minFreeDiskBytes, 0, 1024 * 1024 * 1024 * 1024),
+    retentionTtlMs: configInt(raw.retentionTtlMs, DEFAULT_MEDIA_CONFIG.retentionTtlMs, 0, 3650 * 24 * 60 * 60 * 1000),
+    maintenanceIntervalMs: configInt(raw.maintenanceIntervalMs, DEFAULT_MEDIA_CONFIG.maintenanceIntervalMs, 0, 24 * 60 * 60 * 1000),
+    maintenanceBatchSize: configInt(raw.maintenanceBatchSize, DEFAULT_MEDIA_CONFIG.maintenanceBatchSize, 1, 1000),
   });
 }
 
@@ -931,6 +946,9 @@ export interface MediaStreamCoverage {
 
 export interface MediaCoverageCatalog {
   readonly streams: readonly MediaStreamCoverage[];
+  /** False when the original source is stale/missing and the historical coverage must not be treated as a current observation. */
+  readonly current: boolean;
+  readonly staleReason: string | null;
   readonly note: string;
 }
 
@@ -1297,6 +1315,7 @@ export interface MediaOpenResult {
   readonly indexing: { readonly state: 'structure_only'; readonly heavyAnalysis: false };
   readonly analysis: { readonly status: 'complete' | 'partial'; readonly runs: readonly MediaAnalyzerStatus[] };
   readonly coverage: MediaCoverageCatalog;
+  readonly sourceState: MediaSourceState;
   readonly tasks: readonly MediaTaskSummary[];
   readonly next: readonly string[];
   readonly notice: string;
@@ -1370,6 +1389,7 @@ export interface MediaSpeechEstimate {
 }
 
 export type MediaReadAnalysisStatus =
+  | 'source_unavailable'
   | 'not_requested'
   | 'not_configured'
   | 'covered'
@@ -1635,6 +1655,7 @@ export interface MediaInspectResult {
   readonly planIds: readonly string[];
   readonly imageCapability: MediaImageCapability;
   readonly imageDelivery: 'images' | 'text_degraded' | 'not_requested';
+  readonly sourceState: MediaSourceState;
   readonly notes: readonly string[];
   readonly notice: string;
 }
@@ -1673,6 +1694,7 @@ export interface MediaReadResult {
   readonly reused: boolean;
   readonly reusedFromRequestId: string | null;
   readonly limits: MediaReadLimits;
+  readonly sourceState: MediaSourceState;
   readonly notice: string;
 }
 
@@ -1856,6 +1878,7 @@ export interface MediaSearchResult {
   readonly retrieval: MediaSearchRetrieval;
   /** Semantic index summary when the embedding stage ran; null when it was unavailable before inspection. */
   readonly embeddingIndex: MediaEmbeddingIndexInfo | null;
+  readonly sourceState: MediaSourceState;
   readonly notice: string;
 }
 
@@ -1990,6 +2013,7 @@ export interface MediaOverviewResult {
   readonly truncated: boolean;
   readonly continuation: string | null;
   readonly limits: MediaOverviewLimits;
+  readonly sourceState: MediaSourceState;
   readonly notice: string;
 }
 
@@ -2058,9 +2082,240 @@ export interface MediaServiceStatus {
   readonly features: MediaServiceFeatures;
   readonly counts: MediaServiceCounts;
   readonly storage: { readonly singleFile: true; readonly backend: string; readonly journalMode: string };
+  readonly migration: MediaMigrationDiagnostic;
+  readonly retention: MediaRetentionStatus;
   readonly notice: string;
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// Retention, cleanup, source invalidation, migration diagnostics and consistency (ticket #27)
+// ---------------------------------------------------------------------------------------------------------------
+
+export type MediaSourceAvailability = 'available' | 'stale' | 'missing';
+
+export interface MediaSourceEntryState {
+  readonly sourceId: string;
+  readonly kind: 'local_path' | 'dsh_attachment';
+  readonly availability: 'available' | 'stale' | 'missing';
+  readonly reason: string | null;
+  readonly checkedAt: string | null;
+}
+
+/** Content-free description of whether the original media still matches what the plugin stored. Old evidence is retained as history only. */
+export interface MediaSourceState {
+  readonly contractVersion: MediaContractVersion;
+  readonly mediaId: string;
+  readonly availability: MediaSourceAvailability;
+  readonly current: boolean;
+  readonly reason: string | null;
+  readonly checkedAt: string | null;
+  readonly invalidatedAt: string | null;
+  readonly sources: readonly MediaSourceEntryState[];
+  readonly historicalEvidenceRetained: true;
+  readonly historicalCoverageRetained: true;
+  readonly notice: string;
+}
+
+export interface MediaSourceChange {
+  readonly mediaId: string;
+  readonly availability: MediaSourceAvailability;
+  readonly reason: string | null;
+}
+
+export interface MediaSourceRefreshReport {
+  readonly contractVersion: MediaContractVersion;
+  readonly ok: true;
+  readonly checkedAt: string;
+  readonly mediaId: string | null;
+  readonly checked: number;
+  readonly changed: readonly MediaSourceChange[];
+  readonly states: readonly MediaSourceState[];
+}
+
+export type MediaCleanupTrigger = 'manual' | 'ttl' | 'maintenance';
+
+export interface MediaCleanupRemovedCounts {
+  readonly assets: number;
+  readonly sources: number;
+  readonly streams: number;
+  readonly evidence: number;
+  readonly coverage: number;
+  readonly analysisRuns: number;
+  readonly samplingPlans: number;
+  readonly requests: number;
+  readonly tasks: number;
+  readonly speechJobs: number;
+  readonly diarizationJobs: number;
+  readonly inspectFrames: number;
+  readonly searchDocuments: number;
+  readonly searchIndexMeta: number;
+  readonly embeddingVectors: number;
+  readonly embeddingIndexMeta: number;
+  readonly musicLinks: number;
+}
+
+/** Explicit reminder that forgetting media-derived data never touches the user's original media or host-owned state. */
+export interface MediaCleanupBoundary {
+  readonly originalMediaTouched: false;
+  readonly dshAttachmentsTouched: false;
+  readonly sessionLogsTouched: false;
+  readonly memoryTouched: false;
+  readonly notice: string;
+}
+
+export interface MediaCleanupCacheReport {
+  readonly framesDirectoryExisted: boolean;
+  readonly removedFiles: number;
+  readonly removedBytes: number;
+  readonly failedFiles: number;
+}
+
+export interface MediaCleanupResult {
+  readonly contractVersion: MediaContractVersion;
+  readonly ok: true;
+  readonly auditId: string;
+  readonly mediaId: string;
+  readonly trigger: MediaCleanupTrigger;
+  readonly existed: boolean;
+  readonly alreadyDeleted: boolean;
+  readonly status: 'completed' | 'partial' | 'failed';
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly removed: MediaCleanupRemovedCounts;
+  readonly cache: MediaCleanupCacheReport;
+  readonly boundary: MediaCleanupBoundary;
+  readonly diagnosticCode: MediaErrorCode | null;
+  readonly notice: string;
+}
+
+/** Minimal content-free operation audit: opaque id, time, trigger, counts and diagnostic code only. No media content, text, hash or path. */
+export interface MediaCleanupAuditRecord {
+  readonly auditId: string;
+  readonly mediaId: string;
+  readonly trigger: string;
+  readonly outcome: 'completed' | 'partial' | 'failed';
+  readonly removed: MediaCleanupRemovedCounts;
+  readonly cacheRemovedFiles: number;
+  readonly cacheRemovedBytes: number;
+  readonly diagnosticCode: string | null;
+  readonly startedAt: string;
+  readonly completedAt: string;
+}
+
+export interface MediaMaintenanceFailure {
+  readonly mediaId: string;
+  readonly diagnosticCode: MediaErrorCode;
+  readonly message: string;
+}
+
+export interface MediaMaintenanceRunSummary {
+  readonly runId: string;
+  readonly trigger: 'manual' | 'scheduled';
+  readonly outcome: 'completed' | 'partial' | 'failed' | 'skipped';
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly dryRun: boolean;
+  readonly ttlMs: number;
+  readonly scannedAssets: number;
+  readonly expiredAssetIds: readonly string[];
+  readonly purged: readonly MediaCleanupResult[];
+  readonly failed: readonly MediaMaintenanceFailure[];
+  readonly sourceChanges: readonly MediaSourceChange[];
+  readonly diagnosticCode: MediaErrorCode | null;
+}
+
+export interface MediaMaintenanceStatus {
+  readonly contractVersion: MediaContractVersion;
+  readonly ttlMs: number;
+  readonly scheduler: {
+    readonly configured: boolean;
+    readonly active: boolean;
+    readonly intervalMs: number;
+    readonly startedAt: string | null;
+    readonly stoppedAt: string | null;
+    readonly nextRunAt: string | null;
+    readonly ticks: number;
+  };
+  readonly running: boolean;
+  readonly current: { readonly runId: string; readonly trigger: 'manual' | 'scheduled'; readonly startedAt: string; readonly processedAssets: number; readonly totalAssets: number; readonly activeMediaIds: readonly string[] } | null;
+  /** Per-asset cleanups currently in flight (observable while purgeMedia is awaiting its first microtask). */
+  readonly activeCleanups: readonly { readonly mediaId: string; readonly auditId: string; readonly trigger: MediaCleanupTrigger; readonly startedAt: string }[];
+  readonly lastRun: MediaMaintenanceRunSummary | null;
+  readonly lastCleanup: MediaCleanupResult | null;
+  readonly totals: { readonly runs: number; readonly deletedAssets: number; readonly failedAssets: number; readonly deletedEvidence: number; readonly removedCacheFiles: number; readonly cleanupAuditCount: number };
+  readonly notice: string;
+}
+
+export interface MediaMigrationDiagnostic {
+  readonly contractVersion: MediaContractVersion;
+  readonly state: 'ready' | 'pending' | 'failed';
+  readonly supportedVersion: number;
+  readonly schemaVersion: number;
+  readonly appliedMigrationVersions: readonly number[];
+  readonly pendingMigrations: readonly { readonly version: number; readonly name: string }[];
+  readonly failedMigration: { readonly version: number; readonly name: string; readonly message: string } | null;
+  readonly writeBlocked: boolean;
+  readonly diagnosticCode: MediaErrorCode | null;
+  readonly notice: string;
+}
+
+export interface MediaConsistencyIssue {
+  readonly code: string;
+  readonly mediaId: string | null;
+  readonly severity: 'error' | 'warning';
+  readonly repairable: boolean;
+  readonly detail: string;
+}
+
+export interface MediaConsistencyReport {
+  readonly contractVersion: MediaContractVersion;
+  readonly ok: true;
+  readonly checkedAt: string;
+  readonly healthy: boolean;
+  readonly scope: { readonly mediaId: string | null; readonly assetsChecked: number };
+  readonly sqlite: { readonly integrity: 'ok' | 'failed'; readonly foreignKeyViolations: number };
+  readonly indexes: {
+    readonly search: { readonly checked: number; readonly ready: number; readonly rebuildRequired: number };
+    readonly embedding: { readonly checked: number; readonly ready: number; readonly rebuildRequired: number; readonly configured: boolean };
+  };
+  readonly cache: { readonly frameDirectories: number; readonly orphanDirectories: number; readonly missingFiles: number; readonly orphanFiles: number };
+  readonly issues: readonly MediaConsistencyIssue[];
+  readonly repairable: boolean;
+  readonly notice: string;
+}
+
+export interface MediaConsistencyRepairResult {
+  readonly contractVersion: MediaContractVersion;
+  readonly ok: true;
+  readonly repairedAt: string;
+  readonly mediaId: string | null;
+  readonly repaired: boolean;
+  readonly rebuiltSearchIndexes: readonly string[];
+  readonly rebuiltEmbeddingIndexes: readonly string[];
+  readonly droppedSearchIndexes: readonly string[];
+  readonly droppedEmbeddingIndexes: readonly string[];
+  readonly removedOrphanCacheDirectories: readonly string[];
+  readonly removedOrphanCacheFiles: number;
+  readonly removedOrphanIndexRows: number;
+  readonly skippedEmbeddingIndexes: readonly string[];
+  readonly actions: readonly string[];
+  readonly remainingIssues: readonly MediaConsistencyIssue[];
+  readonly report: MediaConsistencyReport;
+  readonly diagnosticCode: MediaErrorCode | null;
+  readonly notice: string;
+}
+
+export interface MediaRetentionStatus {
+  readonly ttlMs: number;
+  readonly maintenanceIntervalMs: number;
+  readonly maintenanceBatchSize: number;
+  readonly schedulerActive: boolean;
+}
+
+export const MEDIA_CLEANUP_BOUNDARY_NOTICE = 'Cleanup removes only plugin-derived data: media evidence, coverage, sampling plans, request-delivery records, tasks, derived indexes and the plugin frame/temporary cache for the asset. It never deletes or modifies the original media file, DSH attachments, Session logs or the memory ledger.';
+export const MEDIA_SOURCE_STALE_NOTICE = 'The original media source no longer matches the stored content, or it is missing/expired. Earlier evidence and coverage are retained only as historical audit records; they are not current observations and are not used for analysis until a valid source is re-opened.';
+export const MEDIA_RETENTION_NOTICE = 'Derived media data is kept for reuse until the configurable idle TTL expires. Maintenance also checks that original sources still exist and match their recorded content. Cleanup never touches originals, DSH attachments or Session logs.';
 // ---------------------------------------------------------------------------------------------------------------
 // Hardware, runtime and Settings status
 // ---------------------------------------------------------------------------------------------------------------
@@ -2418,6 +2673,13 @@ export interface MediaDownloaderSeam {
   readonly fetch?: MediaFetch | undefined;
 }
 
+export type MediaAttachmentAvailability = 'available' | 'expired' | 'missing' | 'unknown';
+
+/** Host seam that reports whether a DSH attachment reference is still usable for this turn/profile. */
+export interface MediaAttachmentAvailabilityProbe {
+  status(request: { readonly attachmentId: string }): MediaAttachmentAvailability | Promise<MediaAttachmentAvailability>;
+}
+
 export interface MediaDependencies {
   readonly clock?: (() => Date) | undefined;
   /** Opaque ID generator: the returned token is prefixed by the service (e.g. med_/evd_). */
@@ -2437,6 +2699,8 @@ export interface MediaDependencies {
   readonly fetch?: MediaFetch | undefined;
   readonly timers?: MediaTimerApi | undefined;
   readonly budget?: Partial<MediaConfig> | undefined;
+  /** Optional host seam: report expired/missing DSH attachments so the source can be marked stale without touching evidence. */
+  readonly attachmentAvailability?: MediaAttachmentAvailabilityProbe | undefined;
 }
 
 export interface MediaServiceOptions {

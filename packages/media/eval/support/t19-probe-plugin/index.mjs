@@ -23,6 +23,29 @@ export function apply(ctx) {
             res.end(JSON.stringify({ ok: true, present: service !== undefined, status: service && typeof service.getStatus === 'function' ? service.getStatus() : null }));
             return;
           }
+          if (op === 'retention') {
+            const service = ctx.get('copilotMedia');
+            if (!service) { res.statusCode = 404; res.end(JSON.stringify({ ok: false, error: 'no-media-service' })); return; }
+            const action = url.searchParams.get('action') || 'maintenanceStatus';
+            try {
+              if (action === 'maintenanceStatus') res.end(JSON.stringify({ ok: true, value: service.getMaintenanceStatus() }));
+              else if (action === 'migrationStatus') res.end(JSON.stringify({ ok: true, value: service.getMigrationStatus() }));
+              else if (action === 'getStatus') res.end(JSON.stringify({ ok: true, value: service.getStatus() }));
+              else if (action === 'listAudit') res.end(JSON.stringify({ ok: true, value: await service.listCleanupAudit() }));
+              else if (action === 'runMaintenance') res.end(JSON.stringify({ ok: true, value: await service.runMaintenance() }));
+              else if (action === 'checkConsistency') res.end(JSON.stringify({ ok: true, value: await service.checkConsistency() }));
+              else if (action === 'repairConsistency') res.end(JSON.stringify({ ok: true, value: await service.repairConsistency() }));
+              else if (action === 'open') {
+                const path = url.searchParams.get('path') || '';
+                const authorization = { turnId: 'ticket-27-acceptance', localPaths: [path], attachments: [], cwd: null };
+                res.end(JSON.stringify({ ok: true, value: await service.openMedia({ path }, authorization) }));
+              } else if (action === 'purge') res.end(JSON.stringify({ ok: true, value: await service.purgeMedia(url.searchParams.get('mediaId') || '') }));
+              else if (action === 'getSourceState') res.end(JSON.stringify({ ok: true, value: await service.getSourceState(url.searchParams.get('mediaId') || '') }));
+              else if (action === 'refreshSourceState') res.end(JSON.stringify({ ok: true, value: await service.refreshSourceState(url.searchParams.get('mediaId') || '') }));
+              else { res.statusCode = 400; res.end(JSON.stringify({ ok: false, error: 'unknown-retention-action' })); }
+            } catch (error) { res.statusCode = 200; res.end(JSON.stringify({ ok: false, code: error && error.code ? error.code : 'retention-probe-failed', message: String(error && error.message ? error.message : error).slice(0, 300) })); }
+            return;
+          }
           if (op === 'plugins') {
             const manager = ctx.get('pluginManager');
             if (!manager || typeof manager.listPlugins !== 'function') { res.end(JSON.stringify({ ok: true, available: false, plugins: [] })); return; }

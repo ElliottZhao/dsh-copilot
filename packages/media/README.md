@@ -63,11 +63,21 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 - **语义检索 #25**：可选 `MediaEmbeddingAdapter`（真实本地 CLAP combined q8 适配器惰性加载，外部 module/model 快照受控），索引仅由权威证据文本重建；`lexical`/`hybrid`/`semantic` 模式与显式 degraded lexical fallback；embedding 索引维护 API，向量空间隔离与旧模型不混用。模型/运行时同样不随包强装下载。
 - **模型管理 #26**：三档 `light` / `balanced` / `high-quality` 来自阶段 0 证据（非 SLA）；固定 URL/SHA-256/许可证/体积；确认门控下载、进度/取消/重试、安全 ZIP、切换、清理、smoke test；GPU 监督串行/实时 VRAM 余量/空闲 TTL/进程树清理；原媒体/memory 不被清理触碰。精确清单在 [`model-manifest.json`](model-manifest.json)。
 
+
+## 保留、级联清理、来源失效与一致性（#27）
+
+- **TTL 与维护**：`retentionTtlMs`（默认 30 天，0 关闭）、`maintenanceIntervalMs`（默认 1 小时，0 关闭调度）、`maintenanceBatchSize`（默认 100）。`getMaintenanceStatus()` 暴露 scheduler（configured/active/startedAt/stoppedAt/nextRunAt/ticks）、进行中 `current` / `activeCleanups`、`lastRun`、`lastCleanup` 与累计 `totals`；`runMaintenance({dryRun?})` 手动执行 TTL 清扫 + 来源检查；`startMaintenance()` / `stopMaintenance()` 是显式生命周期入口（`apply(ctx, config)` 启动时 start，dispose/close 时 stop 并清掉定时器，无泄漏 timer）。`getStatus().retention` 与 `getStatus().migration` 也暴露该状态。**没有新增第六个工具**：五个 `media_*` 工具不变。
+- **删除/清理级联**：`purgeMedia(mediaId, {trigger?})` 返回 `MediaCleanupResult`（removed 计数、cache 计数、auditId、boundary、diagnosticCode、notice）；旧 `deleteMedia(mediaId)` 保持 `Promise<boolean>` 并做同等全量级联。单事务删除该资产的 media_evidence、media_coverage、sampling_plans、media_requests、media_tasks、speech/diarization jobs、inspect frames 元数据、FTS/embedding 派生行、music link，并物理删除 `cache/inspect/frames/<sha256(mediaId)>` 的真实帧缓存文件；只留下 `media_cleanup_audit`（opaque ids、时间、trigger、计数、诊断码，无内容/哈希/路径）与 `media_tombstones`。**幂等**：重复 purge 返回 `alreadyDeleted:true, existed:false` 且不新增审计。**边界**：`boundary.originalMediaTouched/dshAttachmentsTouched/sessionLogsTouched/memoryTouched` 均为 false，`notice` 明说绝不删改原文件、DSH 附件、Session 日志或 memory 账本；原文件大小/存在性有测试断言。`listCleanupAudit(limit?)` 读审计。**可观察/可诊断**：`getMaintenanceStatus().activeCleanups`（进行中）、`lastCleanup`（完成/失败）、`lastRun.failed[]`、`listCleanupAudit`；部分文件清理失败 -> `status:'partial'` + `diagnosticCode:'MEDIA_WRITE_FAILED'`。
+- **在途派生隔离**：`media_tombstones` 删除代际 + 内存 generation + SQLite 事务内 `assertLiveMedia`（所有证据/覆盖/请求/采样/job/帧/索引写入在事务内重新检查资产仍存活，否则 `MEDIA_NOT_FOUND` 回滚）；`purgeMedia` 会 abort 该媒体在途 speech/diarization/inspect controller；inspect 在 extraction await 后和 commit 前都做 generation 检查，不落孤儿帧文件；语音/标签/说话人晚到结果无法写回已删资产。确定性测试覆盖 delete-vs-inflight speech/inspect 竞态。
+- **来源失效**：`getSourceState(mediaId)` 读已存状态；`refreshSourceState(mediaId)` / `refreshSourceStates({mediaId?})` 对比原文件（存在性、mtime/size、内容哈希）与可注入的 `MediaAttachmentAvailabilityProbe`（DSH 附件过期），把来源/资产标为 `stale` 或 `missing` 并给出原因码（`source_missing`/`source_replaced`/`attachment_expired`/`source_unreadable`）；旧 evidence/coverage 保留为审计信息（`getEvidence` 仍可读，`historicalEvidenceRetained:true`），但 overview/search/read/inspect 先刷新来源状态并以 `MEDIA_SOURCE_NOT_FILE` 拒绝把旧覆盖当作当前观测；每个结果自带 `sourceState`，`coverage.current/staleReason` 明示是否当前。重新打开新路径同内容只新增 source reference（同一资产恢复 available），内容不同（替换）产生新 mediaId/新证据且旧资产保持 stale——绝不静默改写旧证据。打开新内容时同 locator 的旧资产来源立即被标 `source_replaced`。
+- **迁移与一致性**：`CURRENT_MEDIA_SCHEMA_VERSION = 6`，`MEDIA_SCHEMA_MIGRATIONS` 是顺序、连续版本号的冻结清单（v6 `media-retention-cleanup-v6`）。迁移在单事务内顺序执行，失败整体回滚 -> `MEDIA_MIGRATION_FAILED`，服务 `degraded:['store-migration-failed']`，所有后续读写拒绝；`getMigrationStatus()` 给出 `state:'failed'`、`failedMigration{version,name,message}`、`pendingMigrations`、`writeBlocked`。`checkConsistency({mediaId?})` 只读检查 SQLite integrity/foreign_key、FTS/embedding 派生索引状态（复用现有 inspection）、孤儿索引行、frame 缓存缺失/孤儿、source 可用性；`repairConsistency({mediaId?})` 从权威 media_evidence 全量重建 FTS（及已配置的 embedding）索引、删孤儿派生行与孤儿缓存目录/文件，并用 final report 复核。逐资产 `rebuildSearchIndex`/`rebuildEmbeddingIndex`/`dropSearchIndex`/`dropEmbeddingIndex` 既有接口不变。
+
 ## 配置项（起始值，不是 SLA）
 
 - 媒体/语音/抽帧/标签：`sourceMaxBytes=8 GiB`、`toolTimeoutMs=120000`、`probeTimeoutMs=15000`、`structuralTimeoutMs=60000`、`hardwareProbeTimeoutMs=2000`、`overviewDefaultItems=8`、`overviewMaxItems=20`、上述 speech 预算字段、`inspectDefaultFps=1`、`inspectMaxFrames=8`、`inspectMaxDurationMs=30000`、`inspectMaxFramePixels=2073600`、`inspectMaxTotalPixels=16588800`、`inspectMaxFrameBytes=2000000`、`inspectAudioMaxDurationMs=15000`、`inspectTimeoutMs=45000`，以及 `tagEnabled:true`、`tagWindowMs:10240`、`tagAutoConfirmMs:15000`、`tagMaxDurationMsPerRequest:600000`、`tagMaxWindowsPerRequest:60`、`tagWindowTimeoutMs:120000`、`tagMinFreeVramBytes:1 GiB`。
 - 说话人/embedding：#23 speaker 预算（`speakerEnabled`、`speakerAutoConfirmMs`、`speakerWindowMs` 等见契约）与 #25 `embeddingEnabled:true`、`embeddingSemanticWeight:0.35`、`embeddingMinCosine:0.3`、`embeddingMaxDocsPerSearch:500`、`embeddingBatchSize:4`、`embeddingSearchTimeoutMs:60000`。
 - #26：`smokeTimeoutMs=30000`、`downloadTimeoutMs=1800000`、`idleTtlMs=300000`、`vramSafetyMarginBytes=536870912`、`minFreeDiskBytes=1073741824`。均可在宿主配置中覆盖；显存/体积估计来自阶段 0 单次观测，不是性能承诺。
+- #27 保留/维护：`retentionTtlMs=2592000000`（30 天，0 关闭）、`maintenanceIntervalMs=3600000`（1 小时，0 关闭调度）、`maintenanceBatchSize=100`；均为可配置起始值而非 SLA。
 
 ## 测试与验收
 
@@ -76,7 +86,7 @@ DeepSeek Harness 副驾驶的独立媒体证据子插件（workspace 包 `dsh-co
 ```sh
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json        # build
 node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
-node --test packages/media/test/*.test.mjs                                  # 99 pass / 0 fail（#24 合并 #22/#23/#25 后；含 tags/embedding/speakers/inspect/speech 与真实 ffmpeg 小夹具，不含真实模型推理）
+node --test packages/media/test/*.test.mjs                                  # 107 pass / 0 fail（含 #27 retention.test.mjs 8 项；含 tags/embedding/speakers/inspect/speech 与真实 ffmpeg 小夹具，不含真实模型推理）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json
 node packages/media/eval/ticket-21-fts-search.mjs --report docs/implementation/media/ticket-21-fts-search-evidence.json
 node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json

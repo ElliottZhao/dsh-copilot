@@ -1,6 +1,6 @@
 /** MediaService: the public media domain contract behind ctx.copilotMedia. No Cordis/SQLite/file handles escape. */
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import {
   MEDIA_CONTRACT_VERSION,
@@ -176,10 +176,33 @@ import {
   type MediaTaskStatus,
   type MediaTurnAuthorization,
   type MediaUnavailableResult,
+  type MediaAttachmentAvailability,
+  type MediaCleanupAuditRecord,
+  type MediaCleanupCacheReport,
+  type MediaCleanupRemovedCounts,
+  type MediaCleanupResult,
+  type MediaCleanupTrigger,
+  type MediaConsistencyIssue,
+  type MediaConsistencyRepairResult,
+  type MediaConsistencyReport,
+  type MediaMaintenanceFailure,
+  type MediaMaintenanceRunSummary,
+  type MediaMaintenanceStatus,
+  type MediaMigrationDiagnostic,
+  type MediaSourceChange,
+  type MediaSourceEntryState,
+  type MediaSourceRefreshReport,
+  type MediaSourceState,
+  type MediaRetentionStatus,
+  MEDIA_CLEANUP_BOUNDARY_NOTICE,
+  MEDIA_SOURCE_STALE_NOTICE,
+  MEDIA_RETENTION_NOTICE,
   type ResolvedMediaConfig,
 } from './contracts.ts';
 import {
   MediaStore,
+  CURRENT_MEDIA_SCHEMA_VERSION,
+  MEDIA_SCHEMA_MIGRATIONS,
   type MediaAnalysisRunRow,
   type MediaAssetRow,
   type MediaCoverageRow,
@@ -202,6 +225,9 @@ import {
   type MediaMusicWorkRow,
   type MediaMusicRecordingRow,
   type MediaMusicRecordingLinkRow,
+  type MediaSourceRow,
+  type MediaCleanupAuditRow,
+  type MediaMigrationFailureDiagnostic,
 } from './store.ts';
 import { alignmentPayload, canonicalizeDiarizationSegments, computeSpeakerAlignment, summarizeSpeakerPayload, type SpeakerTurnRef } from './speakers.ts';
 import { createManagedSpeechAnalyzer, MEDIA_SPEECH_FALLBACK_ROUTES, MEDIA_SPEECH_ROUTE_POLICY } from './speech.ts';
@@ -464,6 +490,7 @@ interface ResolvedAuthorizedSource {
   readonly attachmentId: string | null;
   readonly displayName: string | null;
   readonly sizeBytes: number;
+  readonly mtimeMs: number;
 }
 
 interface NormalizedProbe {
@@ -693,6 +720,7 @@ export class MediaService {
   private readonly speechJobPromises = new Map<string, Promise<void>>();
   private readonly speechJobControllers = new Map<string, AbortController>();
   private readonly inspectControllers = new Set<AbortController>();
+  private readonly inspectControllersByMedia = new Map<AbortController, string>();
   private readonly inspectPromises = new Set<Promise<unknown>>();
   private closePromise: Promise<void> | undefined;
   private readonly speechSlotWaiters: (() => void)[] = [];
@@ -704,6 +732,21 @@ export class MediaService {
   private activeDiarizationJobs = 0;
   private toolsRegistered = false;
   private closed = false;
+  // ---- Retention / cleanup / source availability state (#27) ----
+  private readonly attachmentAvailability: MediaDependencies['attachmentAvailability'];
+  private migrationFailureDiagnostic: MediaMigrationFailureDiagnostic | null = null;
+  private readonly mediaGenerations = new Map<string, number>();
+  private maintenanceTimer: unknown = undefined;
+  private maintenanceActive = false;
+  private maintenanceStartedAt: string | null = null;
+  private maintenanceStoppedAt: string | null = null;
+  private maintenanceNextRunAt: string | null = null;
+  private maintenanceTicks = 0;
+  private maintenanceRunning = false;
+  private maintenanceCurrent: MediaMaintenanceStatus['current'] = null;
+  private lastMaintenanceRun: MediaMaintenanceRunSummary | null = null;
+  private lastCleanupResult: MediaCleanupResult | null = null;
+  private readonly activeCleanups = new Map<string, { readonly auditId: string; readonly trigger: MediaCleanupTrigger; readonly startedAt: string }>();
 
   constructor(options: MediaServiceOptions) {
     if (!isRecord(options) || typeof options.dataDir !== 'string' || options.dataDir.length === 0) throw invalid('MediaService requires a plugin data directory');
@@ -716,6 +759,7 @@ export class MediaService {
     this.tagAnalyzer = this.dependencies.tagAnalyzer;
     this.embeddingAdapter = this.dependencies.embeddingAdapter;
     this.diarizationAnalyzer = this.dependencies.diarizationAnalyzer;
+    this.attachmentAvailability = this.dependencies.attachmentAvailability;
     const sourceIds = this.dependencies.ids ?? (() => randomUUID());
     this.ids = (prefix: string) => {
       const token = sourceIds(prefix);
@@ -725,10 +769,16 @@ export class MediaService {
     let store: MediaStore | undefined;
     let failureCode: MediaError['code'] | undefined;
     try {
-      store = new MediaStore(join(this.dataDir, MEDIA_DB_FILE_NAME), { busyTimeoutMs: this.config.busyTimeoutMs });
+      store = new MediaStore(join(this.dataDir, MEDIA_DB_FILE_NAME), {
+        busyTimeoutMs: this.config.busyTimeoutMs,
+        onMigrationFailure: (diagnostic) => { this.migrationFailureDiagnostic = diagnostic; },
+      });
     } catch (error) {
       if (error instanceof MediaError) failureCode = error.code;
       else failureCode = 'MEDIA_STORE_UNAVAILABLE';
+      if (failureCode === 'MEDIA_MIGRATION_FAILED' && this.migrationFailureDiagnostic === null) {
+        this.migrationFailureDiagnostic = { version: CURRENT_MEDIA_SCHEMA_VERSION, name: 'migration', message: 'media schema migration failed' };
+      }
       store = undefined;
     }
     this.store = store;
@@ -755,6 +805,8 @@ export class MediaService {
     if (this.tagAnalyzer === undefined) {
       this.tagAnalyzer = createManagedTagAnalyzer(this.dataDir, process.env);
     }
+    // The scheduler is owned by this service; startMaintenance is idempotent and close()/stopMaintenance() clears the timer.
+    if (this.config.maintenanceIntervalMs > 0) this.startMaintenance();
   }
 
   // ---- Host wiring coordination (not media domain rules) ----
@@ -766,6 +818,7 @@ export class MediaService {
   /** Abort downloads/inspect delegations, release runtime processes, clear timers and close the SQLite handle. Idempotent. */
   close(): Promise<void> {
     if (this.closePromise !== undefined) return this.closePromise;
+    this.stopMaintenance();
     this.closed = true;
     for (const controller of this.inspectControllers) {
       try { controller.abort(); } catch { /* best effort */ }
@@ -844,6 +897,7 @@ export class MediaService {
       attachmentId: source.attachmentId,
       displayName: source.displayName,
       sizeBytes: source.sizeBytes,
+      mtimeMs: source.mtimeMs,
     };
     const existing = store.findAssetByHash(contentHash);
     if (existing !== undefined) {
@@ -899,6 +953,7 @@ export class MediaService {
       }
       throw error;
     }
+    try { store.markSourcesReplacedAtLocator(source.kind, source.locator, mediaId, this.nowIso()); } catch { /* source invalidation is best effort at open time and re-checked by maintenance */ }
     this.syncSearchIndexEvidence(mediaId, evidence);
     gate.check();
     const asset = store.getAsset(mediaId);
@@ -929,6 +984,7 @@ export class MediaService {
     const asset = store.getAsset(mediaId);
     if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
     const range = resolveRange(startMs, endMs, asset.duration_ms);
+    const sourceState = await this.ensureCurrentSourceOrThrow(mediaId, store);
     const streamRows = store.listStreams(mediaId);
     const streams = streamRows.map((row) => this.parseStoredStream(row));
     const speechOutcome = await this.maybeAnalyzeSpeech({ mediaId, asset, streams, range, requestedModalities: null, confirm: input.confirm === true, options, gate });
@@ -1104,6 +1160,7 @@ export class MediaService {
       speechCoverage,
       speakerCoverage,
       speechAnalysis,
+      sourceState,
       tagCoverage,
       tagAnalysis,
       speakerAnalysis,
@@ -1135,13 +1192,670 @@ export class MediaService {
 
   /** Public maintenance: remove an asset and every derived row. The original source file is never touched. */
   async deleteMedia(mediaId: string, options: MediaOperationOptions = {}): Promise<boolean> {
+    const result = await this.purgeMedia(mediaId, options);
+    return result.existed;
+  }
+
+  // ---- Public contract: retention, cleanup, source invalidation, migration diagnostics, consistency (#27) ----
+
+  /**
+   * Idempotent transactional cascade for one media asset: evidence, coverage, sampling plans, request/delivery
+   * records, tasks, derived indexes, frame cache metadata and the real per-asset frame cache files are removed.
+   * Only a minimal content-free cleanup audit and a tombstone remain. Never touches originals, DSH attachments or Session logs.
+   */
+  async purgeMedia(mediaId: string, options: MediaOperationOptions & { readonly trigger?: MediaCleanupTrigger } = {}): Promise<MediaCleanupResult> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    const trigger: MediaCleanupTrigger = options.trigger === 'ttl' || options.trigger === 'maintenance' ? options.trigger : 'manual';
+    const auditId = this.ids('cln');
+    const startedAt = this.nowIso();
+    this.activeCleanups.set(id, { auditId, trigger, startedAt });
+    // Yield once so a concurrent observer can see the in-progress cleanup state before the synchronous removal.
+    await Promise.resolve();
+    try {
+      gate.check();
+      this.abortInFlightForMedia(id, store);
+      const deletion = store.deleteMedia(id, { auditId, trigger, startedAt });
+      if (!deletion.deleted) {
+        // Idempotent: a repeat call removes nothing and writes no new audit. A leftover cache directory is still retried.
+        const leftover = this.removeMediaCache(id);
+        const result = this.cleanupResult(id, deletion.auditId, trigger, startedAt, this.nowIso(), deletion.removed,
+          leftover, 'completed', null, false);
+        this.lastCleanupResult = freezeDeep(result);
+        return this.lastCleanupResult;
+      }
+      this.bumpMediaGeneration(id);
+      const cache = this.removeMediaCache(id);
+      const completedAt = this.nowIso();
+      const status: MediaCleanupResult['status'] = cache.failedFiles > 0 ? 'partial' : 'completed';
+      const diagnosticCode: MediaErrorCode | null = cache.failedFiles > 0 ? 'MEDIA_WRITE_FAILED' : null;
+      try {
+        store.finalizeCleanupAudit(auditId, {
+          outcome: status, cacheRemovedFiles: cache.removedFiles, cacheRemovedBytes: cache.removedBytes,
+          diagnosticCode, completedAt,
+        });
+      } catch { /* the audit row already exists; file-cache diagnostics remain in this receipt */ }
+      const result = this.cleanupResult(id, auditId, trigger, startedAt, completedAt, deletion.removed, cache, status, diagnosticCode, true);
+      this.lastCleanupResult = freezeDeep(result);
+      return this.lastCleanupResult;
+    } catch (error) {
+      const mediaError = error instanceof MediaError ? error : new MediaError('MEDIA_WRITE_FAILED', 'media cleanup failed');
+      this.lastCleanupResult = freezeDeep(this.cleanupResult(id, auditId, trigger, startedAt, this.nowIso(),
+        this.emptyCleanupCounts(), this.emptyCacheReport(), 'failed', mediaError.code as MediaErrorCode, false));
+      throw mediaError;
+    } finally {
+      this.activeCleanups.delete(id);
+    }
+  }
+
+  private emptyCleanupCounts(): MediaCleanupRemovedCounts {
+    return { assets: 0, sources: 0, streams: 0, evidence: 0, coverage: 0, analysisRuns: 0, samplingPlans: 0, requests: 0, tasks: 0, speechJobs: 0, diarizationJobs: 0, inspectFrames: 0, searchDocuments: 0, searchIndexMeta: 0, embeddingVectors: 0, embeddingIndexMeta: 0, musicLinks: 0 };
+  }
+
+  private emptyCacheReport(): MediaCleanupCacheReport {
+    return { framesDirectoryExisted: false, removedFiles: 0, removedBytes: 0, failedFiles: 0 };
+  }
+
+  private cleanupBoundary(): MediaCleanupResult['boundary'] {
+    return { originalMediaTouched: false, dshAttachmentsTouched: false, sessionLogsTouched: false, memoryTouched: false, notice: MEDIA_CLEANUP_BOUNDARY_NOTICE };
+  }
+
+  private cleanupResult(
+    mediaId: string, auditId: string, trigger: MediaCleanupTrigger, startedAt: string, completedAt: string,
+    removed: MediaCleanupRemovedCounts, cache: MediaCleanupCacheReport,
+    status: MediaCleanupResult['status'], diagnosticCode: MediaErrorCode | null, existed: boolean,
+  ): MediaCleanupResult {
+    return {
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true, auditId, mediaId, trigger, existed, alreadyDeleted: !existed,
+      status, startedAt, completedAt, removed, cache, boundary: this.cleanupBoundary(), diagnosticCode,
+      notice: 'Cleanup is idempotent transactional and content-free. ' + MEDIA_CLEANUP_BOUNDARY_NOTICE + ' Original media, DSH attachments and Session logs were not touched.',
+    };
+  }
+
+  /** Remove the per-asset frame cache directory (real files). Returns bounded, content-free counters. */
+  private removeMediaCache(mediaId: string): MediaCleanupCacheReport {
+    const dir = this.inspectFramesDir(mediaId);
+    if (!existsSync(dir)) return this.emptyCacheReport();
+    let files: { readonly path: string; readonly bytes: number }[] = [];
+    try { files = this.listFilesRecursive(dir); } catch { files = []; }
+    let failedFiles = 0;
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); } catch { /* counters below reflect the outcome */ }
+    if (existsSync(dir)) failedFiles = Math.max(1, files.length);
+    const removedFiles = failedFiles > 0 ? 0 : files.length;
+    const removedBytes = failedFiles > 0 ? 0 : files.reduce((total, file) => total + file.bytes, 0);
+    return { framesDirectoryExisted: true, removedFiles, removedBytes, failedFiles };
+  }
+
+  private listFilesRecursive(dir: string): { readonly path: string; readonly bytes: number }[] {
+    const out: { readonly path: string; readonly bytes: number }[] = [];
+    const entries = readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...this.listFilesRecursive(full));
+      else {
+        let bytes = 0;
+        try { bytes = statSync(full).size; } catch { bytes = 0; }
+        out.push({ path: full, bytes });
+      }
+    }
+    return out;
+  }
+
+  private bumpMediaGeneration(mediaId: string): number {
+    const next = (this.mediaGenerations.get(mediaId) ?? 0) + 1;
+    this.mediaGenerations.set(mediaId, next);
+    return next;
+  }
+
+  private mediaGeneration(mediaId: string): number {
+    return this.mediaGenerations.get(mediaId) ?? 0;
+  }
+
+  private assertMediaCurrent(mediaId: string, generation: number): void {
+    if (this.closed) throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media service is disposed');
+    const store = this.store;
+    if (store === undefined || store.getAsset(mediaId) === undefined || this.mediaGeneration(mediaId) !== generation) {
+      throw new MediaError('MEDIA_NOT_FOUND', 'the media asset was deleted while this operation was in flight; no result was written');
+    }
+  }
+
+  private abortInFlightForMedia(mediaId: string, store: MediaStore): void {
+    try {
+      for (const job of store.listSpeechJobs(mediaId, 500)) {
+        const controller = this.speechJobControllers.get(job.job_id);
+        if (controller !== undefined) { try { controller.abort(); } catch { /* best effort */ } }
+      }
+    } catch { /* job table may already be gone */ }
+    try {
+      for (const job of store.listDiarizationJobs(mediaId, 500)) {
+        const controller = this.diarizationJobControllers.get(job.job_id);
+        if (controller !== undefined) { try { controller.abort(); } catch { /* best effort */ } }
+      }
+    } catch { /* job table may already be gone */ }
+    for (const [controller, owner] of this.inspectControllersByMedia) {
+      if (owner === mediaId) { try { controller.abort(); } catch { /* best effort */ } }
+    }
+  }
+
+  /** Minimal content-free cleanup audit records (newest first). No media text, hash or path is present. */
+  async listCleanupAudit(limit = 50, options: MediaOperationOptions = {}): Promise<readonly MediaCleanupAuditRecord[]> {
+    createGate(this.clock, options).check();
+    const store = this.requireStore();
+    const parsed: MediaCleanupAuditRecord[] = [];
+    for (const row of store.listCleanupAudit(limit)) {
+      let removed: MediaCleanupRemovedCounts;
+      try { removed = { ...this.emptyCleanupCounts(), ...(JSON.parse(row.removed_json) as Partial<MediaCleanupRemovedCounts>) }; } catch { removed = this.emptyCleanupCounts(); }
+      parsed.push({
+        auditId: row.audit_id, mediaId: row.media_id, trigger: row.trigger,
+        outcome: row.outcome === 'partial' ? 'partial' : (row.outcome === 'failed' ? 'failed' : 'completed'),
+        removed, cacheRemovedFiles: row.cache_removed_files, cacheRemovedBytes: row.cache_removed_bytes,
+        diagnosticCode: row.diagnostic_code, startedAt: row.started_at, completedAt: row.completed_at,
+      });
+    }
+    return freezeDeep(parsed);
+  }
+
+  // ---- Source invalidation (stale / missing) ----
+
+  async getSourceState(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaSourceState> {
     createGate(this.clock, options).check();
     const id = requireString(mediaId, 'mediaId', 128);
-    const deleted = this.requireStore().deleteMedia(id);
-    if (deleted) {
-      try { rmSync(join(this.dataDir, 'cache', 'inspect', 'frames', sha256Text(id)), { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); } catch { /* derived file cache cleanup is best effort */ }
+    const store = this.requireStore();
+    if (store.getAsset(id) === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    return freezeDeep(this.sourceStateDto(store, id));
+  }
+
+  /** Compare recorded source facts (existence, mtime/size, content hash, attachment state) and mark stale/missing. */
+  async refreshSourceState(mediaId: string, options: MediaOperationOptions = {}): Promise<MediaSourceState> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    const asset = store.getAsset(id);
+    if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const outcome = await this.evaluateSourceState(asset, store);
+    gate.check();
+    return freezeDeep(outcome.state);
+  }
+
+  async refreshSourceStates(options: MediaOperationOptions & { readonly mediaId?: string } = {}): Promise<MediaSourceRefreshReport> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const store = this.requireStore();
+    const wanted = options.mediaId === undefined ? undefined : requireString(options.mediaId, 'mediaId', 128);
+    const assets = wanted === undefined ? store.listAssets().slice(0, this.config.maintenanceBatchSize) : [store.getAsset(wanted)].filter((row): row is MediaAssetRow => row !== undefined);
+    if (wanted !== undefined && assets.length === 0) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const states: MediaSourceState[] = [];
+    const changed: MediaSourceChange[] = [];
+    for (const asset of assets) {
+      gate.check();
+      const outcome = await this.evaluateSourceState(asset, store);
+      states.push(outcome.state);
+      if (outcome.changed) changed.push({ mediaId: asset.media_id, availability: outcome.state.availability, reason: outcome.state.reason });
     }
-    return deleted;
+    return freezeDeep({
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true as const, checkedAt: this.nowIso(), mediaId: wanted ?? null,
+      checked: assets.length, changed, states,
+    });
+  }
+
+  private sourceStateDto(store: MediaStore, mediaId: string): MediaSourceState {
+    const asset = store.getAsset(mediaId);
+    if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const availabilityRow = store.getAssetAvailability(mediaId);
+    const raw = availabilityRow?.availability ?? 'available';
+    const availability: MediaSourceState['availability'] = raw === 'stale' || raw === 'missing' ? raw : 'available';
+    const sources: MediaSourceEntryState[] = store.listSources(mediaId).map((row) => ({
+      sourceId: row.source_id, kind: row.kind === 'dsh_attachment' ? 'dsh_attachment' as const : 'local_path' as const,
+      availability: row.availability === 'stale' || row.availability === 'missing' ? row.availability : 'available',
+      reason: row.availability_reason ?? null, checkedAt: row.availability_checked_at ?? null,
+    }));
+    return {
+      contractVersion: MEDIA_CONTRACT_VERSION, mediaId, availability, current: availability === 'available',
+      reason: availabilityRow?.reason ?? null, checkedAt: availabilityRow?.checkedAt ?? null,
+      invalidatedAt: availabilityRow?.invalidatedAt ?? null, sources,
+      historicalEvidenceRetained: true, historicalCoverageRetained: true,
+      notice: availability === 'available'
+        ? 'The recorded source still matches the stored content. Coverage and evidence are current observations.'
+        : MEDIA_SOURCE_STALE_NOTICE,
+    };
+  }
+
+  private async evaluateSourceState(asset: MediaAssetRow, store: MediaStore): Promise<{ readonly changed: boolean; readonly state: MediaSourceState }> {
+    const before = store.getAssetAvailability(asset.media_id);
+    let changed = false;
+    let now: string | undefined;
+    const getNow = (): string => { if (now === undefined) now = this.nowIso(); return now; };
+    const sources = store.listSources(asset.media_id);
+    for (const source of sources) {
+      let availability: 'available' | 'stale' | 'missing' = 'available';
+      let reason: string | null = null;
+      let mtime: number | null = source.mtime_ms;
+      if (source.kind === 'dsh_attachment' && source.attachment_id !== null && this.attachmentAvailability !== undefined) {
+        let probe: MediaAttachmentAvailability = 'unknown';
+        try { probe = await this.attachmentAvailability.status({ attachmentId: source.attachment_id }); } catch { probe = 'unknown'; }
+        if (probe === 'expired') { availability = 'stale'; reason = 'attachment_expired'; }
+        else if (probe === 'missing') { availability = 'missing'; reason = 'attachment_missing'; }
+      }
+      if (availability === 'available') {
+        let stat: ReturnType<typeof statSync> | undefined;
+        try { stat = statSync(source.locator); } catch { stat = undefined; }
+        if (stat === undefined || !stat.isFile()) { availability = 'missing'; reason = 'source_missing'; }
+        else {
+          const statMtime = Math.trunc(stat.mtimeMs);
+          if (source.mtime_ms !== null && source.mtime_ms === statMtime && source.size_bytes === stat.size) {
+            mtime = statMtime;
+          } else {
+            let hash: string | null = null;
+            try { hash = await sha256File(source.locator); } catch { hash = null; }
+            if (hash === null) { availability = 'stale'; reason = 'source_unreadable'; }
+            else if (hash !== asset.content_hash) { availability = 'stale'; reason = 'source_replaced'; }
+            else { mtime = statMtime; }
+          }
+        }
+      }
+      if (source.availability !== availability || (source.availability_reason ?? null) !== reason || (mtime !== null && source.mtime_ms !== mtime)) {
+        store.updateSourceAvailability(source.source_id, availability, reason, getNow(), mtime);
+        changed = true;
+      }
+    }
+    if (changed || before === undefined || before.availability !== 'available') {
+      const after = store.refreshAssetAvailability(asset.media_id, getNow());
+      if (before === undefined || before.availability !== after.availability || before.reason !== after.reason) changed = true;
+    }
+    return { changed, state: this.sourceStateDto(store, asset.media_id) };
+  }
+
+  /** Refresh the source availability and refuse current-observation operations when stale/missing. */
+  private async ensureCurrentSourceOrThrow(mediaId: string, store: MediaStore): Promise<MediaSourceState> {
+    const asset = store.getAsset(mediaId);
+    if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const outcome = await this.evaluateSourceState(asset, store);
+    if (outcome.state.availability !== 'available') {
+      const reason = outcome.state.reason ?? 'source_missing';
+      throw new MediaError('MEDIA_SOURCE_NOT_FILE', 'original media source is ' + outcome.state.availability + ' (' + reason + '); earlier evidence and coverage are retained only as historical audit records and are not current observations. Re-open a valid source to create a new reference/version.');
+    }
+    return outcome.state;
+  }
+
+  // ---- Maintenance scheduler and TTL retention ----
+
+  startMaintenance(): void {
+    if (this.closed || this.maintenanceActive || this.config.maintenanceIntervalMs <= 0) return;
+    this.maintenanceActive = true;
+    this.maintenanceStartedAt = this.nowIso();
+    this.maintenanceStoppedAt = null;
+    this.scheduleNextMaintenanceTick();
+  }
+
+  stopMaintenance(): void {
+    if (!this.maintenanceActive && this.maintenanceTimer === undefined) return;
+    this.maintenanceActive = false;
+    this.maintenanceStoppedAt = this.nowIso();
+    this.maintenanceNextRunAt = null;
+    if (this.maintenanceTimer !== undefined) {
+      this.clearMaintenanceHandle(this.maintenanceTimer);
+      this.maintenanceTimer = undefined;
+    }
+  }
+
+  private setMaintenanceTimeout(callback: () => void, ms: number): unknown {
+    const timers = this.dependencies.timers;
+    if (timers !== undefined) return timers.setTimeout(callback, ms);
+    const handle = setTimeout(callback, ms) as unknown as { unref?: () => void };
+    try { handle.unref?.(); } catch { /* not available in this runtime */ }
+    return handle;
+  }
+
+  private clearMaintenanceHandle(handle: unknown): void {
+    const timers = this.dependencies.timers;
+    if (timers !== undefined) { try { timers.clearTimeout(handle); } catch { /* best effort */ } return; }
+    try { clearTimeout(handle as ReturnType<typeof setTimeout>); } catch { /* best effort */ }
+  }
+
+  private scheduleNextMaintenanceTick(): void {
+    if (!this.maintenanceActive || this.closed) return;
+    const interval = this.config.maintenanceIntervalMs;
+    this.maintenanceNextRunAt = new Date(this.clock().getTime() + interval).toISOString();
+    const handle = this.setMaintenanceTimeout(() => {
+      if (this.maintenanceTimer === handle) this.maintenanceTimer = undefined;
+      this.onMaintenanceTick();
+    }, interval);
+    this.maintenanceTimer = handle;
+  }
+
+  private onMaintenanceTick(): void {
+    if (!this.maintenanceActive || this.closed) return;
+    this.maintenanceTicks += 1;
+    this.maintenanceNextRunAt = null;
+    void (async () => {
+      try { if (!this.maintenanceRunning) await this.runMaintenanceInternal('scheduled', {}); } catch { /* the failed run is recorded in lastRun when possible */ }
+      finally { if (this.maintenanceActive && !this.closed) this.scheduleNextMaintenanceTick(); }
+    })();
+  }
+
+  /** Manual TTL sweep + source invalidation check. dryRun only reports which assets would expire. */
+  async runMaintenance(options: MediaOperationOptions & { readonly dryRun?: boolean } = {}): Promise<MediaMaintenanceRunSummary> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    return await this.runMaintenanceInternal('manual', { ...options, gate });
+  }
+
+  private async runMaintenanceInternal(trigger: 'manual' | 'scheduled', options: MediaOperationOptions & { readonly dryRun?: boolean; readonly gate?: OperationGate }): Promise<MediaMaintenanceRunSummary> {
+    if (this.closed) throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media service is disposed');
+    if (this.maintenanceRunning) throw new MediaError('MEDIA_BUSY', 'a media maintenance run is already active');
+    const store = this.requireStore();
+    const runId = this.ids('mnt');
+    const startedAt = this.nowIso();
+    const dryRun = options.dryRun === true;
+    const ttlMs = this.config.retentionTtlMs;
+    const expiredAssetIds: string[] = [];
+    const purged: MediaCleanupResult[] = [];
+    const failed: MediaMaintenanceFailure[] = [];
+    const sourceChanges: MediaSourceChange[] = [];
+    let scannedAssets = 0;
+    this.maintenanceRunning = true;
+    this.maintenanceCurrent = { runId, trigger, startedAt, processedAssets: 0, totalAssets: 0, activeMediaIds: [] };
+    let outcome: MediaMaintenanceRunSummary['outcome'] = 'completed';
+    let diagnosticCode: MediaErrorCode | null = null;
+    try {
+      const assets = store.listAssets().slice(0, this.config.maintenanceBatchSize);
+      this.maintenanceCurrent = { ...this.maintenanceCurrent, totalAssets: assets.length };
+      for (const listed of assets) {
+        options.gate?.check();
+        scannedAssets += 1;
+        let asset = store.getAsset(listed.media_id);
+        if (asset === undefined) continue;
+        if (!dryRun) {
+          try {
+            const outcomeState = await this.evaluateSourceState(asset, store);
+            if (outcomeState.changed) sourceChanges.push({ mediaId: asset.media_id, availability: outcomeState.state.availability, reason: outcomeState.state.reason });
+          } catch (error) {
+            const code: MediaErrorCode = error instanceof MediaError ? error.code as MediaErrorCode : 'MEDIA_WRITE_FAILED';
+            failed.push({ mediaId: asset.media_id, diagnosticCode: code, message: 'source availability check failed' });
+          }
+          asset = store.getAsset(listed.media_id);
+          if (asset === undefined) continue;
+        }
+        if (ttlMs > 0) {
+          const last = Date.parse(asset.updated_at);
+          if (Number.isFinite(last) && this.clock().getTime() - last >= ttlMs) {
+            expiredAssetIds.push(listed.media_id);
+            if (!dryRun) {
+              try { purged.push(await this.purgeMedia(listed.media_id, { trigger: 'ttl', ...(options.signal === undefined ? {} : { signal: options.signal }) })); }
+              catch (error) {
+                const code: MediaErrorCode = error instanceof MediaError ? error.code as MediaErrorCode : 'MEDIA_WRITE_FAILED';
+                failed.push({ mediaId: listed.media_id, diagnosticCode: code, message: 'ttl cleanup failed' });
+              }
+            }
+          }
+        }
+        this.maintenanceCurrent = { ...this.maintenanceCurrent, processedAssets: scannedAssets };
+      }
+      if (failed.length > 0) {
+        outcome = (purged.length > 0 || sourceChanges.length > 0) ? 'partial' : 'failed';
+        diagnosticCode = failed[0]!.diagnosticCode;
+      }
+    } catch (error) {
+      outcome = 'failed';
+      diagnosticCode = error instanceof MediaError ? error.code as MediaErrorCode : 'MEDIA_WRITE_FAILED';
+      throw error;
+    } finally {
+      this.maintenanceRunning = false;
+      this.maintenanceCurrent = null;
+      const summary: MediaMaintenanceRunSummary = {
+        runId, trigger, outcome, startedAt, completedAt: this.nowIso(), dryRun, ttlMs, scannedAssets,
+        expiredAssetIds, purged, failed, sourceChanges, diagnosticCode,
+      };
+      this.lastMaintenanceRun = freezeDeep(summary);
+    }
+    return this.lastMaintenanceRun as MediaMaintenanceRunSummary;
+  }
+
+  getMaintenanceStatus(): MediaMaintenanceStatus {
+    const store = this.closed ? undefined : this.store;
+    let audits: MediaCleanupAuditRow[] = [];
+    try { audits = store === undefined ? [] : store.listCleanupAudit(500); } catch { audits = []; }
+    const sumCounts = (pick: (audit: MediaCleanupAuditRow, removed: MediaCleanupRemovedCounts) => number): number => audits.reduce((total, row) => {
+      let removed: MediaCleanupRemovedCounts;
+      try { removed = { ...this.emptyCleanupCounts(), ...(JSON.parse(row.removed_json) as Partial<MediaCleanupRemovedCounts>) }; } catch { removed = this.emptyCleanupCounts(); }
+      return total + pick(row, removed);
+    }, 0);
+    const totals = {
+      runs: audits.length,
+      deletedAssets: audits.filter((row) => row.outcome === 'completed' || row.outcome === 'partial').length,
+      failedAssets: audits.filter((row) => row.outcome === 'failed').length,
+      deletedEvidence: sumCounts((_row, removed) => removed.evidence),
+      removedCacheFiles: audits.reduce((total, row) => total + row.cache_removed_files, 0),
+      cleanupAuditCount: store === undefined ? 0 : store.countCleanupAudit(),
+    };
+    const status: MediaMaintenanceStatus = {
+      contractVersion: MEDIA_CONTRACT_VERSION, ttlMs: this.config.retentionTtlMs,
+      scheduler: {
+        configured: this.config.maintenanceIntervalMs > 0, active: this.maintenanceActive, intervalMs: this.config.maintenanceIntervalMs,
+        startedAt: this.maintenanceStartedAt, stoppedAt: this.maintenanceStoppedAt, nextRunAt: this.maintenanceNextRunAt, ticks: this.maintenanceTicks,
+      },
+      running: this.maintenanceRunning, current: this.maintenanceCurrent,
+      activeCleanups: [...this.activeCleanups.entries()].map(([mediaId, active]) => ({ mediaId, auditId: active.auditId, trigger: active.trigger, startedAt: active.startedAt })),
+      lastRun: this.lastMaintenanceRun, lastCleanup: this.lastCleanupResult, totals,
+      notice: MEDIA_RETENTION_NOTICE + ' Cleanup never touches originals, DSH attachments or Session logs.',
+    };
+    return freezeDeep(status);
+  }
+
+  // ---- Consistency check and repair (public maintenance entry) ----
+
+  /** Read-only consistency report: SQLite, derived FTS/embedding indexes, frame cache and source availability. */
+  async checkConsistency(options: MediaOperationOptions & { readonly mediaId?: string } = {}): Promise<MediaConsistencyReport> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const store = this.requireStore();
+    const wanted = options.mediaId === undefined ? undefined : requireString(options.mediaId, 'mediaId', 128);
+    const allAssets = store.listAssets();
+    const assets = wanted === undefined ? allAssets : allAssets.filter((asset) => asset.media_id === wanted);
+    if (wanted !== undefined && assets.length === 0) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const issues: MediaConsistencyIssue[] = [];
+    let integrity = 'ok' as 'ok' | 'failed';
+    try {
+      const lines = store.pragmaIntegrityCheck();
+      if (lines.length !== 1 || lines[0] !== 'ok') {
+        integrity = 'failed';
+        issues.push({ code: 'sqlite_integrity_failed', mediaId: null, severity: 'error', repairable: false, detail: 'SQLite integrity_check reported a problem' });
+      }
+    } catch { integrity = 'failed'; issues.push({ code: 'sqlite_integrity_failed', mediaId: null, severity: 'error', repairable: false, detail: 'SQLite integrity_check could not be read' }); }
+    let foreignKeyViolations = 0;
+    try { foreignKeyViolations = store.pragmaForeignKeyViolations(); } catch { foreignKeyViolations = -1; }
+    if (foreignKeyViolations > 0) issues.push({ code: 'sqlite_foreign_key_violation', mediaId: null, severity: 'error', repairable: false, detail: 'foreign_key_check reported ' + foreignKeyViolations + ' issue(s)' });
+    let searchChecked = 0; let searchReady = 0; let searchRebuildRequired = 0;
+    let embeddingChecked = 0; let embeddingReady = 0; let embeddingRebuildRequired = 0;
+    const embeddingConfigured = this.config.embeddingEnabled && this.embeddingAdapter !== undefined;
+    for (const asset of assets) {
+      gate.check();
+      const expected = this.expectedSearchDocs(asset.media_id);
+      const inspection = this.inspectSearchIndexState(asset.media_id, expected);
+      searchChecked += 1;
+      if (inspection.state === 'ready' || expected.length === 0) searchReady += 1;
+      else {
+        searchRebuildRequired += 1;
+        issues.push({ code: 'search_index_' + inspection.state, mediaId: asset.media_id, severity: 'warning', repairable: true, detail: 'derived FTS index: ' + (inspection.reason ?? inspection.state) });
+      }
+      if (embeddingConfigured) {
+        try {
+          const es = await this.getEmbeddingIndexStatus(asset.media_id, options);
+          embeddingChecked += 1;
+          if (es.ready || es.expectedDocuments === 0) embeddingReady += 1;
+          else if (es.state !== 'disabled' && es.state !== 'unconfigured') {
+            embeddingRebuildRequired += 1;
+            issues.push({ code: 'embedding_index_' + es.state, mediaId: asset.media_id, severity: 'warning', repairable: true, detail: 'derived embedding index: ' + (es.reason ?? es.state) });
+          }
+        } catch { embeddingRebuildRequired += 1; issues.push({ code: 'embedding_index_unreadable', mediaId: asset.media_id, severity: 'warning', repairable: true, detail: 'derived embedding index status could not be read' }); }
+      }
+      const availability = store.getAssetAvailability(asset.media_id);
+      if (availability !== undefined && availability.availability !== 'available') {
+        issues.push({ code: 'source_' + availability.availability, mediaId: asset.media_id, severity: 'warning', repairable: true, detail: 'source availability is ' + availability.availability + ' (' + (availability.reason ?? 'unknown') + ')' });
+      }
+    }
+    // Orphan derived index rows (their authoritative asset no longer exists).
+    const derivedIds = store.listDerivedIndexMediaIds();
+    const knownIds = new Set(allAssets.map((asset) => asset.media_id));
+    const orphanSearchIds = [...new Set([...derivedIds.searchDocuments, ...derivedIds.searchMeta])].filter((id) => !knownIds.has(id));
+    const orphanEmbeddingIds = [...new Set([...derivedIds.embeddingVectors, ...derivedIds.embeddingMeta])].filter((id) => !knownIds.has(id));
+    if (orphanSearchIds.length > 0) issues.push({ code: 'orphan_search_index_rows', mediaId: null, severity: 'warning', repairable: true, detail: orphanSearchIds.length + ' orphan search index media id(s)' });
+    if (orphanEmbeddingIds.length > 0) issues.push({ code: 'orphan_embedding_index_rows', mediaId: null, severity: 'warning', repairable: true, detail: orphanEmbeddingIds.length + ' orphan embedding index media id(s)' });
+    // Frame cache consistency.
+    const cacheRoot = join(this.dataDir, 'cache', 'inspect', 'frames');
+    let frameDirectories = 0; let orphanDirectories = 0; let missingFiles = 0; let orphanFiles = 0;
+    const shaToAsset = new Map(allAssets.map((asset) => [sha256Text(asset.media_id), asset.media_id]));
+    if (existsSync(cacheRoot)) {
+      let entries: import('node:fs').Dirent[] = [];
+      try { entries = readdirSync(cacheRoot, { withFileTypes: true }) as unknown as import('node:fs').Dirent[]; } catch { entries = []; }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        frameDirectories += 1;
+        if (!shaToAsset.has(entry.name)) {
+          orphanDirectories += 1;
+          if (issues.length < 500) issues.push({ code: 'orphan_cache_directory', mediaId: null, severity: 'warning', repairable: true, detail: 'frame cache directory has no live media asset' });
+        }
+      }
+    }
+    const rowsByMedia = new Map<string, Set<string>>();
+    for (const row of store.listAllInspectFrameRows()) {
+      const set = rowsByMedia.get(row.media_id) ?? new Set<string>();
+      set.add(row.file_name);
+      rowsByMedia.set(row.media_id, set);
+    }
+    for (const asset of assets) {
+      const dir = this.inspectFramesDir(asset.media_id);
+      if (!existsSync(dir)) {
+        const expectedRows = rowsByMedia.get(asset.media_id);
+        if (expectedRows !== undefined && expectedRows.size > 0) missingFiles += expectedRows.size;
+        continue;
+      }
+      let files: { readonly path: string; readonly bytes: number }[] = [];
+      try { files = this.listFilesRecursive(dir); } catch { files = []; }
+      const names = new Set(files.map((file) => file.path.slice(dir.length + 1)));
+      const expectedRows = rowsByMedia.get(asset.media_id) ?? new Set<string>();
+      for (const name of expectedRows) if (!names.has(name)) { missingFiles += 1; if (issues.length < 500) issues.push({ code: 'inspect_frame_file_missing', mediaId: asset.media_id, severity: 'warning', repairable: false, detail: 'frame cache metadata references a file that is missing' }); }
+      for (const name of names) if (!expectedRows.has(name)) { orphanFiles += 1; if (issues.length < 500) issues.push({ code: 'orphan_cache_file', mediaId: asset.media_id, severity: 'warning', repairable: true, detail: 'frame cache file has no metadata row' }); }
+      if (missingFiles > 0 && issues.length >= 500) break;
+    }
+    const healthy = issues.length === 0;
+    const report: MediaConsistencyReport = {
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true, checkedAt: this.nowIso(), healthy,
+      scope: { mediaId: wanted ?? null, assetsChecked: assets.length },
+      sqlite: { integrity, foreignKeyViolations: Math.max(0, foreignKeyViolations) },
+      indexes: {
+        search: { checked: searchChecked, ready: searchReady, rebuildRequired: searchRebuildRequired },
+        embedding: { checked: embeddingChecked, ready: embeddingReady, rebuildRequired: embeddingRebuildRequired, configured: embeddingConfigured },
+      },
+      cache: { frameDirectories, orphanDirectories, missingFiles, orphanFiles },
+      issues, repairable: issues.some((issue) => issue.repairable),
+      notice: healthy
+        ? 'Media store consistency check passed: sqlite integrity, derived indexes and frame cache are consistent with authoritative evidence.'
+        : 'Consistency issues were found. Derived FTS/embedding indexes and orphan cache entries can be rebuilt from authoritative media evidence; missing frame files are not repairable from evidence.',
+    };
+    return freezeDeep(report);
+  }
+
+  /** Rebuild derived indexes (FTS and, when configured, embedding) from authoritative evidence; drop orphan index rows and orphan cache entries. */
+  async repairConsistency(options: MediaOperationOptions & { readonly mediaId?: string } = {}): Promise<MediaConsistencyRepairResult> {
+    const gate = createGate(this.clock, options);
+    gate.check();
+    const store = this.requireStore();
+    const wanted = options.mediaId === undefined ? undefined : requireString(options.mediaId, 'mediaId', 128);
+    const allAssets = store.listAssets();
+    const assets = wanted === undefined ? allAssets : allAssets.filter((asset) => asset.media_id === wanted);
+    if (wanted !== undefined && assets.length === 0) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const actions: string[] = [];
+    const rebuiltSearchIndexes: string[] = [];
+    const rebuiltEmbeddingIndexes: string[] = [];
+    const skippedEmbeddingIndexes: string[] = [];
+    const removedOrphanCacheDirectories: string[] = [];
+    let removedOrphanCacheFiles = 0;
+    let removedOrphanIndexRows = 0;
+    try {
+      const purged = store.purgeOrphanIndexRows();
+      removedOrphanIndexRows = purged.searchDocuments + purged.searchMeta + purged.embeddingVectors + purged.embeddingMeta;
+      if (removedOrphanIndexRows > 0) actions.push('removed-orphan-index-rows:' + removedOrphanIndexRows);
+    } catch { actions.push('orphan-index-purge-failed'); }
+    const cacheRoot = join(this.dataDir, 'cache', 'inspect', 'frames');
+    const shaToAsset = new Map(allAssets.map((asset) => [sha256Text(asset.media_id), asset.media_id]));
+    if (existsSync(cacheRoot)) {
+      let entries: import('node:fs').Dirent[] = [];
+      try { entries = readdirSync(cacheRoot, { withFileTypes: true }) as unknown as import('node:fs').Dirent[]; } catch { entries = []; }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || shaToAsset.has(entry.name)) continue;
+        try { rmSync(join(cacheRoot, entry.name), { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); removedOrphanCacheDirectories.push(entry.name); actions.push('removed-orphan-cache-directory'); } catch { actions.push('orphan-cache-directory-remove-failed'); }
+      }
+    }
+    for (const asset of assets) {
+      gate.check();
+      const expected = this.expectedSearchDocs(asset.media_id);
+      const inspection = this.inspectSearchIndexState(asset.media_id, expected);
+      if (inspection.state !== 'ready') {
+        try { this.rebuildSearchIndexNow(asset.media_id, expected); rebuiltSearchIndexes.push(asset.media_id); actions.push('rebuilt-search-index:' + asset.media_id); }
+        catch { actions.push('search-index-rebuild-failed:' + asset.media_id); }
+      }
+      // remove orphan files in this asset's cache directory
+      const dir = this.inspectFramesDir(asset.media_id);
+      if (existsSync(dir)) {
+        let files: { readonly path: string; readonly bytes: number }[] = [];
+        try { files = this.listFilesRecursive(dir); } catch { files = []; }
+        const expectedNames = new Set(store.listInspectFrameEvidence(asset.media_id).map((row) => row.file_name));
+        for (const file of files) {
+          if (expectedNames.has(file.path.slice(dir.length + 1))) continue;
+          try { unlinkSync(file.path); removedOrphanCacheFiles += 1; actions.push('removed-orphan-cache-file'); } catch { actions.push('orphan-cache-file-remove-failed'); }
+        }
+      }
+      try { await this.evaluateSourceState(asset, store); actions.push('refreshed-source-state:' + asset.media_id); } catch { actions.push('source-state-refresh-failed:' + asset.media_id); }
+    }
+    if (this.config.embeddingEnabled && this.embeddingAdapter !== undefined) {
+      for (const asset of assets) {
+        try {
+          const es = await this.getEmbeddingIndexStatus(asset.media_id, options);
+          if (es.state === 'ready' || es.state === 'disabled' || es.state === 'unconfigured') continue;
+          await this.rebuildEmbeddingIndex(asset.media_id, options);
+          rebuiltEmbeddingIndexes.push(asset.media_id); actions.push('rebuilt-embedding-index:' + asset.media_id);
+        } catch { skippedEmbeddingIndexes.push(asset.media_id); actions.push('embedding-index-rebuild-skipped:' + asset.media_id); }
+      }
+    } else if (assets.length > 0) actions.push('embedding-index-not-configured');
+    gate.check();
+    const report = await this.checkConsistency(options);
+    const result: MediaConsistencyRepairResult = {
+      contractVersion: MEDIA_CONTRACT_VERSION, ok: true, repairedAt: this.nowIso(), mediaId: wanted ?? null,
+      repaired: report.healthy, rebuiltSearchIndexes, rebuiltEmbeddingIndexes, droppedSearchIndexes: [], droppedEmbeddingIndexes: [],
+      removedOrphanCacheDirectories, removedOrphanCacheFiles, removedOrphanIndexRows, skippedEmbeddingIndexes,
+      actions, remainingIssues: report.issues, report, diagnosticCode: report.healthy ? null : 'MEDIA_WRITE_FAILED',
+      notice: report.healthy
+        ? 'Consistency repair finished. Authoritative evidence was never modified; derived indexes and cache were rebuilt from it.'
+        : 'Consistency repair finished with remaining non-repairable issues; see remainingIssues.',
+    };
+    return freezeDeep(result);
+  }
+
+  getMigrationStatus(): MediaMigrationDiagnostic {
+    const store = this.closed ? undefined : this.store;
+    const failed = this.migrationFailureDiagnostic;
+    const schemaVersion = store?.schemaVersion ?? (failed === null ? 0 : Math.max(0, failed.version - 1));
+    const state: MediaMigrationDiagnostic['state'] = store !== undefined ? 'ready' : (failed !== null || this.failureCode === 'MEDIA_MIGRATION_FAILED' ? 'failed' : 'pending');
+    const applied = state === 'ready' ? MEDIA_SCHEMA_MIGRATIONS.filter((m) => m.version <= schemaVersion).map((m) => m.version) : [];
+    const pending = MEDIA_SCHEMA_MIGRATIONS.filter((m) => m.version > schemaVersion).map((m) => ({ version: m.version, name: m.name }));
+    return freezeDeep({
+      contractVersion: MEDIA_CONTRACT_VERSION, state, supportedVersion: CURRENT_MEDIA_SCHEMA_VERSION, schemaVersion,
+      appliedMigrationVersions: applied, pendingMigrations: pending,
+      failedMigration: failed === null ? null : { version: failed.version, name: failed.name, message: failed.message },
+      writeBlocked: store === undefined,
+      diagnosticCode: state === 'failed' ? 'MEDIA_MIGRATION_FAILED' : null,
+      notice: state === 'failed'
+        ? 'The media schema migration failed; writes are refused. Existing media data and indexes are unchanged. Repair or restore the store before retrying.'
+        : (state === 'pending' ? 'The media store is not open.' : 'The media schema is at the supported ordered migration version.'),
+    });
+  }
+
+  private retentionStatus(): MediaRetentionStatus {
+    return { ttlMs: this.config.retentionTtlMs, maintenanceIntervalMs: this.config.maintenanceIntervalMs, maintenanceBatchSize: this.config.maintenanceBatchSize, schedulerActive: this.maintenanceActive };
   }
 
   async listTasks(options: MediaOperationOptions = {}): Promise<readonly MediaTaskSummary[]> {
@@ -1250,6 +1964,7 @@ export class MediaService {
     if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
     const durationMs = asset.duration_ms;
     const range = resolveRange(startMs, endMs, durationMs);
+    const sourceState = await this.ensureCurrentSourceOrThrow(mediaId, store);
     const streams = store.listStreams(mediaId).map((row) => this.parseStoredStream(row));
     const streamsById = new Map(streams.map((stream) => [stream.streamId, stream]));
     const coverageRows = store.listCoverage(mediaId);
@@ -1552,7 +2267,7 @@ export class MediaService {
       limits: { items: limit, defaultItems: MEDIA_SEARCH_DEFAULT_ITEMS, maxItems: MEDIA_SEARCH_MAX_ITEMS, maxChars, usedChars, excerptMaxChars: MEDIA_SEARCH_EXCERPT_MAX_CHARS },
       requested, coverage, coverageStatement, coverageUnknown: !coverage.complete || (speakerCoverage !== null && !speakerCoverage.complete),
       speakerCoverage, speakerCoverageStatement, index: indexInfo,
-      retrieval, embeddingIndex: embeddingIndexInfo, notice: MEDIA_SEARCH_NOTICE,
+      retrieval, embeddingIndex: embeddingIndexInfo, sourceState, notice: MEDIA_SEARCH_NOTICE,
     };
     if (options.signal?.aborted === true) throw new MediaError('MEDIA_CANCELLED', 'operation was cancelled');
     // If the optional embedding stage consumed the whole budget and degraded to lexical, keep the
@@ -2244,6 +2959,8 @@ export class MediaService {
     if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
     const durationMs = asset.duration_ms;
     const range = resolveRange(input.startMs, input.endMs, durationMs);
+    const sourceState = await this.ensureCurrentSourceOrThrow(mediaId, store);
+    const inspectGeneration = this.mediaGeneration(mediaId);
     const streams = store.listStreams(mediaId).map((row) => this.parseStoredStream(row));
     const streamById = new Map(streams.map((stream) => [stream.streamId, stream]));
     const rawModalities = input.modalities;
@@ -2273,6 +2990,7 @@ export class MediaService {
     const effectiveOptions: MediaOperationOptions = { ...options, signal: inspectController.signal };
     const gate = createGate(this.clock, effectiveOptions);
     this.inspectControllers.add(inspectController);
+    this.inspectControllersByMedia.set(inspectController, mediaId);
     const operation = (async (): Promise<MediaInspectResult> => {
       const requestId = this.ids('req');
       try {
@@ -2427,6 +3145,7 @@ export class MediaService {
                 throw new MediaError('MEDIA_EXTRACT_FAILED', 'local frame extraction failed');
               }
               gate.check();
+              this.assertMediaCurrent(mediaId, inspectGeneration);
               if (Array.isArray(extraction.missing)) {
                 for (const item of extraction.missing) {
                   if (!isRecord(item) || !isInt(item.targetMs) || typeof item.code !== 'string' || typeof item.reason !== 'string') continue;
@@ -2695,6 +3414,7 @@ export class MediaService {
         };
         const writtenFiles: string[] = [];
         let framesDir: string | undefined;
+        this.assertMediaCurrent(mediaId, inspectGeneration);
         try {
           if (pendingFrameFiles.length > 0) {
             framesDir = this.inspectFramesDir(mediaId);
@@ -2726,7 +3446,7 @@ export class MediaService {
           speechCoverage: this.buildCoverageCatalog(streams, coverageRowsFinal.filter((row) => row.modality === 'speech'), durationMs),
           coverageUnknown, requestId, reused, reusedFromRequestId, planIds: allPlanIds, imageCapability,
           imageDelivery: frameDelivered.length > 0 ? 'images' : (framesRequested ? 'text_degraded' : 'not_requested'),
-          notes: finalNotes, notice: MEDIA_INSPECT_NOTICE,
+          sourceState, notes: finalNotes, notice: MEDIA_INSPECT_NOTICE,
         };
         return freezeDeep(result);
       } catch (error) {
@@ -2745,6 +3465,7 @@ export class MediaService {
     } finally {
       this.inspectPromises.delete(operation);
       this.inspectControllers.delete(inspectController);
+      this.inspectControllersByMedia.delete(inspectController);
       options.signal?.removeEventListener('abort', onCallerAbort);
     }
   }
@@ -2759,6 +3480,7 @@ export class MediaService {
     if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
     const durationMs = asset.duration_ms;
     const range = resolveRange(input.startMs, input.endMs, durationMs);
+    const sourceState = await this.ensureCurrentSourceOrThrow(mediaId, store);
     const streams = store.listStreams(mediaId).map((row) => this.parseStoredStream(row));
     const modalities = normalizeReadModalities(input.modalities);
     const limit = input.limit ?? MEDIA_READ_DEFAULT_ITEMS;
@@ -2930,7 +3652,7 @@ export class MediaService {
       truncated, nextCursor, continuation, coverage, speechCoverage, speakerCoverage, analysis, speakerAnalysis, tagCoverage, tagAnalysis, requested, delivered,
       requestId, reused, reusedFromRequestId,
       limits: { items: limit, maxItems: MEDIA_READ_MAX_ITEMS, maxChars, usedChars },
-      notice: MEDIA_READ_NOTICE,
+      sourceState, notice: MEDIA_READ_NOTICE,
     };
     return freezeDeep(result);
   }
@@ -3086,6 +3808,8 @@ export class MediaService {
       features,
       counts,
       storage: { singleFile: true, backend: store?.backend ?? 'unavailable', journalMode: store?.journalMode ?? 'unknown' },
+      migration: this.getMigrationStatus(),
+      retention: this.retentionStatus(),
       notice: 'Media assets and media evidence are independent of the memory ledger. No daemon and no network listener are started by this plugin.',
     };
     return freezeDeep(status);
@@ -3244,7 +3968,7 @@ export class MediaService {
     try { canonical = realpathSync.native(candidate.locator); } catch { throw new MediaError('MEDIA_SOURCE_NOT_FILE', 'media source is not an accessible regular file'); }
     if (stat.size <= 0) throw new MediaError('MEDIA_SOURCE_EMPTY', 'media source file is empty');
     if (!Number.isSafeInteger(stat.size) || stat.size > this.config.sourceMaxBytes) throw new MediaError('MEDIA_SOURCE_TOO_LARGE', 'media source exceeds the configured size limit');
-    return { kind: candidate.kind, locator: canonical, attachmentId: candidate.attachmentId, displayName: candidate.displayName, sizeBytes: stat.size };
+    return { kind: candidate.kind, locator: canonical, attachmentId: candidate.attachmentId, displayName: candidate.displayName, sizeBytes: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
   }
 
   // ---- Internal: probe normalization and evidence construction ----
@@ -3994,6 +4718,7 @@ export class MediaService {
 
   private speakerAnalysisNote(status: MediaReadAnalysisStatus, uncoveredMs: number, estimate: MediaSpeechEstimate | null, analyzerName: string | null): string {
     switch (status) {
+      case 'source_unavailable': return MEDIA_SOURCE_STALE_NOTICE;
       case 'not_requested': return 'Speaker modalities were not requested; no diarization was scheduled.';
       case 'not_configured': return MEDIA_DIARIZATION_NOT_CONFIGURED_NOTE;
       case 'covered': return 'Anonymous speaker coverage already covers the requested range. Existing speaker-turn evidence was reused; no new observation was produced. Speaker attribution is optional and never an identity claim.';
@@ -5191,6 +5916,7 @@ export class MediaService {
 
   private speechNote(status: MediaReadAnalysisStatus, uncoveredMs: number, estimate: MediaSpeechEstimate | null): string {
     switch (status) {
+      case 'source_unavailable': return MEDIA_SOURCE_STALE_NOTICE;
       case 'not_requested': return 'Speech modality was not requested; no transcription was scheduled.';
       case 'not_configured': return MEDIA_SPEECH_UNCONFIGURED_NOTE;
       case 'covered': return 'Speech coverage already covers the requested range. Existing evidence was reused; no new observation was produced.';
@@ -5442,7 +6168,7 @@ export class MediaService {
         status: unanalyzed ? 'not_analyzed' : (gapMs > 0 ? 'partial' : 'full'), unanalyzed, analyzed, sampled, gaps, coveredMs, gapMs,
       });
     }
-    return { streams: result, note: MEDIA_COVERAGE_NOTE };
+    return { streams: result, current: true, staleReason: null, note: MEDIA_COVERAGE_NOTE };
   }
 
   private taskSummary(row: MediaTaskRow): MediaTaskSummary {
@@ -5497,6 +6223,7 @@ export class MediaService {
       indexing: { state: 'structure_only', heavyAnalysis: false },
       analysis: { status: runs.some((run) => run.status === 'failed') ? 'partial' : 'complete', runs },
       coverage: this.buildCoverageCatalog(streams, coverageRows, asset.duration_ms),
+      sourceState: this.sourceStateDto(store, asset.media_id),
       tasks, next: ['media_overview'], notice: MEDIA_OPEN_NOTICE,
     };
     return freezeDeep(result);

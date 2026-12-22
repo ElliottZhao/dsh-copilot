@@ -46,7 +46,8 @@
     "verify:host:21": "node eval/ticket-21-fts-search.mjs",
     "verify:host:24": "node eval/ticket-24-sound-music-tags.mjs",
     "verify:host:25": "node eval/ticket-25-embedding.mjs",
-    "verify:host:22": "node eval/ticket-22-media-inspect.mjs"
+    "verify:host:22": "node eval/ticket-22-media-inspect.mjs",
+    "verify:host:27": "node eval/ticket-27-retention-cleanup.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

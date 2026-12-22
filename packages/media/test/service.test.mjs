@@ -704,7 +704,7 @@ test('schema migration failure and corrupted/unsupported versions degrade with s
     try {
       const freshStatus = fresh.getStatus();
       assert.equal(freshStatus.ready, true);
-    assert.equal(freshStatus.schemaVersion, 5);
+    assert.equal(freshStatus.schemaVersion, 6);
       assert.equal(freshStatus.storage.singleFile, true);
       assert.equal(freshStatus.storage.journalMode, 'wal');
       assert.equal(freshStatus.storage.backend, 'node:sqlite');

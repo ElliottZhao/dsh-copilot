@@ -1,10 +1,10 @@
 /** Plugin-owned single-file SQLite store: explicit schema version, ordered migration v1 and append-only evidence. */
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { MediaError } from './contracts.ts';
+import { MediaError, type MediaCleanupRemovedCounts } from './contracts.ts';
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite.ts';
 
-export const CURRENT_MEDIA_SCHEMA_VERSION = 5;
+export const CURRENT_MEDIA_SCHEMA_VERSION = 6;
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
 const MEDIA_SEARCH_FTS_SQL = `CREATE VIRTUAL TABLE media_search_fts USING fts5(tokens, evidence_id UNINDEXED, media_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');`;
 const MEDIA_SEARCH_META_SQL = `CREATE TABLE IF NOT EXISTS media_search_index_meta (
@@ -54,6 +54,13 @@ export interface MediaSchemaMigration {
   readonly version: number;
   readonly name: string;
   readonly sql: string;
+}
+
+/** Content-free diagnostic for the failed step; paths and row content are never included. */
+export interface MediaMigrationFailureDiagnostic {
+  readonly version: number;
+  readonly name: string;
+  readonly message: string;
 }
 
 const V1_SQL = `
@@ -336,12 +343,42 @@ const V5_SQL = `
   ${MEDIA_EMBEDDING_VECTORS_INDEX_SQL}
 `;
 
+const V6_SQL = `
+  ALTER TABLE media_assets ADD COLUMN availability TEXT NOT NULL DEFAULT 'available';
+  ALTER TABLE media_assets ADD COLUMN availability_reason TEXT;
+  ALTER TABLE media_assets ADD COLUMN availability_checked_at TEXT;
+  ALTER TABLE media_assets ADD COLUMN invalidated_at TEXT;
+  ALTER TABLE media_sources ADD COLUMN mtime_ms INTEGER;
+  ALTER TABLE media_sources ADD COLUMN availability_reason TEXT;
+  ALTER TABLE media_sources ADD COLUMN availability_checked_at TEXT;
+  CREATE TABLE media_cleanup_audit (
+    audit_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    removed_json TEXT NOT NULL,
+    cache_removed_files INTEGER NOT NULL DEFAULT 0,
+    cache_removed_bytes INTEGER NOT NULL DEFAULT 0,
+    diagnostic_code TEXT,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_media_cleanup_audit_completed ON media_cleanup_audit(completed_at, audit_id);
+  CREATE TABLE media_tombstones (
+    media_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL CHECK(generation >= 1),
+    audit_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+  );
+`;
+
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
   Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
   Object.freeze({ version: 3, name: 'media-search-and-inspect-v3', sql: V3_SQL }),
   Object.freeze({ version: 4, name: 'media-music-and-diarization-v4', sql: V4_SQL }),
   Object.freeze({ version: 5, name: 'media-embedding-index-v5', sql: V5_SQL }),
+  Object.freeze({ version: 6, name: 'media-retention-cleanup-v6', sql: V6_SQL }),
 ]);
 
 export interface MediaAssetRow {
@@ -436,6 +473,51 @@ export interface MediaSourceWrite {
   readonly attachmentId: string | null;
   readonly displayName: string | null;
   readonly sizeBytes: number;
+  /** File mtime at the last verified read; null when unknown (e.g. migrated legacy rows). */
+  readonly mtimeMs?: number | null;
+}
+
+export interface MediaSourceRow {
+  readonly source_id: string;
+  readonly kind: string;
+  readonly locator: string;
+  readonly attachment_id: string | null;
+  readonly display_name: string | null;
+  readonly size_bytes: number;
+  readonly availability: string;
+  readonly first_seen_at: string;
+  readonly last_seen_at: string;
+  readonly mtime_ms: number | null;
+  readonly availability_reason: string | null;
+  readonly availability_checked_at: string | null;
+}
+
+export interface MediaDeleteResult {
+  readonly deleted: boolean;
+  readonly auditId: string;
+  readonly removed: MediaCleanupRemovedCounts;
+  readonly tombstoneGeneration: number;
+  readonly priorAuditId: string | null;
+}
+
+export interface MediaCleanupAuditRow {
+  readonly audit_id: string;
+  readonly media_id: string;
+  readonly trigger: string;
+  readonly outcome: string;
+  readonly removed_json: string;
+  readonly cache_removed_files: number;
+  readonly cache_removed_bytes: number;
+  readonly diagnostic_code: string | null;
+  readonly started_at: string;
+  readonly completed_at: string;
+}
+
+export interface MediaTombstoneRow {
+  readonly media_id: string;
+  readonly generation: number;
+  readonly audit_id: string;
+  readonly deleted_at: string;
 }
 
 export type MediaSpeechWindowStatus = 'pending' | 'complete' | 'failed';
@@ -708,6 +790,10 @@ function asNumber(value: unknown, fallback = 0): number {
   return fallback;
 }
 
+export function emptyRemovedCounts(): MediaCleanupRemovedCounts {
+  return { assets: 0, sources: 0, streams: 0, evidence: 0, coverage: 0, analysisRuns: 0, samplingPlans: 0, requests: 0, tasks: 0, speechJobs: 0, diarizationJobs: 0, inspectFrames: 0, searchDocuments: 0, searchIndexMeta: 0, embeddingVectors: 0, embeddingIndexMeta: 0, musicLinks: 0 };
+}
+
 /** Thin SQL wrapper with stable error mapping. It never exposes raw SQLite errors (which may carry paths). */
 export class MediaStore {
   readonly file: string;
@@ -718,7 +804,10 @@ export class MediaStore {
   private closed = false;
   private depth = 0;
 
-  constructor(file: string, options: { readonly busyTimeoutMs: number }) {
+  private readonly onMigrationFailure: ((diagnostic: MediaMigrationFailureDiagnostic) => void) | undefined;
+
+  constructor(file: string, options: { readonly busyTimeoutMs: number; readonly onMigrationFailure?: (diagnostic: MediaMigrationFailureDiagnostic) => void }) {
+    this.onMigrationFailure = options.onMigrationFailure;
     this.file = file;
     try {
       mkdirSync(dirname(file), { recursive: true });
@@ -747,33 +836,48 @@ export class MediaStore {
     this.db = db;
   }
 
+  private migrationFailureReport(diagnostic: MediaMigrationFailureDiagnostic): void {
+    try { this.onMigrationFailure?.(diagnostic); } catch { /* diagnostics are best effort and never mask the stable failure */ }
+  }
+
   private migrate(db: SqliteDatabase): number {
     let expected = 0;
     for (const migration of MEDIA_SCHEMA_MIGRATIONS) {
       if (migration.version !== expected + 1) {
+        this.migrationFailureReport({ version: migration.version, name: migration.name, message: 'media schema migrations are not contiguously ordered' });
         throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migrations are not contiguously ordered');
       }
       expected = migration.version;
     }
     if (expected !== CURRENT_MEDIA_SCHEMA_VERSION) {
+      this.migrationFailureReport({ version: expected, name: 'manifest', message: 'media schema migration manifest does not reach the supported version' });
       throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration manifest does not reach the supported version');
     }
     const row = db.prepare('PRAGMA user_version').get() as { user_version?: unknown } | undefined;
     let version = asNumber(row?.user_version, 0);
     if (version > CURRENT_MEDIA_SCHEMA_VERSION) {
+      this.migrationFailureReport({ version, name: 'newer-schema', message: 'media store schema is newer than this plugin supports' });
       throw new MediaError('MEDIA_MIGRATION_FAILED', 'media store schema is newer than this plugin supports');
     }
-    if (version === CURRENT_MEDIA_SCHEMA_VERSION) { this.ensureAdditiveInspectObjects(db); return version; }
+    if (version === CURRENT_MEDIA_SCHEMA_VERSION) {
+      try { this.ensureAdditiveInspectObjects(db); }
+      catch { this.migrationFailureReport({ version, name: 'additive-schema-repair', message: 'media store additive schema repair failed' }); throw new MediaError('MEDIA_MIGRATION_FAILED', 'media store additive schema repair failed'); }
+      return version;
+    }
+    let activeMigration: MediaSchemaMigration | undefined;
     try {
       db.exec('BEGIN IMMEDIATE');
       for (const migration of MEDIA_SCHEMA_MIGRATIONS) {
         if (migration.version <= version) continue;
         if (migration.version !== version + 1) {
+          this.migrationFailureReport({ version: migration.version, name: migration.name, message: 'media schema migration is out of order' });
           throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration is out of order');
         }
+        activeMigration = migration;
         db.exec(migration.sql);
         db.exec(`PRAGMA user_version = ${migration.version}`);
         version = migration.version;
+        activeMigration = undefined;
       }
       try {
         db.prepare('INSERT OR REPLACE INTO schema_meta(key, value) VALUES (?, ?)').run('schema_version', String(version));
@@ -781,10 +885,16 @@ export class MediaStore {
       db.exec('COMMIT');
     } catch (error) {
       try { db.exec('ROLLBACK'); } catch { /* preserve the migration diagnostic */ }
+      const failed = activeMigration ?? MEDIA_SCHEMA_MIGRATIONS.find((migration) => migration.version === version + 1);
+      const failedVersion = failed?.version ?? version + 1;
+      const failedName = failed?.name ?? 'unknown-migration';
+      const message = `media schema migration to version ${failedVersion} (${failedName}) failed; authoritative media data and derived indexes are unchanged and writes are refused`;
+      this.migrationFailureReport({ version: failedVersion, name: failedName, message });
       if (error instanceof MediaError) throw error;
-      throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration failed');
+      throw new MediaError('MEDIA_MIGRATION_FAILED', message);
     }
-    this.ensureAdditiveInspectObjects(db);
+    try { this.ensureAdditiveInspectObjects(db); }
+    catch { this.migrationFailureReport({ version, name: 'additive-schema-repair', message: 'media store additive schema repair failed' }); throw new MediaError('MEDIA_MIGRATION_FAILED', 'media store additive schema repair failed'); }
     return version;
   }
 
@@ -888,8 +998,8 @@ export class MediaStore {
     return this.query(() => this.db.prepare('SELECT * FROM media_coverage WHERE media_id = ? ORDER BY stream_id ASC, start_ms ASC, coverage_id ASC').all(mediaId) as MediaCoverageRow[]);
   }
 
-  listSources(mediaId: string): { source_id: string; kind: string; locator: string; attachment_id: string | null; display_name: string | null; size_bytes: number; availability: string; first_seen_at: string; last_seen_at: string }[] {
-    return this.query(() => this.db.prepare('SELECT source_id, kind, locator, attachment_id, display_name, size_bytes, availability, first_seen_at, last_seen_at FROM media_sources WHERE media_id = ? ORDER BY first_seen_at ASC').all(mediaId) as never);
+  listSources(mediaId: string): MediaSourceRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_sources WHERE media_id = ? ORDER BY first_seen_at ASC').all(mediaId) as never);
   }
 
   listTasks(limit = 20): MediaTaskRow[] {
@@ -942,8 +1052,26 @@ export class MediaStore {
     return this.query(() => asNumber((this.db.prepare('SELECT COALESCE(SUM(calls_made), 0) AS n FROM media_diarization_jobs').get() as { n?: unknown } | undefined)?.n, 0));
   }
 
+  private assertLiveMedia(mediaId: string): void {
+    const live = this.db.prepare('SELECT 1 AS live FROM media_assets WHERE media_id = ?').get(mediaId);
+    if (live === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'the media asset is no longer live; the late write was refused');
+  }
+
+  private assertLiveSpeechJob(jobId: string): void {
+    const job = this.db.prepare('SELECT media_id FROM media_speech_jobs WHERE job_id = ?').get(jobId) as { media_id?: string } | undefined;
+    if (typeof job?.media_id !== 'string') throw new MediaError('MEDIA_NOT_FOUND', 'the speech task is no longer live; the late write was refused');
+    this.assertLiveMedia(job.media_id);
+  }
+
+  private assertLiveDiarizationJob(jobId: string): void {
+    const job = this.db.prepare('SELECT media_id FROM media_diarization_jobs WHERE job_id = ?').get(jobId) as { media_id?: string } | undefined;
+    if (typeof job?.media_id !== 'string') throw new MediaError('MEDIA_NOT_FOUND', 'the diarization task is no longer live; the late write was refused');
+    this.assertLiveMedia(job.media_id);
+  }
+
   insertDiarizationJob(row: MediaDiarizationJobRow): void {
     this.write(() => {
+      this.assertLiveMedia(row.media_id);
       this.db.prepare(`INSERT INTO media_diarization_jobs(job_id, media_id, stream_id, analyzer_id, analyzer_version, analyzer_model, params_hash, spec_hash, idempotency_key, run_id, status, progress, diagnostic_code, range_start_ms, range_end_ms, evidence_ids_json, alignment_ids_json, calls_made, created_at, updated_at, started_at, finished_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         row.job_id, row.media_id, row.stream_id, row.analyzer_id, row.analyzer_version, row.analyzer_model, row.params_hash, row.spec_hash, row.idempotency_key, row.run_id, row.status, row.progress, row.diagnostic_code,
@@ -966,12 +1094,13 @@ export class MediaStore {
   }
 
   updateDiarizationJob(jobId: string, patch: MediaDiarizationJobPatch): void {
-    this.write(() => { this.applyDiarizationJobPatch(jobId, patch); });
+    this.write(() => { this.assertLiveDiarizationJob(jobId); this.applyDiarizationJobPatch(jobId, patch); });
   }
 
   /** Atomically append an analyzed range's speaker turns, alignment evidence, coverage and job checkpoint. */
   appendDiarizationResult(jobId: string, evidence: readonly MediaEvidenceRow[], alignments: readonly MediaEvidenceRow[], coverage: readonly MediaCoverageRow[], patch: MediaDiarizationJobPatch): void {
     this.write(() => {
+      this.assertLiveDiarizationJob(jobId);
       for (const e of evidence) this.insertEvidenceRow(e);
       for (const e of alignments) this.insertEvidenceRow(e);
       for (const c of coverage) {
@@ -984,6 +1113,7 @@ export class MediaStore {
 
   insertSpeechJob(row: MediaSpeechJobRow): void {
     this.write(() => {
+      this.assertLiveMedia(row.media_id);
       this.db.prepare(`INSERT INTO media_speech_jobs(job_id, media_id, stream_id, analyzer_id, analyzer_version, analyzer_model, params_hash, spec_hash, idempotency_key, run_id, status, progress, diagnostic_code, windows_json, evidence_ids_json, calls_made, created_at, updated_at, started_at, finished_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         row.job_id, row.media_id, row.stream_id, row.analyzer_id, row.analyzer_version, row.analyzer_model, row.params_hash, row.spec_hash, row.idempotency_key, row.run_id, row.status, row.progress, row.diagnostic_code, row.windows_json, row.evidence_ids_json, row.calls_made, row.created_at, row.updated_at, row.started_at, row.finished_at,
@@ -1005,12 +1135,13 @@ export class MediaStore {
   }
 
   updateSpeechJob(jobId: string, patch: MediaSpeechJobPatch): void {
-    this.write(() => { this.applySpeechJobPatch(jobId, patch); });
+    this.write(() => { this.assertLiveSpeechJob(jobId); this.applySpeechJobPatch(jobId, patch); });
   }
 
   /** Atomically append one analyzed window's evidence/coverage and advance its job checkpoint. */
   appendSpeechWindowResult(jobId: string, evidence: readonly MediaEvidenceRow[], coverage: readonly MediaCoverageRow[], patch: MediaSpeechJobPatch): void {
     this.write(() => {
+      this.assertLiveSpeechJob(jobId);
       for (const e of evidence) this.insertEvidenceRow(e);
       for (const c of coverage) {
         this.db.prepare(`INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, evidence_ids_json, representative_frames_json, updated_at)
@@ -1022,6 +1153,7 @@ export class MediaStore {
 
   insertRequest(row: MediaRequestWrite): void {
     this.write(() => {
+      this.assertLiveMedia(row.mediaId);
       this.db.prepare(`INSERT INTO media_requests(request_id, media_id, tool, status, requested_ms_json, delivered_json, coverage_unknown, error_code, created_at, requested_hash, reused)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.requestId, row.mediaId, row.tool, row.status, row.requestedJson, row.deliveredJson, row.coverageUnknown ? 1 : 0, row.errorCode, row.createdAt, row.requestedHash, row.reused ? 1 : 0);
     });
@@ -1065,6 +1197,7 @@ export class MediaStore {
   /** Atomically persist inspect sampling plan(s), frame/audio evidence, sampled coverage, frame cache metadata and request record. */
   commitInspect(bundle: MediaInspectBundle): void {
     this.write(() => {
+      for (const mediaId of new Set([...bundle.plans.map((plan) => plan.media_id), ...bundle.evidence.map((item) => item.media_id), ...bundle.coverage.map((item) => item.media_id), ...bundle.frames.map((item) => item.media_id), ...(bundle.request === null ? [] : [bundle.request.mediaId])])) this.assertLiveMedia(mediaId);
       for (const plan of bundle.plans) {
         this.db.prepare(`INSERT INTO sampling_plans(plan_id, media_id, stream_id, window_start_ms, window_end_ms, fps, width, height, crop_json, budget_json, reason, params_hash, plan_version, created_at, modality, executed, request_id)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
@@ -1134,6 +1267,7 @@ export class MediaStore {
 
   upsertSearchIndexDocs(mediaId: string, docs: readonly MediaSearchIndexDocWrite[]): void {
     this.write(() => {
+      this.assertLiveMedia(mediaId);
       const remove = this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ? AND evidence_id = ?');
       const insert = this.db.prepare('INSERT INTO media_search_fts(tokens, evidence_id, media_id) VALUES (?, ?, ?)');
       for (const doc of docs) { remove.run(mediaId, doc.evidenceId); insert.run(doc.tokens, doc.evidenceId, mediaId); }
@@ -1141,12 +1275,13 @@ export class MediaStore {
   }
 
   writeSearchIndexMeta(meta: MediaSearchIndexMetaRow): void {
-    this.write(() => { this.insertSearchIndexMetaRow(meta); });
+    this.write(() => { this.assertLiveMedia(meta.media_id); this.insertSearchIndexMetaRow(meta); });
   }
 
   /** Replace this media's derived index rows and metadata atomically. Authoritative evidence is never touched. */
   replaceSearchIndexForMedia(mediaId: string, docs: readonly MediaSearchIndexDocWrite[], meta: MediaSearchIndexMetaRow): void {
     this.write(() => {
+      this.assertLiveMedia(mediaId);
       this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ?').run(mediaId);
       const insert = this.db.prepare('INSERT INTO media_search_fts(tokens, evidence_id, media_id) VALUES (?, ?, ?)');
       for (const doc of docs) insert.run(doc.tokens, doc.evidenceId, mediaId);
@@ -1194,6 +1329,7 @@ export class MediaStore {
   /** Replace this media's derived vectors and metadata atomically. Authoritative evidence is never touched. */
   replaceEmbeddingIndexForMedia(mediaId: string, vectors: readonly MediaEmbeddingVectorWrite[], meta: MediaEmbeddingIndexMetaRow): void {
     this.write(() => {
+      this.assertLiveMedia(mediaId);
       this.db.prepare('DELETE FROM media_embedding_vectors WHERE media_id = ?').run(mediaId);
       const insert = this.db.prepare(`INSERT INTO media_embedding_vectors(media_id, evidence_id, embedding_key, input_kind, input_hash, text_version, dimension, batch_size, vector_json, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -1207,6 +1343,7 @@ export class MediaStore {
   /** Incrementally upsert derived vectors for one embedding key and replace its metadata atomically. */
   upsertEmbeddingVectorsForMedia(mediaId: string, vectors: readonly MediaEmbeddingVectorWrite[], meta: MediaEmbeddingIndexMetaRow): void {
     this.write(() => {
+      this.assertLiveMedia(mediaId);
       const statement = this.db.prepare(`INSERT INTO media_embedding_vectors(media_id, evidence_id, embedding_key, input_kind, input_hash, text_version, dimension, batch_size, vector_json, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(media_id, evidence_id, embedding_key) DO UPDATE SET
         input_kind = excluded.input_kind, input_hash = excluded.input_hash, text_version = excluded.text_version, dimension = excluded.dimension,
@@ -1273,6 +1410,7 @@ export class MediaStore {
   /** Append new analysis artifacts for an existing asset without touching earlier evidence or coverage rows. */
   appendAnalysis(mediaId: string, evidence: readonly MediaEvidenceRow[], coverage: readonly MediaCoverageRow[], analysisRuns: readonly MediaAnalysisRunRow[], updatedAt: string): void {
     this.write(() => {
+      this.assertLiveMedia(mediaId);
       for (const e of evidence) this.insertEvidenceRow(e);
       for (const run of analysisRuns) {
         this.db.prepare(`INSERT INTO media_analysis_runs(run_id, media_id, analyzer_id, analyzer_version, tier, status, evidence_count, error_code, params_hash, created_at)
@@ -1295,8 +1433,8 @@ export class MediaStore {
   }
 
   private insertSourceRow(source: MediaSourceWrite, mediaId: string, now: string): void {
-    this.db.prepare(`INSERT INTO media_sources(source_id, media_id, kind, locator, attachment_id, display_name, size_bytes, availability, first_seen_at, last_seen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?)`).run(source.sourceId, mediaId, source.kind, source.locator, source.attachmentId, source.displayName, source.sizeBytes, now, now);
+    this.db.prepare(`INSERT INTO media_sources(source_id, media_id, kind, locator, attachment_id, display_name, size_bytes, availability, first_seen_at, last_seen_at, mtime_ms, availability_checked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?)`).run(source.sourceId, mediaId, source.kind, source.locator, source.attachmentId, source.displayName, source.sizeBytes, now, now, source.mtimeMs ?? null, now);
   }
 
   /** Add another authorized source reference for an existing content hash (never copies the media). */
@@ -1305,19 +1443,107 @@ export class MediaStore {
       const existing = this.db.prepare('SELECT source_id FROM media_sources WHERE media_id = ? AND kind = ? AND locator = ? AND COALESCE(attachment_id, \'\') = COALESCE(?, \'\') LIMIT 1')
         .get(mediaId, source.kind, source.locator, source.attachmentId) as { source_id?: unknown } | undefined;
       if (typeof existing?.source_id === 'string') {
-        this.db.prepare('UPDATE media_sources SET last_seen_at = ?, availability = \'available\' WHERE source_id = ?').run(now, existing.source_id);
-        this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(now, mediaId);
+        this.db.prepare('UPDATE media_sources SET last_seen_at = ?, availability = \'available\', availability_reason = NULL, availability_checked_at = ?, mtime_ms = COALESCE(?, mtime_ms) WHERE source_id = ?').run(now, now, source.mtimeMs ?? null, existing.source_id);
+        this.restoreAssetAvailability(mediaId, now);
         return false;
       }
       this.insertSourceRow(source, mediaId, now);
-      this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(now, mediaId);
+      this.restoreAssetAvailability(mediaId, now);
       return true;
     });
   }
 
-  /** Delete one media asset and everything derived from it. Never touches the original source file. */
-  deleteMedia(mediaId: string): boolean {
+  private restoreAssetAvailability(mediaId: string, now: string): void {
+    this.db.prepare("UPDATE media_assets SET updated_at = ?, availability = 'available', availability_reason = NULL, availability_checked_at = ?, invalidated_at = NULL WHERE media_id = ?").run(now, now, mediaId);
+  }
+
+  /** Mark other assets whose source lived at this locator as stale after different content was opened there. */
+  markSourcesReplacedAtLocator(kind: string, locator: string, keepMediaId: string, now: string, reason = 'source_replaced'): string[] {
     return this.write(() => {
+      const rows = this.db.prepare('SELECT source_id, media_id FROM media_sources WHERE kind = ? AND locator = ? AND media_id != ?').all(kind, locator, keepMediaId) as { source_id: string; media_id: string }[];
+      const mediaIds = new Set<string>();
+      for (const row of rows) {
+        this.db.prepare("UPDATE media_sources SET availability = 'stale', availability_reason = ?, availability_checked_at = ? WHERE source_id = ?").run(reason, now, row.source_id);
+        mediaIds.add(row.media_id);
+      }
+      for (const other of mediaIds) this.recomputeAssetAvailability(other, now);
+      return [...mediaIds];
+    });
+  }
+
+  updateSourceAvailability(sourceId: string, availability: string, reason: string | null, checkedAt: string, mtimeMs: number | null): void {
+    this.write(() => {
+      this.db.prepare('UPDATE media_sources SET availability = ?, availability_reason = ?, availability_checked_at = ?, mtime_ms = COALESCE(?, mtime_ms) WHERE source_id = ?').run(availability, reason, checkedAt, mtimeMs, sourceId);
+    });
+  }
+
+  /** Recompute and persist the asset-level availability/reason from its source rows. Returns the recomputed state. */
+  refreshAssetAvailability(mediaId: string, now: string): { availability: string; reason: string | null } {
+    return this.write(() => this.recomputeAssetAvailability(mediaId, now));
+  }
+
+  private recomputeAssetAvailability(mediaId: string, now: string): { availability: string; reason: string | null } {
+    const sources = this.query(() => this.db.prepare('SELECT availability, availability_reason FROM media_sources WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as { availability: string; availability_reason: string | null }[]);
+    const available = sources.find((entry) => entry.availability === 'available');
+    if (available !== undefined) {
+      this.db.prepare("UPDATE media_assets SET availability = 'available', availability_reason = NULL, availability_checked_at = ?, invalidated_at = NULL WHERE media_id = ?").run(now, mediaId);
+      return { availability: 'available', reason: null };
+    }
+    const stale = sources.find((entry) => entry.availability === 'stale');
+    const availability = stale !== undefined ? 'stale' : 'missing';
+    const reason = stale?.availability_reason ?? sources[0]?.availability_reason ?? 'source_missing';
+    this.db.prepare("UPDATE media_assets SET availability = ?, availability_reason = ?, availability_checked_at = ?, invalidated_at = COALESCE(invalidated_at, ?) WHERE media_id = ?").run(availability, reason, now, now, mediaId);
+    return { availability, reason };
+  }
+
+  getAssetAvailability(mediaId: string): { availability: string; reason: string | null; checkedAt: string | null; invalidatedAt: string | null } | undefined {
+    return this.query(() => {
+      const row = this.db.prepare('SELECT availability, availability_reason, availability_checked_at, invalidated_at FROM media_assets WHERE media_id = ?').get(mediaId) as { availability?: string; availability_reason?: string | null; availability_checked_at?: string | null; invalidated_at?: string | null } | undefined;
+      if (row === undefined) return undefined;
+      return { availability: typeof row.availability === 'string' ? row.availability : 'available', reason: row.availability_reason ?? null, checkedAt: row.availability_checked_at ?? null, invalidatedAt: row.invalidated_at ?? null };
+    });
+  }
+
+  getTombstone(mediaId: string): MediaTombstoneRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_tombstones WHERE media_id = ?').get(mediaId) as MediaTombstoneRow | undefined);
+  }
+
+  countTombstones(): number {
+    try { return this.query(() => asNumber((this.db.prepare('SELECT COUNT(*) AS n FROM media_tombstones').get() as { n?: unknown } | undefined)?.n, 0)); } catch { return 0; }
+  }
+
+  private countMediaRows(sql: string, mediaId: string): number {
+    try { return asNumber((this.db.prepare(sql).get(mediaId) as { n?: unknown } | undefined)?.n, 0); } catch { return 0; }
+  }
+
+  /** Delete one media asset and every derived row atomically; insert the tombstone and minimal audit in the same transaction. Never touches the original source file. */
+  deleteMedia(mediaId: string, audit: { readonly auditId: string; readonly trigger: string; readonly startedAt: string }): MediaDeleteResult {
+    return this.write(() => {
+      const live = this.db.prepare('SELECT 1 AS live FROM media_assets WHERE media_id = ?').get(mediaId);
+      const priorTombstone = this.db.prepare('SELECT * FROM media_tombstones WHERE media_id = ?').get(mediaId) as MediaTombstoneRow | undefined;
+      if (live === undefined) {
+        const priorAudit = this.db.prepare('SELECT audit_id FROM media_cleanup_audit WHERE media_id = ? ORDER BY rowid DESC LIMIT 1').get(mediaId) as { audit_id?: string } | undefined;
+        return { deleted: false, auditId: priorAudit?.audit_id ?? audit.auditId, removed: emptyRemovedCounts(), tombstoneGeneration: priorTombstone?.generation ?? 0, priorAuditId: priorAudit?.audit_id ?? null };
+      }
+      const removed: MediaCleanupRemovedCounts = {
+        assets: 1,
+        sources: this.countMediaRows('SELECT COUNT(*) AS n FROM media_sources WHERE media_id = ?', mediaId),
+        streams: this.countMediaRows('SELECT COUNT(*) AS n FROM media_streams WHERE media_id = ?', mediaId),
+        evidence: this.countMediaRows('SELECT COUNT(*) AS n FROM media_evidence WHERE media_id = ?', mediaId),
+        coverage: this.countMediaRows('SELECT COUNT(*) AS n FROM media_coverage WHERE media_id = ?', mediaId),
+        analysisRuns: this.countMediaRows('SELECT COUNT(*) AS n FROM media_analysis_runs WHERE media_id = ?', mediaId),
+        samplingPlans: this.countMediaRows('SELECT COUNT(*) AS n FROM sampling_plans WHERE media_id = ?', mediaId),
+        requests: this.countMediaRows('SELECT COUNT(*) AS n FROM media_requests WHERE media_id = ?', mediaId),
+        tasks: this.countMediaRows('SELECT COUNT(*) AS n FROM media_tasks WHERE media_id = ?', mediaId),
+        speechJobs: this.countMediaRows('SELECT COUNT(*) AS n FROM media_speech_jobs WHERE media_id = ?', mediaId),
+        diarizationJobs: this.countMediaRows('SELECT COUNT(*) AS n FROM media_diarization_jobs WHERE media_id = ?', mediaId),
+        inspectFrames: this.countMediaRows('SELECT COUNT(*) AS n FROM media_inspect_frames WHERE media_id = ?', mediaId),
+        searchDocuments: this.countMediaRows('SELECT COUNT(*) AS n FROM media_search_fts WHERE media_id = ?', mediaId),
+        searchIndexMeta: this.countMediaRows('SELECT COUNT(*) AS n FROM media_search_index_meta WHERE media_id = ?', mediaId),
+        embeddingVectors: this.countMediaRows('SELECT COUNT(*) AS n FROM media_embedding_vectors WHERE media_id = ?', mediaId),
+        embeddingIndexMeta: this.countMediaRows('SELECT COUNT(*) AS n FROM media_embedding_index_meta WHERE media_id = ?', mediaId),
+        musicLinks: this.countMediaRows('SELECT COUNT(*) AS n FROM media_music_recording_links WHERE media_id = ?', mediaId),
+      };
       try {
         this.db.prepare('DELETE FROM media_search_fts WHERE media_id = ?').run(mediaId);
         this.db.prepare('DELETE FROM media_search_index_meta WHERE media_id = ?').run(mediaId);
@@ -1343,15 +1569,48 @@ export class MediaStore {
           this.db.exec(MEDIA_EMBEDDING_VECTORS_INDEX_SQL);
         } catch { /* asset deletion still removes authoritative evidence below */ }
       }
+      // Remaining tables are removed by ON DELETE CASCADE from media_assets (sources, streams, evidence,
+      // analysis runs, coverage, sampling plans, requests, tasks, speech/diarization jobs, inspect frames, music links).
       const result = this.db.prepare('DELETE FROM media_assets WHERE media_id = ?').run(mediaId);
-      return Number(result.changes) > 0;
+      if (Number(result.changes) === 0) {
+        return { deleted: false, auditId: audit.auditId, removed: emptyRemovedCounts(), tombstoneGeneration: priorTombstone?.generation ?? 0, priorAuditId: null };
+      }
+      const generation = (priorTombstone?.generation ?? 0) + 1;
+      this.db.prepare(`INSERT INTO media_tombstones(media_id, generation, audit_id, deleted_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(media_id) DO UPDATE SET generation = excluded.generation, audit_id = excluded.audit_id, deleted_at = excluded.deleted_at`)
+        .run(mediaId, generation, audit.auditId, audit.startedAt);
+      this.db.prepare(`INSERT INTO media_cleanup_audit(audit_id, media_id, trigger, outcome, removed_json, cache_removed_files, cache_removed_bytes, diagnostic_code, started_at, completed_at)
+        VALUES (?, ?, ?, 'completed', ?, 0, 0, NULL, ?, ?)`)
+        .run(audit.auditId, mediaId, audit.trigger, JSON.stringify(removed), audit.startedAt, audit.startedAt);
+      return { deleted: true, auditId: audit.auditId, removed, tombstoneGeneration: generation, priorAuditId: null };
     });
+  }
+
+  finalizeCleanupAudit(auditId: string, patch: { readonly outcome: 'completed' | 'partial' | 'failed'; readonly cacheRemovedFiles: number; readonly cacheRemovedBytes: number; readonly diagnosticCode: string | null; readonly completedAt: string }): void {
+    this.write(() => {
+      this.db.prepare('UPDATE media_cleanup_audit SET outcome = ?, cache_removed_files = ?, cache_removed_bytes = ?, diagnostic_code = ?, completed_at = ? WHERE audit_id = ?')
+        .run(patch.outcome, patch.cacheRemovedFiles, patch.cacheRemovedBytes, patch.diagnosticCode, patch.completedAt, auditId);
+    });
+  }
+
+  listCleanupAudit(limit = 50): MediaCleanupAuditRow[] {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.query(() => this.db.prepare('SELECT * FROM media_cleanup_audit ORDER BY rowid DESC LIMIT ?').all(bounded) as MediaCleanupAuditRow[]);
+  }
+
+  countCleanupAudit(): number {
+    try { return this.query(() => asNumber((this.db.prepare('SELECT COUNT(*) AS n FROM media_cleanup_audit').get() as { n?: unknown } | undefined)?.n, 0)); } catch { return 0; }
+  }
+
+  getLatestCleanupAudit(mediaId: string): MediaCleanupAuditRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_cleanup_audit WHERE media_id = ? ORDER BY rowid DESC LIMIT 1').get(mediaId) as MediaCleanupAuditRow | undefined);
   }
 
   // ---- Sampling plans (no model output) ----
 
   insertSamplingPlan(row: MediaSamplingPlanRow): void {
     this.write(() => {
+      this.assertLiveMedia(row.media_id);
       this.db.prepare(`INSERT INTO sampling_plans(plan_id, media_id, stream_id, window_start_ms, window_end_ms, fps, width, height, crop_json, budget_json, reason, params_hash, plan_version, created_at, modality, executed, request_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         row.plan_id, row.media_id, row.stream_id, row.window_start_ms, row.window_end_ms, row.fps, row.width, row.height,
@@ -1394,6 +1653,7 @@ export class MediaStore {
 
   insertMusicRecordingLink(row: MediaMusicRecordingLinkRow): void {
     this.write(() => {
+      this.assertLiveMedia(row.media_id);
       this.db.prepare('INSERT INTO media_music_recording_links(link_id, recording_id, media_id, stream_id, start_ms, end_ms, source_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(row.link_id, row.recording_id, row.media_id, row.stream_id, row.start_ms, row.end_ms, row.source_json, row.created_at);
     });
@@ -1403,6 +1663,60 @@ export class MediaStore {
     return this.query(() => mediaId === undefined
       ? this.db.prepare('SELECT * FROM media_music_recording_links ORDER BY rowid ASC').all() as MediaMusicRecordingLinkRow[]
       : this.db.prepare('SELECT * FROM media_music_recording_links WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as MediaMusicRecordingLinkRow[]);
+  }
+
+  /** Refresh the idle-retention anchor after a successful read/use of a live asset. */
+  touchMedia(mediaId: string, now: string): boolean {
+    return this.write(() => {
+      const result = this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(now, mediaId);
+      return Number(result.changes) > 0;
+    });
+  }
+
+  pragmaIntegrityCheck(): string[] {
+    return this.query(() => {
+      const rows = this.db.prepare('PRAGMA integrity_check').all() as { integrity_check?: unknown }[];
+      return rows.slice(0, 32).map((row) => typeof row.integrity_check === 'string' ? row.integrity_check : 'unknown');
+    });
+  }
+
+  pragmaForeignKeyViolations(): number {
+    return this.query(() => (this.db.prepare('PRAGMA foreign_key_check').all() as unknown[]).length);
+  }
+
+  /** Media ids referenced by derived-only tables; used to detect orphans after crashes or manual tampering. */
+  listDerivedIndexMediaIds(): { readonly searchDocuments: string[]; readonly searchMeta: string[]; readonly embeddingVectors: string[]; readonly embeddingMeta: string[] } {
+    const ids = (sql: string): string[] => {
+      try {
+        const rows = this.db.prepare(sql).all() as { media_id?: unknown }[];
+        return rows.map((row) => typeof row.media_id === 'string' ? row.media_id : '').filter((id) => id.length > 0);
+      } catch { return []; }
+    };
+    return {
+      searchDocuments: ids('SELECT DISTINCT media_id FROM media_search_fts'),
+      searchMeta: ids('SELECT DISTINCT media_id FROM media_search_index_meta'),
+      embeddingVectors: ids('SELECT DISTINCT media_id FROM media_embedding_vectors'),
+      embeddingMeta: ids('SELECT DISTINCT media_id FROM media_embedding_index_meta'),
+    };
+  }
+
+  listAllInspectFrameRows(): { readonly media_id: string; readonly file_name: string }[] {
+    return this.query(() => this.db.prepare('SELECT media_id, file_name FROM media_inspect_frames').all() as { media_id: string; file_name: string }[]);
+  }
+
+  /** Remove derived index rows whose authoritative asset no longer exists (orphans only; live indexes untouched). */
+  purgeOrphanIndexRows(): { readonly searchDocuments: number; readonly searchMeta: number; readonly embeddingVectors: number; readonly embeddingMeta: number } {
+    return this.write(() => {
+      let searchDocuments = 0;
+      try { searchDocuments = Number(this.db.prepare('DELETE FROM media_search_fts WHERE media_id NOT IN (SELECT media_id FROM media_assets)').run().changes); } catch { /* corrupt derived FTS is rebuilt by the caller */ }
+      let searchMeta = 0;
+      try { searchMeta = Number(this.db.prepare('DELETE FROM media_search_index_meta WHERE media_id NOT IN (SELECT media_id FROM media_assets)').run().changes); } catch { /* derived */ }
+      let embeddingVectors = 0;
+      let embeddingMeta = 0;
+      try { embeddingVectors = Number(this.db.prepare('DELETE FROM media_embedding_vectors WHERE media_id NOT IN (SELECT media_id FROM media_assets)').run().changes); } catch { /* derived */ }
+      try { embeddingMeta = Number(this.db.prepare('DELETE FROM media_embedding_index_meta WHERE media_id NOT IN (SELECT media_id FROM media_assets)').run().changes); } catch { /* derived */ }
+      return { searchDocuments, searchMeta, embeddingVectors, embeddingMeta };
+    });
   }
 
   close(): void {
