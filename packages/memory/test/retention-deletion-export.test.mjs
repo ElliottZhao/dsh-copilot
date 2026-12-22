@@ -321,7 +321,7 @@ test('export/import roundtrip preserves schema version, evidence references and 
     relation = related;
     exported = await service.exportMemories();
     assert.equal(exported.format, 'dsh-copilot-memory-export');
-    assert.equal(exported.formatVersion, 1);
+    assert.equal(exported.formatVersion, 2);
     assert.equal(exported.schemaVersion, 10);
     assert.equal(exported.includesSecrets, false);
     assert.equal(exported.commitments.length, 4);
@@ -339,7 +339,7 @@ test('export/import roundtrip preserves schema version, evidence references and 
     assert.equal(oldRevisions.at(-1).decisionCode, 'user_correction');
     assert.ok(byId.get(multi.record.id).evidenceLinks.length >= 2, 'multiple evidence references are exported');
     assert.ok(exported.relations.some((entry) => entry.id === relation.id && entry.fromId === corrected.id && entry.toId === second.record.id));
-    assert.deepEqual(exported.summary, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 });
+    assert.deepEqual(exported.summary, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0, memoryRecords: 0, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 });
   });
 
   await withClockedService({}, '2026-04-01T00:00:00.000Z', async ({ service: fresh }) => {

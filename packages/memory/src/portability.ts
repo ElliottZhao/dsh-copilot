@@ -8,6 +8,10 @@ import {
   MEMORY_STATUSES,
   MEMORY_SKILL_STATUSES,
   type MemoryDerivation,
+  type ContextMemoryRecord,
+  type MemoryRecordContext,
+  type MemoryRecordApplicability,
+  type MemoryRecordEvidenceRef,
   type MemoryExportCommitment,
   type MemoryExportEvidence,
   type MemoryExportEvidenceLink,
@@ -32,6 +36,8 @@ import type { EvidenceRow, MemoryLedger, RevisionRow } from './ledger.ts';
 import { containsSecretLikeText } from './secrets.ts';
 import { memorySkillRecord } from './skill-review.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
+import { listRecordVersionRows, recordRowToContextRecord } from './memory-record-store.ts';
+import { MEMORY_RECORD_TYPE_TO_KIND, MEMORY_AUTHORITY_CLASSES, MEMORY_EPISTEMIC_STATUSES, MEMORY_EVIDENCE_TIERS, MEMORY_GOVERNANCE_STATES, MEMORY_VALIDITY_STATES, MEMORY_RECORD_KINDS, MEMORY_RECORD_RETENTION_POLICIES, MEMORY_RECORD_TYPES } from './record-contracts.ts';
 
 const MEMORY_SKILL_AUDIT_ACTIONS: readonly string[] = [
   'drafted', 'confirmed', 'updated', 'model_invocation_approved', 'model_invocation_revoked',
@@ -347,6 +353,20 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     memorySkills.push(portable);
   }
 
+  const memoryRecords: ContextMemoryRecord[] = [];
+  for (const row of listRecordVersionRows(db)) {
+    if (row.sensitivity === 'secret') {
+      excludedSecretSensitivity += 1;
+      continue;
+    }
+    const record = recordRowToContextRecord(row, exportedAt);
+    if (containsSecretLikeText(JSON.stringify(record))) {
+      excludedSecretLikeContent += 1;
+      continue;
+    }
+    memoryRecords.push(record);
+  }
+
   return {
     format: MEMORY_EXPORT_FORMAT,
     formatVersion: MEMORY_EXPORT_FORMAT_VERSION,
@@ -359,6 +379,7 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     relations,
     taskExperiences,
     memorySkills,
+    memoryRecords,
     summary: {
       commitments: commitments.length,
       evidence: evidence.length,
@@ -366,6 +387,7 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
       relations: relations.length,
       taskExperiences: taskExperiences.length,
       memorySkills: memorySkills.length,
+      memoryRecords: memoryRecords.length,
       excludedSecretSensitivity,
       excludedSecretLikeContent,
     },
@@ -379,6 +401,8 @@ export interface ImportExistingIds {
   readonly taskExperienceIds: ReadonlySet<string>;
   readonly skillIds: ReadonlySet<string>;
   readonly skillNames: ReadonlySet<string>;
+  readonly recordLogicalIds?: ReadonlySet<string>;
+  readonly recordVersionIds?: ReadonlySet<string>;
 }
 
 export interface ValidatedImport {
@@ -400,7 +424,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors: [{ path: '$', code: 'not-an-object', message: 'import payload must be an object' }] };
   }
   if (input.format !== MEMORY_EXPORT_FORMAT) fail('$.format', 'bad-format', 'unsupported memory export format');
-  if (input.formatVersion !== MEMORY_EXPORT_FORMAT_VERSION) fail('$.formatVersion', 'bad-format-version', 'unsupported memory export format version');
+  if (input.formatVersion !== 1 && input.formatVersion !== MEMORY_EXPORT_FORMAT_VERSION) fail('$.formatVersion', 'bad-format-version', 'unsupported memory export format version');
   const schemaVersion = input.schemaVersion;
   if (typeof schemaVersion !== 'number' || !Number.isInteger(schemaVersion) || schemaVersion < 1) {
     fail('$.schemaVersion', 'bad-schema-version', 'schemaVersion must be a positive integer');
@@ -416,8 +440,10 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   if (!Array.isArray(input.relations)) fail('$.relations', 'bad-array', 'relations must be an array');
   const rawTaskExperiences = input.taskExperiences === undefined ? [] : input.taskExperiences;
   const rawMemorySkills = input.memorySkills === undefined ? [] : input.memorySkills;
+  const rawMemoryRecords = input.memoryRecords === undefined ? [] : input.memoryRecords;
   if (!Array.isArray(rawTaskExperiences)) fail('$.taskExperiences', 'bad-array', 'taskExperiences must be an array');
   if (!Array.isArray(rawMemorySkills)) fail('$.memorySkills', 'bad-array', 'memorySkills must be an array');
+  if (!Array.isArray(rawMemoryRecords)) fail('$.memoryRecords', 'bad-array', 'memoryRecords must be an array');
   if (typeof schemaVersion === 'number' && Number.isInteger(schemaVersion) && schemaVersion > currentSchemaVersion) {
     return { ok: false, code: 'MEMORY_IMPORT_VERSION_UNSUPPORTED', errors };
   }
@@ -429,8 +455,9 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const rawRelations = input.relations as unknown[];
   const rawTaskExperiencesList = Array.isArray(input.taskExperiences) ? input.taskExperiences as unknown[] : [];
   const rawMemorySkillsList = Array.isArray(input.memorySkills) ? input.memorySkills as unknown[] : [];
+  const rawMemoryRecordsList = Array.isArray(input.memoryRecords) ? input.memoryRecords as unknown[] : [];
   if (rawCommitments.length > 20_000 || rawEvidence.length > 50_000 || rawRevisions.length > 200_000 || rawRelations.length > 50_000
-    || rawTaskExperiencesList.length > 20_000 || rawMemorySkillsList.length > 5_000) {
+    || rawTaskExperiencesList.length > 20_000 || rawMemorySkillsList.length > 5_000 || rawMemoryRecordsList.length > 20_000) {
     return {
       ok: false,
       code: 'MEMORY_IMPORT_INVALID',
@@ -730,10 +757,121 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   });
 
   if (errors.length > 0) return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors };
+
+  const recordLogicalIds = new Map<string, Map<number, string>>();
+  const recordVersionIds = new Set<string>();
+  const recordSupersedes: { readonly path: string; readonly ids: readonly string[] }[] = [];
+  Array.from(rawMemoryRecordsList).forEach((entry, index) => {
+    const path = '$.memoryRecords[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'memory record entry must be an object'); return; }
+    if (typeof entry.logicalId !== 'string' || entry.logicalId.length === 0 || entry.logicalId.length > 128) fail(path + '.logicalId', 'bad-id', 'logicalId is invalid');
+    if (typeof entry.versionId !== 'string' || entry.versionId.length === 0 || entry.versionId.length > 128) fail(path + '.versionId', 'bad-id', 'versionId is invalid');
+    if (typeof entry.logicalId === 'string' && typeof entry.versionId === 'string') {
+      if (recordVersionIds.has(entry.versionId) || existing.recordVersionIds?.has(entry.versionId)) fail(path + '.versionId', 'duplicate-id', 'versionId is duplicated or already exists');
+      else recordVersionIds.add(entry.versionId);
+      if (entry.versionId === entry.logicalId) fail(path + '.versionId', 'bad-id', 'versionId must differ from logicalId');
+      if (existing.recordLogicalIds?.has(entry.logicalId)) fail(path + '.logicalId', 'duplicate-id', 'logicalId already exists');
+    }
+    if (typeof entry.version !== 'number' || !Number.isInteger(entry.version) || entry.version < 1) fail(path + '.version', 'bad-version', 'version must be a positive integer');
+    else if (typeof entry.logicalId === 'string' && typeof entry.versionId === 'string') {
+      const versions = recordLogicalIds.get(entry.logicalId) ?? new Map<number, string>();
+      if (versions.has(entry.version)) fail(path + '.version', 'duplicate-version', 'version number is duplicated for this logical record');
+      else versions.set(entry.version, entry.versionId);
+      recordLogicalIds.set(entry.logicalId, versions);
+    }
+    if (entry.recordKind !== null && (typeof entry.recordKind !== 'string' || !(MEMORY_RECORD_KINDS as readonly string[]).includes(entry.recordKind))) fail(path + '.recordKind', 'bad-kind', 'recordKind is invalid');
+    if (typeof entry.memoryType !== 'string' || entry.memoryType.length === 0 || entry.memoryType.length > 64) fail(path + '.memoryType', 'bad-type', 'memoryType is invalid');
+    if (typeof entry.claim !== 'string' || entry.claim.length > 4_000) fail(path + '.claim', 'bad-claim', 'claim must be bounded text');
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'scope is invalid');
+    if (typeof entry.authorityClass !== 'string' || !(MEMORY_AUTHORITY_CLASSES as readonly string[]).includes(entry.authorityClass)) fail(path + '.authorityClass', 'bad-authority', 'authorityClass is invalid');
+    if (typeof entry.epistemicStatus !== 'string' || !(MEMORY_EPISTEMIC_STATUSES as readonly string[]).includes(entry.epistemicStatus)) fail(path + '.epistemicStatus', 'bad-epistemic', 'epistemicStatus is invalid');
+    if (typeof entry.pinned !== 'boolean') fail(path + '.pinned', 'bad-boolean', 'pinned must be a boolean');
+    if (typeof entry.normativePriority !== 'number' || !Number.isFinite(entry.normativePriority) || entry.normativePriority < 0) fail(path + '.normativePriority', 'bad-number', 'normativePriority must be non-negative');
+    for (const field of ['episodeRef', 'goalSpecRef']) {
+      if (entry[field] !== undefined && entry[field] !== null && (typeof entry[field] !== 'string' || entry[field].length > 256)) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    }
+    if (!isPlainObject(entry.context)) fail(path + '.context', 'bad-context', 'context must be an object');
+    else for (const field of ['taskGoal', 'situation', 'trigger', 'beforeState', 'action', 'outcome']) {
+      if (typeof entry.context[field] !== 'string' || entry.context[field].length > 2_000) fail(path + '.context.' + field, 'bad-context', 'context field must be bounded text');
+    }
+    if (!isPlainObject(entry.applicability)) fail(path + '.applicability', 'bad-applicability', 'applicability must be an object');
+    else {
+      for (const field of ['conditions', 'exceptions', 'counterexamples']) {
+        if (!Array.isArray(entry.applicability[field]) || Array.from(entry.applicability[field] as unknown[]).some((value) => typeof value !== 'string' || value.length > 500)) fail(path + '.applicability.' + field, 'bad-applicability', field + ' must be an array of bounded strings');
+      }
+      for (const field of ['validFrom', 'validTo']) {
+        if (entry.applicability[field] !== undefined && entry.applicability[field] !== null && isoDate(entry.applicability[field]) === undefined) fail(path + '.applicability.' + field, 'bad-timestamp', field + ' must be an ISO timestamp');
+      }
+    }
+    if (!Array.isArray(entry.evidenceRefs) || entry.evidenceRefs.length === 0) fail(path + '.evidenceRefs', 'bad-evidence-refs', 'evidenceRefs must be a non-empty array');
+    else Array.from(entry.evidenceRefs as unknown[]).forEach((ref, refIndex) => {
+      const refPath = path + '.evidenceRefs[' + refIndex + ']';
+      if (!isPlainObject(ref) || typeof ref.evidenceId !== 'string' || typeof ref.locator !== 'string' || typeof ref.relation !== 'string' || typeof ref.independenceKey !== 'string') {
+        fail(refPath, 'bad-evidence-ref', 'evidenceRef requires evidenceId, locator, relation and independenceKey'); return;
+      }
+      if (!evidenceIds.has(ref.evidenceId) && !existing.evidenceIds.has(ref.evidenceId)) fail(refPath + '.evidenceId', 'dangling-evidence-reference', 'evidenceRef does not resolve to exported or existing evidence');
+    });
+    for (const field of ['verificationRefs', 'outcomeRefs']) {
+      if (!Array.isArray(entry[field]) || Array.from(entry[field] as unknown[]).some((value) => typeof value !== 'string' || value.length > 512)) fail(path + '.' + field, 'bad-array', field + ' must be an array of bounded strings');
+    }
+    if (!isPlainObject(entry.confidenceInterval)) fail(path + '.confidenceInterval', 'bad-interval', 'confidenceInterval must be an object');
+    else {
+      const ci = entry.confidenceInterval;
+      if (typeof ci.low !== 'number' || !Number.isFinite(ci.low) || ci.low < 0 || ci.low > 1 || typeof ci.high !== 'number' || !Number.isFinite(ci.high) || ci.high < 0 || ci.high > 1 || ci.low > ci.high
+        || typeof ci.n !== 'number' || !Number.isInteger(ci.n) || ci.n < 0 || typeof ci.method !== 'string' || ci.method.length === 0 || ci.method.length > 64) {
+        fail(path + '.confidenceInterval', 'bad-interval', 'confidenceInterval requires low<=high in [0,1], n and method');
+      }
+    }
+    if (!isPlainObject(entry.provenance)) fail(path + '.provenance', 'bad-provenance', 'provenance must be an object');
+    else {
+      const provenance = entry.provenance;
+      for (const field of ['actor', 'generatorVersion', 'policyVersion']) {
+        if (typeof provenance[field] !== 'string' || provenance[field].length === 0 || provenance[field].length > 128) fail(path + '.provenance.' + field, 'bad-provenance', field + ' must be a bounded string');
+      }
+      if (isoDate(provenance.createdAt) === undefined) fail(path + '.provenance.createdAt', 'bad-timestamp', 'createdAt must be an ISO timestamp');
+      for (const field of ['supersedes', 'mergedFrom']) {
+        if (!Array.isArray(provenance[field]) || Array.from(provenance[field] as unknown[]).some((value) => typeof value !== 'string' || value.length === 0 || value.length > 128)) fail(path + '.provenance.' + field, 'bad-provenance', field + ' must be an array of version ids');
+        else if (field === 'supersedes') recordSupersedes.push({ path: path + '.provenance.' + field, ids: provenance[field] as string[] });
+        else recordSupersedes.push({ path: path + '.provenance.' + field, ids: provenance[field] as string[] });
+      }
+    }
+    if (typeof entry.sensitivity !== 'string' || !['normal', 'private'].includes(entry.sensitivity)) fail(path + '.sensitivity', 'bad-sensitivity', 'sensitivity must be normal or private');
+    if (typeof entry.language !== 'string' || entry.language.length === 0 || entry.language.length > 64) fail(path + '.language', 'bad-language', 'language is invalid');
+    if (typeof entry.retentionPolicy !== 'string' || !(MEMORY_RECORD_RETENTION_POLICIES as readonly string[]).includes(entry.retentionPolicy)) fail(path + '.retentionPolicy', 'bad-retention', 'retentionPolicy is invalid');
+    if (!['active', 'expired'].includes(entry.retentionStatus as string)) fail(path + '.retentionStatus', 'bad-retention', 'retentionStatus is invalid');
+    if (typeof entry.evidenceTier !== 'string' || !(MEMORY_EVIDENCE_TIERS as readonly string[]).includes(entry.evidenceTier)) fail(path + '.evidenceTier', 'bad-tier', 'evidenceTier is invalid');
+    if (typeof entry.governance !== 'string' || !(MEMORY_GOVERNANCE_STATES as readonly string[]).includes(entry.governance)) fail(path + '.governance', 'bad-governance', 'governance is invalid');
+    if (typeof entry.validity !== 'string' || !(MEMORY_VALIDITY_STATES as readonly string[]).includes(entry.validity)) fail(path + '.validity', 'bad-validity', 'validity is invalid');
+    for (const field of ['expiresAt', 'sourceEvidenceExpiresAt']) {
+      if (entry[field] !== null && entry[field] !== undefined && isoDate(entry[field]) === undefined) fail(path + '.' + field, 'bad-timestamp', field + ' must be null or an ISO timestamp');
+    }
+    if (typeof entry.contentHash !== 'string' || entry.contentHash.length === 0 || entry.contentHash.length > 256) fail(path + '.contentHash', 'bad-content-hash', 'contentHash is invalid');
+    if (entry.redactionState !== undefined && !['none', 'redacted', 'expired'].includes(entry.redactionState as string)) fail(path + '.redactionState', 'bad-redaction', 'redactionState is invalid');
+    const exportedContext = entry.context;
+    const activeContextOk = isPlainObject(exportedContext)
+      && ['taskGoal', 'situation', 'trigger', 'beforeState', 'action', 'outcome'].every((field) => typeof exportedContext[field] === 'string' && exportedContext[field].length > 0);
+    if (entry.retentionStatus === 'active' && (entry.claim === '' || !activeContextOk)) fail(path, 'incomplete-record', 'active memory records require complete context and claim');
+    if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
+    if (entry.retentionPolicy === 'evidence-30d' && entry.expiresAt && entry.sourceEvidenceExpiresAt && (entry.expiresAt as string) > (entry.sourceEvidenceExpiresAt as string)) fail(path + '.expiresAt', 'ttl-exceeds-source', 'record TTL must not outlive source evidence');
+  });
+  for (const [logicalId, versions] of recordLogicalIds) {
+    const numbers = [...versions.keys()].sort((left, right) => left - right);
+    for (let index = 0; index < numbers.length; index += 1) {
+      if (numbers[index] !== index + 1) fail('$.memoryRecords', 'broken-version-chain', 'logical record ' + logicalId + ' does not have contiguous versions starting at 1');
+    }
+  }
+  for (const reference of recordSupersedes) {
+    for (const id of reference.ids) {
+      if (!recordVersionIds.has(id) && !existing.recordVersionIds?.has(id)) fail(reference.path, 'dangling-version-reference', 'provenance references an unknown memory version');
+    }
+  }
+
   const payload: MemoryExportPayload = {
     ...(input as unknown as MemoryExportPayload),
+    formatVersion: MEMORY_EXPORT_FORMAT_VERSION,
     taskExperiences: rawTaskExperiencesList as unknown as readonly MemoryExportTaskExperience[],
     memorySkills: rawMemorySkillsList as unknown as readonly MemorySkillRecord[],
+    memoryRecords: rawMemoryRecordsList as unknown as readonly ContextMemoryRecord[],
   };
   return { ok: true, data: { payload, sourceSchemaVersion: schemaVersion as number } };
 }
@@ -782,6 +920,11 @@ export function rewriteExportPayloadForDeletion(
     return true;
   });
   if (relations.length !== payload.relations.length) changed = true;
+  let memoryRecords = payload.memoryRecords;
+  if (memoryRecords !== undefined) {
+    const filtered = memoryRecords.filter((record) => !record.evidenceRefs.some((ref) => removedEvidence.has(ref.evidenceId)));
+    if (filtered.length !== memoryRecords.length) { changed = true; memoryRecords = filtered; }
+  }
   if (!changed) return { payload, changed: false };
   const summary = {
     ...payload.summary,
@@ -789,6 +932,33 @@ export function rewriteExportPayloadForDeletion(
     evidence: evidence.length,
     revisions: revisions.length,
     relations: relations.length,
+    ...(memoryRecords === undefined ? {} : { memoryRecords: memoryRecords.length }),
   };
-  return { payload: { ...payload, commitments, evidence, revisions, relations, summary }, changed: true };
+  return {
+    payload: {
+      ...payload, commitments, evidence, revisions, relations, summary,
+      ...(memoryRecords === undefined ? {} : { memoryRecords }),
+    },
+    changed: true,
+  };
+}
+
+/** Rewrite one plugin-owned export/backup copy so a hard-deleted MemoryRecord leaves no residual version. */
+export function rewriteExportPayloadForRecordDeletion(
+  payload: MemoryExportPayload,
+  logicalId: string,
+): { readonly payload: MemoryExportPayload; readonly changed: boolean } {
+  if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.memoryRecords)) {
+    return { payload, changed: false };
+  }
+  const memoryRecords = payload.memoryRecords.filter((record) => record.logicalId !== logicalId);
+  if (memoryRecords.length === payload.memoryRecords.length) return { payload, changed: false };
+  return {
+    payload: {
+      ...payload,
+      memoryRecords,
+      summary: { ...payload.summary, memoryRecords: memoryRecords.length },
+    },
+    changed: true,
+  };
 }

@@ -19,6 +19,7 @@ import { writeMemorySkillFile } from './skill-files.ts';
 
 import { buildExportPayload, validateImportPayload } from './portability.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
+import { insertImportedMemoryRecords } from './memory-record-store.ts';
 
 import {
   nowIso,
@@ -47,6 +48,7 @@ export function exportCopySummary(host: MemoryServiceHost, row: ExportCopyRow): 
         memorySkills: typeof record.memorySkills === 'number' ? record.memorySkills : 0,
         excludedSecretSensitivity: typeof record.excludedSecretSensitivity === 'number' ? record.excludedSecretSensitivity : 0,
         excludedSecretLikeContent: typeof record.excludedSecretLikeContent === 'number' ? record.excludedSecretLikeContent : 0,
+        ...(typeof record.memoryRecords === 'number' ? { memoryRecords: record.memoryRecords } : {}),
       };
     }
   } catch { /* keep fallback summary */ }
@@ -133,11 +135,14 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
     taskExperienceIds: new Set(ledger.listTaskExperiences().map((row) => row.id)),
     skillIds: new Set(ledger.listSkills().map((row) => row.id)),
     skillNames: new Set(ledger.listSkills().map((row) => row.name)),
+    recordLogicalIds: new Set((db.prepare('SELECT logical_id FROM memory_records').all() as unknown as { logical_id: string }[]).map((row) => row.logical_id)),
+    recordVersionIds: new Set((db.prepare('SELECT version_id FROM memory_record_versions').all() as unknown as { version_id: string }[]).map((row) => row.version_id)),
   };
   const validation = validateImportPayload(payload, existing, ledger.schemaVersion);
   if (!validation.ok) return { ok: false, code: validation.code, errors: validation.errors };
   const data = validation.data.payload;
   let imported = { commitments: 0, evidence: 0, revisions: 0, relations: 0, taskExperiences: 0, memorySkills: 0 };
+  let importedMemoryRecords = 0;
   ledger.transaction(() => {
     // Forward references in supersedes chains are validated above; let the whole import settle before FK checks.
     db.exec('PRAGMA defer_foreign_keys = ON');
@@ -227,6 +232,7 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
         });
       }
     }
+    importedMemoryRecords = insertImportedMemoryRecords(db, data.memoryRecords ?? []);
     imported = {
       commitments: data.commitments.length,
       evidence: data.evidence.length,
@@ -256,7 +262,7 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
   return {
     ok: true,
     code: 'MEMORY_IMPORT_OK',
-    imported,
+    imported: importedMemoryRecords > 0 ? { ...imported, memoryRecords: importedMemoryRecords } : imported,
     schemaVersion: ledger.schemaVersion,
     sourceSchemaVersion: validation.data.sourceSchemaVersion,
   };

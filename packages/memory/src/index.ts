@@ -49,6 +49,7 @@ export {
   resolveMemoryConfig,
 } from './contracts.ts';
 export type * from './contracts.ts';
+export * from './record-contracts.ts';
 export * from './evaluation-contracts.ts';
 export {
   DEFAULT_EPISODE_ALPHA_FAMILY,
