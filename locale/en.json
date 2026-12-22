@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek Harness copilot",
-    "description": "The main entry bundle for DeepSeek Harness copilot. It currently loads as an empty placeholder and adds no features yet."
+    "description": "The DeepSeek Harness copilot bundle. Its thin entry exposes the independent dsh-copilot-memory plugin row, which adds a native governed memory ledger, memory tools, a memory skill provider and a Settings/Plugins review page."
   }
 }

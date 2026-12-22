@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek Harness 副驾驶",
-    "description": "DeepSeek Harness 副驾驶的主入口插件包。目前仅作为占位入口加载，尚未提供实际功能。"
+    "description": "DeepSeek Harness 副驾驶的插件总包。根入口保持薄 facade，并通过 Cordis patch 暴露独立的 dsh-copilot-memory 插件行，提供原生可治理记忆账本、记忆工具、记忆技能提供方以及 Settings/Plugins 审阅页。"
   }
 }

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Copilot memory",
+    "description": "Native governed long-term memory for DeepSeek Harness copilot: a local SQLite ledger, scoped evidence and reviewable commitments, memory tools, a memory skill provider, and a Settings/Plugins review page."
+  }
+}
