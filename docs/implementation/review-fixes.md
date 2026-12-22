@@ -100,7 +100,7 @@
 - 删除真值扫描：`retention-deletion-export.test.mjs` 的 `rawApplicationTablesContaining` 改为从 `sqlite_master` 动态列出非 `sqlite_%` 表（自动包含 `consolidation_artifacts`）；测试预置含目标标记的派生摘要，验证硬删除后 `listConsolidationArtifacts()` 为空且原始应用表行均无残留。
 - 清理：移除 J1 遗留的 4 处行尾空格（`commitment-records.ts:515`、`memory-governance.ts:515,574`、`memory-retrieval-service.ts:302`）；拆分本文件两处粘连 bullet。
 - 测试：新增 `packages/memory/test/consolidation-hardening.test.mjs` 4 项（每会话有界保留且最新 fresh 可读/可重建；配置夹取与全表硬上限；跨会话 stale 精确范围；LLM 短摘录归一化复制拒绝与合法改写过测）；修改 `retention-deletion-export.test.mjs`、`review-fixes.test.mjs` 以覆盖派生表原始扫描与新的 scoped stale 语义。
-- 验证（合并最新集成分支 tip 后）：`pnpm typecheck`、`pnpm build`、`pnpm test` 142/142 通过；`git diff --check` 干净。
+- 验证：实现提交 `8b96389`；合并最新集成分支 tip `fe3c324` 后 `pnpm typecheck`、`pnpm build`、`pnpm test` **149/149** 通过（含本 follow-up 新增 4 项），`git diff --check` 干净。
 - 风险：全局上限 200 为固定硬界限（配置仅控每会话条数）；裁剪后旧派生仅存元数据被移除，但可重建且不影响权威承诺；短摘录 8 字阈值以下不作为“有意义重叠”判定，属保守防泄露与避免误拒合法摘要之间的取舍。
 
 ## Follow-up：memory_get 输出契约与自动召回摘录预算（`followup-recall-get-fix`）
