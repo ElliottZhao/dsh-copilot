@@ -10,6 +10,10 @@ import {
   type MemoryCorrectionInput,
   type MemoryDeletionAuditEntry,
   type MemoryDeletionResult,
+  type MemoryEnvelope,
+  type MemoryEnvelopeIngestResult,
+  type MemoryEnvelopeInput,
+  type MemoryEnvelopeListOptions,
   type MemoryConsolidationArtifact,
   type MemoryConsolidationInputRef,
   type MemoryEvidenceRef,
@@ -161,6 +165,11 @@ import {
 import {
   ingestTurn,
 } from './memory-turn-ingest.ts';
+import {
+  getEnvelope,
+  ingestEnvelope,
+  listEnvelopes,
+} from './memory-envelope-service.ts';
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
 
@@ -1045,6 +1054,23 @@ export class MemoryService {
     options: { readonly scope: MemoryScopeFilter },
   ): Promise<MemoryEvidenceRef | undefined> {
     return getEvidence(this, evidenceId, caller, options);
+  }
+
+  // ---- Memory Envelope: explicit versioned ingest and scoped audit reads (#31) ----
+
+  /** Validate and atomically persist a version-1 envelope, its non-empty blocks and their evidence. */
+  async ingestEnvelope(input: MemoryEnvelopeInput, caller: MemoryCaller): Promise<MemoryEnvelopeIngestResult> {
+    return ingestEnvelope(this, input, caller);
+  }
+
+  /** Read one envelope (blocks and evidence ids) inside the caller's host-visible scope. */
+  async getEnvelope(id: string, caller: MemoryCaller): Promise<MemoryEnvelope | undefined> {
+    return getEnvelope(this, id, caller);
+  }
+
+  /** Bounded newest-first envelope listing for the caller's visible scopes. */
+  async listEnvelopes(caller: MemoryCaller, options: MemoryEnvelopeListOptions = {}): Promise<readonly MemoryEnvelope[]> {
+    return listEnvelopes(this, caller, options);
   }
 
   /**
