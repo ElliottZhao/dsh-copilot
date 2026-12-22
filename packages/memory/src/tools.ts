@@ -1,8 +1,10 @@
 /** Model-facing tools: memory_search, memory_get, memory_remember. */
 import {
+  MAX_MEMORY_CONTENT_CHARS,
   MEMORY_KINDS,
   MEMORY_NOTICE,
   MEMORY_SCOPE_TYPES,
+  MEMORY_SENSITIVITIES,
   MEMORY_STATUSES,
   MemoryError,
   type MemoryCaller,
@@ -67,13 +69,18 @@ const CARD_SCHEMA = {
     status: { type: 'string' },
     scope: { type: 'string' },
     excerpt: { type: 'string' },
+    assertedAt: { type: 'string' },
     recordedAt: { type: 'string' },
+    validFrom: { type: 'string' },
+    validTo: { type: 'string' },
     sourceRef: { type: 'string' },
+    evidenceId: { type: 'string' },
     sourceTrust: { type: 'string' },
+    sensitivity: { type: 'string' },
     userConfirmed: { type: 'boolean' },
     flags: FLAGS_SCHEMA,
   },
-  required: ['id', 'kind', 'status', 'scope', 'excerpt', 'recordedAt', 'sourceRef', 'sourceTrust', 'userConfirmed', 'flags'],
+  required: ['id', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'flags'],
 } as const;
 
 function flagsOf(record: MemoryRecord): Record<string, boolean> {
@@ -93,9 +100,14 @@ function cardValue(record: MemoryRecord): Record<string, unknown> {
     status: record.status,
     scope: record.scope.label,
     excerpt: record.excerpt,
+    assertedAt: record.assertedAt,
     recordedAt: record.recordedAt,
+    validFrom: record.validFrom ?? '',
+    validTo: record.validTo ?? '',
     sourceRef: record.evidence?.sourceRef ?? '',
+    evidenceId: record.evidence?.id ?? '',
     sourceTrust: record.sourceTrust,
+    sensitivity: record.sensitivity ?? 'normal',
     userConfirmed: record.userConfirmed,
     flags: flagsOf(record),
   };
@@ -106,7 +118,11 @@ function cardLine(card: Record<string, unknown>): string {
   const marker = status === 'active' ? 'active' : status === 'candidate' ? 'candidate (not confirmed)' : status;
   const confirmed = card.userConfirmed === true ? 'user-confirmed' : 'unconfirmed';
   const source = String(card.sourceRef ?? 'manual') || 'manual';
-  return `- [${String(card.id)}] ${String(card.kind)} · ${marker} · scope ${String(card.scope)} · ${confirmed} · source ${source} · recorded ${String(card.recordedAt)}\n  ${boundedText(String(card.excerpt ?? ''), 240)}`;
+  const flags = (card.flags ?? {}) as Record<string, unknown>;
+  const activeFlags = ['disputed', 'expired', 'stale', 'historical'].filter((flag) => flags[flag] === true);
+  const flagText = activeFlags.length > 0 ? ` · flags ${activeFlags.join(', ')}` : '';
+  const validity = `valid ${String(card.validFrom || 'open')}..${String(card.validTo || 'open')}`;
+  return `- [${String(card.id)}] ${String(card.kind)} · ${marker} · scope ${String(card.scope)} · ${confirmed} · source ${source} · trust ${String(card.sourceTrust ?? '')} · recorded ${String(card.recordedAt)} · asserted ${String(card.assertedAt ?? '')} · ${validity}${flagText}\n  excerpt: ${boundedText(String(card.excerpt ?? ''), 240)}`;
 }
 
 function renderCards(value: { notice: string; cards: readonly Record<string, unknown>[]; total: number; truncated: boolean }): ContentBlock[] {
@@ -187,7 +203,8 @@ export function createMemoryTools(
         kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Optional commitment kind filter.' },
         scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session context. It can only narrow the scopes already visible to this caller.' },
         statuses: { type: 'array', items: { type: 'string', enum: [...MEMORY_STATUSES] }, description: 'Optional status filter.' },
-        includeHistory: { type: 'boolean', description: 'Include superseded, retracted, archived, or rejected memories.' },
+        sensitivities: { type: 'array', items: { type: 'string', enum: [...MEMORY_SENSITIVITIES] }, description: 'Optional sensitivity filter; secret memories are never returned.' },
+        includeHistory: { type: 'boolean', description: 'Include superseded, retracted, archived, or rejected memories and expired validity windows.' },
         limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum cards to return (1-20).' },
       },
       required: ['query'],
@@ -235,12 +252,20 @@ export function createMemoryTools(
           }
           statuses = raw.statuses as string[];
         }
+        let sensitivities: readonly string[] | undefined;
+        if (raw.sensitivities !== undefined) {
+          if (!Array.isArray(raw.sensitivities) || raw.sensitivities.some((sensitivity) => typeof sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(sensitivity))) {
+            throw new MemoryError('MEMORY_INVALID_INPUT', 'sensitivities must contain only normal, private, secret');
+          }
+          sensitivities = raw.sensitivities as string[];
+        }
         const caller = checkContext(exec, scopeRuntime);
         const result = await service.search(
           {
             query,
             kinds: kind === undefined ? undefined : [kind],
             statuses: statuses as readonly (typeof MEMORY_STATUSES)[number][] | undefined,
+            sensitivities: sensitivities as readonly (typeof MEMORY_SENSITIVITIES)[number][] | undefined,
             includeHistory,
             limit,
             scope: scopeFilterFor(raw.scope, caller),
@@ -420,7 +445,7 @@ export function createMemoryTools(
       type: 'object',
       additionalProperties: false,
       properties: {
-        content: { type: 'string', minLength: 1, maxLength: 2000, description: 'Concise, self-contained statement to remember.' },
+        content: { type: 'string', minLength: 1, maxLength: MAX_MEMORY_CONTENT_CHARS, description: 'Concise, self-contained statement to remember.' },
         kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Commitment kind: fact, decision, preference, or constraint.' },
         scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope type. The concrete scope id always comes from the session context; ids supplied by the model are rejected.' },
       },
@@ -480,8 +505,8 @@ export function createMemoryTools(
         validateScopeArgument(raw);
         const content = raw.content;
         const kind = raw.kind;
-        if (typeof content !== 'string' || content.trim().length === 0 || content.length > 4000) {
-          throw new MemoryError('MEMORY_INVALID_INPUT', 'content must be a non-empty string of at most 4000 characters');
+        if (typeof content !== 'string' || content.trim().length === 0 || content.length > MAX_MEMORY_CONTENT_CHARS) {
+          throw new MemoryError('MEMORY_INVALID_INPUT', `content must be a non-empty string of at most ${MAX_MEMORY_CONTENT_CHARS} characters`);
         }
         if (typeof kind !== 'string' || !(MEMORY_KINDS as readonly string[]).includes(kind)) {
           throw new MemoryError('MEMORY_INVALID_INPUT', 'kind must be one of fact, decision, preference, constraint');
