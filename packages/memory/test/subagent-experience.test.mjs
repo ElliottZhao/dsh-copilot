@@ -180,7 +180,21 @@ test('paired local subagent end asynchronously records one structured task exper
     await service.whenIdle();
     assert.equal((await service.listTaskExperiences()).length, 1);
     assert.equal((await service.getTaskExperience(record.id)).id, record.id);
+
+    // Idempotency survives a plugin restart + re-pairing the same (childSessionId, runId).
     await mounted.dispose();
+    const remounted = await mount({ extraServices: { sessionQuery: makeSessionQuery(logs) } });
+    remounted.ctx.emit('session/event', { id: 'parent-1', header: { cwd: repo } }, event(0, 'turn/start', { turn: 1 }));
+    remounted.ctx.emit('subagent/start', { runId: 'run-1', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-1', local: true });
+    remounted.ctx.emit('subagent/end', {
+      runId: 'run-1', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-1', local: true,
+      stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '任务完成：测试全部通过。' }],
+    });
+    await remounted.service.whenIdle();
+    const afterRestart = await remounted.service.listTaskExperiences();
+    assert.equal(afterRestart.length, 1);
+    assert.equal(afterRestart[0].id, record.id);
+    await remounted.dispose();
   } finally {
     restore();
     cleanupHome(home);
@@ -430,6 +444,14 @@ test('failed and cancelled activations produce only a minimal negative candidate
     assert.equal(service.getStatus().counts.active, 0, 'negative candidates never become active commitments');
     assert.equal(service.getStatus().taskExperiences.total, 2);
     assert.equal(service.getStatus().taskExperiences.candidate, 2);
+    const negativeRecord = (await service.listTaskExperiences()).find((entry) => entry.runId === 'run-abort');
+    const negativePromotion = await service.promoteTaskExperience(
+      { id: negativeRecord.id, kind: 'fact', userConfirmed: true },
+      { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId: memoryPlugin.resolveProjectId(repo) },
+    );
+    assert.equal(negativePromotion.ok, false);
+    assert.equal(negativePromotion.code, 'MEMORY_INVALID_TRANSITION');
+    assert.equal(service.getStatus().counts.active, 0);
     await mounted.dispose();
   } finally {
     restore();
@@ -559,6 +581,12 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', nextCaller, { scope: 'project' })).items.length, 3);
     const aborted = await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', nextCaller, { scope: 'all' });
     assert.equal(aborted.items.every((entry) => entry.taskId === taskId), true);
+    const nextDirect = userMessage('next-direct', 'TASK_TREE_MARKER 下一个独立任务');
+    const nextDirectDecision = await preStep(ctx, {
+      agent: { id: 'parent-1', session: parentSession }, messages: [nextDirect], turn: 2, step: 1,
+      nextDecision: { kind: 'enter', messages: [nextDirect] },
+    });
+    assert.equal(nextDirectDecision.messages.length, 1, 'next independent direct task must not recall previous task experience');
     await mounted.dispose();
   } finally {
     restore();

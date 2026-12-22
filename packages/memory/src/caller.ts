@@ -166,6 +166,7 @@ export class CallerScopeRuntime {
       const currentRun = this.currentRuns.get(info.id);
       if (typeof info.runId !== 'string' || info.runId.length === 0 || currentRun === info.runId) {
         this.currentRuns.delete(info.id);
+        this.localSubagents.delete(info.id);
       }
     }
   }

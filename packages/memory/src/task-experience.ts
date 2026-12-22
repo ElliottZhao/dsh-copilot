@@ -104,7 +104,7 @@ function taskInputEvents(events: readonly SessionEventLike[]): { readonly event:
   return lastUser === undefined ? [] : [lastUser];
 }
 
-function errorToolResults(events: readonly SessionEventLike[]): { readonly modes: string[]; readonly refs: TaskExperienceEvidenceRef[] } {
+function errorToolResults(childSessionId: string, events: readonly SessionEventLike[]): { readonly modes: string[]; readonly refs: TaskExperienceEvidenceRef[] } {
   const toolNames = new Map<string, string>();
   for (const event of events) {
     if (event.type !== 'tool/call') continue;
@@ -131,7 +131,7 @@ function errorToolResults(events: readonly SessionEventLike[]): { readonly modes
       : textFromContent(message.content);
     const mode = safeText(`${toolName} failed: ${reason}`, 200);
     if (mode.length > 0 && !modes.includes(mode)) modes.push(mode);
-    refs.push(evidenceRef('', event, 'tool/result', 'tool_error', reason));
+    refs.push(evidenceRef(childSessionId, event, 'tool/result', 'tool_error', reason));
     if (modes.length >= 5) break;
   }
   return { modes, refs };
@@ -210,7 +210,7 @@ export function buildTaskExperienceDraft(input: TaskExperienceBuildInput): TaskE
     if (findings.length >= 5) break;
   }
 
-  const failures = errorToolResults(activationEvents);
+  const failures = errorToolResults(input.childSessionId, activationEvents);
   const lessons = failures.modes.slice(0, 3).map((mode) => `Lesson candidate: ${mode}`);
 
   const refs: TaskExperienceEvidenceRef[] = [];
@@ -224,9 +224,7 @@ export function buildTaskExperienceDraft(input: TaskExperienceBuildInput): TaskE
     }
   }
   refs.push(...observationRefs);
-  for (const ref of failures.refs) {
-    refs.push({ ...ref, sessionId: input.childSessionId, sourceRef: `session:${input.childSessionId}#seq:${ref.seq}` });
-  }
+  refs.push(...failures.refs);
 
   return {
     ...base,

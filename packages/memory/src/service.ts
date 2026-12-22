@@ -1029,6 +1029,9 @@ export class MemoryService {
     if (row.status === 'rejected') {
       return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: 'cannot promote a rejected task experience' };
     }
+    if (row.outcome === 'negative_candidate') {
+      return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: 'negative task-experience candidates cannot be promoted as successful knowledge' };
+    }
     const confirmed = input.userConfirmed === true;
     const ruleId = input.rule !== undefined && typeof input.rule.id === 'string' && input.rule.id.length > 0
       && input.rule.verified === true ? input.rule.id : undefined;

@@ -23,6 +23,9 @@ export {
   MEMORY_NOTICE,
   MEMORY_STATUSES,
   MemoryError,
+  TASK_EXPERIENCE_LABEL,
+  TASK_EXPERIENCE_NOTICE,
+  TASK_EXPERIENCE_STATUSES,
   resolveMemoryConfig,
 } from './contracts.ts';
 export type * from './contracts.ts';
