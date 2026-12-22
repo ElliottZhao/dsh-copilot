@@ -1,0 +1,4795 @@
+{
+  "schema": "phase0b.evidence.v1",
+  "ticket": 18,
+  "spec": 16,
+  "generatedAt": "2026-12-22T13:31:27.232Z",
+  "environment": {
+    "os": {
+      "Caption": "Microsoft Windows 11 家庭版 中文版",
+      "Version": "10.0.26300",
+      "FreePhysicalMemory": 3442112
+    },
+    "cpu": {
+      "NumberOfLogicalProcessors": 24,
+      "TotalPhysicalMemory": 34075090944
+    },
+    "gpus": [
+      {
+        "Name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "DriverVersion": "32.0.15.9174",
+        "AdapterRAM": 4293918720,
+        "PNPDeviceID": "PCI\\VEN_10DE&DEV_28A0&SUBSYS_139A1D05&REV_A1\\4&15FA1D26&0&0008"
+      },
+      {
+        "Name": "Intel(R) UHD Graphics",
+        "DriverVersion": "31.0.101.5445",
+        "AdapterRAM": 134217728,
+        "PNPDeviceID": "PCI\\VEN_8086&DEV_A78B&SUBSYS_139A1D05&REV_04\\3&11583659&0&10"
+      }
+    ],
+    "nvidiaBaseline": "NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, 2986 MiB, 591.74, 8.9, 18 %",
+    "nodeVersions": "v26.14.0\r\nffmpeg version 9.0.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers\r\n12.25.1",
+    "electron": {
+      "version": "44.11.5",
+      "node": "24.22.3",
+      "v8": "15.2.124.45-electron.0",
+      "verification": "ELECTRON_RUN_AS_NODE=1 with D:\\DeepSeek Harness\\DeepSeek Harness.exe"
+    },
+    "gpuLock": "C:/Users/ellio/.dsh/media-spike/gpu.lock (mkdir atomic; 3s backoff; stale >45min; trap release)",
+    "diskPolicy": "all downloads/models/caches/temp/runtime under C:/Users/ellio/.dsh/media-spike/phase0b; nothing installed under repo or D:"
+  },
+  "fixture": {
+    "tts": {
+      "engine": "PowerShell 5.1 System.Speech.Synthesis.SpeechSynthesizer",
+      "voice": "Microsoft Zira Desktop",
+      "rate": 0,
+      "text": "Please remember to water the plants on the balcony before the meeting starts at three o clock.",
+      "ttsDurationSec": 5.36322
+    },
+    "composition": "0-5.36s TTS speech; 5.36-7.36s 440Hz sine vol0.3; 7.36-8.60s white noise amplitude0.08 vol0.6; 8.60-10.24s silence; ffmpeg 9.0.1 resample to 48kHz mono s16le",
+    "master48k": {
+      "bytes": 983118,
+      "sha256": "bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a"
+    },
+    "master16k": {
+      "bytes": 327758,
+      "sha256": "22104352d986701c96470b4878c64453daa41e6bccfde9429b5eee57391227f1"
+    },
+    "speech16k": {
+      "bytes": 171598,
+      "sha256": "a3ac69f1e7c6f38b4a920cd2f1d52d1d3e36f60bd90ea395d60371312182e647"
+    },
+    "committedFixture": "docs/implementation/media/phase0b/fixture/master48k.wav"
+  },
+  "candidates": {
+    "schema": "phase0b.candidates.v1",
+    "capturedAt": "2026-12-22T13:03:57.526Z",
+    "runtime": [
+      {
+        "name": "onnxruntime-node",
+        "version": "1.31.1",
+        "role": "top-level npm install (not resolved by transformers.js benchmark)",
+        "source": "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.31.1.tgz",
+        "unpackedBytes": 307626018,
+        "license": "MIT"
+      },
+      {
+        "name": "onnxruntime-node",
+        "version": "1.30.0",
+        "role": "actual resolved dependency of @huggingface/transformers@4.3.2",
+        "source": "npm dependency of transformers 4.3.2",
+        "license": "MIT",
+        "windowsX64": {
+          "onnxruntime_dll": 31736672,
+          "DirectML_dll": 18527544,
+          "dxcompiler_dll": 17986400,
+          "binding_node": 358200
+        }
+      },
+      {
+        "name": "@huggingface/transformers",
+        "version": "4.3.2",
+        "source": "https://registry.npmjs.org/@huggingface/transformers/-/transformers-4.3.2.tgz",
+        "unpackedBytes": 9990867,
+        "license": "Apache-2.0"
+      },
+      {
+        "name": "@fugood/llama.node",
+        "version": "1.8.0",
+        "source": "https://registry.npmjs.org/@fugood/llama.node/-/llama.node-1.8.0.tgz",
+        "unpackedBytes": 26733980,
+        "license": "MIT",
+        "nativeBuild": {
+          "number": "13151",
+          "commit": "f7c9e79"
+        },
+        "variants": {
+          "default": "@fugood/node-llama-win32-x64@1.8.0",
+          "vulkan": "@fugood/node-llama-win32-x64-vulkan@1.8.0",
+          "cuda": "@fugood/node-llama-win32-x64-cuda@1.8.0"
+        }
+      },
+      {
+        "name": "llama.cpp release",
+        "tag": "b13604",
+        "publishedAt": "2026-12-22T11:45:41Z",
+        "source": "https://github.com/ggml-org/llama.cpp/releases/tag/b13604",
+        "license": "MIT (llama.cpp)",
+        "binaryVersion": "1.2.0-dev (build 13604, commit eab7ba7ff), built with Clang 22.1.8 for Windows x86_64",
+        "artifacts": [
+          {
+            "file": "llama-b13604-bin-win-cuda-12.4-x64.zip",
+            "bytes": 407689880,
+            "sha256": "0e3587891f9b253b8741bae25b2d83813d7fda4d412f90b954a412f5ee93d8de"
+          },
+          {
+            "file": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+            "bytes": 391443627,
+            "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+          },
+          {
+            "file": "llama-b13604-bin-win-vulkan-x64.zip",
+            "bytes": 31132407,
+            "sha256": "9abf9b95fa803fb9f8a716b9460283511e4ac590310b72685f8b80932af94e27"
+          },
+          {
+            "file": "llama-b13604-bin-win-cpu-x64.zip",
+            "bytes": 27749871,
+            "sha256": "93bcd6979ef190fe4b42358e9bb2fdd2f46a9472ca67c5bf060ec00e883bd51c",
+            "downloaded": false
+          }
+        ]
+      }
+    ],
+    "models": [
+      {
+        "id": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+        "repoSha": "2fe67046c486b8b8bc90a7b469239b2dec822f72",
+        "base": "MIT/ast-finetuned-audioset-10-10-0.4593",
+        "baseSha": "f826b80d28226b62986cc218e5cec390b1096902",
+        "license": "base model BSD-3-Clause; ONNX conversion repo declares no license metadata",
+        "files": {
+          "onnx/model_quantized.onnx": {
+            "bytes": 90592065,
+            "sha256": "65116d63d3a34eae4dbb9c403e0f2dd48ef5c576aa38eb4e298e15c5c3d5f741",
+            "downloaded": true
+          },
+          "onnx/model_fp16.onnx": {
+            "bytes": 173471361,
+            "sha256": "910808cad2642170d7606326e0615c02a86fdce047767b8cd7106f11c5e9c6b9",
+            "downloaded": false
+          },
+          "onnx/model.onnx": {
+            "bytes": 346659433,
+            "sha256": "249b57721b7752442ec10dc3ace6f7dcd3ff0460d2c98a8709925ce5b72b69e0",
+            "downloaded": false
+          },
+          "onnx/model_q4.onnx": {
+            "bytes": 60015643,
+            "sha256": "0f50b4abd54d454ef092236e485f09ed85e16f49a2fe8ba81189fb5ff8a25510",
+            "downloaded": false
+          }
+        }
+      },
+      {
+        "id": "Xenova/larger_clap_music_and_speech",
+        "repoSha": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+        "base": "laion/larger_clap_music_and_speech",
+        "baseSha": "195c3a3e68faebb3e2088b9a79e79b43ddbda76b",
+        "license": "base model Apache-2.0; Xenova ONNX conversion repo declares no license metadata",
+        "files": {
+          "onnx/model_quantized.onnx": {
+            "bytes": 204941195,
+            "sha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+            "downloaded": true
+          },
+          "onnx/audio_model_quantized.onnx": {
+            "bytes": 78155433,
+            "sha256": "021dd4fb962b4ed20cc3a6730b09e0ccf9f9c49931047032118a3b64828513a6",
+            "downloaded": true
+          },
+          "onnx/text_model_quantized.onnx": {
+            "bytes": 126603262,
+            "sha256": "8f9f29c5f6adee917553d4b3a70729c731c0d18b88efca0ae67c1a1fc278f3b6",
+            "downloaded": true
+          },
+          "onnx/model_fp16.onnx": {
+            "bytes": 394703466,
+            "sha256": "d7fd63b9649d7a4c7a951044546f19edeef404bb8e62db8034189b7799d479ab",
+            "downloaded": false
+          },
+          "onnx/audio_model_fp16.onnx": {
+            "bytes": 143432227,
+            "sha256": "7445c5f85f6be805b535c216b928490549abfb92658dfbd1b12856bde0bf2842",
+            "downloaded": false
+          },
+          "onnx/text_model_fp16.onnx": {
+            "bytes": 251029088,
+            "sha256": "79da753839b7fd22afc3fa2076cb75ffb5729c24b3249042cf3ec6a4e2c924b3",
+            "downloaded": false
+          }
+        }
+      },
+      {
+        "id": "ggml-org/Qwen3-ASR-0.6B-GGUF",
+        "repoSha": "b98bf4381df3b400b929dcaff0dc83b6dafe221b",
+        "base": "Qwen/Qwen3-ASR-0.6B",
+        "license": "Apache-2.0",
+        "files": {
+          "Qwen3-ASR-0.6B-Q8_0.gguf": {
+            "bytes": 804749536,
+            "sha256": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+            "downloaded": true
+          },
+          "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": {
+            "bytes": 214392544,
+            "sha256": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+            "downloaded": true
+          }
+        }
+      },
+      {
+        "id": "LiquidAI/LFM3-Omni-2B-GGUF",
+        "status": "not downloaded, not tested (out of scope for this spike run)",
+        "files": {
+          "LFM3-Omni-2B-Q4_K_M.gguf": {
+            "bytes": 1099630080
+          },
+          "mmproj-LFM3-Omni-2B-Q4_K_M.gguf": {
+            "bytes": 291586720
+          }
+        },
+        "license": "LFM Open License v1.0"
+      }
+    ]
+  },
+  "decisions": {
+    "selectedDefaults": {
+      "tagging": {
+        "route": "AST closed-set AudioSet-527 clip-level tagging via Transformers.js audio-classification pipeline + onnxruntime-node DirectML on the discrete GPU (explicit adapter selection)",
+        "model": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+        "repoRevision": "2fe67046c486b8b8bc90a7b469239b2dec822f72",
+        "file": "onnx/model_quantized.onnx",
+        "dtype": "q8 (quantized/int8 ONNX)",
+        "bytes": 90592065,
+        "sha256": "65116d63d3a34eae4dbb9c403e0f2dd48ef5c576aa38eb4e298e15c5c3d5f741",
+        "license": "Base model MIT/ast-finetuned-audioset-10-10-0.4593 is BSD-3-Clause; onnx-community ONNX conversion repo declares no license metadata (treat as inherited pending legal confirmation).",
+        "runtime": "@huggingface/transformers@4.3.2 resolving onnxruntime-node@1.30.0 (top-level 1.31.1 was installed but not used by the pipeline). Windows x64 DirectML EP bundled (DirectML.dll) and CPU EP.",
+        "deviceSelection": "Pin the discrete adapter explicitly. On this laptop DML deviceId:0 was the Intel UHD iGPU (no dGPU VRAM delta, ~2x slower than CPU); deviceId:1 was the NVIDIA RTX 4060 (+470MiB, ~84-109ms per 10.24s clip on Node 26). Enumerate adapters at runtime and fall back to CPU; never assume DML index 0 is the discrete GPU.",
+        "measured": {
+          "dml1Ms": "84.1-108.9 ms/clip (Node 26); 107.7-150.3 ms/clip (Electron 44)",
+          "cpuMs": "1254.5-1497.0 ms/clip (Node 26 q8); 1323.7-1739.2 ms (Electron 44)",
+          "gpuPeakDeltaMiB": 470,
+          "rssPeakMiB": 390.9,
+          "electron44": "AST q8 CPU and DML deviceId:1 both ran inside the installed Electron 44.11.5 binary (ELECTRON_RUN_AS_NODE=1, Node 24.22.3); full GUI/asar integration not tested"
+        },
+        "limitations": "Clip-level 10.24s classifier; not a sound event detector; labels on a 10.24s window only; no reliable event boundaries; mixed-clip top-1 can be a single component (Sine wave 0.320 vs Speech 0.273). Validate on real content before promises.",
+        "fallback": "Same AST q8 on CPU EP if DML/adapter/session fails; if AST model unavailable, use CLAP q8 zero-shot labels with curated prompts; otherwise emit no tag evidence and mark coverage unknown (never fabricate labels)."
+      },
+      "embedding": {
+        "route": "LAION CLAP larger_clap_music_and_speech via combined ClapModel (single onnx/model_quantized.onnx) on onnxruntime-node DirectML deviceId:1; outputs 512-d audio_embeds and 512-d text_embeds (also logits_per_audio usable for zero-shot)",
+        "model": "Xenova/larger_clap_music_and_speech",
+        "repoRevision": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+        "file": "onnx/model_quantized.onnx",
+        "dtype": "q8",
+        "bytes": 204941195,
+        "sha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+        "license": "Base model laion/larger_clap_music_and_speech is Apache-2.0; Xenova conversion repo declares no license metadata (treat as inherited pending legal confirmation).",
+        "whyCombined": "Standalone ClapAudioModelWithProjection.from_pretrained(onnx/audio_model_quantized.onnx) on DML deviceId:1 crashed the Node process natively (exit code 5, no JS error, during model load); the text tower alone worked. The combined ClapModel q8 is the same total weight size as the two separate q8 towers (204.94MB vs 204.76MB) and works on DML for audio+text embeddings. Separate towers remain a CPU fallback.",
+        "measured": {
+          "node26Dml1": "combined call (1 audio + 5 texts) steady median 347.8-757.2 ms/clip after a one-time ~3.2-3.6s first-call compile; model load from disk 28840 ms",
+          "node26Cpu": "2749.4-3185.2 ms/clip; load 24395 ms",
+          "electron44Dml1": "484.7-891.2 ms/clip; load 27610.7 ms",
+          "gpuPeakDeltaMiB": 408,
+          "rssPeakMiB": 523.6,
+          "standaloneCpuAudioEmbedMs": "1903.1-2747.6 ms/clip; RSS peak 475.4 MiB",
+          "standaloneDml1AudioTower": "process crash exit 5 (failure evidence kept)"
+        },
+        "consistency": "CPU vs DML1 cosine for same clip 0.96809-0.99996; combined vs standalone CPU 0.99252-0.99995; text CPU vs DML 0.97375-0.99673. Embeddings are NOT bitwise identical across EP/model file: cache key must include model sha256, dtype and backend, or rebuild the index when switching backend; never mix in one vector space.",
+        "usageBoundary": "Audio-to-audio cosine behaved sensibly (speech-noise -0.06, speech-tone 0.13, speech-master 0.66). Raw natural-language text-query cosine on this fixture was unreliable: \"a person speaking a sentence\" ranked tone (0.2861) and silence (0.2859) above speech (0.1341); \"white noise\" ranking flipped between CPU combined (tone > noise) and DML1 combined (noise > tone). Use zero-shot classification with curated prompt templates (5/5 correct top-1 on this fixture) for open-vocab labels; treat free-text retrieval as low-confidence candidate generation and evaluate on real content. CLAP text tower is English; translate non-English queries in the host first. No real music was in the fixture, so music tagging/retrieval accuracy is unverified.",
+        "fallback": "Same combined CLAP q8 on CPU EP; or, for audio-only embedding on CPU, separate ClapAudioModelWithProjection (audio_model_quantized.onnx). If CLAP model unavailable → no embedding search, AST labels only, mark embedding coverage unknown. Never use the standalone audio tower on DML (native crash)."
+      }
+    },
+    "optionalAudioLLM": {
+      "decision": "NO-GO for enabling an optional audio LLM in v1 (defer to a later opt-in).",
+      "testedCandidate": "ggml-org/Qwen3-ASR-0.6B-GGUF: Qwen3-ASR-0.6B-Q8_0.gguf (804,749,536 B) + mmproj-Qwen3-ASR-0.6B-Q8_0.gguf (214,392,544 B), Apache-2.0. This is a speech-only ASR model, NOT a general audio-QA/caption model; it demonstrates runtime feasibility of input_audio, not general audio LLM quality.",
+      "rationale": [
+        "v1 already targets Whisper large-v3-turbo (and Qwen3-ASR is only a possible optional multilingual ASR enhancement), so a second audio LLM adds no validated new capability.",
+        "No general audio caption/QA model (e.g. LFM3-Omni-2B) was downloaded/tested due to bandwidth/time budget; its llama.cpp support and quality remain unverified; do not claim it as available.",
+        "Runtime cost: +1.02 GB model download, ~1.5-1.8 GiB RSS peak for llama.node, GPU peak delta 667-1982 MiB depending backend, first-call latency 0.59 s (llama.node CUDA) to 10-21 s (Vulkan/CPU), on a laptop with only ~2.9-3.1 GiB free VRAM at test time. Running it alongside Whisper/tagging would require strict serialization and leaves limited headroom.",
+        "Integration complexity/risk: experimental llama.cpp audio path, cudart DLLs not bundled, llama.node base64 data bug (requires temp file path), Vulkan mmproj GPU crash (NVVM/pipeline), no Electron main-process/asar packaging verification, no real-content quality evaluation. Not justified for v1 scope."
+      ],
+      "runtimeFindings": {
+        "llamaNode_1_8_0": "Qwen3-ASR-0.6B Q8 + mmproj Q8: CPU URL file works (first 3072.9ms incl audio prompt, second 424.1ms); CUDA with official cudart works (load 691.1ms, first 594.7ms, second 288.6ms, GPU delta +1554MiB); Vulkan works only with mmproj use_gpu:false (first 10012.4ms, second 460ms, delta +667MiB); Vulkan with mmproj GPU fails (Failed to evaluate chunks; NVVM compilation failed / createComputePipeline ErrorUnknown); base64 input_audio.data fails \"File does not exist or cannot be opened\" (use url file path). Electron 44 verified for CPU & CUDA.",
+        "officialLlamaCpp_b13604": "CUDA 12.4 + cudart: llama-mtmd-cli exit 0 in 2037.7ms (audio encoding 110ms), peak delta +1796MiB; llama-server HTTP input_audio (base64) HTTP 200 in 342.2ms after 2190.9ms health-ready, content correct, peak delta +1982MiB. Vulkan CLI 21486.2ms (delta +1091MiB), server boot 11455.8ms + request 14277.1ms (delta +719MiB). All output the correct transcript; processes killed and GPU returned to 4863MiB baseline."
+      },
+      "provisionalBudgetsIfLaterEnabled": {
+        "note": "NOT enabled in v1; these are starting guardrails for a future opt-in ticket, not shipped behavior.",
+        "download": "1.02 GB for Qwen3-ASR-0.6B Q8+mmproj; require explicit confirmation, sha256 check, disk free margin >=2GB after download.",
+        "admission": "single-flight GPU mutex; require >=2560MiB free VRAM (measured peak delta 1.55-1.98GiB + safety) and >=4GiB available RAM; otherwise do not start GPU route.",
+        "perCall": "audio <=30s, max_tokens <=128, timeout <=60s GPU / <=120s CPU, concurrency 1, no automatic retry beyond 1, no recursion; idle unload/kill after 60s; kill process tree on cancel.",
+        "degrade": "if VRAM insufficient, timeout, crash or unsupported input: return existing AST/CLAP/ASR evidence with degraded reason and coverage unknown; no cloud fallback; never block default local audio pipeline.",
+        "preferredRuntimeIfLater": "official llama.cpp CUDA 12.4 sidecar (b13604 + cudart 12.4) performed best here (CLI 2.0s, server 0.34s); llama.node CUDA also works but requires cudart DLLs on PATH and has the base64/temp-file limitation."
+      }
+    },
+    "notSelected": [
+      "MUQ-JEV, MT3, MERT, MuQ and other heavy/Python or non-permissive music models: not listed as defaults and not downloaded.",
+      "CLAP standalone audio_model_quantized.onnx on DirectML: native crash (exit 5) during load; not selected for DML.",
+      "llama.node Vulkan with mmproj on GPU: fails on this machine; only mmproj-CPU hybrid works (slower first call).",
+      "llama.node input_audio.data base64: fails; use file URL.",
+      "Top-level onnxruntime-node@1.31.1 was not the runtime used (transformers.js 4.3.2 resolved 1.30.0); same 1.30.0 in Electron."
+    ],
+    "unverified": [
+      "No real music fixture: music tagging / genre / instrument quality unverified; only synthetic TTS speech + 440Hz tone + white noise + silence.",
+      "Only one 10.24s fixture; no long audio, multi-window, noisy real recordings, multilingual audio, or accuracy baseline.",
+      "Quantization comparison: only q8 ONNX tested for AST and CLAP; fp16/fp32/q4 listed by size/hash but not benchmarked. AST fp16 etc. not downloaded.",
+      "LFM3-Omni-2B and any general audio-QA model: not downloaded or tested.",
+      "Electron 44 only via ELECTRON_RUN_AS_NODE=1 standalone benchmark; DSH host main-process wiring, worker_threads, asarUnpack/extraResources, hot reload/unload not tested.",
+      "Long-running memory leak / repeated load-unload in one process not tested; process exit is the verified cleanup boundary.",
+      "DirectML adapter index is hardware/driver-specific; only Intel iGPU (deviceId 0) vs NVIDIA (deviceId 1) observed here.",
+      "CLAP text-query retrieval on this fixture is phrasing-sensitive and not reliable; no retrieval accuracy evaluation.",
+      "No legal review: ONNX conversion repos lack explicit license metadata; base model licenses recorded (AST BSD-3-Clause, CLAP Apache-2.0, Qwen3-ASR Apache-2.0)."
+    ],
+    "diskAndIsolation": "All downloads, extracted runtimes, HF/transformers caches, npm installs and temp audio were under C:/Users/ellio/.dsh/media-spike/phase0b; GPU lock C:/Users/ellio/.dsh/media-spike/gpu.lock; no Python/conda installed/used for inference; repo only holds docs/scripts/small fixture (~1MB wav + JSON evidence). After tests, large runtime archives/extracted llama.cpp binaries and the unused top-level onnxruntime-node 1.31.1 copy were removed from the spike dir to keep C: free; models/node_modules were kept."
+  },
+  "runs": {
+    "onnx": [
+      {
+        "rawFile": "ast_cpu_q8.json",
+        "ok": true,
+        "task": "ast",
+        "device": "cpu",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 310.28,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 1379.2,
+        "rssPeakMiB": 419.5,
+        "afterLoadRssMiB": 203,
+        "afterDisposeRssMiB": 198.1,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            }
+          ],
+          "usedMiBMin": 4971,
+          "usedMiBMax": 4971,
+          "usedMiBMedian": 4971,
+          "freeMiBMedian": 2986
+        },
+        "gpuPeak": {
+          "usedMiB": 4971,
+          "at": "2026-12-22T12:08:12.537Z",
+          "deltaOverBaselineMedianMiB": 0
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:08:12.230Z",
+        "finishedAt": "2026-12-22T12:08:37.610Z",
+        "stepsCount": 26,
+        "clips": {
+          "master16k": {
+            "medianMs": 1487.28,
+            "runsMs": [
+              2035.11,
+              1487.28,
+              1372.14
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.31983470916748047
+              },
+              {
+                "label": "Speech",
+                "score": 0.2729279696941376
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.18033252656459808
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.12609201669692993
+              },
+              {
+                "label": "White noise",
+                "score": 0.03633953630924225
+              },
+              {
+                "label": "Sidetone",
+                "score": 0.011778630316257477
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.0082801328971982
+              },
+              {
+                "label": "Silence",
+                "score": 0.00410217372700572
+              }
+            ]
+          },
+          "speech16k": {
+            "medianMs": 1254.46,
+            "runsMs": [
+              1156.35,
+              1295.82,
+              1254.46
+            ],
+            "topk": [
+              {
+                "label": "Speech",
+                "score": 0.8070895671844482
+              },
+              {
+                "label": "Speech synthesizer",
+                "score": 0.09890475124120712
+              },
+              {
+                "label": "Narration, monologue",
+                "score": 0.01947978138923645
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.010468313470482826
+              },
+              {
+                "label": "Television",
+                "score": 0.006760729011148214
+              },
+              {
+                "label": "Conversation",
+                "score": 0.004028791561722755
+              },
+              {
+                "label": "Female speech, woman speaking",
+                "score": 0.004007753450423479
+              },
+              {
+                "label": "Radio",
+                "score": 0.0034788514021784067
+              }
+            ]
+          },
+          "tone16k": {
+            "medianMs": 1422.66,
+            "runsMs": [
+              1603.82,
+              1422.66,
+              1371.56
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.9555085897445679
+              },
+              {
+                "label": "Chirp tone",
+                "score": 0.017633378505706787
+              },
+              {
+                "label": "Tuning fork",
+                "score": 0.004921599291265011
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.003062016563490033
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.002387006999924779
+              },
+              {
+                "label": "Music",
+                "score": 0.0012943403562530875
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.0011440725065767765
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.001050583552569151
+              }
+            ]
+          },
+          "noise16k": {
+            "medianMs": 1497.02,
+            "runsMs": [
+              1842.87,
+              1258.06,
+              1497.02
+            ],
+            "topk": [
+              {
+                "label": "Static",
+                "score": 0.5464785695075989
+              },
+              {
+                "label": "White noise",
+                "score": 0.16226090490818024
+              },
+              {
+                "label": "Pink noise",
+                "score": 0.08091513067483902
+              },
+              {
+                "label": "Speech",
+                "score": 0.031217295676469803
+              },
+              {
+                "label": "Music",
+                "score": 0.025400644168257713
+              },
+              {
+                "label": "Waterfall",
+                "score": 0.01300879381597042
+              },
+              {
+                "label": "Rustle",
+                "score": 0.011204822920262814
+              },
+              {
+                "label": "Rustling leaves",
+                "score": 0.005764869973063469
+              }
+            ]
+          },
+          "silence16k": {
+            "medianMs": 1333.9,
+            "runsMs": [
+              1400.8,
+              1333.9,
+              1245.61
+            ],
+            "topk": [
+              {
+                "label": "Silence",
+                "score": 0.3254035711288452
+              },
+              {
+                "label": "Music",
+                "score": 0.08061760663986206
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.05912770703434944
+              },
+              {
+                "label": "Speech",
+                "score": 0.029828302562236786
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.019925955682992935
+              },
+              {
+                "label": "Vehicle",
+                "score": 0.017891574651002884
+              },
+              {
+                "label": "Ringtone",
+                "score": 0.01750260405242443
+              },
+              {
+                "label": "Slap, smack",
+                "score": 0.015307518653571606
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "ast_dml1_q8.json",
+        "ok": true,
+        "task": "ast",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": 1,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 855.02,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 1766.75,
+        "rssPeakMiB": 390.9,
+        "afterLoadRssMiB": 206,
+        "afterDisposeRssMiB": 297.9,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            }
+          ],
+          "usedMiBMin": 4971,
+          "usedMiBMax": 4971,
+          "usedMiBMedian": 4971,
+          "freeMiBMedian": 2986
+        },
+        "gpuPeak": {
+          "usedMiB": 5441,
+          "at": "2026-12-22T12:11:41.496Z",
+          "deltaOverBaselineMedianMiB": 470
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:11:35.432Z",
+        "finishedAt": "2026-12-22T12:11:42.565Z",
+        "stepsCount": 26,
+        "clips": {
+          "master16k": {
+            "medianMs": 108.93,
+            "runsMs": [
+              108.93,
+              117.65,
+              108.42
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.3618077039718628
+              },
+              {
+                "label": "Speech",
+                "score": 0.24451276659965515
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.164306178689003
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.12703928351402283
+              },
+              {
+                "label": "White noise",
+                "score": 0.038473259657621384
+              },
+              {
+                "label": "Sidetone",
+                "score": 0.010789657942950726
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.007557243574410677
+              },
+              {
+                "label": "Silence",
+                "score": 0.004196527414023876
+              }
+            ]
+          },
+          "speech16k": {
+            "medianMs": 106.7,
+            "runsMs": [
+              92.73,
+              106.7,
+              116.13
+            ],
+            "topk": [
+              {
+                "label": "Speech",
+                "score": 0.8156235218048096
+              },
+              {
+                "label": "Speech synthesizer",
+                "score": 0.09274284541606903
+              },
+              {
+                "label": "Narration, monologue",
+                "score": 0.018518520519137383
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.010366045869886875
+              },
+              {
+                "label": "Television",
+                "score": 0.005784149281680584
+              },
+              {
+                "label": "Female speech, woman speaking",
+                "score": 0.0046303365379571915
+              },
+              {
+                "label": "Conversation",
+                "score": 0.004183711018413305
+              },
+              {
+                "label": "Radio",
+                "score": 0.003210398368537426
+              }
+            ]
+          },
+          "tone16k": {
+            "medianMs": 96.93,
+            "runsMs": [
+              96.93,
+              85.76,
+              120.02
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.955493152141571
+              },
+              {
+                "label": "Chirp tone",
+                "score": 0.020577307790517807
+              },
+              {
+                "label": "Tuning fork",
+                "score": 0.004432044457644224
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.002662874758243561
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.001942580216564238
+              },
+              {
+                "label": "Music",
+                "score": 0.0012214012676849961
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.001049846992827952
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.0009408412151969969
+              }
+            ]
+          },
+          "noise16k": {
+            "medianMs": 88.17,
+            "runsMs": [
+              98.12,
+              83.53,
+              88.17
+            ],
+            "topk": [
+              {
+                "label": "Static",
+                "score": 0.5689314603805542
+              },
+              {
+                "label": "White noise",
+                "score": 0.15806762874126434
+              },
+              {
+                "label": "Pink noise",
+                "score": 0.0727016031742096
+              },
+              {
+                "label": "Speech",
+                "score": 0.029768701642751694
+              },
+              {
+                "label": "Music",
+                "score": 0.023873331025242805
+              },
+              {
+                "label": "Waterfall",
+                "score": 0.01143446285277605
+              },
+              {
+                "label": "Rustle",
+                "score": 0.011110360734164715
+              },
+              {
+                "label": "Rustling leaves",
+                "score": 0.005597481969743967
+              }
+            ]
+          },
+          "silence16k": {
+            "medianMs": 84.07,
+            "runsMs": [
+              84.07,
+              82.29,
+              86.31
+            ],
+            "topk": [
+              {
+                "label": "Silence",
+                "score": 0.3343517482280731
+              },
+              {
+                "label": "Music",
+                "score": 0.08488839864730835
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.05543580278754234
+              },
+              {
+                "label": "Speech",
+                "score": 0.028879130259156227
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.019518079236149788
+              },
+              {
+                "label": "Vehicle",
+                "score": 0.01820690929889679
+              },
+              {
+                "label": "Ringtone",
+                "score": 0.015563173219561577
+              },
+              {
+                "label": "Slap, smack",
+                "score": 0.015447060577571392
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "ast_dml_q8.json",
+        "ok": true,
+        "task": "ast",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 903.11,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 67922.61,
+        "rssPeakMiB": 669.3,
+        "afterLoadRssMiB": 269.3,
+        "afterDisposeRssMiB": 659.5,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            }
+          ],
+          "usedMiBMin": 4971,
+          "usedMiBMax": 4971,
+          "usedMiBMedian": 4971,
+          "freeMiBMedian": 2986
+        },
+        "gpuPeak": {
+          "usedMiB": 4971,
+          "at": "2026-12-22T12:08:55.135Z",
+          "deltaOverBaselineMedianMiB": 0
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:08:54.818Z",
+        "finishedAt": "2026-12-22T12:10:50.729Z",
+        "stepsCount": 26,
+        "clips": {
+          "master16k": {
+            "medianMs": 3022.1,
+            "runsMs": [
+              2964.46,
+              3068.12,
+              3022.1
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.336777001619339
+              },
+              {
+                "label": "Speech",
+                "score": 0.2592558264732361
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.17588429152965546
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.12558700144290924
+              },
+              {
+                "label": "White noise",
+                "score": 0.036584656685590744
+              },
+              {
+                "label": "Sidetone",
+                "score": 0.011701363138854504
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.008224599063396454
+              },
+              {
+                "label": "Silence",
+                "score": 0.004302509594708681
+              }
+            ]
+          },
+          "speech16k": {
+            "medianMs": 3005.56,
+            "runsMs": [
+              3120.34,
+              3005.56,
+              2948.52
+            ],
+            "topk": [
+              {
+                "label": "Speech",
+                "score": 0.8293690085411072
+              },
+              {
+                "label": "Speech synthesizer",
+                "score": 0.08391273766756058
+              },
+              {
+                "label": "Narration, monologue",
+                "score": 0.01745057851076126
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.009550153277814388
+              },
+              {
+                "label": "Television",
+                "score": 0.005686808377504349
+              },
+              {
+                "label": "Female speech, woman speaking",
+                "score": 0.00398439122363925
+              },
+              {
+                "label": "Conversation",
+                "score": 0.0038536922074854374
+              },
+              {
+                "label": "Radio",
+                "score": 0.003128853626549244
+              }
+            ]
+          },
+          "tone16k": {
+            "medianMs": 2929.26,
+            "runsMs": [
+              3102.66,
+              2929.26,
+              2921.29
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.9514392614364624
+              },
+              {
+                "label": "Chirp tone",
+                "score": 0.02017413079738617
+              },
+              {
+                "label": "Tuning fork",
+                "score": 0.004969923757016659
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.003382928902283311
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.00267745996825397
+              },
+              {
+                "label": "Music",
+                "score": 0.0014173171948641539
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.0012509075459092855
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.0009624438243918121
+              }
+            ]
+          },
+          "noise16k": {
+            "medianMs": 2938.69,
+            "runsMs": [
+              2964.79,
+              2919.64,
+              2938.69
+            ],
+            "topk": [
+              {
+                "label": "Static",
+                "score": 0.5640475749969482
+              },
+              {
+                "label": "White noise",
+                "score": 0.15406827628612518
+              },
+              {
+                "label": "Pink noise",
+                "score": 0.0746878907084465
+              },
+              {
+                "label": "Speech",
+                "score": 0.031091898679733276
+              },
+              {
+                "label": "Music",
+                "score": 0.022665712982416153
+              },
+              {
+                "label": "Waterfall",
+                "score": 0.012745438143610954
+              },
+              {
+                "label": "Rustle",
+                "score": 0.011485042050480843
+              },
+              {
+                "label": "Rustling leaves",
+                "score": 0.0058252280578017235
+              }
+            ]
+          },
+          "silence16k": {
+            "medianMs": 2998.61,
+            "runsMs": [
+              2910.65,
+              3091.73,
+              2998.61
+            ],
+            "topk": [
+              {
+                "label": "Silence",
+                "score": 0.3429868817329407
+              },
+              {
+                "label": "Music",
+                "score": 0.07079169899225235
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.055154506117105484
+              },
+              {
+                "label": "Speech",
+                "score": 0.03152896463871002
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.01919812709093094
+              },
+              {
+                "label": "Vehicle",
+                "score": 0.01641276106238365
+              },
+              {
+                "label": "Ringtone",
+                "score": 0.015991482883691788
+              },
+              {
+                "label": "Slap, smack",
+                "score": 0.015535362996160984
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "ast_electron_cpu_q8.json",
+        "ok": true,
+        "task": "ast",
+        "device": "cpu",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 716.44,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 1442.94,
+        "rssPeakMiB": 477.3,
+        "afterLoadRssMiB": 265.4,
+        "afterDisposeRssMiB": 264.6,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            }
+          ],
+          "usedMiBMin": 4971,
+          "usedMiBMax": 4971,
+          "usedMiBMedian": 4971,
+          "freeMiBMedian": 2986
+        },
+        "gpuPeak": {
+          "usedMiB": 4971,
+          "at": "2026-12-22T12:24:43.323Z",
+          "deltaOverBaselineMedianMiB": 0
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:24:42.926Z",
+        "finishedAt": "2026-12-22T12:25:10.129Z",
+        "stepsCount": 26,
+        "clips": {
+          "master16k": {
+            "medianMs": 1739.17,
+            "runsMs": [
+              1245.22,
+              1739.17,
+              1780.99
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.31983470916748047
+              },
+              {
+                "label": "Speech",
+                "score": 0.2729279696941376
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.18033252656459808
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.12609201669692993
+              },
+              {
+                "label": "White noise",
+                "score": 0.03633953630924225
+              },
+              {
+                "label": "Sidetone",
+                "score": 0.011778630316257477
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.0082801328971982
+              },
+              {
+                "label": "Silence",
+                "score": 0.00410217372700572
+              }
+            ]
+          },
+          "speech16k": {
+            "medianMs": 1668.46,
+            "runsMs": [
+              1668.46,
+              1581.16,
+              1700.01
+            ],
+            "topk": [
+              {
+                "label": "Speech",
+                "score": 0.8070895671844482
+              },
+              {
+                "label": "Speech synthesizer",
+                "score": 0.09890475124120712
+              },
+              {
+                "label": "Narration, monologue",
+                "score": 0.01947978138923645
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.010468313470482826
+              },
+              {
+                "label": "Television",
+                "score": 0.006760729011148214
+              },
+              {
+                "label": "Conversation",
+                "score": 0.004028791561722755
+              },
+              {
+                "label": "Female speech, woman speaking",
+                "score": 0.004007753450423479
+              },
+              {
+                "label": "Radio",
+                "score": 0.0034788514021784067
+              }
+            ]
+          },
+          "tone16k": {
+            "medianMs": 1441.9,
+            "runsMs": [
+              1324.58,
+              1441.9,
+              1740.44
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.9555085897445679
+              },
+              {
+                "label": "Chirp tone",
+                "score": 0.017633378505706787
+              },
+              {
+                "label": "Tuning fork",
+                "score": 0.004921599291265011
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.003062016563490033
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.002387006999924779
+              },
+              {
+                "label": "Music",
+                "score": 0.0012943403562530875
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.0011440725065767765
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.001050583552569151
+              }
+            ]
+          },
+          "noise16k": {
+            "medianMs": 1408.78,
+            "runsMs": [
+              1446.9,
+              777.97,
+              1408.78
+            ],
+            "topk": [
+              {
+                "label": "Static",
+                "score": 0.5464785695075989
+              },
+              {
+                "label": "White noise",
+                "score": 0.16226090490818024
+              },
+              {
+                "label": "Pink noise",
+                "score": 0.08091513067483902
+              },
+              {
+                "label": "Speech",
+                "score": 0.031217295676469803
+              },
+              {
+                "label": "Music",
+                "score": 0.025400644168257713
+              },
+              {
+                "label": "Waterfall",
+                "score": 0.01300879381597042
+              },
+              {
+                "label": "Rustle",
+                "score": 0.011204822920262814
+              },
+              {
+                "label": "Rustling leaves",
+                "score": 0.005764869973063469
+              }
+            ]
+          },
+          "silence16k": {
+            "medianMs": 1323.74,
+            "runsMs": [
+              1343.58,
+              1323.74,
+              1173.13
+            ],
+            "topk": [
+              {
+                "label": "Silence",
+                "score": 0.3254035711288452
+              },
+              {
+                "label": "Music",
+                "score": 0.08061760663986206
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.05912770703434944
+              },
+              {
+                "label": "Speech",
+                "score": 0.029828302562236786
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.019925955682992935
+              },
+              {
+                "label": "Vehicle",
+                "score": 0.017891574651002884
+              },
+              {
+                "label": "Ringtone",
+                "score": 0.01750260405242443
+              },
+              {
+                "label": "Slap, smack",
+                "score": 0.015307518653571606
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "ast_electron_dml1_q8.json",
+        "ok": true,
+        "task": "ast",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": 1,
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 1026.23,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 1974.63,
+        "rssPeakMiB": 441.2,
+        "afterLoadRssMiB": 260.8,
+        "afterDisposeRssMiB": 362,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            },
+            {
+              "usedMiB": 4971,
+              "freeMiB": 2986
+            }
+          ],
+          "usedMiBMin": 4971,
+          "usedMiBMax": 4971,
+          "usedMiBMedian": 4971,
+          "freeMiBMedian": 2986
+        },
+        "gpuPeak": {
+          "usedMiB": 5425,
+          "at": "2026-12-22T12:25:22.870Z",
+          "deltaOverBaselineMedianMiB": 454
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:25:17.921Z",
+        "finishedAt": "2026-12-22T12:25:25.212Z",
+        "stepsCount": 26,
+        "clips": {
+          "master16k": {
+            "medianMs": 150.33,
+            "runsMs": [
+              196.65,
+              141.95,
+              150.33
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.3618077039718628
+              },
+              {
+                "label": "Speech",
+                "score": 0.24451276659965515
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.164306178689003
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.12703928351402283
+              },
+              {
+                "label": "White noise",
+                "score": 0.038473259657621384
+              },
+              {
+                "label": "Sidetone",
+                "score": 0.010789657942950726
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.007557243574410677
+              },
+              {
+                "label": "Silence",
+                "score": 0.004196527414023876
+              }
+            ]
+          },
+          "speech16k": {
+            "medianMs": 147.64,
+            "runsMs": [
+              199.76,
+              145.99,
+              147.64
+            ],
+            "topk": [
+              {
+                "label": "Speech",
+                "score": 0.8156235218048096
+              },
+              {
+                "label": "Speech synthesizer",
+                "score": 0.09274284541606903
+              },
+              {
+                "label": "Narration, monologue",
+                "score": 0.018518520519137383
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.010366045869886875
+              },
+              {
+                "label": "Television",
+                "score": 0.005784149281680584
+              },
+              {
+                "label": "Female speech, woman speaking",
+                "score": 0.0046303365379571915
+              },
+              {
+                "label": "Conversation",
+                "score": 0.004183711018413305
+              },
+              {
+                "label": "Radio",
+                "score": 0.003210398368537426
+              }
+            ]
+          },
+          "tone16k": {
+            "medianMs": 109.85,
+            "runsMs": [
+              115.44,
+              95.27,
+              109.85
+            ],
+            "topk": [
+              {
+                "label": "Sine wave",
+                "score": 0.955493152141571
+              },
+              {
+                "label": "Chirp tone",
+                "score": 0.020577307790517807
+              },
+              {
+                "label": "Tuning fork",
+                "score": 0.004432044457644224
+              },
+              {
+                "label": "Beep, bleep",
+                "score": 0.002662874758243561
+              },
+              {
+                "label": "Dial tone",
+                "score": 0.001942580216564238
+              },
+              {
+                "label": "Music",
+                "score": 0.0012214012676849961
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.001049846992827952
+              },
+              {
+                "label": "Busy signal",
+                "score": 0.0009408412151969969
+              }
+            ]
+          },
+          "noise16k": {
+            "medianMs": 107.68,
+            "runsMs": [
+              109.33,
+              93.39,
+              107.68
+            ],
+            "topk": [
+              {
+                "label": "Static",
+                "score": 0.5689314603805542
+              },
+              {
+                "label": "White noise",
+                "score": 0.15806762874126434
+              },
+              {
+                "label": "Pink noise",
+                "score": 0.0727016031742096
+              },
+              {
+                "label": "Speech",
+                "score": 0.029768701642751694
+              },
+              {
+                "label": "Music",
+                "score": 0.023873331025242805
+              },
+              {
+                "label": "Waterfall",
+                "score": 0.01143446285277605
+              },
+              {
+                "label": "Rustle",
+                "score": 0.011110360734164715
+              },
+              {
+                "label": "Rustling leaves",
+                "score": 0.005597481969743967
+              }
+            ]
+          },
+          "silence16k": {
+            "medianMs": 118.74,
+            "runsMs": [
+              98.7,
+              118.74,
+              127.22
+            ],
+            "topk": [
+              {
+                "label": "Silence",
+                "score": 0.3343517482280731
+              },
+              {
+                "label": "Music",
+                "score": 0.08488839864730835
+              },
+              {
+                "label": "Sound effect",
+                "score": 0.05543580278754234
+              },
+              {
+                "label": "Speech",
+                "score": 0.028879130259156227
+              },
+              {
+                "label": "Male speech, man speaking",
+                "score": 0.019518079236149788
+              },
+              {
+                "label": "Vehicle",
+                "score": 0.01820690929889679
+              },
+              {
+                "label": "Ringtone",
+                "score": 0.015563173219561577
+              },
+              {
+                "label": "Slap, smack",
+                "score": 0.015447060577571392
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "clap_embed_combined_cpu_q8.json",
+        "ok": true,
+        "task": "clap-embed-combined",
+        "device": "cpu",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "processorTokenizerMs": 371.75,
+          "modelMs": 24395.25
+        },
+        "rssPeakMiB": 452.8,
+        "afterLoadRssMiB": 402.7,
+        "afterDisposeRssMiB": 252.7,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            }
+          ],
+          "usedMiBMin": 5018,
+          "usedMiBMax": 5018,
+          "usedMiBMedian": 5018,
+          "freeMiBMedian": 2939
+        },
+        "gpuPeak": {
+          "usedMiB": 5018,
+          "at": "2026-12-22T12:52:05.579Z",
+          "deltaOverBaselineMedianMiB": 0
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:52:05.238Z",
+        "finishedAt": "2026-12-22T12:53:23.740Z",
+        "stepsCount": 27,
+        "audioEmbedding": {
+          "dims": [
+            512,
+            512,
+            512,
+            512,
+            512
+          ],
+          "medianMs": {
+            "master48k": 3185.17,
+            "speech48k": 3045.36,
+            "tone48k": 3153.73,
+            "noise48k": 3161.07,
+            "silence48k": 2749.36
+          },
+          "runsMs": {
+            "master48k": [
+              4062.72,
+              2651.8,
+              3185.17
+            ],
+            "speech48k": [
+              5023.03,
+              2464.61,
+              3045.36
+            ],
+            "tone48k": [
+              3900.49,
+              3116.44,
+              3153.73
+            ],
+            "noise48k": [
+              4280.42,
+              3161.07,
+              2353.88
+            ],
+            "silence48k": [
+              3810.16,
+              2749.36,
+              2515.59
+            ]
+          }
+        },
+        "textEmbedding": {
+          "dims": [
+            5,
+            512
+          ]
+        },
+        "cosineAudioToAudio": {
+          "master": {
+            "master": 1,
+            "speech": 0.6517,
+            "tone": 0.4343,
+            "noise": 0.0214,
+            "silence": 0.181
+          },
+          "speech": {
+            "master": 0.6517,
+            "speech": 1,
+            "tone": 0.127,
+            "noise": -0.06,
+            "silence": 0.0782
+          },
+          "tone": {
+            "master": 0.4343,
+            "speech": 0.127,
+            "tone": 1,
+            "noise": 0.3318,
+            "silence": 0.3351
+          },
+          "noise": {
+            "master": 0.0214,
+            "speech": -0.06,
+            "tone": 0.3318,
+            "noise": 1,
+            "silence": 0.268
+          },
+          "silence": {
+            "master": 0.181,
+            "speech": 0.0782,
+            "tone": 0.3351,
+            "noise": 0.268,
+            "silence": 1
+          }
+        },
+        "cosineTextToAudio": {
+          "a person speaking a sentence": {
+            "master": 0.3135,
+            "speech": 0.1439,
+            "tone": 0.279,
+            "noise": 0.0429,
+            "silence": 0.2883
+          },
+          "a pure tone beep": {
+            "master": 0.2295,
+            "speech": 0.0223,
+            "tone": 0.5333,
+            "noise": 0.1794,
+            "silence": 0.3005
+          },
+          "white noise": {
+            "master": 0.1185,
+            "speech": 0.0507,
+            "tone": 0.2681,
+            "noise": 0.2534,
+            "silence": 0.2355
+          },
+          "silence": {
+            "master": 0.2478,
+            "speech": 0.0763,
+            "tone": 0.2969,
+            "noise": 0.2595,
+            "silence": 0.5356
+          },
+          "music": {
+            "master": 0.118,
+            "speech": 0.0482,
+            "tone": 0.2152,
+            "noise": 0.1482,
+            "silence": 0.2764
+          }
+        },
+        "logitsPerAudio": {
+          "master48k": [
+            8.602688789367676,
+            6.2963738441467285,
+            3.252161741256714,
+            6.799777030944824,
+            3.237055540084839
+          ],
+          "speech48k": [
+            3.947744846343994,
+            0.6120686531066895,
+            1.3909969329833984,
+            2.0926856994628906,
+            1.3228329420089722
+          ],
+          "tone48k": [
+            7.656045436859131,
+            14.632503509521484,
+            7.357944965362549,
+            8.146682739257812,
+            5.903752326965332
+          ],
+          "noise48k": [
+            1.177950143814087,
+            4.922654151916504,
+            6.953085899353027,
+            7.120523452758789,
+            4.065841197967529
+          ],
+          "silence48k": [
+            7.910239219665527,
+            8.24602222442627,
+            6.463244915008545,
+            14.695981979370117,
+            7.583654880523682
+          ]
+        }
+      },
+      {
+        "rawFile": "clap_embed_combined_dml1_q8.json",
+        "ok": true,
+        "task": "clap-embed-combined",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": 1,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "processorTokenizerMs": 1112.11,
+          "modelMs": 28840.29
+        },
+        "rssPeakMiB": 523.6,
+        "afterLoadRssMiB": 322.5,
+        "afterDisposeRssMiB": 392.3,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            }
+          ],
+          "usedMiBMin": 5018,
+          "usedMiBMax": 5018,
+          "usedMiBMedian": 5018,
+          "freeMiBMedian": 2939
+        },
+        "gpuPeak": {
+          "usedMiB": 5426,
+          "at": "2026-12-22T12:50:25.112Z",
+          "deltaOverBaselineMedianMiB": 408
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:49:48.502Z",
+        "finishedAt": "2026-12-22T12:50:35.299Z",
+        "stepsCount": 27,
+        "audioEmbedding": {
+          "dims": [
+            512,
+            512,
+            512,
+            512,
+            512
+          ],
+          "medianMs": {
+            "master48k": 347.82,
+            "speech48k": 692.77,
+            "tone48k": 666.26,
+            "noise48k": 757.16,
+            "silence48k": 752.55
+          },
+          "runsMs": {
+            "master48k": [
+              3582.73,
+              347.82,
+              312.42
+            ],
+            "speech48k": [
+              692.77,
+              764.71,
+              549.28
+            ],
+            "tone48k": [
+              666.26,
+              851.6,
+              545.24
+            ],
+            "noise48k": [
+              910.57,
+              757.16,
+              489.87
+            ],
+            "silence48k": [
+              752.55,
+              993.87,
+              584.87
+            ]
+          }
+        },
+        "textEmbedding": {
+          "dims": [
+            5,
+            512
+          ]
+        },
+        "cosineAudioToAudio": {
+          "master": {
+            "master": 1,
+            "speech": 0.6627,
+            "tone": 0.4402,
+            "noise": 0.056,
+            "silence": 0.2258
+          },
+          "speech": {
+            "master": 0.6627,
+            "speech": 1,
+            "tone": 0.1272,
+            "noise": -0.0623,
+            "silence": 0.0729
+          },
+          "tone": {
+            "master": 0.4402,
+            "speech": 0.1272,
+            "tone": 1,
+            "noise": 0.3311,
+            "silence": 0.3392
+          },
+          "noise": {
+            "master": 0.056,
+            "speech": -0.0623,
+            "tone": 0.3311,
+            "noise": 1,
+            "silence": 0.2656
+          },
+          "silence": {
+            "master": 0.2258,
+            "speech": 0.0729,
+            "tone": 0.3392,
+            "noise": 0.2656,
+            "silence": 1
+          }
+        },
+        "cosineTextToAudio": {
+          "a person speaking a sentence": {
+            "master": 0.2732,
+            "speech": 0.1341,
+            "tone": 0.2861,
+            "noise": 0.0378,
+            "silence": 0.2859
+          },
+          "a pure tone beep": {
+            "master": 0.2531,
+            "speech": 0.0128,
+            "tone": 0.5216,
+            "noise": 0.1755,
+            "silence": 0.3056
+          },
+          "white noise": {
+            "master": 0.1312,
+            "speech": 0.0554,
+            "tone": 0.302,
+            "noise": 0.344,
+            "silence": 0.2735
+          },
+          "silence": {
+            "master": 0.2375,
+            "speech": 0.0712,
+            "tone": 0.2765,
+            "noise": 0.2003,
+            "silence": 0.5235
+          },
+          "music": {
+            "master": 0.107,
+            "speech": 0.0491,
+            "tone": 0.2101,
+            "noise": 0.1381,
+            "silence": 0.2681
+          }
+        },
+        "logitsPerAudio": {
+          "master48k": [
+            7.496124267578125,
+            6.945775985717773,
+            3.6006269454956055,
+            6.516144752502441,
+            2.935755968093872
+          ],
+          "speech48k": [
+            3.679018020629883,
+            0.3498828113079071,
+            1.5212303400039673,
+            1.9536927938461304,
+            1.3472204208374023
+          ],
+          "tone48k": [
+            7.849575996398926,
+            14.313382148742676,
+            8.285980224609375,
+            7.58740758895874,
+            5.764361381530762
+          ],
+          "noise48k": [
+            1.0365679264068604,
+            4.8143744468688965,
+            9.439743041992188,
+            5.495919704437256,
+            3.789684295654297
+          ],
+          "silence48k": [
+            7.8437018394470215,
+            8.385035514831543,
+            7.504059314727783,
+            14.363572120666504,
+            7.357233047485352
+          ]
+        }
+      },
+      {
+        "rawFile": "clap_embed_combined_electron_dml1_q8.json",
+        "ok": true,
+        "task": "clap-embed-combined",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": 1,
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "processorTokenizerMs": 527.31,
+          "modelMs": 27610.72
+        },
+        "rssPeakMiB": 585,
+        "afterLoadRssMiB": 370.8,
+        "afterDisposeRssMiB": 402.8,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5033,
+              "freeMiB": 2924
+            },
+            {
+              "usedMiB": 5033,
+              "freeMiB": 2924
+            },
+            {
+              "usedMiB": 5033,
+              "freeMiB": 2924
+            },
+            {
+              "usedMiB": 5033,
+              "freeMiB": 2924
+            },
+            {
+              "usedMiB": 5033,
+              "freeMiB": 2924
+            }
+          ],
+          "usedMiBMin": 5033,
+          "usedMiBMax": 5033,
+          "usedMiBMedian": 5033,
+          "freeMiBMedian": 2924
+        },
+        "gpuPeak": {
+          "usedMiB": 5442,
+          "at": "2026-12-22T12:57:16.475Z",
+          "deltaOverBaselineMedianMiB": 409
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:56:40.288Z",
+        "finishedAt": "2026-12-22T12:57:26.660Z",
+        "stepsCount": 27,
+        "audioEmbedding": {
+          "dims": [
+            512,
+            512,
+            512,
+            512,
+            512
+          ],
+          "medianMs": {
+            "master48k": 484.71,
+            "speech48k": 750.75,
+            "tone48k": 891.15,
+            "noise48k": 753.58,
+            "silence48k": 702.05
+          },
+          "runsMs": {
+            "master48k": [
+              4285.81,
+              484.71,
+              293.54
+            ],
+            "speech48k": [
+              887.08,
+              750.75,
+              524.4
+            ],
+            "tone48k": [
+              954.41,
+              891.15,
+              436.55
+            ],
+            "noise48k": [
+              753.58,
+              809.45,
+              458.18
+            ],
+            "silence48k": [
+              702.05,
+              852.95,
+              520.18
+            ]
+          }
+        },
+        "textEmbedding": {
+          "dims": [
+            5,
+            512
+          ]
+        },
+        "cosineAudioToAudio": {
+          "master": {
+            "master": 1,
+            "speech": 0.6715,
+            "tone": 0.4371,
+            "noise": 0.0617,
+            "silence": 0.2207
+          },
+          "speech": {
+            "master": 0.6715,
+            "speech": 1,
+            "tone": 0.1272,
+            "noise": -0.0623,
+            "silence": 0.0729
+          },
+          "tone": {
+            "master": 0.4371,
+            "speech": 0.1272,
+            "tone": 1,
+            "noise": 0.3311,
+            "silence": 0.3392
+          },
+          "noise": {
+            "master": 0.0617,
+            "speech": -0.0623,
+            "tone": 0.3311,
+            "noise": 1,
+            "silence": 0.2656
+          },
+          "silence": {
+            "master": 0.2207,
+            "speech": 0.0729,
+            "tone": 0.3392,
+            "noise": 0.2656,
+            "silence": 1
+          }
+        },
+        "cosineTextToAudio": {
+          "a person speaking a sentence": {
+            "master": 0.2769,
+            "speech": 0.1341,
+            "tone": 0.2861,
+            "noise": 0.0378,
+            "silence": 0.2859
+          },
+          "a pure tone beep": {
+            "master": 0.2351,
+            "speech": 0.0128,
+            "tone": 0.5216,
+            "noise": 0.1755,
+            "silence": 0.3056
+          },
+          "white noise": {
+            "master": 0.1194,
+            "speech": 0.0554,
+            "tone": 0.302,
+            "noise": 0.344,
+            "silence": 0.2735
+          },
+          "silence": {
+            "master": 0.2355,
+            "speech": 0.0712,
+            "tone": 0.2765,
+            "noise": 0.2003,
+            "silence": 0.5235
+          },
+          "music": {
+            "master": 0.1115,
+            "speech": 0.0491,
+            "tone": 0.2101,
+            "noise": 0.1381,
+            "silence": 0.2681
+          }
+        },
+        "logitsPerAudio": {
+          "master48k": [
+            7.597768783569336,
+            6.449923992156982,
+            3.2753636837005615,
+            6.4629645347595215,
+            3.059823751449585
+          ],
+          "speech48k": [
+            3.679018020629883,
+            0.3498828113079071,
+            1.5212303400039673,
+            1.9536927938461304,
+            1.3472204208374023
+          ],
+          "tone48k": [
+            7.849575996398926,
+            14.313382148742676,
+            8.285980224609375,
+            7.58740758895874,
+            5.764361381530762
+          ],
+          "noise48k": [
+            1.0365679264068604,
+            4.8143744468688965,
+            9.439743041992188,
+            5.495919704437256,
+            3.789684295654297
+          ],
+          "silence48k": [
+            7.8437018394470215,
+            8.385035514831543,
+            7.504059314727783,
+            14.363572120666504,
+            7.357233047485352
+          ]
+        }
+      },
+      {
+        "rawFile": "clap_embed_cpu_q8.json",
+        "ok": true,
+        "task": "clap-embed",
+        "device": "cpu",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "processorMs": 186.74,
+          "audioModelMs": 10243.4,
+          "textModelMs": 2468.82
+        },
+        "rssPeakMiB": 475.4,
+        "afterLoadRssMiB": 405.7,
+        "afterDisposeRssMiB": 290.8,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            }
+          ],
+          "usedMiBMin": 5018,
+          "usedMiBMax": 5018,
+          "usedMiBMedian": 5018,
+          "freeMiBMedian": 2939
+        },
+        "gpuPeak": {
+          "usedMiB": 5018,
+          "at": "2026-12-22T12:46:15.334Z",
+          "deltaOverBaselineMedianMiB": 0
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:46:14.996Z",
+        "finishedAt": "2026-12-22T12:47:12.459Z",
+        "stepsCount": 31,
+        "audioEmbedding": {
+          "dims": [
+            512,
+            512,
+            512,
+            512,
+            512
+          ],
+          "medianMs": {
+            "master48k": 2404.62,
+            "speech48k": 1903.14,
+            "tone48k": 1950.34,
+            "noise48k": 2747.56,
+            "silence48k": 2189.42
+          },
+          "runsMs": {
+            "master48k": [
+              3526.74,
+              2404.62,
+              1811.14
+            ],
+            "speech48k": [
+              2891.56,
+              1797.25,
+              1903.14
+            ],
+            "tone48k": [
+              3372.27,
+              1827.96,
+              1950.34
+            ],
+            "noise48k": [
+              3600.05,
+              2475.57,
+              2747.56
+            ],
+            "silence48k": [
+              3897.52,
+              2160.83,
+              2189.42
+            ]
+          }
+        },
+        "textEmbedding": {
+          "dims": [
+            512,
+            512,
+            512,
+            512,
+            512
+          ],
+          "runsMs": [
+            649.26,
+            615.6,
+            503.08
+          ],
+          "medianMs": 615.6
+        },
+        "cosineAudioToAudio": {
+          "master": {
+            "master": 1,
+            "speech": 0.6375,
+            "tone": 0.446,
+            "noise": 0.0486,
+            "silence": 0.1995
+          },
+          "speech": {
+            "master": 0.6375,
+            "speech": 1,
+            "tone": 0.1281,
+            "noise": -0.0582,
+            "silence": 0.073
+          },
+          "tone": {
+            "master": 0.446,
+            "speech": 0.1281,
+            "tone": 1,
+            "noise": 0.3319,
+            "silence": 0.3362
+          },
+          "noise": {
+            "master": 0.0486,
+            "speech": -0.0582,
+            "tone": 0.3319,
+            "noise": 1,
+            "silence": 0.2645
+          },
+          "silence": {
+            "master": 0.1995,
+            "speech": 0.073,
+            "tone": 0.3362,
+            "noise": 0.2645,
+            "silence": 1
+          }
+        },
+        "cosineTextToAudio": {
+          "a person speaking a sentence": {
+            "master": 0.2996,
+            "speech": 0.1466,
+            "tone": 0.2726,
+            "noise": 0.0436,
+            "silence": 0.2807
+          },
+          "a pure tone beep": {
+            "master": 0.206,
+            "speech": 0.0055,
+            "tone": 0.5283,
+            "noise": 0.217,
+            "silence": 0.3142
+          },
+          "white noise": {
+            "master": 0.2255,
+            "speech": 0.162,
+            "tone": 0.2621,
+            "noise": 0.3758,
+            "silence": 0.4181
+          },
+          "silence": {
+            "master": 0.2132,
+            "speech": 0.073,
+            "tone": 0.2743,
+            "noise": 0.129,
+            "silence": 0.4647
+          },
+          "music": {
+            "master": 0.1045,
+            "speech": 0.0434,
+            "tone": 0.2119,
+            "noise": 0.0739,
+            "silence": 0.2954
+          }
+        }
+      },
+      {
+        "rawFile": "clap_zs_cpu_q8.json",
+        "ok": true,
+        "task": "clap-zs",
+        "device": "cpu",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 6744.82,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 631.13,
+        "rssPeakMiB": 531.4,
+        "afterLoadRssMiB": 410.7,
+        "afterDisposeRssMiB": 364.3,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            }
+          ],
+          "usedMiBMin": 5018,
+          "usedMiBMax": 5018,
+          "usedMiBMedian": 5018,
+          "freeMiBMedian": 2939
+        },
+        "gpuPeak": {
+          "usedMiB": 5018,
+          "at": "2026-12-22T12:45:14.078Z",
+          "deltaOverBaselineMedianMiB": 0
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:45:13.754Z",
+        "finishedAt": "2026-12-22T12:45:32.103Z",
+        "stepsCount": 26,
+        "clips": {
+          "master48k": {
+            "medianMs": 567.7,
+            "runsMs": [
+              482.36,
+              605.23,
+              567.7
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.986288
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.00617
+              },
+              {
+                "label": "silence",
+                "score": 0.005714
+              },
+              {
+                "label": "white noise",
+                "score": 0.001827
+              }
+            ]
+          },
+          "speech48k": {
+            "medianMs": 717.73,
+            "runsMs": [
+              717.73,
+              769.83,
+              367.63
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.983176
+              },
+              {
+                "label": "white noise",
+                "score": 0.011202
+              },
+              {
+                "label": "silence",
+                "score": 0.005118
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.000505
+              }
+            ]
+          },
+          "tone48k": {
+            "medianMs": 578.39,
+            "runsMs": [
+              605.6,
+              401.91,
+              578.39
+            ],
+            "scores": [
+              {
+                "label": "a pure tone beep",
+                "score": 0.965393
+              },
+              {
+                "label": "silence",
+                "score": 0.033704
+              },
+              {
+                "label": "white noise",
+                "score": 0.000592
+              },
+              {
+                "label": "speech",
+                "score": 0.000312
+              }
+            ]
+          },
+          "noise48k": {
+            "medianMs": 480.43,
+            "runsMs": [
+              480.43,
+              409.83,
+              879.53
+            ],
+            "scores": [
+              {
+                "label": "white noise",
+                "score": 0.995291
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.003952
+              },
+              {
+                "label": "silence",
+                "score": 0.000733
+              },
+              {
+                "label": "speech",
+                "score": 0.000024
+              }
+            ]
+          },
+          "silence48k": {
+            "medianMs": 649.35,
+            "runsMs": [
+              649.35,
+              435.02,
+              749.45
+            ],
+            "scores": [
+              {
+                "label": "silence",
+                "score": 0.962235
+              },
+              {
+                "label": "white noise",
+                "score": 0.032453
+              },
+              {
+                "label": "speech",
+                "score": 0.004131
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.00118
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "clap_zs_dml1_q8.json",
+        "ok": true,
+        "task": "clap-zs",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": 1,
+        "runtime": {
+          "node": "26.14.0",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 7230.86,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 2876.63,
+        "rssPeakMiB": 578.8,
+        "afterLoadRssMiB": 330.4,
+        "afterDisposeRssMiB": 477.6,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            }
+          ],
+          "usedMiBMin": 5018,
+          "usedMiBMax": 5018,
+          "usedMiBMedian": 5018,
+          "freeMiBMedian": 2939
+        },
+        "gpuPeak": {
+          "usedMiB": 5426,
+          "at": "2026-12-22T12:45:50.431Z",
+          "deltaOverBaselineMedianMiB": 408
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:45:38.580Z",
+        "finishedAt": "2026-12-22T12:45:53.495Z",
+        "stepsCount": 26,
+        "clips": {
+          "master48k": {
+            "medianMs": 150.37,
+            "runsMs": [
+              150.37,
+              144.81,
+              152.05
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.92038
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.065446
+              },
+              {
+                "label": "white noise",
+                "score": 0.008457
+              },
+              {
+                "label": "silence",
+                "score": 0.005716
+              }
+            ]
+          },
+          "speech48k": {
+            "medianMs": 152,
+            "runsMs": [
+              169.22,
+              152,
+              151.46
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.977683
+              },
+              {
+                "label": "white noise",
+                "score": 0.016895
+              },
+              {
+                "label": "silence",
+                "score": 0.004544
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.000878
+              }
+            ]
+          },
+          "tone48k": {
+            "medianMs": 164.66,
+            "runsMs": [
+              164.66,
+              193.84,
+              154.82
+            ],
+            "scores": [
+              {
+                "label": "a pure tone beep",
+                "score": 0.975579
+              },
+              {
+                "label": "silence",
+                "score": 0.022031
+              },
+              {
+                "label": "white noise",
+                "score": 0.002019
+              },
+              {
+                "label": "speech",
+                "score": 0.000371
+              }
+            ]
+          },
+          "noise48k": {
+            "medianMs": 131.35,
+            "runsMs": [
+              131.35,
+              146.19,
+              124.76
+            ],
+            "scores": [
+              {
+                "label": "white noise",
+                "score": 0.996994
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.001841
+              },
+              {
+                "label": "silence",
+                "score": 0.001155
+              },
+              {
+                "label": "speech",
+                "score": 0.000011
+              }
+            ]
+          },
+          "silence48k": {
+            "medianMs": 138.27,
+            "runsMs": [
+              138.27,
+              132.33,
+              141.78
+            ],
+            "scores": [
+              {
+                "label": "silence",
+                "score": 0.965129
+              },
+              {
+                "label": "white noise",
+                "score": 0.03295
+              },
+              {
+                "label": "speech",
+                "score": 0.001556
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.000365
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "clap_zs_electron_cpu_q8.json",
+        "ok": true,
+        "task": "clap-zs",
+        "device": "cpu",
+        "dtype": "q8",
+        "dmlDeviceId": null,
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 22186.28,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 3376.11,
+        "rssPeakMiB": 537.1,
+        "afterLoadRssMiB": 458,
+        "afterDisposeRssMiB": 228.6,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            },
+            {
+              "usedMiB": 5018,
+              "freeMiB": 2939
+            }
+          ],
+          "usedMiBMin": 5018,
+          "usedMiBMax": 5018,
+          "usedMiBMedian": 5018,
+          "freeMiBMedian": 2939
+        },
+        "gpuPeak": {
+          "usedMiB": 5038,
+          "at": "2026-12-22T12:54:56.158Z",
+          "deltaOverBaselineMedianMiB": 20
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:53:53.052Z",
+        "finishedAt": "2026-12-22T12:55:34.200Z",
+        "stepsCount": 26,
+        "clips": {
+          "master48k": {
+            "medianMs": 3937.1,
+            "runsMs": [
+              3776.89,
+              3970.07,
+              3937.1
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.984112
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.008433
+              },
+              {
+                "label": "silence",
+                "score": 0.005345
+              },
+              {
+                "label": "white noise",
+                "score": 0.00211
+              }
+            ]
+          },
+          "speech48k": {
+            "medianMs": 4243.71,
+            "runsMs": [
+              3889.21,
+              4243.71,
+              4388.06
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.983176
+              },
+              {
+                "label": "white noise",
+                "score": 0.011202
+              },
+              {
+                "label": "silence",
+                "score": 0.005118
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.000505
+              }
+            ]
+          },
+          "tone48k": {
+            "medianMs": 4314.72,
+            "runsMs": [
+              4261.96,
+              4314.72,
+              4673.77
+            ],
+            "scores": [
+              {
+                "label": "a pure tone beep",
+                "score": 0.965393
+              },
+              {
+                "label": "silence",
+                "score": 0.033704
+              },
+              {
+                "label": "white noise",
+                "score": 0.000592
+              },
+              {
+                "label": "speech",
+                "score": 0.000312
+              }
+            ]
+          },
+          "noise48k": {
+            "medianMs": 5430.22,
+            "runsMs": [
+              5430.22,
+              5296.43,
+              7958.17
+            ],
+            "scores": [
+              {
+                "label": "white noise",
+                "score": 0.995291
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.003952
+              },
+              {
+                "label": "silence",
+                "score": 0.000733
+              },
+              {
+                "label": "speech",
+                "score": 0.000024
+              }
+            ]
+          },
+          "silence48k": {
+            "medianMs": 4360.11,
+            "runsMs": [
+              5860.57,
+              4360.11,
+              3983.83
+            ],
+            "scores": [
+              {
+                "label": "silence",
+                "score": 0.962235
+              },
+              {
+                "label": "white noise",
+                "score": 0.032453
+              },
+              {
+                "label": "speech",
+                "score": 0.004131
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.00118
+              }
+            ]
+          }
+        }
+      },
+      {
+        "rawFile": "clap_zs_electron_dml1_q8.json",
+        "ok": true,
+        "task": "clap-zs",
+        "device": "dml",
+        "dtype": "q8",
+        "dmlDeviceId": 1,
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "transformers": "4.3.2",
+          "onnxruntimeNodeResolved": "1.30.0",
+          "onnxruntimeNodeTopLevel": "1.31.1"
+        },
+        "load": {
+          "loadMs": 32628.17,
+          "note": "first run may include network download; see warm-run for cached load"
+        },
+        "warmupMs": 9143.13,
+        "rssPeakMiB": 619.3,
+        "afterLoadRssMiB": 374.7,
+        "afterDisposeRssMiB": 403.6,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "usedMiB": 5038,
+              "freeMiB": 2919
+            },
+            {
+              "usedMiB": 5303,
+              "freeMiB": 2654
+            },
+            {
+              "usedMiB": 5307,
+              "freeMiB": 2650
+            },
+            {
+              "usedMiB": 5307,
+              "freeMiB": 2650
+            },
+            {
+              "usedMiB": 5307,
+              "freeMiB": 2650
+            }
+          ],
+          "usedMiBMin": 5038,
+          "usedMiBMax": 5307,
+          "usedMiBMedian": 5307,
+          "freeMiBMedian": 2650
+        },
+        "gpuPeak": {
+          "usedMiB": 5790,
+          "at": "2026-12-22T12:56:22.409Z",
+          "deltaOverBaselineMedianMiB": 483
+        },
+        "errors": [],
+        "startedAt": "2026-12-22T12:55:36.148Z",
+        "finishedAt": "2026-12-22T12:56:38.999Z",
+        "stepsCount": 26,
+        "clips": {
+          "master48k": {
+            "medianMs": 1126.26,
+            "runsMs": [
+              946.71,
+              1262.33,
+              1126.26
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.994575
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.002107
+              },
+              {
+                "label": "silence",
+                "score": 0.002031
+              },
+              {
+                "label": "white noise",
+                "score": 0.001286
+              }
+            ]
+          },
+          "speech48k": {
+            "medianMs": 1112.78,
+            "runsMs": [
+              1112.78,
+              1065.96,
+              1178.79
+            ],
+            "scores": [
+              {
+                "label": "speech",
+                "score": 0.977683
+              },
+              {
+                "label": "white noise",
+                "score": 0.016895
+              },
+              {
+                "label": "silence",
+                "score": 0.004544
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.000878
+              }
+            ]
+          },
+          "tone48k": {
+            "medianMs": 1032.27,
+            "runsMs": [
+              952.36,
+              1032.27,
+              1197.16
+            ],
+            "scores": [
+              {
+                "label": "a pure tone beep",
+                "score": 0.975579
+              },
+              {
+                "label": "silence",
+                "score": 0.022031
+              },
+              {
+                "label": "white noise",
+                "score": 0.002019
+              },
+              {
+                "label": "speech",
+                "score": 0.000371
+              }
+            ]
+          },
+          "noise48k": {
+            "medianMs": 1053.32,
+            "runsMs": [
+              1039.38,
+              1053.32,
+              1235.42
+            ],
+            "scores": [
+              {
+                "label": "white noise",
+                "score": 0.996994
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.001841
+              },
+              {
+                "label": "silence",
+                "score": 0.001155
+              },
+              {
+                "label": "speech",
+                "score": 0.000011
+              }
+            ]
+          },
+          "silence48k": {
+            "medianMs": 1169.91,
+            "runsMs": [
+              1006.34,
+              1449.88,
+              1169.91
+            ],
+            "scores": [
+              {
+                "label": "silence",
+                "score": 0.965129
+              },
+              {
+                "label": "white noise",
+                "score": 0.03295
+              },
+              {
+                "label": "speech",
+                "score": 0.001556
+              },
+              {
+                "label": "a pure tone beep",
+                "score": 0.000365
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "llamaNode": [
+      {
+        "rawFile": "llama_node_cuda.json",
+        "ok": true,
+        "variant": "cuda",
+        "errors": [],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "CUDA",
+            "type": "gpu",
+            "deviceName": "CUDA0",
+            "maxMemorySize": 8585216000,
+            "name": "CUDA0"
+          },
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "selectedDevices": [
+          "CUDA0",
+          "CPU"
+        ],
+        "usedDevices": [
+          "CUDA0",
+          "CPU"
+        ],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:28:45.438Z",
+          "ms": 691.1
+        },
+        "initMultimodal": {
+          "ms": 243.5,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "mmprojUseGpu": true,
+        "completions": [
+          {
+            "run": 0,
+            "ms": 594.7,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 97,
+              "prompt_ms": 317.835,
+              "prompt_per_token_ms": 3.2766494845360823,
+              "prompt_per_second": 305.18979973885826,
+              "predicted_n": 21,
+              "predicted_ms": 260.116,
+              "predicted_per_token_ms": 12.38647619047619,
+              "predicted_per_second": 80.73321133648065
+            }
+          },
+          {
+            "run": 1,
+            "ms": 288.6,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 1,
+              "prompt_ms": 0,
+              "prompt_per_token_ms": 0,
+              "prompt_per_second": 0,
+              "predicted_n": 21,
+              "predicted_ms": 256.907,
+              "predicted_per_token_ms": 12.233666666666666,
+              "predicted_per_second": 81.74164191711398
+            }
+          }
+        ],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 40
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 23
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 23
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 22
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 6417,
+          "at": "2026-12-22T13:28:46.963Z",
+          "deltaOverBaselineMiB": 1554
+        },
+        "rssPeakMiB": 1704.7,
+        "afterReleaseRssMiB": 523.6,
+        "released": true,
+        "startedAt": "2026-12-22T13:28:43.994Z",
+        "finishedAt": "2026-12-22T13:28:48.600Z"
+      },
+      {
+        "rawFile": "llama_node_cuda_prelim.json",
+        "ok": true,
+        "variant": "cuda",
+        "errors": [],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "CUDA",
+            "type": "gpu",
+            "deviceName": "CUDA0",
+            "maxMemorySize": 8585216000,
+            "name": "CUDA0"
+          },
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "selectedDevices": [
+          "CUDA0",
+          "CPU"
+        ],
+        "usedDevices": [
+          "CUDA0",
+          "CPU"
+        ],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:19:56.134Z",
+          "ms": 1139
+        },
+        "initMultimodal": {
+          "ms": 235.5,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "mmprojUseGpu": true,
+        "completions": [
+          {
+            "run": 0,
+            "ms": 662.4,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 97,
+              "prompt_ms": 356.842,
+              "prompt_per_token_ms": 3.678783505154639,
+              "prompt_per_second": 271.8289887401147,
+              "predicted_n": 21,
+              "predicted_ms": 280.302,
+              "predicted_per_token_ms": 13.347714285714286,
+              "predicted_per_second": 74.91919429757904
+            }
+          },
+          {
+            "run": 1,
+            "ms": 258.8,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 1,
+              "prompt_ms": 0,
+              "prompt_per_token_ms": 0,
+              "prompt_per_second": 0,
+              "predicted_n": 21,
+              "predicted_ms": 233.44,
+              "predicted_per_token_ms": 11.116190476190477,
+              "predicted_per_second": 89.95887594242632
+            }
+          }
+        ],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 25
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 25
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 46
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 24
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 6417,
+          "at": "2026-12-22T13:19:58.111Z",
+          "deltaOverBaselineMiB": 1554
+        },
+        "rssPeakMiB": 1705.1,
+        "afterReleaseRssMiB": 523.8,
+        "released": true,
+        "startedAt": "2026-12-22T13:19:54.230Z",
+        "finishedAt": "2026-12-22T13:19:59.917Z"
+      },
+      {
+        "rawFile": "llama_node_default.json",
+        "ok": true,
+        "variant": "default",
+        "errors": [],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "usedDevices": [],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:11:01.654Z",
+          "ms": 681
+        },
+        "initMultimodal": {
+          "ms": 481,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "completions": [
+          {
+            "run": 0,
+            "ms": 3072.9,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 97,
+              "prompt_ms": 2646.209,
+              "prompt_per_token_ms": 27.280505154639172,
+              "prompt_per_second": 36.6562127178919,
+              "predicted_n": 21,
+              "predicted_ms": 400.176,
+              "predicted_per_token_ms": 19.056,
+              "predicted_per_second": 52.47691015952981
+            }
+          },
+          {
+            "run": 1,
+            "ms": 424.1,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 1,
+              "prompt_ms": 0,
+              "prompt_per_token_ms": 0,
+              "prompt_per_second": 0,
+              "predicted_n": 21,
+              "predicted_ms": 380.28000000000003,
+              "predicted_per_token_ms": 18.10857142857143,
+              "predicted_per_second": 55.222467655411805
+            }
+          }
+        ],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 39
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 39
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 36
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 36
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 4863,
+          "at": "2026-12-22T13:11:00.901Z",
+          "deltaOverBaselineMiB": 0
+        },
+        "rssPeakMiB": 1526,
+        "afterReleaseRssMiB": 72.7,
+        "released": true,
+        "startedAt": "2026-12-22T13:11:00.602Z",
+        "finishedAt": "2026-12-22T13:11:07.636Z"
+      },
+      {
+        "rawFile": "llama_node_default_b64_fail.json",
+        "ok": false,
+        "variant": "default",
+        "errors": [
+          {
+            "at": "2026-12-22T13:10:09.877Z",
+            "name": "Error",
+            "message": "File does not exist or cannot be opened",
+            "stack": "Error: File does not exist or cannot be opened"
+          }
+        ],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "usedDevices": [],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:10:09.174Z",
+          "ms": 485.6
+        },
+        "initMultimodal": {
+          "ms": 197.2,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "completions": [],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4846,
+              "free": 3111,
+              "util": 0
+            },
+            {
+              "used": 4846,
+              "free": 3111,
+              "util": 0
+            },
+            {
+              "used": 4846,
+              "free": 3111,
+              "util": 0
+            },
+            {
+              "used": 4846,
+              "free": 3111,
+              "util": 0
+            }
+          ],
+          "usedMedian": 4846
+        },
+        "gpuPeak": {
+          "usedMiB": 4846,
+          "at": "2026-12-22T13:10:08.432Z",
+          "deltaOverBaselineMiB": 0
+        },
+        "rssPeakMiB": 1395.9,
+        "afterReleaseRssMiB": 72,
+        "released": true,
+        "startedAt": "2026-12-22T13:10:08.120Z",
+        "finishedAt": "2026-12-22T13:10:11.135Z"
+      },
+      {
+        "rawFile": "llama_node_electron_cuda.json",
+        "ok": true,
+        "variant": "cuda",
+        "errors": [],
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "CUDA",
+            "type": "gpu",
+            "deviceName": "CUDA0",
+            "maxMemorySize": 8585216000,
+            "name": "CUDA0"
+          },
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "selectedDevices": [
+          "CUDA0",
+          "CPU"
+        ],
+        "usedDevices": [
+          "CUDA0",
+          "CPU"
+        ],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:29:41.853Z",
+          "ms": 594.4
+        },
+        "initMultimodal": {
+          "ms": 222.6,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "mmprojUseGpu": true,
+        "completions": [
+          {
+            "run": 0,
+            "ms": 559.5,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 97,
+              "prompt_ms": 291.801,
+              "prompt_per_token_ms": 3.008257731958763,
+              "prompt_per_second": 332.41832618805284,
+              "predicted_n": 21,
+              "predicted_ms": 253.72299999999998,
+              "predicted_per_token_ms": 12.082047619047618,
+              "predicted_per_second": 82.76742747011505
+            }
+          },
+          {
+            "run": 1,
+            "ms": 266.9,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 1,
+              "prompt_ms": 0,
+              "prompt_per_token_ms": 0,
+              "prompt_per_second": 0,
+              "predicted_n": 21,
+              "predicted_ms": 238.719,
+              "predicted_per_token_ms": 11.367571428571429,
+              "predicted_per_second": 87.969537405904
+            }
+          }
+        ],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 33
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 37
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 37
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 34
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 6385,
+          "at": "2026-12-22T13:29:43.020Z",
+          "deltaOverBaselineMiB": 1522
+        },
+        "rssPeakMiB": 1796.8,
+        "afterReleaseRssMiB": 599.6,
+        "released": true,
+        "startedAt": "2026-12-22T13:29:40.524Z",
+        "finishedAt": "2026-12-22T13:29:44.824Z"
+      },
+      {
+        "rawFile": "llama_node_electron_default.json",
+        "ok": true,
+        "variant": "default",
+        "errors": [],
+        "runtime": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "usedDevices": [],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:29:34.973Z",
+          "ms": 546.9
+        },
+        "initMultimodal": {
+          "ms": 221.7,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "mmprojUseGpu": false,
+        "completions": [
+          {
+            "run": 0,
+            "ms": 2849.4,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 97,
+              "prompt_ms": 2418.4790000000003,
+              "prompt_per_token_ms": 24.93277319587629,
+              "prompt_per_second": 40.10785291085843,
+              "predicted_n": 21,
+              "predicted_ms": 399.931,
+              "predicted_per_token_ms": 19.044333333333334,
+              "predicted_per_second": 52.50905781247265
+            }
+          },
+          {
+            "run": 1,
+            "ms": 455.8,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 1,
+              "prompt_ms": 0,
+              "prompt_per_token_ms": 0,
+              "prompt_per_second": 0,
+              "predicted_n": 21,
+              "predicted_ms": 414.448,
+              "predicted_per_token_ms": 19.735619047619046,
+              "predicted_per_second": 50.66980658610972
+            }
+          }
+        ],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 21
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 21
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 25
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 25
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 4863,
+          "at": "2026-12-22T13:29:34.121Z",
+          "deltaOverBaselineMiB": 0
+        },
+        "rssPeakMiB": 1594.9,
+        "afterReleaseRssMiB": 142.4,
+        "released": true,
+        "startedAt": "2026-12-22T13:29:33.791Z",
+        "finishedAt": "2026-12-22T13:29:40.378Z"
+      },
+      {
+        "rawFile": "llama_node_vulkan.json",
+        "ok": false,
+        "variant": "vulkan",
+        "errors": [
+          {
+            "at": "2026-12-22T13:11:25.776Z",
+            "name": "Error",
+            "message": "Failed to evaluate chunks",
+            "stack": "Error: Failed to evaluate chunks"
+          }
+        ],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "Vulkan",
+            "type": "igpu",
+            "deviceName": "Vulkan0",
+            "maxMemorySize": 17037545472,
+            "name": "Vulkan0"
+          },
+          {
+            "backend": "Vulkan",
+            "type": "gpu",
+            "deviceName": "Vulkan1",
+            "maxMemorySize": 8342470656,
+            "name": "Vulkan1"
+          },
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "selectedDevices": [
+          "Vulkan1",
+          "CPU"
+        ],
+        "usedDevices": [
+          "Vulkan1",
+          "CPU"
+        ],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:11:17.467Z",
+          "ms": 2762.7
+        },
+        "initMultimodal": {
+          "ms": 585.6,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "completions": [],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 34
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 45
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 45
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 35
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 5830,
+          "at": "2026-12-22T13:11:25.410Z",
+          "deltaOverBaselineMiB": 967
+        },
+        "rssPeakMiB": 1973.6,
+        "afterReleaseRssMiB": 210.5,
+        "released": true,
+        "startedAt": "2026-12-22T13:11:16.231Z",
+        "finishedAt": "2026-12-22T13:11:27.249Z"
+      },
+      {
+        "rawFile": "llama_node_vulkan_mmproj_cpu.json",
+        "ok": true,
+        "variant": "vulkan",
+        "errors": [],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "Vulkan",
+            "type": "igpu",
+            "deviceName": "Vulkan0",
+            "maxMemorySize": 17037545472,
+            "name": "Vulkan0"
+          },
+          {
+            "backend": "Vulkan",
+            "type": "gpu",
+            "deviceName": "Vulkan1",
+            "maxMemorySize": 8342470656,
+            "name": "Vulkan1"
+          },
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "selectedDevices": [
+          "Vulkan1",
+          "CPU"
+        ],
+        "usedDevices": [
+          "Vulkan1",
+          "CPU"
+        ],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:11:50.596Z",
+          "ms": 1116.9
+        },
+        "initMultimodal": {
+          "ms": 520.9,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "mmprojUseGpu": false,
+        "completions": [
+          {
+            "run": 0,
+            "ms": 10012.4,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 97,
+              "prompt_ms": 9216.627,
+              "prompt_per_token_ms": 95.0167731958763,
+              "prompt_per_second": 10.524457591698134,
+              "predicted_n": 21,
+              "predicted_ms": 763.5260000000001,
+              "predicted_per_token_ms": 36.358380952380955,
+              "predicted_per_second": 27.503974979241047
+            }
+          },
+          {
+            "run": 1,
+            "ms": 460,
+            "text": "language English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+            "tokens_predicted": 21,
+            "tokens_evaluated": 118,
+            "timings": {
+              "prompt_n": 1,
+              "prompt_ms": 0,
+              "prompt_per_token_ms": 0,
+              "prompt_per_second": 0,
+              "predicted_n": 21,
+              "predicted_ms": 407.764,
+              "predicted_per_token_ms": 19.417333333333335,
+              "predicted_per_second": 51.50037766943624
+            }
+          }
+        ],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 26
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 17
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 17
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 24
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 5530,
+          "at": "2026-12-22T13:12:00.839Z",
+          "deltaOverBaselineMiB": 667
+        },
+        "rssPeakMiB": 1787.1,
+        "afterReleaseRssMiB": 187.6,
+        "released": true,
+        "startedAt": "2026-12-22T13:11:49.272Z",
+        "finishedAt": "2026-12-22T13:12:04.078Z"
+      },
+      {
+        "rawFile": "llama_node_vulkan_mmproj_gpu_fail.json",
+        "ok": false,
+        "variant": "vulkan",
+        "errors": [
+          {
+            "at": "2026-12-22T13:11:25.776Z",
+            "name": "Error",
+            "message": "Failed to evaluate chunks",
+            "stack": "Error: Failed to evaluate chunks"
+          }
+        ],
+        "runtime": {
+          "node": "26.14.0",
+          "build": {
+            "number": "13151",
+            "commit": "f7c9e79"
+          },
+          "cudaBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+            "size": 183252992,
+            "packageVersion": "1.8.0"
+          },
+          "vulkanBinary": {
+            "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+            "size": 51882496,
+            "packageVersion": "1.8.0"
+          }
+        },
+        "libVariantAvailable": true,
+        "backendDevices": [
+          {
+            "backend": "Vulkan",
+            "type": "igpu",
+            "deviceName": "Vulkan0",
+            "maxMemorySize": 17037545472,
+            "name": "Vulkan0"
+          },
+          {
+            "backend": "Vulkan",
+            "type": "gpu",
+            "deviceName": "Vulkan1",
+            "maxMemorySize": 8342470656,
+            "name": "Vulkan1"
+          },
+          {
+            "backend": "CPU",
+            "type": "cpu",
+            "deviceName": "CPU",
+            "maxMemorySize": 34075090944,
+            "name": "CPU"
+          }
+        ],
+        "selectedDevices": [
+          "Vulkan1",
+          "CPU"
+        ],
+        "usedDevices": [
+          "Vulkan1",
+          "CPU"
+        ],
+        "loadModel": {
+          "startedAt": "2026-12-22T13:11:17.467Z",
+          "ms": 2762.7
+        },
+        "initMultimodal": {
+          "ms": 585.6,
+          "returnValue": true,
+          "isEnabled": true,
+          "support": {
+            "vision": false,
+            "audio": true
+          }
+        },
+        "completions": [],
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 34
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 45
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 45
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 35
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 5830,
+          "at": "2026-12-22T13:11:25.410Z",
+          "deltaOverBaselineMiB": 967
+        },
+        "rssPeakMiB": 1973.6,
+        "afterReleaseRssMiB": 210.5,
+        "released": true,
+        "startedAt": "2026-12-22T13:11:16.231Z",
+        "finishedAt": "2026-12-22T13:11:27.249Z"
+      }
+    ],
+    "llamaCpp": [
+      {
+        "rawFile": "llama_cli_b13604_cuda.json",
+        "kind": "cli",
+        "ok": true,
+        "exitCode": 0,
+        "signal": null,
+        "elapsedMs": 2037.7,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 20
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 20
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 24
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 24
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 6659,
+          "at": "2026-12-22T13:29:00.013Z",
+          "deltaOverBaselineMiB": 1796
+        },
+        "postExitGpu": {
+          "used": 4863,
+          "free": 3094,
+          "util": 10
+        },
+        "stdoutTail": "\r\nlanguage English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.\r\n\r\n\r\n",
+        "args": [
+          "-m",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--mmproj",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--audio",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+          "-p",
+          "Please transcribe the speech in this audio accurately. Output only the transcribed words.",
+          "-n",
+          "96",
+          "-ngl",
+          "99",
+          "-c",
+          "4096",
+          "--temp",
+          "0",
+          "--no-warmup"
+        ],
+        "startedAt": "2026-12-22T13:28:57.339Z",
+        "finishedAt": "2026-12-22T13:29:01.679Z"
+      },
+      {
+        "rawFile": "llama_cli_b13604_cuda_prelim.json",
+        "kind": "cli",
+        "ok": true,
+        "exitCode": 0,
+        "signal": null,
+        "elapsedMs": 4730,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 33
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 32
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 33
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 33
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 6671,
+          "at": "2026-12-22T13:20:33.022Z",
+          "deltaOverBaselineMiB": 1808
+        },
+        "postExitGpu": {
+          "used": 4863,
+          "free": 3094,
+          "util": 8
+        },
+        "stdoutTail": "\r\nlanguage English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.\r\n\r\n\r\n",
+        "args": [
+          "-m",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--mmproj",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--audio",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+          "-p",
+          "Please transcribe the speech in this audio accurately. Output only the transcribed words.",
+          "-n",
+          "96",
+          "-ngl",
+          "99",
+          "-c",
+          "4096",
+          "--temp",
+          "0",
+          "--no-warmup"
+        ],
+        "startedAt": "2026-12-22T13:20:27.510Z",
+        "finishedAt": "2026-12-22T13:20:34.784Z"
+      },
+      {
+        "rawFile": "llama_cli_b13604_vulkan.json",
+        "kind": "cli",
+        "ok": true,
+        "exitCode": 0,
+        "signal": null,
+        "elapsedMs": 21486.2,
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 35
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 39
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 39
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 34
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 5954,
+          "at": "2026-12-22T13:12:42.921Z",
+          "deltaOverBaselineMiB": 1091
+        },
+        "postExitGpu": {
+          "used": 4863,
+          "free": 3094,
+          "util": 10
+        },
+        "stdoutTail": "\r\nlanguage English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.\r\n\r\n\r\n",
+        "args": [
+          "-m",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--mmproj",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--audio",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+          "-p",
+          "Please transcribe the speech in this audio accurately. Output only the transcribed words.",
+          "-n",
+          "96",
+          "-ngl",
+          "99",
+          "-dev",
+          "Vulkan1",
+          "-c",
+          "4096",
+          "--temp",
+          "0",
+          "--no-warmup"
+        ],
+        "startedAt": "2026-12-22T13:12:26.877Z",
+        "finishedAt": "2026-12-22T13:12:50.712Z"
+      },
+      {
+        "rawFile": "llama_server_b13604_cuda.json",
+        "kind": "server",
+        "ok": true,
+        "ready": true,
+        "bootMs": 2190.9,
+        "request": {
+          "status": 200,
+          "ms": 342.2,
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "message": {
+                "role": "assistant",
+                "content": "Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+                "reasoning_content": "language English"
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 22,
+            "prompt_tokens": 97,
+            "total_tokens": 119,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          },
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 97,
+            "prompt_ms": 210.288,
+            "prompt_per_token_ms": 2.167917525773196,
+            "prompt_per_second": 461.2721600852164,
+            "predicted_n": 22,
+            "predicted_ms": 110.456,
+            "predicted_per_token_ms": 5.259809523809524,
+            "predicted_per_second": 190.12095313971176
+          }
+        },
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 35
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 35
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 35
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 38
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 6845,
+          "at": "2026-12-22T13:29:19.130Z",
+          "deltaOverBaselineMiB": 1982
+        },
+        "postExitGpu": {
+          "used": 4863,
+          "free": 3094,
+          "util": 9
+        },
+        "port": 18792,
+        "args": [
+          "-m",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--mmproj",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18792",
+          "--no-webui",
+          "-ngl",
+          "99",
+          "-dev",
+          "CUDA0",
+          "-c",
+          "4096"
+        ],
+        "startedAt": "2026-12-22T13:29:15.063Z",
+        "finishedAt": "2026-12-22T13:29:21.790Z"
+      },
+      {
+        "rawFile": "llama_server_b13604_vulkan.json",
+        "kind": "server",
+        "ok": true,
+        "ready": true,
+        "bootMs": 11455.8,
+        "request": {
+          "status": 200,
+          "ms": 14277.1,
+          "choices": [
+            {
+              "finish_reason": "stop",
+              "message": {
+                "role": "assistant",
+                "content": "Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+                "reasoning_content": "language English"
+              }
+            }
+          ],
+          "usage": {
+            "completion_tokens": 22,
+            "prompt_tokens": 97,
+            "total_tokens": 119,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          },
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 97,
+            "prompt_ms": 12766.363,
+            "prompt_per_token_ms": 131.61198969072166,
+            "prompt_per_second": 7.5980919546154215,
+            "predicted_n": 22,
+            "predicted_ms": 1477.165,
+            "predicted_per_token_ms": 70.34119047619048,
+            "predicted_per_second": 14.216421320570147
+          }
+        },
+        "gpuBaseline": {
+          "samples": [
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 44
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 44
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 44
+            },
+            {
+              "used": 4863,
+              "free": 3094,
+              "util": 23
+            }
+          ],
+          "usedMedian": 4863
+        },
+        "gpuPeak": {
+          "usedMiB": 5582,
+          "at": "2026-12-22T13:14:01.579Z",
+          "deltaOverBaselineMiB": 719
+        },
+        "postExitGpu": {
+          "used": 4863,
+          "free": 3094,
+          "util": 23
+        },
+        "port": 18608,
+        "args": [
+          "-m",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--mmproj",
+          "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18608",
+          "--no-webui",
+          "-ngl",
+          "99",
+          "-dev",
+          "Vulkan1",
+          "-c",
+          "4096"
+        ],
+        "startedAt": "2026-12-22T13:13:36.695Z",
+        "finishedAt": "2026-12-22T13:14:06.170Z"
+      }
+    ]
+  },
+  "installedFootprintBytesAtEvidenceBuild": {
+    "phase0b/downloads": 0,
+    "phase0b/models": 1522828266,
+    "phase0b/npm/node_modules": 486667055,
+    "phase0b/llama-node/node_modules": 303784600
+  }
+}

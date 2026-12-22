@@ -1,0 +1,567 @@
+{
+  "schema": "phase0b.llama-cli-bench.v1",
+  "exe": "C:/Users/ellio/.dsh/media-spike/phase0b/downloads/llama-b13604/vulkan/llama-mtmd-cli.exe",
+  "args": [
+    "-m",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--mmproj",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--audio",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+    "-p",
+    "Please transcribe the speech in this audio accurately. Output only the transcribed words.",
+    "-n",
+    "96",
+    "-ngl",
+    "99",
+    "-dev",
+    "Vulkan1",
+    "-c",
+    "4096",
+    "--temp",
+    "0",
+    "--no-warmup"
+  ],
+  "cwd": "C:/Users/ellio/.dsh/media-spike/phase0b/downloads/llama-b13604/vulkan",
+  "startedAt": "2026-12-22T13:12:26.877Z",
+  "steps": [],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 35
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 39
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 39
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 34
+      }
+    ],
+    "usedMedian": 4863
+  },
+  "spawnAt": "2026-12-22T13:12:27.973Z",
+  "pid": 19564,
+  "gpuSamples": [
+    {
+      "t": 1797945148309,
+      "used": 4863,
+      "free": 3094,
+      "util": 34
+    },
+    {
+      "t": 1797945148569,
+      "used": 4863,
+      "free": 3094,
+      "util": 34
+    },
+    {
+      "t": 1797945148816,
+      "used": 4868,
+      "free": 3089,
+      "util": 34
+    },
+    {
+      "t": 1797945149095,
+      "used": 4868,
+      "free": 3089,
+      "util": 3
+    },
+    {
+      "t": 1797945149333,
+      "used": 4868,
+      "free": 3089,
+      "util": 3
+    },
+    {
+      "t": 1797945149696,
+      "used": 4868,
+      "free": 3089,
+      "util": 6
+    },
+    {
+      "t": 1797945149955,
+      "used": 5616,
+      "free": 2341,
+      "util": 6
+    },
+    {
+      "t": 1797945150120,
+      "used": 5821,
+      "free": 2136,
+      "util": 20
+    },
+    {
+      "t": 1797945150384,
+      "used": 5821,
+      "free": 2136,
+      "util": 20
+    },
+    {
+      "t": 1797945150648,
+      "used": 5821,
+      "free": 2136,
+      "util": 5
+    },
+    {
+      "t": 1797945150956,
+      "used": 5821,
+      "free": 2136,
+      "util": 5
+    },
+    {
+      "t": 1797945151172,
+      "used": 5823,
+      "free": 2134,
+      "util": 5
+    },
+    {
+      "t": 1797945151433,
+      "used": 5823,
+      "free": 2134,
+      "util": 5
+    },
+    {
+      "t": 1797945151692,
+      "used": 5823,
+      "free": 2134,
+      "util": 6
+    },
+    {
+      "t": 1797945151956,
+      "used": 5823,
+      "free": 2134,
+      "util": 6
+    },
+    {
+      "t": 1797945152235,
+      "used": 5823,
+      "free": 2134,
+      "util": 6
+    },
+    {
+      "t": 1797945152475,
+      "used": 5823,
+      "free": 2134,
+      "util": 6
+    },
+    {
+      "t": 1797945152736,
+      "used": 5823,
+      "free": 2134,
+      "util": 17
+    },
+    {
+      "t": 1797945153031,
+      "used": 5936,
+      "free": 2021,
+      "util": 100
+    },
+    {
+      "t": 1797945153261,
+      "used": 5936,
+      "free": 2021,
+      "util": 100
+    },
+    {
+      "t": 1797945153522,
+      "used": 5936,
+      "free": 2021,
+      "util": 100
+    },
+    {
+      "t": 1797945153786,
+      "used": 5936,
+      "free": 2021,
+      "util": 5
+    },
+    {
+      "t": 1797945154044,
+      "used": 5936,
+      "free": 2021,
+      "util": 5
+    },
+    {
+      "t": 1797945154308,
+      "used": 5936,
+      "free": 2021,
+      "util": 5
+    },
+    {
+      "t": 1797945154585,
+      "used": 5936,
+      "free": 2021,
+      "util": 6
+    },
+    {
+      "t": 1797945154833,
+      "used": 5936,
+      "free": 2021,
+      "util": 6
+    },
+    {
+      "t": 1797945155096,
+      "used": 5936,
+      "free": 2021,
+      "util": 17
+    },
+    {
+      "t": 1797945155357,
+      "used": 5936,
+      "free": 2021,
+      "util": 17
+    },
+    {
+      "t": 1797945155622,
+      "used": 5936,
+      "free": 2021,
+      "util": 17
+    },
+    {
+      "t": 1797945155880,
+      "used": 5936,
+      "free": 2021,
+      "util": 17
+    },
+    {
+      "t": 1797945156141,
+      "used": 5936,
+      "free": 2021,
+      "util": 17
+    },
+    {
+      "t": 1797945156405,
+      "used": 5936,
+      "free": 2021,
+      "util": 17
+    },
+    {
+      "t": 1797945156654,
+      "used": 5936,
+      "free": 2021,
+      "util": 19
+    },
+    {
+      "t": 1797945156935,
+      "used": 5938,
+      "free": 2019,
+      "util": 19
+    },
+    {
+      "t": 1797945157181,
+      "used": 5939,
+      "free": 2018,
+      "util": 19
+    },
+    {
+      "t": 1797945157444,
+      "used": 5939,
+      "free": 2018,
+      "util": 19
+    },
+    {
+      "t": 1797945157690,
+      "used": 5939,
+      "free": 2018,
+      "util": 24
+    },
+    {
+      "t": 1797945157954,
+      "used": 5939,
+      "free": 2018,
+      "util": 24
+    },
+    {
+      "t": 1797945158218,
+      "used": 5939,
+      "free": 2018,
+      "util": 33
+    },
+    {
+      "t": 1797945158500,
+      "used": 5939,
+      "free": 2018,
+      "util": 33
+    },
+    {
+      "t": 1797945158738,
+      "used": 5939,
+      "free": 2018,
+      "util": 49
+    },
+    {
+      "t": 1797945159002,
+      "used": 5939,
+      "free": 2018,
+      "util": 49
+    },
+    {
+      "t": 1797945159264,
+      "used": 5939,
+      "free": 2018,
+      "util": 18
+    },
+    {
+      "t": 1797945159525,
+      "used": 5939,
+      "free": 2018,
+      "util": 26
+    },
+    {
+      "t": 1797945159791,
+      "used": 5939,
+      "free": 2018,
+      "util": 26
+    },
+    {
+      "t": 1797945160053,
+      "used": 5939,
+      "free": 2018,
+      "util": 12
+    },
+    {
+      "t": 1797945160299,
+      "used": 5939,
+      "free": 2018,
+      "util": 12
+    },
+    {
+      "t": 1797945160563,
+      "used": 5939,
+      "free": 2018,
+      "util": 50
+    },
+    {
+      "t": 1797945160824,
+      "used": 5939,
+      "free": 2018,
+      "util": 50
+    },
+    {
+      "t": 1797945161087,
+      "used": 5939,
+      "free": 2018,
+      "util": 24
+    },
+    {
+      "t": 1797945161345,
+      "used": 5939,
+      "free": 2018,
+      "util": 24
+    },
+    {
+      "t": 1797945161609,
+      "used": 5939,
+      "free": 2018,
+      "util": 20
+    },
+    {
+      "t": 1797945161870,
+      "used": 5939,
+      "free": 2018,
+      "util": 20
+    },
+    {
+      "t": 1797945162133,
+      "used": 5940,
+      "free": 2017,
+      "util": 13
+    },
+    {
+      "t": 1797945162399,
+      "used": 5940,
+      "free": 2017,
+      "util": 13
+    },
+    {
+      "t": 1797945162655,
+      "used": 5940,
+      "free": 2017,
+      "util": 24
+    },
+    {
+      "t": 1797945162921,
+      "used": 5954,
+      "free": 2003,
+      "util": 24
+    },
+    {
+      "t": 1797945163183,
+      "used": 5954,
+      "free": 2003,
+      "util": 32
+    },
+    {
+      "t": 1797945163435,
+      "used": 5954,
+      "free": 2003,
+      "util": 32
+    },
+    {
+      "t": 1797945163691,
+      "used": 5954,
+      "free": 2003,
+      "util": 18
+    },
+    {
+      "t": 1797945163969,
+      "used": 5954,
+      "free": 2003,
+      "util": 18
+    },
+    {
+      "t": 1797945164218,
+      "used": 5954,
+      "free": 2003,
+      "util": 18
+    },
+    {
+      "t": 1797945164478,
+      "used": 5954,
+      "free": 2003,
+      "util": 18
+    },
+    {
+      "t": 1797945164775,
+      "used": 5954,
+      "free": 2003,
+      "util": 19
+    },
+    {
+      "t": 1797945164999,
+      "used": 5954,
+      "free": 2003,
+      "util": 19
+    },
+    {
+      "t": 1797945165294,
+      "used": 5954,
+      "free": 2003,
+      "util": 18
+    },
+    {
+      "t": 1797945165523,
+      "used": 5947,
+      "free": 2010,
+      "util": 18
+    },
+    {
+      "t": 1797945165783,
+      "used": 5947,
+      "free": 2010,
+      "util": 100
+    },
+    {
+      "t": 1797945166043,
+      "used": 5947,
+      "free": 2010,
+      "util": 10
+    },
+    {
+      "t": 1797945166305,
+      "used": 5947,
+      "free": 2010,
+      "util": 10
+    },
+    {
+      "t": 1797945166565,
+      "used": 5949,
+      "free": 2008,
+      "util": 10
+    },
+    {
+      "t": 1797945166825,
+      "used": 5950,
+      "free": 2007,
+      "util": 10
+    },
+    {
+      "t": 1797945167086,
+      "used": 5950,
+      "free": 2007,
+      "util": 7
+    },
+    {
+      "t": 1797945167347,
+      "used": 5950,
+      "free": 2007,
+      "util": 7
+    },
+    {
+      "t": 1797945167608,
+      "used": 5950,
+      "free": 2007,
+      "util": 10
+    },
+    {
+      "t": 1797945167871,
+      "used": 5952,
+      "free": 2005,
+      "util": 10
+    },
+    {
+      "t": 1797945168129,
+      "used": 5952,
+      "free": 2005,
+      "util": 99
+    },
+    {
+      "t": 1797945168392,
+      "used": 5952,
+      "free": 2005,
+      "util": 99
+    },
+    {
+      "t": 1797945168643,
+      "used": 5952,
+      "free": 2005,
+      "util": 99
+    },
+    {
+      "t": 1797945168905,
+      "used": 5952,
+      "free": 2005,
+      "util": 99
+    },
+    {
+      "t": 1797945169162,
+      "used": 5952,
+      "free": 2005,
+      "util": 99
+    },
+    {
+      "t": 1797945169410,
+      "used": 4877,
+      "free": 3080,
+      "util": 99
+    }
+  ],
+  "elapsedMs": 21486.2,
+  "exitCode": 0,
+  "signal": null,
+  "stdout": "\r\nlanguage English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.\r\n\r\n\r\n",
+  "stderr": "0.01.002.668 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden\r\n0.01.703.179 I cmn          init: llama threadpool init, n_threads = 16\r\n0.02.219.746 W init_audio: audio input is in experimental stage and may have reduced quality:\r\n    https://github.com/ggml-org/llama.cpp/discussions/13759\r\n0.02.234.594 I mtmd_cli_context: chat template example:\r\n<|im_start|>system\r\nYou are a helpful assistant<|im_end|>\r\n<|im_start|>user\r\nHello<|im_end|>\r\n<|im_start|>assistant\r\nHi there<|im_end|>\r\n<|im_start|>user\r\nHow are you?<|im_end|>\r\n<|im_start|>assistant\r\n\r\n0.02.234.600 I main: loading model: C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf\r\n0.02.234.621 W WARN: This is an experimental CLI for testing multimodal capability.\r\n0.02.234.621 W       For normal use cases, please use the standard llama-cli\r\n0.04.725.522 I encoding mtmd batch, n_chunks = 1 (done = 1, total = 3)\r\n0.14.632.259 I mtmd batch encoding done in 9907 ms\r\n",
+  "stdoutBytes": 128,
+  "stderrBytes": 1052,
+  "postExitGpu": {
+    "used": 4863,
+    "free": 3094,
+    "util": 10
+  },
+  "gpuPeak": {
+    "usedMiB": 5954,
+    "at": "2026-12-22T13:12:42.921Z",
+    "deltaOverBaselineMiB": 1091
+  },
+  "finishedAt": "2026-12-22T13:12:50.712Z"
+}

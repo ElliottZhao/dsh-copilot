@@ -1,0 +1,182 @@
+{
+  "schema": "phase0b.llama-server-bench.v1",
+  "exe": "C:/Users/ellio/.dsh/media-spike/phase0b/downloads/llama-b13604/cuda/llama-server.exe",
+  "model": "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+  "mmproj": "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+  "audioFile": "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+  "extra": [
+    "-ngl",
+    "99",
+    "-dev",
+    "CUDA0",
+    "-c",
+    "4096"
+  ],
+  "startedAt": "2026-12-22T13:29:15.063Z",
+  "steps": [
+    {
+      "tag": "health",
+      "at": "2026-12-22T13:29:18.888Z",
+      "bootMs": 2190.9
+    }
+  ],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 35
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 35
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 35
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 38
+      }
+    ],
+    "usedMedian": 4863
+  },
+  "port": 18792,
+  "args": [
+    "-m",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--mmproj",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18792",
+    "--no-webui",
+    "-ngl",
+    "99",
+    "-dev",
+    "CUDA0",
+    "-c",
+    "4096"
+  ],
+  "spawnAt": "2026-12-22T13:29:16.107Z",
+  "pid": 38700,
+  "gpuSamples": [
+    {
+      "t": 1797946156760,
+      "used": 4863,
+      "free": 3094,
+      "util": 39
+    },
+    {
+      "t": 1797946157051,
+      "used": 4871,
+      "free": 3086,
+      "util": 38
+    },
+    {
+      "t": 1797946157285,
+      "used": 4955,
+      "free": 3002,
+      "util": 38
+    },
+    {
+      "t": 1797946157546,
+      "used": 4955,
+      "free": 3002,
+      "util": 5
+    },
+    {
+      "t": 1797946157809,
+      "used": 5561,
+      "free": 2396,
+      "util": 33
+    },
+    {
+      "t": 1797946158070,
+      "used": 6049,
+      "free": 1908,
+      "util": 33
+    },
+    {
+      "t": 1797946158316,
+      "used": 6049,
+      "free": 1908,
+      "util": 7
+    },
+    {
+      "t": 1797946158579,
+      "used": 6049,
+      "free": 1908,
+      "util": 7
+    },
+    {
+      "t": 1797946158845,
+      "used": 6813,
+      "free": 1144,
+      "util": 14
+    },
+    {
+      "t": 1797946159130,
+      "used": 6845,
+      "free": 1112,
+      "util": 14
+    }
+  ],
+  "bootMs": 2190.9,
+  "ready": true,
+  "request": {
+    "status": 200,
+    "ms": 342.2,
+    "bodyPreview": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Please remember to water the plants on the balcony before the meeting starts at three o'clock.\",\"reasoning_content\":\"language English\"}}],\"created\":1797946159,\"model\":\"C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf\",\"system_fingerprint\":\"b13604-eab7ba7ff\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":22,\"prompt_tokens\":97,\"total_tokens\":119,\"prompt_tokens_details\":{\"cached_tokens\":0}},\"id\":\"chatcmpl-kqdDr9NjKNMv7o1DYuBxwuwwDG1XsIoV\",\"timings\":{\"cache_n\":0,\"prompt_n\":97,\"prompt_ms\":210.288,\"prompt_per_token_ms\":2.167917525773196,\"prompt_per_second\":461.2721600852164,\"predicted_n\":22,\"predicted_ms\":110.456,\"predicted_per_token_ms\":5.259809523809524,\"predicted_per_second\":190.12095313971176}}",
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": "Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+          "reasoning_content": "language English"
+        }
+      }
+    ],
+    "usage": {
+      "completion_tokens": 22,
+      "prompt_tokens": 97,
+      "total_tokens": 119,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 97,
+      "prompt_ms": 210.288,
+      "prompt_per_token_ms": 2.167917525773196,
+      "prompt_per_second": 461.2721600852164,
+      "predicted_n": 22,
+      "predicted_ms": 110.456,
+      "predicted_per_token_ms": 5.259809523809524,
+      "predicted_per_second": 190.12095313971176
+    }
+  },
+  "ok": true,
+  "postExitGpu": {
+    "used": 4863,
+    "free": 3094,
+    "util": 9
+  },
+  "stdoutTail": "",
+  "stderrTail": "0.00.166.989 I srv  llama_server: initializing ...\r\n0.00.167.003 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)\r\n0.00.208.862 I srv  init_listene: The UI is disabled\r\n0.00.208.867 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable\r\n0.00.211.255 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)\r\n0.00.225.843 I srv    load_model: loading model 'C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf'\r\n0.00.768.912 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden\r\n0.01.204.165 I cmn          init: llama threadpool init, n_threads = 16\r\n0.02.062.825 W init_audio: audio input is in experimental stage and may have reduced quality:\r\n    https://github.com/ggml-org/llama.cpp/discussions/13759\r\n0.02.063.153 I srv    load_model: loaded multimodal model, 'C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf'\r\n0.02.087.162 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'\r\n0.02.088.748 I srv    load_model: prompt sharing between slots is enabled\r\n0.02.102.043 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)\r\n0.02.102.095 I srv  server_run_i: model loaded\r\n0.02.102.411 I srv  server_on_li: listening on http://localhost:18792\r\n0.02.164.742 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1\r\n0.02.164.806 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0\r\n0.02.485.595 I slot print_timing: id  0 | task 0 | prompt eval time =     210.29 ms /    97 tokens (    2.17 ms per token,   461.27 tokens per second)\r\n0.02.485.604 I slot print_timing: id  0 | task 0 |        eval time =     110.46 ms /    22 tokens (    5.26 ms per token,   190.12 tokens per second)\r\n0.02.485.605 I slot print_timing: id  0 | task 0 |       total time =     320.74 ms /   119 tokens\r\n0.02.485.606 I slot print_timing: id  0 | task 0 |    graphs reused =         21\r\n0.02.485.606 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)\r\n0.02.485.644 I slot      release: id  0 | task 0 | stop processing: n_tokens = 118, truncated = 0\r\n",
+  "stdoutBytes": 0,
+  "stderrBytes": 2501,
+  "gpuPeak": {
+    "usedMiB": 6845,
+    "at": "2026-12-22T13:29:19.130Z",
+    "deltaOverBaselineMiB": 1982
+  },
+  "finishedAt": "2026-12-22T13:29:21.790Z"
+}
