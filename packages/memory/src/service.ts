@@ -12,6 +12,8 @@ import {
   type AutoActivationDecision,
   type CommitmentEvidenceInput,
   type CommitmentProposal,
+  type ConflictAdjudicationDecision,
+  type ConflictSourceClass,
   type MemoryCaller,
   type MemoryEmbeddingProvider,
   type MemoryAuditEntry,
@@ -20,6 +22,8 @@ import {
   type MemoryEvidenceRef,
   type MemoryFlags,
   type MemoryKind,
+  type MemoryConflictAdjudication,
+  type MemoryConflictParty,
   type MemoryMutationResult,
   type MemoryOwnerSearchQuery,
   type MemoryRecord,
@@ -74,9 +78,21 @@ import {
   getPredicatePolicy,
   listPredicatePolicies,
   listPredicatePolicyVersions,
+  looksSpeculativeOrQuestion,
 } from './policy.ts';
 import type { PredicatePolicy } from './contracts.ts';
 import { RetrievalIndex, estimateTokens } from './retrieval.ts';
+import {
+  claimKeyForContent,
+  classifySourceClass,
+  commitmentsConflict,
+  isAuthoritativeToolSource,
+  partyFromRow,
+  type ClaimKey,
+} from './conflicts.ts';
+
+export { claimKeyForContent } from './conflicts.ts';
+export type { ClaimKey } from './conflicts.ts';
 import { MAX_GRAPH_DEPTH, RELATION_PATTERN, isEntityNodeId } from './graph-index.ts';
 
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
@@ -219,41 +235,6 @@ export function resolveScopeForKind(kind: MemoryKind, caller: MemoryCaller, requ
     ? 'user'
     : caller.projectId !== undefined ? 'project' : caller.sessionId !== undefined ? 'session' : 'user';
   return resolveRequestedScope(want, caller);
-}
-
-export interface ClaimKey {
-  readonly key: string;
-  readonly value: string;
-}
-
-/** Deterministic, local-only key/value probe used for explicit cross-scope conflict detection. */
-export function claimKeyForContent(content: string): ClaimKey | undefined {
-  const normalized = content.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
-    .replace(/[。.!！?？;；,，]+$/u, '');
-  if (normalized.length === 0) return undefined;
-  for (const delimiter of [':', '=', '→', '->']) {
-    const index = normalized.indexOf(delimiter);
-    if (index >= 2) {
-      const key = normalized.slice(0, index).trim();
-      const value = normalized.slice(index + delimiter.length).trim();
-      if (key.length >= 2 && value.length > 0) return { key, value };
-    }
-  }
-  for (const copula of [' is ', ' are ', ' should be ', ' must be ', '是', '为']) {
-    const index = normalized.indexOf(copula);
-    if (index >= 2) {
-      const key = normalized.slice(0, index).trim();
-      const value = normalized.slice(index + copula.length).trim();
-      if (key.length >= 2 && value.length > 0) return { key, value };
-    }
-  }
-  const useMatch = /^(.{2,80}?)\s*(?:使用|采用|用)\s+(.+)$/u.exec(normalized);
-  if (useMatch !== null && useMatch[1] !== undefined && useMatch[2] !== undefined) {
-    const key = useMatch[1].trim();
-    const value = useMatch[2].trim();
-    if (key.length >= 2 && value.length > 0) return { key, value };
-  }
-  return { key: normalized, value: normalized };
 }
 
 function visibleScopeKeys(caller: MemoryCaller): Set<string> {
@@ -465,6 +446,86 @@ function validateGraphSearchOptions(
 export interface MemoryServiceOptions {
   readonly degraded?: readonly string[];
   readonly clock?: () => Date;
+}
+
+interface IncomingSnapshot {
+  readonly id: string;
+  readonly kind: MemoryKind;
+  readonly status: MemoryStatus;
+  readonly content: string;
+  readonly excerpt: string;
+  readonly sourceTrust: string;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly assertedAt: string;
+  readonly recordedAt: string;
+}
+
+interface AdjudicationInput {
+  readonly scope: MemoryScope;
+  readonly predicate?: string | undefined;
+  readonly policy?: PredicatePolicy | undefined;
+  readonly policyId?: string | undefined;
+  readonly policyVersion?: string | undefined;
+  readonly conflictPolicy?: MemoryConflictAdjudication['conflictPolicy'] | undefined;
+  readonly decision: ConflictAdjudicationDecision;
+  readonly reason: string;
+  readonly actor: string;
+  readonly now: string;
+  readonly existing: readonly CommitmentRow[];
+  readonly incoming: IncomingSnapshot;
+  readonly clarificationRequested?: boolean | undefined;
+  readonly reviewRequested?: boolean | undefined;
+  readonly question?: string | undefined;
+  readonly winnerId?: string | undefined;
+  readonly loserIds?: readonly string[] | undefined;
+}
+
+interface ConflictResolutionInput {
+  readonly ledger: MemoryLedger;
+  readonly recordId: string;
+  readonly kind: MemoryKind;
+  readonly content: string;
+  readonly excerpt: string;
+  readonly scope: MemoryScope;
+  readonly predicate?: string | undefined;
+  readonly policy?: PredicatePolicy | undefined;
+  readonly sourceTrust: string;
+  readonly origin: string;
+  readonly evidenceTrusts: readonly string[];
+  readonly evidenceCount: number;
+  readonly sensitivity: MemorySensitivity;
+  readonly decision: AutoActivationDecision;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly assertedAt: string;
+  readonly now: string;
+  readonly actor: string;
+  readonly visibleKeys: ReadonlySet<string>;
+  readonly allowAuthoritativeUpdate: boolean;
+  readonly userReason?: string | undefined;
+  readonly defaultReason: string;
+  readonly excludeId?: string | undefined;
+}
+
+interface UpdateTarget {
+  readonly row: CommitmentRow;
+  readonly closingValidTo: string;
+}
+
+interface ConflictResolution {
+  readonly status: MemoryStatus;
+  readonly reason: string;
+  readonly activation: AutoActivationDecision;
+  readonly conflict?: MemoryScopeConflict | undefined;
+  readonly adjudication?: MemoryConflictAdjudication | undefined;
+  readonly updateTargets: readonly UpdateTarget[];
+  readonly decisionCode?: string | undefined;
+  readonly details: Readonly<Record<string, unknown>>;
+}
+
+function isoOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : undefined;
 }
 
 export class MemoryService {
@@ -1159,7 +1220,9 @@ export class MemoryService {
     const status = normalizeStatus(row.status);
     const validTo = row.valid_to;
     const expired = validTo !== null && Date.parse(validTo) <= now.getTime();
-    const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected' || expired;
+    const validFrom = row.valid_from;
+    const notYetValid = validFrom !== null && Date.parse(validFrom) > now.getTime();
+    const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected' || expired || notYetValid;
     const evidenceRow = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
     const stale = extraStale || (evidenceRow !== undefined && evidenceRow.retention_status !== 'active');
     const sensitivity = evidenceRow === undefined ? undefined : evidenceRow.sensitivity as MemorySensitivity;
@@ -1168,6 +1231,7 @@ export class MemoryService {
       disputed: status === 'disputed',
       stale,
       expired,
+      notYetValid,
       historical,
       userConfirmed: row.user_confirmed === 1,
     };
@@ -1213,11 +1277,25 @@ export class MemoryService {
       retentionStatus: row.retention_status,
       retentionPolicy: row.retention_policy ?? undefined,
       derivation,
-      actionable: status === 'active' && !expired,
+      actionable: status === 'active' && !expired && !notYetValid,
       generatorVersion: row.generator_version,
       flags,
       revisions: revisions === undefined ? undefined : revisions.map((entry) => this.revision(entry)),
+      conflictAdjudications: revisions === undefined ? undefined : this.adjudicationsFromRevisions(revisions),
     };
+  }
+
+  private adjudicationsFromRevisions(revisions: readonly RevisionRow[]): readonly MemoryConflictAdjudication[] | undefined {
+    const found = new Map<string, MemoryConflictAdjudication>();
+    for (const entry of revisions) {
+      const details = parseJsonRecord(entry.details_json);
+      const candidate = details?.adjudication;
+      if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+      const adjudication = candidate as unknown as MemoryConflictAdjudication;
+      if (typeof adjudication.id !== 'string' || typeof adjudication.decision !== 'string') continue;
+      found.set(adjudication.id, adjudication);
+    }
+    return found.size === 0 ? undefined : [...found.values()];
   }
 
   private appendRevision(
@@ -1263,6 +1341,7 @@ export class MemoryService {
     readonly content: string;
     readonly scope: MemoryScope;
     readonly evidenceId: string;
+    readonly id?: string | undefined;
     readonly sourceTrust: string;
     readonly status: MemoryStatus;
     readonly reason: string;
@@ -1280,6 +1359,7 @@ export class MemoryService {
     readonly salience?: number | undefined;
     readonly validFrom?: string | undefined;
     readonly validTo?: string | undefined;
+    readonly assertedAt?: string | undefined;
     readonly supersedesId?: string | undefined;
     readonly extraEvidence?: readonly { readonly evidenceId: string; readonly relation: string }[] | undefined;
     readonly actor?: string | undefined;
@@ -1296,7 +1376,7 @@ export class MemoryService {
       inference: false,
     };
     const row: CommitmentRow = {
-      id: `mem_${randomUUID()}`,
+      id: input.id ?? `mem_${randomUUID()}`,
       kind: input.kind,
       status: input.status,
       scope_type: input.scope.type,
@@ -1314,7 +1394,7 @@ export class MemoryService {
       user_confirmed: input.userConfirmed === true ? 1 : 0,
       valid_from: input.validFrom ?? input.now,
       valid_to: input.validTo ?? null,
-      asserted_at: input.now,
+      asserted_at: input.assertedAt ?? input.now,
       recorded_at: input.now,
       updated_at: input.now,
       supersedes_id: input.supersedesId ?? null,
@@ -1347,13 +1427,12 @@ export class MemoryService {
     ledger: MemoryLedger,
     kind: MemoryKind,
     content: string,
+    predicate: string | undefined,
     targetScope: MemoryScope,
     visibleKeys: ReadonlySet<string>,
     resolution: string,
     excludeId?: string,
   ): MemoryScopeConflict | undefined {
-    const probe = claimKeyForContent(content);
-    if (probe === undefined) return undefined;
     const targetKey = scopeLabel(targetScope);
     const conflicts: CommitmentRow[] = [];
     for (const row of ledger.listCommitments()) {
@@ -1362,10 +1441,12 @@ export class MemoryService {
       if (rowKey === targetKey || !visibleKeys.has(rowKey)) continue;
       const status = normalizeStatus(row.status);
       if (status !== 'active' && status !== 'disputed') continue;
-      if (normalizeKind(row.kind) !== kind) continue;
-      const other = claimKeyForContent(row.content);
-      if (other === undefined) continue;
-      if (other.key === probe.key && other.value !== probe.value) conflicts.push(row);
+      if (!commitmentsConflict(
+        { kind, predicate, content },
+        { kind: normalizeKind(row.kind), predicate: row.predicate, content: row.content },
+        this.policyForRow(row),
+      )) continue;
+      conflicts.push(row);
     }
     if (conflicts.length === 0) return undefined;
     conflicts.sort((left, right) => left.id.localeCompare(right.id));
@@ -1375,6 +1456,321 @@ export class MemoryService {
       conflictingIds: conflicts.map((row) => row.id),
       conflictingScopes: [...new Set(conflicts.map((row) => `${row.scope_type}:${row.scope_id}`))].sort(),
       resolution,
+    };
+  }
+
+  private findSameScopeConflicts(
+    ledger: MemoryLedger,
+    kind: MemoryKind,
+    content: string,
+    predicate: string | undefined,
+    scope: MemoryScope,
+    excludeId?: string,
+  ): CommitmentRow[] {
+    const targetKey = scopeLabel(scope);
+    const conflicts: CommitmentRow[] = [];
+    for (const row of ledger.listCommitments()) {
+      if (excludeId !== undefined && row.id === excludeId) continue;
+      if (`${row.scope_type}:${row.scope_id}` !== targetKey) continue;
+      const status = normalizeStatus(row.status);
+      if (status !== 'active' && status !== 'disputed') continue;
+      if (!commitmentsConflict(
+        { kind, predicate, content },
+        { kind: normalizeKind(row.kind), predicate: row.predicate, content: row.content },
+        this.policyForRow(row),
+      )) continue;
+      conflicts.push(row);
+    }
+    conflicts.sort((left, right) => left.id.localeCompare(right.id));
+    return conflicts;
+  }
+
+  private policyForRow(row: CommitmentRow): PredicatePolicy | undefined {
+    if (typeof row.predicate !== 'string' || row.predicate.length === 0) return undefined;
+    return getPredicatePolicy(row.predicate, row.policy_version) ?? getPredicatePolicy(row.predicate);
+  }
+
+  private createAdjudication(input: AdjudicationInput): MemoryConflictAdjudication {
+    const policy = input.policy;
+    const predicate = input.predicate ?? policy?.predicate;
+    const policyId = input.policyId ?? policy?.predicate ?? (predicate === undefined ? GOVERNANCE_POLICY_ID : UNCONTROLLED_POLICY_ID);
+    const policyVersion = input.policyVersion ?? policy?.version ?? (predicate === undefined ? POLICY_VERSION : GOVERNANCE_POLICY_VERSION);
+    const conflictPolicy = input.conflictPolicy ?? policy?.conflictPolicy ?? 'dispute';
+    const incomingParty: MemoryConflictParty = {
+      commitmentId: input.incoming.id,
+      role: 'incoming',
+      status: input.incoming.status,
+      kind: input.incoming.kind,
+      sourceTrust: input.incoming.sourceTrust,
+      sourceClass: classifySourceClass(input.incoming.sourceTrust),
+      excerpt: input.incoming.excerpt,
+      ...(input.incoming.validFrom === undefined ? {} : { validFrom: input.incoming.validFrom }),
+      ...(input.incoming.validTo === undefined ? {} : { validTo: input.incoming.validTo }),
+      assertedAt: input.incoming.assertedAt,
+      recordedAt: input.incoming.recordedAt,
+    };
+    const parties: MemoryConflictParty[] = [...input.existing.map((row) => partyFromRow(row, 'existing')), incomingParty];
+    const clarificationRequested = input.clarificationRequested === true;
+    const reviewRequested = input.reviewRequested === true;
+    const question = input.question ?? (clarificationRequested
+      ? `请澄清哪一条是当前状态：${input.existing.map((row) => `"${boundedText(row.excerpt, 80)}" (${row.id})`).join(' / ')} 与 "${boundedText(input.incoming.excerpt, 80)}" (${input.incoming.id})。`
+      : undefined);
+    return {
+      id: `adj_${randomUUID()}`,
+      scope: { ...input.scope, label: scopeLabel(input.scope) },
+      ...(predicate === undefined ? {} : { predicate }),
+      policyId,
+      policyVersion,
+      conflictPolicy,
+      decision: input.decision,
+      reason: input.reason,
+      parties,
+      decidedAt: input.now,
+      actor: input.actor,
+      clarificationRequested,
+      reviewRequested,
+      ...(question === undefined ? {} : { question }),
+      ...(input.winnerId === undefined ? {} : { winnerId: input.winnerId }),
+      ...(input.loserIds === undefined ? {} : { loserIds: [...input.loserIds] }),
+    };
+  }
+
+  /**
+   * Deterministic conflict adjudication shared by every write path:
+   * authoritative tool observations update a current-state functional predicate by closing the
+   * old validity interval; lower-trust or same-priority conflicts stay disputed for review.
+   */
+  private adjudicateWrite(input: ConflictResolutionInput): ConflictResolution {
+    let decision = input.decision;
+    const incomingSnapshot = (status: MemoryStatus): IncomingSnapshot => ({
+      id: input.recordId,
+      kind: input.kind,
+      status,
+      content: input.content,
+      excerpt: input.excerpt,
+      sourceTrust: input.sourceTrust,
+      ...(input.validFrom === undefined ? {} : { validFrom: input.validFrom }),
+      ...(input.validTo === undefined ? {} : { validTo: input.validTo }),
+      assertedAt: input.assertedAt,
+      recordedAt: input.now,
+    });
+    const incomingClass = classifySourceClass(input.sourceTrust, input.origin);
+    const crossScope = this.findCrossScopeConflict(
+      input.ledger,
+      input.kind,
+      input.content,
+      input.predicate,
+      input.scope,
+      input.visibleKeys,
+      'stored_as_disputed',
+      input.excludeId,
+    );
+    if (crossScope !== undefined) {
+      if (decision.activated) {
+        decision = {
+          requested: true,
+          outcome: 'blocked',
+          activated: false,
+          code: 'MEMORY_AUTO_ACTIVATION_BLOCKED',
+          reason: 'cross_scope_conflict',
+          reasons: [{ code: 'cross_scope_conflict', message: crossScope.reason }],
+          predicate: input.policy?.predicate ?? input.predicate,
+          policyVersion: input.policy?.version,
+        };
+      }
+      const existing = crossScope.conflictingIds
+        .map((id) => input.ledger.getCommitment(id))
+        .filter(isPresent);
+      const adjudication = this.createAdjudication({
+        scope: input.scope,
+        predicate: input.predicate ?? input.policy?.predicate,
+        policy: input.policy,
+        decision: 'cross_scope_dispute',
+        reason: crossScope.reason,
+        actor: 'system',
+        now: input.now,
+        existing,
+        incoming: incomingSnapshot('disputed'),
+        reviewRequested: true,
+      });
+      return {
+        status: 'disputed',
+        reason: 'cross_scope_conflict',
+        activation: decision,
+        conflict: crossScope,
+        adjudication,
+        updateTargets: [],
+        decisionCode: 'cross_scope_conflict',
+        details: { activation: decision, conflict: crossScope.code, adjudication },
+      };
+    }
+
+    const sameScope = input.excludeId === undefined
+      ? this.findSameScopeConflicts(input.ledger, input.kind, input.content, input.predicate, input.scope)
+      : this.findSameScopeConflicts(input.ledger, input.kind, input.content, input.predicate, input.scope, input.excludeId);
+    const verifiedEvidence = input.evidenceCount > 0
+      && input.evidenceTrusts.length > 0
+      && input.evidenceTrusts.every((trust) => isAuthoritativeToolSource(trust));
+    const policy = input.policy;
+    const authoritativePolicy = policy !== undefined
+      && policy.timeSemantics === 'state'
+      && policy.cardinality === 'functional'
+      && policy.conflictPolicy === 'authoritative-update';
+    const incomingAuthoritative = input.allowAuthoritativeUpdate
+      && incomingClass === 'authoritative_tool'
+      && authoritativePolicy
+      && input.sensitivity === 'normal'
+      && verifiedEvidence
+      && !looksSpeculativeOrQuestion(input.content);
+
+    if (sameScope.length > 0) {
+      const allExistingActive = sameScope.every((row) => normalizeStatus(row.status) === 'active');
+      const existingAuthoritative = sameScope.some((row) => classifySourceClass(row.source_trust) === 'authoritative_tool');
+      if (incomingAuthoritative && allExistingActive && !existingAuthoritative && policy !== undefined) {
+        const activation: AutoActivationDecision = {
+          requested: true,
+          outcome: 'activated',
+          activated: true,
+          reason: `authoritative_update:${policy.predicate}@${policy.version}`,
+          reasons: [],
+          predicate: policy.predicate,
+          policyVersion: policy.version,
+        };
+        const updateTargets: UpdateTarget[] = sameScope.map((row) => {
+          let closing = input.validFrom ?? input.now;
+          if (row.valid_from !== null && Date.parse(closing) < Date.parse(row.valid_from)) closing = input.now;
+          if (row.valid_to !== null && Date.parse(row.valid_to) < Date.parse(closing)) closing = row.valid_to;
+          return { row, closingValidTo: closing };
+        });
+        const adjudication = this.createAdjudication({
+          scope: input.scope,
+          predicate: policy.predicate,
+          policy,
+          decision: 'authoritative_update',
+          reason: 'authoritative_tool_observation_update',
+          actor: 'system',
+          now: input.now,
+          existing: sameScope,
+          incoming: incomingSnapshot('active'),
+          reviewRequested: false,
+          clarificationRequested: false,
+          winnerId: input.recordId,
+          loserIds: sameScope.map((row) => row.id),
+        });
+        return {
+          status: 'active',
+          reason: `authoritative_update:${policy.predicate}@${policy.version}`,
+          activation,
+          adjudication,
+          updateTargets,
+          decisionCode: 'authoritative_update',
+          details: {
+            activation,
+            conflict: null,
+            adjudication,
+            update: {
+              previousIds: sameScope.map((row) => row.id),
+              nextId: input.recordId,
+              previousValidTo: sameScope.map((row) => row.valid_to),
+              closedValidTo: updateTargets.map((target) => target.closingValidTo),
+            },
+          },
+        };
+      }
+
+      const activeExisting = sameScope.filter((row) => normalizeStatus(row.status) === 'active');
+      const samePriority = incomingClass !== 'low_trust'
+        || activeExisting.some((row) => classifySourceClass(row.source_trust) === incomingClass);
+      const clarificationRequested = samePriority;
+      const decisionValue: ConflictAdjudicationDecision = clarificationRequested ? 'clarification_requested' : 'dispute';
+      const reason = clarificationRequested
+        ? 'same_priority_conflict_requires_clarification'
+        : 'low_trust_conflict_disputed';
+      const conflict: MemoryScopeConflict = {
+        code: 'MEMORY_CONFLICT',
+        reason,
+        conflictingIds: sameScope.map((row) => row.id),
+        conflictingScopes: [scopeLabel(input.scope)],
+        resolution: 'stored_as_disputed',
+      };
+      if (decision.activated) {
+        decision = {
+          requested: true,
+          outcome: 'blocked',
+          activated: false,
+          code: 'MEMORY_AUTO_ACTIVATION_BLOCKED',
+          reason: clarificationRequested ? 'same_priority_conflict' : 'low_trust_conflict',
+          reasons: [{
+            code: clarificationRequested ? 'same_priority_conflict' : 'low_trust_conflict',
+            message: clarificationRequested
+              ? 'a conflicting current commitment exists; clarification is required instead of latest-wins'
+              : 'a low-trust claim conflicts with a current commitment and stays disputed',
+          }],
+          predicate: policy?.predicate ?? input.predicate,
+          policyVersion: policy?.version,
+        };
+      }
+      const adjudication = this.createAdjudication({
+        scope: input.scope,
+        predicate: input.predicate ?? policy?.predicate,
+        policy,
+        decision: decisionValue,
+        reason,
+        actor: 'system',
+        now: input.now,
+        existing: sameScope,
+        incoming: incomingSnapshot('disputed'),
+        clarificationRequested,
+        reviewRequested: true,
+      });
+      return {
+        status: 'disputed',
+        reason,
+        activation: decision,
+        conflict,
+        adjudication,
+        updateTargets: [],
+        decisionCode: clarificationRequested ? 'conflict_clarification_requested' : 'conflict_disputed',
+        details: { activation: decision, conflict: conflict.code, adjudication },
+      };
+    }
+
+    if (incomingAuthoritative && policy !== undefined) {
+      const activation: AutoActivationDecision = {
+        requested: true,
+        outcome: 'activated',
+        activated: true,
+        reason: `authoritative_observation:${policy.predicate}@${policy.version}`,
+        reasons: [],
+        predicate: policy.predicate,
+        policyVersion: policy.version,
+      };
+      return {
+        status: 'active',
+        reason: activation.reason,
+        activation,
+        updateTargets: [],
+        decisionCode: 'authoritative_observation',
+        details: { activation, conflict: null },
+      };
+    }
+
+    const status: MemoryStatus = decision.activated ? 'active' : 'candidate';
+    const reason = decision.activated
+      ? decision.reason
+      : decision.requested
+        ? `auto_activation_blocked:${decision.reasons.map((entry) => entry.code).join(',')}`
+        : (input.userReason ?? input.defaultReason);
+    const decisionCode = decision.requested
+      ? (decision.activated ? 'auto_activated' : 'auto_activation_blocked')
+      : undefined;
+    return {
+      status,
+      reason,
+      activation: decision,
+      updateTargets: [],
+      ...(decisionCode === undefined ? {} : { decisionCode }),
+      details: { activation: decision, conflict: null },
     };
   }
 
@@ -1418,6 +1814,9 @@ export class MemoryService {
       && Date.parse(input.validFrom) > Date.parse(input.validTo)) {
       return { accepted: false, reason: 'validFrom must not be after validTo', code: 'MEMORY_INVALID_INPUT' };
     }
+    if (input.assertedAt !== undefined && Number.isNaN(Date.parse(input.assertedAt))) {
+      return { accepted: false, reason: 'assertedAt must be an ISO timestamp', code: 'MEMORY_INVALID_INPUT' };
+    }
     let scope: MemoryScope;
     try {
       scope = resolveRequestedScope(input.scope, caller);
@@ -1427,10 +1826,16 @@ export class MemoryService {
     }
     const ledger = this.requireLedger();
     const bounded = boundedText(content, this.config.maxExcerptChars);
-    const origin = typeof input.origin === 'string' && input.origin.trim().length > 0
-      ? input.origin.trim() : 'model_inference';
-    const sourceTrust = typeof input.sourceTrust === 'string' && input.sourceTrust.trim().length > 0
-      ? input.sourceTrust.trim() : (origin === 'user_direct' ? 'user_direct' : 'model_submitted');
+    const rawOrigin = typeof input.origin === 'string' && input.origin.trim().length > 0
+      ? input.origin.trim() : undefined;
+    const rawTrust = typeof input.sourceTrust === 'string' && input.sourceTrust.trim().length > 0
+      ? input.sourceTrust.trim() : undefined;
+    const origin = rawOrigin ?? (isAuthoritativeToolSource(rawTrust)
+      ? rawTrust as string
+      : rawTrust === 'user_direct' ? 'user_direct' : 'model_inference');
+    const sourceTrust = rawTrust ?? (isAuthoritativeToolSource(rawOrigin)
+      ? rawOrigin as string
+      : origin === 'user_direct' ? 'user_direct' : 'model_submitted');
     const evidenceInputs = evidenceInputList(input.evidence);
     const evidencePlan: {
       readonly existing?: EvidenceRow;
@@ -1496,29 +1901,8 @@ export class MemoryService {
         policyVersion: policy?.version,
       };
     }
-    const conflict = this.findCrossScopeConflict(ledger, kind, bounded, scope, visibleScopeKeys(caller), 'stored_as_disputed');
-    if (conflict !== undefined && decision.activated) {
-      decision = {
-        requested: true,
-        outcome: 'blocked',
-        activated: false,
-        code: 'MEMORY_AUTO_ACTIVATION_BLOCKED',
-        reason: 'cross_scope_conflict',
-        reasons: [{ code: 'cross_scope_conflict', message: conflict.reason }],
-        predicate,
-        policyVersion: policy?.version,
-      };
-    }
-    const status: MemoryStatus = conflict !== undefined ? 'disputed' : decision.activated ? 'active' : 'candidate';
     const userReason = typeof input.reason === 'string' && input.reason.trim().length > 0
       ? boundedText(input.reason, 200) : undefined;
-    const reason = conflict !== undefined
-      ? 'cross_scope_conflict'
-      : decision.activated
-        ? decision.reason
-        : decision.requested
-          ? `auto_activation_blocked:${decision.reasons.map((entry) => entry.code).join(',')}`
-          : (userReason ?? 'proposal_candidate');
     const policyVersion = policy?.version ?? (predicate === undefined ? POLICY_VERSION : GOVERNANCE_POLICY_VERSION);
     const policyId = policy?.predicate ?? (predicate === undefined ? GOVERNANCE_POLICY_ID : UNCONTROLLED_POLICY_ID);
     const retentionPolicy = policy?.retentionPolicy ?? 'indefinite';
@@ -1531,7 +1915,37 @@ export class MemoryService {
       inference: input.derivation?.inference === true || origin === 'model_inference',
     };
     const now = nowIso(this.clock);
-    let recordId = '';
+    const evidenceAssertedAt = evidencePlan
+      .map((entry) => isoOrUndefined(entry.existing?.occurred_at ?? entry.input.occurredAt))
+      .find((value) => value !== undefined);
+    const assertedAt = isoOrUndefined(input.assertedAt) ?? evidenceAssertedAt ?? now;
+    const recordId = `mem_${randomUUID()}`;
+    const excerpt = boundedText(bounded, Math.min(this.config.maxExcerptChars, 240));
+    const resolution = this.adjudicateWrite({
+      ledger,
+      recordId,
+      kind,
+      content: bounded,
+      excerpt,
+      scope,
+      predicate,
+      policy,
+      sourceTrust,
+      origin,
+      evidenceTrusts,
+      evidenceCount: evidencePlan.length,
+      sensitivity,
+      decision,
+      validFrom: input.validFrom,
+      validTo: input.validTo,
+      assertedAt,
+      now,
+      actor: 'system',
+      visibleKeys: visibleScopeKeys(caller),
+      allowAuthoritativeUpdate: true,
+      userReason,
+      defaultReason: 'proposal_candidate',
+    });
     ledger.transaction(() => {
       const evidenceIds: string[] = [];
       for (const entry of evidencePlan) {
@@ -1589,13 +2003,14 @@ export class MemoryService {
       }
       const extraEvidence = evidenceIds.slice(1).map((evidenceId) => ({ evidenceId, relation: 'supporting' }));
       const row = this.createCommitment({
+        id: recordId,
         kind,
         content: bounded,
         scope,
         evidenceId: primaryEvidenceId,
         sourceTrust,
-        status,
-        reason,
+        status: resolution.status,
+        reason: resolution.reason,
         now,
         predicate,
         policyId,
@@ -1609,20 +2024,47 @@ export class MemoryService {
         salience,
         validFrom: input.validFrom,
         validTo: input.validTo,
+        assertedAt,
         extraEvidence,
-        decisionCode: decision.requested
-          ? (decision.activated ? 'auto_activated' : 'auto_activation_blocked') : undefined,
-        details: { activation: decision, conflict: conflict === undefined ? null : conflict.code },
+        decisionCode: resolution.decisionCode,
+        details: resolution.details,
       });
-      recordId = row.id;
+      for (const target of resolution.updateTargets) {
+        ledger.closeCommitmentValidity(target.row.id, target.closingValidTo, now);
+        this.appendRevision(ledger, target.row, 'active', 'active', `authoritative_update:${resolution.adjudication?.reason ?? 'temporal_update'}`, 'system', now, {
+          policyId: target.row.policy_id ?? undefined,
+          policyVersion: target.row.policy_version,
+          decisionCode: 'authoritative_update',
+          details: {
+            adjudication: resolution.adjudication,
+            previousValidTo: target.row.valid_to,
+            closedValidTo: target.closingValidTo,
+            updatedBy: recordId,
+          },
+        });
+      }
     });
     const row = ledger.getCommitment(recordId);
     if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory proposal was not persisted');
     const record = this.toRecord(ledger, row, ledger.listRevisions(row.id));
-    if (conflict !== undefined) {
-      return { accepted: true, record, code: 'MEMORY_SCOPE_CONFLICT', reason: conflict.reason, conflict, activation: decision };
+    const adjudication = resolution.adjudication;
+    if (resolution.conflict !== undefined) {
+      return {
+        accepted: true,
+        record,
+        code: resolution.conflict.code,
+        reason: resolution.conflict.reason,
+        conflict: resolution.conflict,
+        activation: resolution.activation,
+        ...(adjudication === undefined ? {} : { adjudication }),
+      };
     }
-    return { accepted: true, record, activation: decision };
+    return {
+      accepted: true,
+      record,
+      activation: resolution.activation,
+      ...(adjudication === undefined ? {} : { adjudication }),
+    };
   }
 
   async rememberCandidate(input: RememberInput, caller: MemoryCaller): Promise<RememberResult> {
@@ -1652,11 +2094,38 @@ export class MemoryService {
       throw error;
     }
     const ledger = this.requireLedger();
-    const conflict = this.findCrossScopeConflict(ledger, kind, bounded, scope, visibleScopeKeys(caller), 'stored_as_disputed');
     const now = nowIso(this.clock);
     const evidenceId = `ev_${randomUUID()}`;
+    const recordId = `mem_${randomUUID()}`;
     const sourceRef = `manual:${caller.sessionId ?? caller.userId}#${evidenceId}`;
-    let recordId = '';
+    const excerpt = boundedText(bounded, Math.min(this.config.maxExcerptChars, 240));
+    const decision: AutoActivationDecision = {
+      requested: false,
+      outcome: 'not_requested',
+      activated: false,
+      reason: 'auto activation was not requested',
+      reasons: [],
+    };
+    const resolution = this.adjudicateWrite({
+      ledger,
+      recordId,
+      kind,
+      content: bounded,
+      excerpt,
+      scope,
+      sourceTrust: 'model_submitted',
+      origin: 'model_submitted',
+      evidenceTrusts: ['model_submitted'],
+      evidenceCount: 1,
+      sensitivity: 'normal',
+      decision,
+      assertedAt: now,
+      now,
+      actor: 'system',
+      visibleKeys: visibleScopeKeys(caller),
+      allowAuthoritativeUpdate: false,
+      defaultReason: 'remember_candidate',
+    });
     ledger.transaction(() => {
       ledger.insertEvidence({
         id: evidenceId,
@@ -1677,30 +2146,37 @@ export class MemoryService {
         created_at: now,
       });
       const row = this.createCommitment({
+        id: recordId,
         kind,
         content: bounded,
         scope,
         evidenceId,
         sourceTrust: 'model_submitted',
-        status: conflict === undefined ? 'candidate' : 'disputed',
-        reason: conflict === undefined ? 'remember_candidate' : 'cross_scope_conflict',
+        status: resolution.status,
+        reason: resolution.reason,
         now,
+        assertedAt: now,
+        decisionCode: resolution.decisionCode,
+        details: resolution.details,
       });
-      recordId = row.id;
+      void row;
     });
     const row = ledger.getCommitment(recordId);
     if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory candidate was not persisted');
+    const record = this.toRecord(ledger, row, ledger.listRevisions(row.id));
+    const adjudication = resolution.adjudication;
     await this.syncRetrievalAfterWrite();
-    if (conflict !== undefined) {
+    if (resolution.conflict !== undefined) {
       return {
         accepted: true,
-        record: this.toRecord(ledger, row),
-        code: 'MEMORY_SCOPE_CONFLICT',
-        reason: conflict.reason,
-        conflict,
+        record,
+        code: resolution.conflict.code,
+        reason: resolution.conflict.reason,
+        conflict: resolution.conflict,
+        ...(adjudication === undefined ? {} : { adjudication }),
       };
     }
-    return { accepted: true, record: this.toRecord(ledger, row) };
+    return { accepted: true, record, ...(adjudication === undefined ? {} : { adjudication }) };
   }
 
   private buildSearchResult(
@@ -1782,6 +2258,9 @@ export class MemoryService {
     if (query.limit !== undefined && (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 20)) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
     }
+    if (query.asOf !== undefined && (typeof query.asOf !== 'string' || Number.isNaN(Date.parse(query.asOf)))) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'asOf must be an ISO timestamp');
+    }
     const graphOptions = validateGraphSearchOptions(query.relations, query.graphDepth);
     const ledger = this.requireLedger();
     const includeHistory = query.includeHistory === true;
@@ -1792,6 +2271,7 @@ export class MemoryService {
     const limit = Math.min(20, Math.max(1, rawLimit));
     const visibleScopeKeysSet = new Set([...scopeKeys].filter((key) => visible.has(key)));
     const retrieval = this.retrieval;
+    const nowIso = query.asOf ?? this.clock().toISOString();
     if (retrieval !== undefined) {
       const outcome = await retrieval.search({
         query: query.query,
@@ -1800,7 +2280,7 @@ export class MemoryService {
         statuses,
         sensitivities,
         includeHistory,
-        now: this.clock().toISOString(),
+        now: nowIso,
         limit,
         relations: graphOptions.relations,
         graphDepth: graphOptions.graphDepth,
@@ -1810,6 +2290,7 @@ export class MemoryService {
     // FTS5 unavailable: deterministic local substring fallback keeps search usable in degraded mode.
     const terms = queryTerms(query.query);
     const lowerQuery = query.query.trim().toLowerCase();
+    const nowMs = Date.parse(nowIso);
     const scored: { row: CommitmentRow; score: number }[] = [];
     for (const row of ledger.listCommitments()) {
       const status = normalizeStatus(row.status);
@@ -1817,10 +2298,10 @@ export class MemoryService {
       if (!visibleScopeKeysSet.has(rowKey)) continue;
       if (kinds !== undefined && !kinds.has(normalizeKind(row.kind))) continue;
       if (statuses !== undefined && !statuses.has(status)) continue;
+      if (Date.parse(row.recorded_at) > nowMs || Date.parse(row.asserted_at) > nowMs) continue;
       const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected';
       if (historical && !includeHistory) continue;
       if (!includeHistory) {
-        const nowMs = this.clock().getTime();
         if (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs) continue;
         if (row.valid_from !== null && Date.parse(row.valid_from) > nowMs) continue;
       }
@@ -1846,13 +2327,16 @@ export class MemoryService {
   async get(
     id: string,
     caller: MemoryCaller,
-    options: { readonly scope: MemoryScopeFilter; readonly includeHistory?: boolean | undefined },
+    options: { readonly scope: MemoryScopeFilter; readonly includeHistory?: boolean | undefined; readonly asOf?: string | undefined },
   ): Promise<MemoryRecord | undefined> {
     if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'memory id must be a non-empty bounded string');
     }
     if (options === null || options === undefined || typeof options !== 'object') {
       throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for this memory read');
+    }
+    if (options.asOf !== undefined && Number.isNaN(Date.parse(options.asOf))) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'asOf must be an ISO timestamp');
     }
     const requestedScopes = resolveScopeFilter(options.scope, caller);
     const scopeKeys = new Set(requestedScopes.map(scopeLabel));
@@ -1863,8 +2347,14 @@ export class MemoryService {
     if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) return undefined;
     const status = normalizeStatus(row.status);
     const includeHistory = options.includeHistory === true;
+    const nowMs = options.asOf === undefined ? this.clock().getTime() : Date.parse(options.asOf);
+    if (Date.parse(row.recorded_at) > nowMs || Date.parse(row.asserted_at) > nowMs) return undefined;
     if (!includeHistory && (status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected')) {
       return undefined;
+    }
+    if (!includeHistory) {
+      if (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs) return undefined;
+      if (row.valid_from !== null && Date.parse(row.valid_from) > nowMs) return undefined;
     }
     return this.toRecord(ledger, row, ledger.listRevisions(row.id));
   }
@@ -1893,7 +2383,7 @@ export class MemoryService {
         return true;
       })
       .slice(0, bounded)
-      .map((row) => this.toRecord(ledger, row));
+      .map((row) => this.toRecord(ledger, row, ledger.listRevisions(row.id)));
   }
 
   private applyConfirm(
@@ -1912,37 +2402,129 @@ export class MemoryService {
       ledger,
       normalizeKind(row.kind),
       row.content,
+      row.predicate ?? undefined,
       targetScope,
       visibleKeys,
       'not_activated_and_marked_disputed',
       row.id,
     );
     if (conflict !== undefined) {
+      const now = nowIso(this.clock);
+      let adjudication: MemoryConflictAdjudication | undefined;
       if (current !== 'disputed') {
-        const now = nowIso(this.clock);
+        const existing = conflict.conflictingIds.map((id) => ledger.getCommitment(id)).filter(isPresent);
+        adjudication = this.createAdjudication({
+          scope: targetScope,
+          predicate: row.predicate ?? undefined,
+          policy: this.policyForRow(row),
+          decision: 'cross_scope_dispute',
+          reason: conflict.reason,
+          actor: 'system',
+          now,
+          existing,
+          incoming: {
+            id: row.id,
+            kind: normalizeKind(row.kind),
+            status: 'disputed',
+            content: row.content,
+            excerpt: row.excerpt,
+            sourceTrust: row.source_trust,
+            ...(row.valid_from === null ? {} : { validFrom: row.valid_from }),
+            ...(row.valid_to === null ? {} : { validTo: row.valid_to }),
+            assertedAt: row.asserted_at,
+            recordedAt: row.recorded_at,
+          },
+          reviewRequested: true,
+        });
         ledger.transaction(() => {
           ledger.updateCommitmentStatus(row.id, 'disputed', now, false);
           this.appendRevision(ledger, row, current, 'disputed', 'cross_scope_conflict_on_confirm', 'system', now, {
             policyId: row.policy_id ?? undefined,
             decisionCode: 'cross_scope_conflict_on_confirm',
-            details: { conflictingIds: conflict.conflictingIds, conflictingScopes: conflict.conflictingScopes },
+            details: { conflictingIds: conflict.conflictingIds, conflictingScopes: conflict.conflictingScopes, adjudication },
           });
         });
+      } else {
+        adjudication = this.collectAdjudications([row]).find((entry) => entry.decision === 'cross_scope_dispute');
       }
-      return { ok: false, code: 'MEMORY_SCOPE_CONFLICT', reason: conflict.reason, conflict };
+      return {
+        ok: false,
+        code: 'MEMORY_SCOPE_CONFLICT',
+        reason: conflict.reason,
+        conflict,
+        ...(adjudication === undefined ? {} : { adjudication }),
+      };
     }
     const now = nowIso(this.clock);
     const safeReason = boundedText(reason, 200) || 'user_confirmed';
+    const sameScope = this.findSameScopeConflicts(
+      ledger,
+      normalizeKind(row.kind),
+      row.content,
+      row.predicate ?? undefined,
+      targetScope,
+      row.id,
+    );
+    const activeConflicts = sameScope.filter((entry) => normalizeStatus(entry.status) === 'active');
+    let adjudication: MemoryConflictAdjudication | undefined;
+    if (sameScope.length > 0) {
+      const policy = this.policyForRow(row) ?? (row.predicate === null ? undefined : getPredicatePolicy(row.predicate));
+      adjudication = this.createAdjudication({
+        scope: targetScope,
+        predicate: row.predicate ?? undefined,
+        policy,
+        conflictPolicy: policy?.conflictPolicy ?? 'user-correction',
+        decision: 'user_resolved_dispute',
+        reason: safeReason,
+        actor: 'user',
+        now,
+        existing: sameScope,
+        incoming: {
+          id: row.id,
+          kind: normalizeKind(row.kind),
+          status: 'active',
+          content: row.content,
+          excerpt: row.excerpt,
+          sourceTrust: row.source_trust,
+          ...(row.valid_from === null ? {} : { validFrom: row.valid_from }),
+          ...(row.valid_to === null ? {} : { validTo: row.valid_to }),
+          assertedAt: row.asserted_at,
+          recordedAt: row.recorded_at,
+        },
+        winnerId: row.id,
+        loserIds: activeConflicts.map((entry) => entry.id),
+        reviewRequested: false,
+        clarificationRequested: false,
+      });
+    }
     ledger.transaction(() => {
       ledger.updateCommitmentStatus(row.id, 'active', now, true);
       this.appendRevision(ledger, row, current, 'active', safeReason, 'user', now, {
         policyId: row.policy_id ?? undefined,
-        decisionCode: 'user_confirmed',
+        decisionCode: adjudication === undefined ? 'user_confirmed' : 'user_resolved_dispute',
+        ...(adjudication === undefined ? {} : { details: { adjudication } }),
       });
+      for (const target of activeConflicts) {
+        ledger.closeCommitmentValidity(target.id, now, now);
+        this.appendRevision(ledger, target, 'active', 'active', `user_confirmed_replacement: ${safeReason}`, 'user', now, {
+          policyId: target.policy_id ?? undefined,
+          decisionCode: 'user_resolved_dispute',
+          details: {
+            adjudication,
+            previousValidTo: target.valid_to,
+            closedValidTo: now,
+            updatedBy: row.id,
+          },
+        });
+      }
     });
     const updated = ledger.getCommitment(row.id);
     if (updated === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory disappeared after confirmation');
-    return { ok: true, record: this.toRecord(ledger, updated) };
+    return {
+      ok: true,
+      record: this.toRecord(ledger, updated, ledger.listRevisions(updated.id)),
+      ...(adjudication === undefined ? {} : { adjudication }),
+    };
   }
 
   async confirm(
@@ -2148,6 +2730,51 @@ export class MemoryService {
     return entries;
   }
 
+  private collectAdjudications(rows: readonly CommitmentRow[], commitmentId?: string): MemoryConflictAdjudication[] {
+    const ledger = this.requireLedger();
+    const found = new Map<string, MemoryConflictAdjudication>();
+    for (const row of rows) {
+      for (const entry of ledger.listRevisions(row.id)) {
+        const details = parseJsonRecord(entry.details_json);
+        const candidate = details?.adjudication;
+        if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+        const adjudication = candidate as unknown as MemoryConflictAdjudication;
+        if (typeof adjudication.id !== 'string' || typeof adjudication.decision !== 'string') continue;
+        if (commitmentId !== undefined
+          && !(Array.isArray(adjudication.parties) && adjudication.parties.some((party) => party?.commitmentId === commitmentId))) continue;
+        found.set(adjudication.id, adjudication);
+      }
+    }
+    return [...found.values()].sort((left, right) => right.decidedAt.localeCompare(left.decidedAt) || left.id.localeCompare(right.id));
+  }
+
+  /** Scoped public read of every conflict adjudication touching the caller's visible commitments. */
+  async listConflictAdjudications(
+    caller: MemoryCaller,
+    options: { readonly scope: MemoryScopeFilter; readonly commitmentId?: string | undefined; readonly limit?: number | undefined },
+  ): Promise<readonly MemoryConflictAdjudication[]> {
+    if (options === null || options === undefined || typeof options !== 'object') {
+      throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for memory conflict reads');
+    }
+    const scopeKeys = new Set(resolveScopeFilter(options.scope, caller).map(scopeLabel));
+    const visible = visibleScopeKeys(caller);
+    const ledger = this.requireLedger();
+    const rows = ledger.listCommitments().filter((row) => {
+      const key = `${row.scope_type}:${row.scope_id}`;
+      return scopeKeys.has(key) && visible.has(key);
+    });
+    const limit = typeof options.limit === 'number' && Number.isInteger(options.limit)
+      ? Math.min(200, Math.max(1, options.limit)) : 100;
+    return this.collectAdjudications(rows, options.commitmentId).slice(0, limit);
+  }
+
+  /** Trusted local owner console adjudication list (Settings page). */
+  async listConflictAdjudicationsForOwnerConsole(limit = 100): Promise<readonly MemoryConflictAdjudication[]> {
+    const ledger = this.requireLedger();
+    const bounded = Number.isInteger(limit) ? Math.min(200, Math.max(1, limit)) : 100;
+    return this.collectAdjudications(ledger.listCommitments()).slice(0, bounded);
+  }
+
   /** Read one append-only evidence row within the caller's visible scope. */
   async getEvidence(
     evidenceId: string,
@@ -2232,6 +2859,9 @@ export class MemoryService {
     if (confidence === null || entrenchment === null || salience === null) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'confidence, entrenchment and salience must each be a number between 0 and 1' };
     }
+    if (correction.assertedAt !== undefined && Number.isNaN(Date.parse(correction.assertedAt))) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'assertedAt must be an ISO timestamp' };
+    }
     const predicate = correction.predicate ?? row.predicate ?? undefined;
     const policy = predicate === undefined ? undefined : getPredicatePolicy(predicate, correction.policyVersion);
     const policyVersion = policy?.version ?? correction.policyVersion ?? row.policy_version;
@@ -2272,7 +2902,36 @@ export class MemoryService {
       return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'secret correction evidence is not stored' };
     }
     const targetScope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
-    let newRecordId = '';
+    const assertedAt = isoOrUndefined(correction.assertedAt) ?? isoOrUndefined(correction.evidence?.occurredAt) ?? now;
+    const newRecordId = `mem_${randomUUID()}`;
+    const adjudication = this.createAdjudication({
+      scope: targetScope,
+      predicate,
+      policy: policy ?? this.policyForRow(row),
+      policyId,
+      policyVersion,
+      conflictPolicy: policy?.conflictPolicy ?? this.policyForRow(row)?.conflictPolicy ?? 'user-correction',
+      decision: 'user_correction',
+      reason: safeReason,
+      actor: 'user',
+      now,
+      existing: [row],
+      incoming: {
+        id: newRecordId,
+        kind,
+        status: 'active',
+        content,
+        excerpt: boundedText(content, Math.min(this.config.maxExcerptChars, 240)),
+        sourceTrust,
+        validFrom: now,
+        assertedAt,
+        recordedAt: now,
+      },
+      winnerId: newRecordId,
+      loserIds: [row.id],
+      reviewRequested: false,
+      clarificationRequested: false,
+    });
     ledger.transaction(() => {
       let newEvidenceId = referencedEvidenceId;
       if (newEvidenceId === undefined) {
@@ -2305,6 +2964,7 @@ export class MemoryService {
         .filter((entry) => entry.id !== newEvidenceId)
         .map((entry) => ({ evidenceId: entry.id, relation: 'prior' }));
       const newRow = this.createCommitment({
+        id: newRecordId,
         kind,
         content,
         scope: targetScope,
@@ -2313,6 +2973,7 @@ export class MemoryService {
         status: 'active',
         reason: safeReason,
         now,
+        assertedAt,
         userConfirmed: true,
         predicate,
         policyId,
@@ -2334,15 +2995,15 @@ export class MemoryService {
         extraEvidence,
         actor: 'user',
         decisionCode: 'user_correction',
-        details: { supersedesId: row.id, previousStatus: current, reason: safeReason },
+        details: { supersedesId: row.id, previousStatus: current, reason: safeReason, adjudication },
       });
       ledger.markCommitmentSuperseded(row.id, newRow.id, now);
       this.appendRevision(ledger, row, current, 'superseded', `corrected_by_user: ${safeReason}`, 'user', now, {
         policyId: row.policy_id ?? undefined,
         decisionCode: 'user_correction',
-        details: { supersededBy: newRow.id, reason: safeReason },
+        details: { supersededBy: newRow.id, reason: safeReason, adjudication },
       });
-      newRecordId = newRow.id;
+      void newRow;
     });
     const newRow = ledger.getCommitment(newRecordId);
     const oldRow = ledger.getCommitment(row.id);
@@ -2353,6 +3014,7 @@ export class MemoryService {
       ok: true,
       record: this.toRecord(ledger, newRow, ledger.listRevisions(newRow.id)),
       previousRecord: this.toRecord(ledger, oldRow, ledger.listRevisions(oldRow.id)),
+      adjudication,
     };
   }
 
@@ -2608,6 +3270,17 @@ export class MemoryService {
     return this.applyReject(ledger, row, reason);
   }
 
+  /** Trusted local owner console retraction (Settings page); distinct from rejection and deletion. */
+  async retractForOwnerConsole(id: string, reason = 'user_retracted'): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    return this.applyTerminalTransition(ledger, row, 'retracted', reason);
+  }
+
   /** Trusted local owner console correction (Settings page); model callers use scoped correct. */
   async correctForOwnerConsole(id: string, content: string, reason = 'user_correction'): Promise<MemoryMutationResult> {
     if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
@@ -2756,12 +3429,14 @@ export class MemoryService {
         const sensitivity = candidate.sensitivity === undefined ? 'normal' : candidate.sensitivity;
         if (!isMemorySensitivity(sensitivity) || sensitivity === 'secret') continue;
         const origin = typeof candidate.origin === 'string' && candidate.origin.length > 0
-          ? candidate.origin : (candidate.sourceTrust === 'user_direct' ? 'user_direct' : 'model_inference');
+          ? candidate.origin
+          : isAuthoritativeToolSource(candidate.sourceTrust)
+            ? candidate.sourceTrust
+            : (candidate.sourceTrust === 'user_direct' ? 'user_direct' : 'model_inference');
         const predicate = typeof candidate.predicate === 'string' && candidate.predicate.trim().length > 0
           ? candidate.predicate.trim() : undefined;
         const policy: PredicatePolicy | undefined = predicate === undefined
           ? undefined : getPredicatePolicy(predicate, candidate.policyVersion);
-        const conflict = this.findCrossScopeConflict(ledger, candidate.kind, content, scope, visibleKeys, 'stored_as_disputed');
         let decision: AutoActivationDecision;
         if (candidate.attemptAutoActivate === true) {
           decision = evaluateAutoActivation({
@@ -2786,18 +3461,30 @@ export class MemoryService {
             policyVersion: policy?.version,
           };
         }
-        if (conflict !== undefined && decision.activated) {
-          decision = {
-            requested: true,
-            outcome: 'blocked',
-            activated: false,
-            code: 'MEMORY_AUTO_ACTIVATION_BLOCKED',
-            reason: 'cross_scope_conflict',
-            reasons: [{ code: 'cross_scope_conflict', message: conflict.reason }],
-            predicate,
-            policyVersion: policy?.version,
-          };
-        }
+        const recordId = `mem_${randomUUID()}`;
+        const excerpt = boundedText(content, Math.min(this.config.maxExcerptChars, 240));
+        const resolution = this.adjudicateWrite({
+          ledger,
+          recordId,
+          kind: candidate.kind,
+          content,
+          excerpt,
+          scope,
+          predicate,
+          policy,
+          sourceTrust: candidate.sourceTrust,
+          origin,
+          evidenceTrusts: [candidate.sourceTrust],
+          evidenceCount: 1,
+          sensitivity,
+          decision,
+          assertedAt: occurredAt,
+          now,
+          actor: 'system',
+          visibleKeys,
+          allowAuthoritativeUpdate: true,
+          defaultReason: 'auto_extracted_candidate',
+        });
         const sourceKind = candidate.sourceKind === 'assistant_final_reply'
           || candidate.sourceKind === 'tool_result'
           || candidate.sourceKind === 'file_observation'
@@ -2827,19 +3514,14 @@ export class MemoryService {
         const entrenchment = optionalUnitInterval(candidate.entrenchment);
         const salience = optionalUnitInterval(candidate.salience);
         this.createCommitment({
+          id: recordId,
           kind: candidate.kind,
           content,
           scope,
           evidenceId,
           sourceTrust: candidate.sourceTrust,
-          status: conflict !== undefined ? 'disputed' : decision.activated ? 'active' : 'candidate',
-          reason: conflict !== undefined
-            ? 'cross_scope_conflict'
-            : decision.activated
-              ? decision.reason
-              : decision.requested
-                ? `auto_activation_blocked:${decision.reasons.map((entry) => entry.code).join(',')}`
-                : 'auto_extracted_candidate',
+          status: resolution.status,
+          reason: resolution.reason,
           now,
           predicate,
           policyId: policy?.predicate ?? (predicate === undefined ? GOVERNANCE_POLICY_ID : UNCONTROLLED_POLICY_ID),
@@ -2858,10 +3540,24 @@ export class MemoryService {
           confidence: confidence ?? undefined,
           entrenchment: entrenchment ?? undefined,
           salience: salience ?? undefined,
-          decisionCode: decision.requested
-            ? (decision.activated ? 'auto_activated' : 'auto_activation_blocked') : undefined,
-          details: { activation: decision, conflict: conflict === undefined ? null : conflict.code },
+          assertedAt: occurredAt,
+          decisionCode: resolution.decisionCode,
+          details: resolution.details,
         });
+        for (const target of resolution.updateTargets) {
+          ledger.closeCommitmentValidity(target.row.id, target.closingValidTo, now);
+          this.appendRevision(ledger, target.row, 'active', 'active', `authoritative_update:${resolution.adjudication?.reason ?? 'temporal_update'}`, 'system', now, {
+            policyId: target.row.policy_id ?? undefined,
+            policyVersion: target.row.policy_version,
+            decisionCode: 'authoritative_update',
+            details: {
+              adjudication: resolution.adjudication,
+              previousValidTo: target.row.valid_to,
+              closedValidTo: target.closingValidTo,
+              updatedBy: recordId,
+            },
+          });
+        }
         candidateCount += 1;
       }
       ledger.insertExtractionRun(input.runKey, input.sessionId, input.turn, now, evidenceCount, candidateCount);
@@ -2900,6 +3596,10 @@ export class MemoryService {
     return this.correctForOwnerConsole(id, content, reason);
   }
 
+  async retractMemory(id: string, reason: string): Promise<MemoryMutationResult> {
+    return this.retractForOwnerConsole(id, reason);
+  }
+
   /** Internal helper used by background extraction. */
   get currentTime(): string {
     return nowIso(this.clock);
@@ -2928,6 +3628,7 @@ Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
       Object.freeze({ method: 'confirmMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'rejectMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'correctMemory', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'retractMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),

@@ -51,6 +51,11 @@ export function buildHardFilterSql(input: HardFilterInput, commitmentAlias = 'c'
     clauses.push(`(${commitmentAlias}.valid_from IS NULL OR ${commitmentAlias}.valid_from <= ?)`);
     params.push(input.now);
   }
+  // recordedAt/assertedAt bound every query (including history): a claim cannot be visible before it was recorded.
+  clauses.push(`${commitmentAlias}.recorded_at <= ?`);
+  params.push(input.now);
+  clauses.push(`${commitmentAlias}.asserted_at <= ?`);
+  params.push(input.now);
   clauses.push(`COALESCE(${evidenceAlias}.sensitivity, 'normal') <> 'secret'`);
   if (input.sensitivities !== undefined) {
     const sensitivities = [...input.sensitivities].filter((sensitivity) => sensitivity !== 'secret');

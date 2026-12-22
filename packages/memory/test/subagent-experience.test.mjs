@@ -620,6 +620,14 @@ test('each local subagent activation recalls on its first step from its own task
     const parentOnlyMemory = await service.rememberCandidate({ kind: 'fact', content: 'PARENT_ONLY_MEMORY_MARKER 父历史专用内容。', scope: 'project' }, { userId: 'owner', projectId });
     const taskMemory = await service.rememberCandidate({ kind: 'fact', content: '子代理任务需要检查任务专属配置 TASK_SCOPE_MARKER。', scope: 'task' }, { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId });
     assert.equal([userMemory, projectMemory, parentOnlyMemory, taskMemory].every((entry) => entry.accepted), true);
+    // Automatic recall only injects actionable active memories, so these reviewed memories are confirmed.
+    const confirmations = [
+      await service.confirm(userMemory.record.id, 'confirmed for recall', { userId: 'owner' }, 'user'),
+      await service.confirm(projectMemory.record.id, 'confirmed for recall', { userId: 'owner', projectId }, 'project'),
+      await service.confirm(parentOnlyMemory.record.id, 'confirmed for recall', { userId: 'owner', projectId }, 'project'),
+      await service.confirm(taskMemory.record.id, 'confirmed for recall', { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId }, 'task'),
+    ];
+    assert.equal(confirmations.every((entry) => entry.ok && entry.record.status === 'active' && entry.record.actionable), true);
 
     ctx.emit('subagent/start', { runId: 'run-1', provider: 'fork', parentSessionId: 'parent-1', id: 'child-one', local: true });
     const forkSession = { id: 'child-one', header: { cwd: repo, origin: 'subagent', parentSession: 'parent-1', delegationDepth: 1, isSeeded: true } };
@@ -721,7 +729,9 @@ test('local child-scoped pre-step registrations are disposed when the activation
     const agents = { get(id) { return childAgents.get(id); } };
     const mounted = await mount({ extraServices: { agents } });
     const { ctx, service } = mounted;
-    await service.rememberCandidate({ kind: 'preference', content: '子代理检查时要运行 pnpm 测试。', scope: 'user' }, { userId: 'owner' });
+    const userMemory = await service.rememberCandidate({ kind: 'preference', content: '子代理检查时要运行 pnpm 测试。', scope: 'user' }, { userId: 'owner' });
+    const confirmedMemory = await service.confirm(userMemory.record.id, 'confirmed for recall', { userId: 'owner' }, 'user');
+    assert.equal(confirmedMemory.ok && confirmedMemory.record.actionable, true);
     const parentSession = { id: 'parent-1', header: { cwd: repo } };
     ctx.emit('session/event', parentSession, event(0, 'turn/start', { turn: 1 }));
     ctx.emit('subagent/start', { runId: 'run-s1', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-scoped', local: true });
