@@ -20,8 +20,10 @@ import {
   runExternalRequestWithRetries,
   normalizeExternalEndpoint,
   normalizeExternalModel,
+  readExternalTokenUsage,
   signalIsAborted,
   SILICONFLOW_CREDENTIAL_REF,
+  type ExternalTokenUsage,
   type SiliconFlowProviderDependencies,
 } from './external-request.ts';
 import { ExternalProviderRuntime } from './external-runtime.ts';
@@ -130,6 +132,17 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
 
   get model(): string { return normalizeRerankModel(this.deps.getConfig().rerankModel); }
 
+  private emitCost(settings: Pick<RerankOperationSettings, 'model'>, usage: ExternalTokenUsage, latencyMs: number, outcome: 'success' | 'failure' | 'timeout' | 'skipped', errorCode: string | null): void {
+    if (this.deps.onCost === undefined) return;
+    try {
+      this.deps.onCost({
+        purpose: 'rerank', provider: 'siliconflow', model: settings.model,
+        inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, totalTokens: usage.totalTokens,
+        latencyMs: Math.max(0, latencyMs), outcome, errorCode,
+      });
+    } catch { /* cost sink failure never affects rerank */ }
+  }
+
   allowsText(text: string, context?: { readonly scopeType?: string | undefined; readonly scopeId?: string | undefined }): boolean {
     const settings = operationSettings(this.deps.getConfig());
     if (!settings.enabled || !settings.externalInference) return false;
@@ -146,19 +159,32 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
 
   async rerank(query: string, candidates: readonly MemoryRerankCandidate[], options: MemoryRerankOptions = {}): Promise<readonly MemoryRerankResult[]> {
     const monitor = this.deps.monitor;
+    const settings = operationSettings(this.deps.getConfig());
+    const emptyUsage: ExternalTokenUsage = { inputTokens: null, outputTokens: null, totalTokens: null };
+    const startedAt = Date.now();
+    const emit = (usage: ExternalTokenUsage, outcome: 'success' | 'failure' | 'timeout' | 'skipped', errorCode: string | null): void =>
+      this.emitCost(settings, usage, Date.now() - startedAt, outcome, errorCode);
     if (typeof query !== 'string') {
+      emit(emptyUsage, 'skipped', 'rerank-invalid-input');
       throw new RerankRequestError('rerank-invalid-input', false);
     }
-    if (!Array.isArray(candidates)) throw new RerankRequestError('rerank-invalid-input', false);
-    const settings = operationSettings(this.deps.getConfig());
+    if (!Array.isArray(candidates)) {
+      emit(emptyUsage, 'skipped', 'rerank-invalid-input');
+      throw new RerankRequestError('rerank-invalid-input', false);
+    }
     if (!settings.enabled || !settings.externalInference) {
       safeRecord(monitor, { kind: 'rerank', outcome: 'skipped', code: 'rerank-disabled' });
+      emit(emptyUsage, 'skipped', 'rerank-disabled');
       throw new RerankRequestError('rerank-disabled', false);
     }
     const outerSignal = options.signal;
-    if (signalIsAborted(outerSignal)) throw new RerankRequestError('rerank-aborted', false);
+    if (signalIsAborted(outerSignal)) {
+      emit(emptyUsage, 'skipped', 'rerank-aborted');
+      throw new RerankRequestError('rerank-aborted', false);
+    }
     const normalizedQuery = query.trim();
     if (normalizedQuery.length === 0) {
+      emit(emptyUsage, 'skipped', 'rerank-invalid-input');
       throw new RerankRequestError('rerank-invalid-input', false);
     }
     if (candidates.length === 0) return [];
@@ -166,15 +192,18 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
     for (const candidate of candidates.slice(0, settings.maxCandidates)) {
       if (candidate === null || typeof candidate !== 'object' || typeof candidate.id !== 'string' || candidate.id.length === 0
         || typeof candidate.text !== 'string' || candidate.text.trim().length === 0) {
+        emit(emptyUsage, 'skipped', 'rerank-invalid-input');
         throw new RerankRequestError('rerank-invalid-input', false);
       }
       if (scopeBlocked(settings, candidate.scopeType, candidate.scopeId)) {
         safeRecord(monitor, { kind: 'rerank', outcome: 'skipped', code: 'rerank-scope-blocked' });
+        emit(emptyUsage, 'skipped', 'rerank-scope-blocked');
         throw new RerankRequestError('rerank-scope-blocked', false);
       }
       const text = boundedExternalText(candidate.text.trim(), settings.maxDocumentChars);
       if (containsSecretLikeText(text) || containsSecretLikeText(candidate.text)) {
         safeRecord(monitor, { kind: 'rerank', outcome: 'skipped', code: 'rerank-blocked-secret' });
+        emit(emptyUsage, 'skipped', 'rerank-blocked-secret');
         throw new RerankRequestError('rerank-blocked-secret', false);
       }
       effective.push({ id: candidate.id, text });
@@ -182,12 +211,14 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
     if (effective.length === 0) return [];
     const requestedTopN = options.topN === undefined ? effective.length : options.topN;
     if (typeof requestedTopN !== 'number' || !Number.isInteger(requestedTopN) || requestedTopN < 1) {
+      emit(emptyUsage, 'skipped', 'rerank-invalid-input');
       throw new RerankRequestError('rerank-invalid-input', false);
     }
     const topN = Math.min(requestedTopN, effective.length);
     const boundedQuery = boundedExternalText(normalizedQuery, settings.maxQueryChars);
     if (containsSecretLikeText(query) || containsSecretLikeText(boundedQuery)) {
       safeRecord(monitor, { kind: 'rerank', outcome: 'skipped', code: 'rerank-blocked-secret' });
+      emit(emptyUsage, 'skipped', 'rerank-blocked-secret');
       throw new RerankRequestError('rerank-blocked-secret', false);
     }
     let key: string;
@@ -195,6 +226,7 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
       key = await this.resolveKey();
     } catch (error) {
       if (error instanceof RerankRequestError) safeRecord(monitor, { kind: 'rerank', outcome: 'skipped', code: error.code });
+      emit(emptyUsage, 'skipped', error instanceof RerankRequestError ? error.code : 'rerank-credential-error');
       throw error;
     }
     const url = rerankRequestUrl(settings.endpoint);
@@ -208,35 +240,48 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
     const totalBudgetMs = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
       ? Math.min(options.timeoutMs, settings.timeoutMs * (settings.maxRetries + 1))
       : settings.timeoutMs * (settings.maxRetries + 1);
-    return await runExternalRequestWithRetries({
-      maxRetries: settings.maxRetries,
-      attemptTimeoutMs: settings.timeoutMs,
-      totalTimeoutMs: totalBudgetMs,
-      ...(outerSignal === undefined ? {} : { signal: outerSignal }),
-      ...(this.deps.sleep === undefined ? {} : { sleep: this.deps.sleep }),
-      failure: rerankFailure,
-      abortedCode: 'rerank-aborted',
-      timeoutCode: 'rerank-timeout',
-      networkErrorCode: 'rerank-network-error',
-    }, (timeoutMs) => performExternalRequest({
-      kind: 'rerank',
-      url,
-      apiKey: key,
-      body,
-      timeoutMs,
-      ...(outerSignal === undefined ? {} : { signal: outerSignal }),
-      ...(this.deps.fetch === undefined ? {} : { fetch: this.deps.fetch }),
-      ...(this.deps.monitor === undefined ? {} : { monitor: this.deps.monitor }),
-      failure: rerankFailure,
-      timeoutCode: 'rerank-timeout',
-      abortedCode: 'rerank-aborted',
-      networkErrorCode: 'rerank-network-error',
-      invalidResponseCode: 'rerank-invalid-response',
-      httpErrorCode: (status) => `rerank-http-${status}`,
-      timeoutIncludesQueueWait: false,
-      rejectOnAbort: false,
-      parse: (payload) => validateRerankPayload(payload, effective, topN),
-    }));
+    let usage: ExternalTokenUsage = emptyUsage;
+    const requestStartedAt = Date.now();
+    try {
+      const results = await runExternalRequestWithRetries({
+        maxRetries: settings.maxRetries,
+        attemptTimeoutMs: settings.timeoutMs,
+        totalTimeoutMs: totalBudgetMs,
+        ...(outerSignal === undefined ? {} : { signal: outerSignal }),
+        ...(this.deps.sleep === undefined ? {} : { sleep: this.deps.sleep }),
+        failure: rerankFailure,
+        abortedCode: 'rerank-aborted',
+        timeoutCode: 'rerank-timeout',
+        networkErrorCode: 'rerank-network-error',
+      }, (timeoutMs) => performExternalRequest({
+        kind: 'rerank',
+        url,
+        apiKey: key,
+        body,
+        timeoutMs,
+        ...(outerSignal === undefined ? {} : { signal: outerSignal }),
+        ...(this.deps.fetch === undefined ? {} : { fetch: this.deps.fetch }),
+        ...(this.deps.monitor === undefined ? {} : { monitor: this.deps.monitor }),
+        failure: rerankFailure,
+        timeoutCode: 'rerank-timeout',
+        abortedCode: 'rerank-aborted',
+        networkErrorCode: 'rerank-network-error',
+        invalidResponseCode: 'rerank-invalid-response',
+        httpErrorCode: (status) => `rerank-http-${status}`,
+        timeoutIncludesQueueWait: false,
+        rejectOnAbort: false,
+        parse: (payload) => {
+          usage = readExternalTokenUsage(payload);
+          return validateRerankPayload(payload, effective, topN);
+        },
+      }));
+      this.emitCost(settings, usage, Date.now() - requestStartedAt, 'success', null);
+      return results;
+    } catch (error) {
+      const code = error instanceof RerankRequestError ? error.code : 'rerank-network-error';
+      this.emitCost(settings, emptyUsage, Date.now() - requestStartedAt, code === 'rerank-timeout' ? 'timeout' : 'failure', code);
+      throw error;
+    }
   }
 
   private async resolveKey(): Promise<string> {
@@ -292,6 +337,7 @@ export interface ExternalRerankRuntimeDependencies {
   readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   readonly monitor?: ExternalInferenceMonitorLike | undefined;
+  readonly onCost?: import('./external-request.ts').ExternalProviderCostSink | undefined;
 }
 
 /** Reconciles the optional rerank provider with config and credential availability through the shared runtime. */
@@ -304,6 +350,7 @@ export class ExternalRerankRuntime extends ExternalProviderRuntime<SiliconFlowRe
       fetch: deps.fetch,
       sleep: deps.sleep,
       monitor: deps.monitor,
+      onCost: deps.onCost,
       credentialRef: SILICONFLOW_CREDENTIAL_REF,
       isEnabled: (config) => config.rerankEnabled && config.externalInference,
       createProvider: (providerDeps) => new SiliconFlowRerankProvider(providerDeps),

@@ -36,9 +36,10 @@ export function normalizeReflectionTrigger(value: unknown): ReflectionTriggerKin
   const raw = value.trim().toLowerCase().replace(/[-\s]+/gu, '_');
   const aliases: Readonly<Record<string, ReflectionTriggerKind>> = {
     success: 'task_success', task_completed: 'task_success', completed: 'task_success', completed_unverified: 'task_success',
-    failure: 'task_failure', failed: 'task_failure', error: 'task_failure', timeout: 'task_failure', cancelled: 'task_failure',
+    verified_success: 'task_success', task_succeeded: 'task_success',
+    failure: 'task_failure', failed: 'task_failure', task_failed: 'task_failure', error: 'task_failure', timeout: 'task_failure', cancelled: 'task_failure',
     verification_failed: 'verification_failure', verification_failure: 'verification_failure',
-    prediction_expiry: 'prediction_expired', prediction_expiration: 'prediction_expired', prediction_due: 'prediction_expired',
+    prediction_expiry: 'prediction_expired', prediction_expiration: 'prediction_expired', prediction_due: 'prediction_expired', prediction_expire: 'prediction_expired', expired_prediction: 'prediction_expired',
     prediction_settlement: 'prediction_settled', prediction_resolution: 'prediction_settled',
     prediction_refute: 'prediction_refuted', refuted: 'prediction_refuted', prediction_refutation: 'prediction_refuted',
     conflict_detected: 'conflict', conflicts: 'conflict',

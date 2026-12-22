@@ -77,6 +77,7 @@ import {
   type ResolvedMemoryConfig,
   type RetrievalConsistencyReport,
   type RetrievalRebuildReport,
+  type MemoryDecisionModelStatus,
 } from './contracts.ts';
 import type {
   CommitmentRow,
@@ -232,6 +233,30 @@ import {
   onTaskOutcomeCreated as scheduleOutcomeReflection, recoverPendingReflections as recoverReflections,
   recoverReflectionsOnStartup as recoverStartupReflections, reflectMemory, requestReflection as enqueueRequestedReflection,
 } from './reflection-service.ts';
+import {
+  DEFAULT_DECISION_CALIBRATION_POLICY,
+  type CalibrationState,
+  type CalibrationStateFilter,
+  type DecisionCalibrationPolicy,
+  type DecisionInput,
+  type DecisionOutcomeInput,
+  type DecisionResult,
+  type DecisionRun,
+  type DecisionRunFilter,
+  type MemoryDecisionModel,
+} from './decision-contracts.ts';
+import {
+  getDecisionRun,
+  getDecisionModelProviderStatus,
+  judgeDecision,
+  listDecisionRuns,
+} from './decision-service.ts';
+import {
+  getCalibrationState,
+  listCalibrationStates,
+  rebuildCalibrationStates,
+  recordDecisionOutcome,
+} from './decision-calibration.ts';
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
 
@@ -307,6 +332,11 @@ export class MemoryService {
   readonly retrieval: RetrievalIndex | undefined;
   /** @internal Shared with the skill collaborator. */
   invalidateSkills: (() => void) | undefined;
+  /** @internal Built-in decision adapter installed by the host runtime. */
+  private decisionModelProvider: MemoryDecisionModel | undefined;
+  /** @internal Explicitly registered pluggable decision adapter (takes precedence over the built-in). */
+  private registeredDecisionModelProvider: MemoryDecisionModel | undefined;
+  private decisionCalibrationPolicyValue: DecisionCalibrationPolicy = DEFAULT_DECISION_CALIBRATION_POLICY;
   private bgPending = 0;
   private bgCompleted = 0;
   private bgFailed = 0;
@@ -513,6 +543,70 @@ export class MemoryService {
   listInferenceCosts(filter: InferenceCostFilter = {}): readonly InferenceCostRecord[] { return listInferenceCosts(this, filter); }
   getInferenceCostSummary(filter: InferenceCostFilter = {}): InferenceCostSummary { return getInferenceCostSummary(this, filter); }
 
+  // ---- pluggable decision-model layer, decision_runs and derived calibration_state ----
+
+  /** Host runtime reconciliation seam for the built-in decision adapter. */
+  setDecisionModelProvider(provider: MemoryDecisionModel | undefined): void {
+    this.decisionModelProvider = provider;
+  }
+  /** Register a custom pluggable MemoryDecisionModel; null/undefined falls back to the configured built-in adapter. */
+  registerDecisionModel(provider: MemoryDecisionModel | undefined): void {
+    this.registeredDecisionModelProvider = provider;
+  }
+  /** @internal Active decision adapter used by the orchestration host. */
+  getDecisionModelProvider(): MemoryDecisionModel | undefined {
+    return this.registeredDecisionModelProvider ?? this.decisionModelProvider;
+  }
+  getDecisionModelStatus(): MemoryDecisionModelStatus {
+    return getDecisionModelProviderStatus(this);
+  }
+  getDecisionCalibrationPolicy(): DecisionCalibrationPolicy {
+    return this.decisionCalibrationPolicyValue;
+  }
+  /**
+   * Install an explicit pre-registered calibration policy. Structural R0 defaults stay not-frozen;
+   * only frozen policies with complete numeric thresholds can make a calibrated run gate-eligible.
+   */
+  setDecisionCalibrationPolicy(policy: DecisionCalibrationPolicy | undefined): DecisionCalibrationPolicy {
+    if (policy === undefined) {
+      this.decisionCalibrationPolicyValue = DEFAULT_DECISION_CALIBRATION_POLICY;
+    } else {
+      if (policy === null || typeof policy !== 'object' || Array.isArray(policy)) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'decision calibration policy must be an object');
+      }
+      const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+      if (typeof policy.id !== 'string' || policy.id.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy id is required');
+      if (typeof policy.frozen !== 'boolean') throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy frozen flag is required');
+      if (policy.requiredSplit !== 'fit' && policy.requiredSplit !== 'calibration' && policy.requiredSplit !== 'heldout') {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy requiredSplit is invalid');
+      }
+      if (!finite(policy.minSamples) || policy.minSamples < 0 || !finite(policy.minTasks) || policy.minTasks < 0 || !finite(policy.minNEff) || policy.minNEff < 0) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy sample minima must be finite non-negative numbers');
+      }
+      if (!finite(policy.maxEce) || policy.maxEce < 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy maxEce must be finite non-negative');
+      if (policy.maxProperScore !== undefined && (!finite(policy.maxProperScore) || policy.maxProperScore < 0)) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy maxProperScore must be finite non-negative');
+      }
+      if (policy.minBrierSkillScore !== undefined && (!finite(policy.minBrierSkillScore) || policy.minBrierSkillScore < -1 || policy.minBrierSkillScore > 1)) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy minBrierSkillScore must be between -1 and 1');
+      }
+      this.decisionCalibrationPolicyValue = Object.freeze({ ...policy });
+    }
+    try {
+      if (this.ledger !== undefined) rebuildCalibrationStates(this);
+    } catch { /* policy installation remains fail-open; calibration rebuild can be retried explicitly */ }
+    return this.decisionCalibrationPolicyValue;
+  }
+  async judgeDecision(input: DecisionInput): Promise<DecisionResult> { return judgeDecision(this, input); }
+  /** Alias for callers that name the closed decision instead of the judge. */
+  async decide(input: DecisionInput): Promise<DecisionResult> { return judgeDecision(this, input); }
+  getDecisionRun(id: string): DecisionRun | undefined { return getDecisionRun(this, id); }
+  listDecisionRuns(filter: DecisionRunFilter = {}): readonly DecisionRun[] { return listDecisionRuns(this, filter); }
+  recordDecisionOutcome(input: DecisionOutcomeInput): DecisionRun { return recordDecisionOutcome(this, input); }
+  rebuildCalibrationStates(): readonly CalibrationState[] { return rebuildCalibrationStates(this); }
+  getCalibrationState(filter: CalibrationStateFilter): CalibrationState | undefined { return getCalibrationState(this, filter); }
+  listCalibrationStates(filter: CalibrationStateFilter = {}): readonly CalibrationState[] { return listCalibrationStates(this, filter); }
+
   // ---- recall receipts, use, attribution, credit and posterior (Spec #37 T04) ----
   recordRecallReceipt(input: RecallReceiptInput): RecallReceipt { return recordRecallReceipt(this, input); }
   getRecallReceipt(recallEventId: string): RecallReceiptView | undefined { return getRecallReceipt(this, recallEventId); }
@@ -533,6 +627,13 @@ export class MemoryService {
     callerOrOptions?: MemoryCaller | ReflectionMemoryReflectOptions,
     maybeOptions?: ReflectionMemoryReflectOptions,
   ): Promise<MemoryReflectResult> {
+    if (typeof input === 'string' && maybeOptions === undefined && callerOrOptions !== null && typeof callerOrOptions === 'object') {
+      const shorthand = callerOrOptions as { readonly scope?: unknown; readonly types?: unknown; readonly budget?: unknown; readonly limit?: unknown; readonly triggerRef?: unknown; readonly userId?: unknown };
+      if (typeof shorthand.userId !== 'string' && (shorthand.scope !== undefined || shorthand.types !== undefined || shorthand.budget !== undefined || shorthand.limit !== undefined)) {
+        input = { query: input, ...shorthand } as ReflectInput;
+        callerOrOptions = undefined;
+      }
+    }
     let caller: MemoryCaller | undefined;
     let options: ReflectionMemoryReflectOptions = {};
     const looksLikeCaller = callerOrOptions !== null && typeof callerOrOptions === 'object'
@@ -556,6 +657,10 @@ export class MemoryService {
   listReflectionEpisodes(filter: ReflectionEpisodeFilter = {}): readonly ReflectionEpisode[] { return listReflectionEpisodes(this, filter); }
   getReflectionEpisode(id: string): ReflectionEpisode | undefined { return getReflectionEpisode(this, id); }
   requestReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  /** Alias for requestReflection used by host lifecycle adapters. */
+  triggerReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  /** Alias for requestReflection; exactly the same idempotent eval job. */
+  enqueueReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
   async runReflectionJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> {
     return runEvalJobs(this, { ...options, kind: 'reflection' });
   }
@@ -749,6 +854,7 @@ export class MemoryService {
       retrieval,
       externalEmbedding: getExternalEmbeddingStatus(this),
       externalRerank: getExternalRerankStatus(this),
+      decisionModel: this.getDecisionModelStatus(),
       externalInference: this.getExternalInferenceStatus(),
       automation: {
         captureEnabled: config.captureEnabled,

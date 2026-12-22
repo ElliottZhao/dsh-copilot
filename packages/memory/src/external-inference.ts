@@ -114,7 +114,7 @@ export class ExternalInferenceMonitor implements ExternalInferenceMonitorLike {
   private readonly getMaxConcurrency: () => number;
   private readonly clock: () => Date;
   private readonly stats: Record<ExternalInferenceKind, MutableOperationStats> = {
-    embedding: emptyOperationStats(), rerank: emptyOperationStats(), llm: emptyOperationStats(),
+    embedding: emptyOperationStats(), rerank: emptyOperationStats(), llm: emptyOperationStats(), decision: emptyOperationStats(),
   };
   private readonly waiters: Waiter[] = [];
   private activeTotal = 0;
@@ -139,7 +139,7 @@ export class ExternalInferenceMonitor implements ExternalInferenceMonitorLike {
   }
 
   record(event: ExternalInferenceEvent): void {
-    const kind: ExternalInferenceKind = event.kind === 'embedding' || event.kind === 'rerank' || event.kind === 'llm'
+    const kind: ExternalInferenceKind = event.kind === 'embedding' || event.kind === 'rerank' || event.kind === 'llm' || event.kind === 'decision'
       ? event.kind : 'llm';
     const stat = this.stats[kind];
     stat.lastAt = this.timestamp();
@@ -260,6 +260,7 @@ export class ExternalInferenceMonitor implements ExternalInferenceMonitorLike {
         embedding: snapshot(this.stats.embedding),
         rerank: snapshot(this.stats.rerank),
         llm: snapshot(this.stats.llm),
+        decision: snapshot(this.stats.decision),
       },
     };
   }

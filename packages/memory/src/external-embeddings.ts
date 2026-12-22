@@ -12,11 +12,13 @@ import {
   normalizeExternalEndpoint,
   normalizeExternalModel,
   performExternalRequest,
+  readExternalTokenUsage,
   resolveSiliconFlowCredential,
   runExternalRequestWithRetries,
   signalIsAborted,
   SILICONFLOW_CREDENTIAL_REF,
   type SiliconFlowProviderDependencies,
+  type ExternalTokenUsage,
 } from './external-request.ts';
 import { ExternalProviderRuntime } from './external-runtime.ts';
 import type { HostCredentialService } from './external-runtime.ts';
@@ -150,6 +152,17 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
   get dimension(): number { return this.deps.getConfig().embeddingDimension; }
   get batchSize(): number { return Math.max(1, Math.min(MAX_EMBEDDING_BATCH_SIZE, this.deps.getConfig().embeddingBatchSize)); }
 
+  private emitCost(settings: Pick<EmbeddingOperationSettings, 'model'>, usage: ExternalTokenUsage, latencyMs: number, outcome: 'success' | 'failure' | 'timeout' | 'skipped', errorCode: string | null): void {
+    if (this.deps.onCost === undefined) return;
+    try {
+      this.deps.onCost({
+        purpose: 'embedding', provider: SILICONFLOW_PROVIDER_NAME, model: settings.model,
+        inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, totalTokens: usage.totalTokens,
+        latencyMs: Math.max(0, latencyMs), outcome, errorCode,
+      });
+    } catch { /* cost sink failure never affects embedding */ }
+  }
+
   /** Whether one document snippet may leave the host for the given commitment scope. */
   allowsText(text: string, context?: EmbeddingTextContext): boolean {
     const settings = operationSettings(this.deps.getConfig());
@@ -168,19 +181,34 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
 
   async embed(texts: readonly string[], options: { readonly signal?: AbortSignal | undefined } = {}): Promise<readonly (readonly number[])[]> {
     const monitor = this.deps.monitor;
-    if (!Array.isArray(texts)) throw new EmbeddingRequestError('embedding-invalid-input', false);
-    if (texts.length === 0) return [];
     const settings = operationSettings(this.deps.getConfig());
+    const emptyUsage: ExternalTokenUsage = { inputTokens: null, outputTokens: null, totalTokens: null };
+    const startedAt = Date.now();
+    const emit = (usage: ExternalTokenUsage, outcome: 'success' | 'failure' | 'timeout' | 'skipped', errorCode: string | null): void =>
+      this.emitCost(settings, usage, Date.now() - startedAt, outcome, errorCode);
+    if (!Array.isArray(texts)) {
+      emit(emptyUsage, 'skipped', 'embedding-invalid-input');
+      throw new EmbeddingRequestError('embedding-invalid-input', false);
+    }
+    if (texts.length === 0) return [];
     if (!settings.enabled || !settings.externalInference) {
       safeRecord(monitor, { kind: 'embedding', outcome: 'skipped', code: 'embedding-disabled' });
+      emit(emptyUsage, 'skipped', 'embedding-disabled');
       throw new EmbeddingRequestError('embedding-disabled', false);
     }
-    if (options.signal?.aborted === true) throw new EmbeddingRequestError('embedding-aborted', false);
+    if (options.signal?.aborted === true) {
+      emit(emptyUsage, 'skipped', 'embedding-aborted');
+      throw new EmbeddingRequestError('embedding-aborted', false);
+    }
     const outerSignal = options.signal;
     for (const text of texts) {
-      if (typeof text !== 'string') throw new EmbeddingRequestError('embedding-invalid-input', false);
+      if (typeof text !== 'string') {
+        emit(emptyUsage, 'skipped', 'embedding-invalid-input');
+        throw new EmbeddingRequestError('embedding-invalid-input', false);
+      }
       if (containsSecretLikeText(text)) {
         safeRecord(monitor, { kind: 'embedding', outcome: 'skipped', code: 'embedding-blocked-secret' });
+        emit(emptyUsage, 'skipped', 'embedding-blocked-secret');
         throw new EmbeddingRequestError('embedding-blocked-secret', false);
       }
     }
@@ -189,16 +217,28 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
       key = await this.resolveKey();
     } catch (error) {
       if (error instanceof EmbeddingRequestError) safeRecord(monitor, { kind: 'embedding', outcome: 'skipped', code: error.code });
+      emit(emptyUsage, 'skipped', error instanceof EmbeddingRequestError ? error.code : 'embedding-credential-error');
       throw error;
     }
     const url = embeddingRequestUrl(settings.endpoint);
     const results: (readonly number[])[] = [];
     for (let start = 0; start < texts.length; start += settings.batchSize) {
-      if (signalIsAborted(outerSignal)) throw new EmbeddingRequestError('embedding-aborted', false);
+      if (signalIsAborted(outerSignal)) {
+        emit(emptyUsage, 'skipped', 'embedding-aborted');
+        throw new EmbeddingRequestError('embedding-aborted', false);
+      }
       const batch = texts.slice(start, start + settings.batchSize)
         .map((text) => boundedExternalText(text, settings.maxInputChars));
-      const vectors = await this.embedBatch(url, key, batch, settings, outerSignal);
-      results.push(...vectors);
+      const batchStartedAt = Date.now();
+      try {
+        const { vectors, usage } = await this.embedBatch(url, key, batch, settings, outerSignal);
+        results.push(...vectors);
+        this.emitCost(settings, usage, Date.now() - batchStartedAt, 'success', null);
+      } catch (error) {
+        const code = error instanceof EmbeddingRequestError ? error.code : 'embedding-network-error';
+        this.emitCost(settings, emptyUsage, Date.now() - batchStartedAt, code === 'embedding-timeout' ? 'timeout' : 'failure', code);
+        throw error;
+      }
     }
     return results;
   }
@@ -213,8 +253,9 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
     });
   }
 
-  private async embedBatch(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings, outerSignal?: AbortSignal): Promise<(readonly number[])[]> {
-    return await runExternalRequestWithRetries({
+  private async embedBatch(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings, outerSignal?: AbortSignal): Promise<{ vectors: (readonly number[])[]; usage: ExternalTokenUsage }> {
+    let usage: ExternalTokenUsage = { inputTokens: null, outputTokens: null, totalTokens: null };
+    const vectors = await runExternalRequestWithRetries({
       maxRetries: settings.maxRetries,
       attemptTimeoutMs: settings.timeoutMs,
       ...(outerSignal === undefined ? {} : { signal: outerSignal }),
@@ -240,8 +281,12 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
       httpErrorCode: (status) => `embedding-http-${status}`,
       timeoutIncludesQueueWait: true,
       rejectOnAbort: true,
-      parse: (payload) => validateEmbeddingPayload(payload, batch.length, settings.dimension),
+      parse: (payload) => {
+        usage = readExternalTokenUsage(payload);
+        return validateEmbeddingPayload(payload, batch.length, settings.dimension);
+      },
     }));
+    return { vectors, usage };
   }
 }
 
@@ -294,6 +339,7 @@ export interface ExternalEmbeddingRuntimeDependencies {
   readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   readonly monitor?: ExternalInferenceMonitorLike | undefined;
+  readonly onCost?: import('./external-request.ts').ExternalProviderCostSink | undefined;
 }
 
 /**
@@ -309,6 +355,7 @@ export class ExternalEmbeddingRuntime extends ExternalProviderRuntime<SiliconFlo
       fetch: deps.fetch,
       sleep: deps.sleep,
       monitor: deps.monitor,
+      onCost: deps.onCost,
       credentialRef: SILICONFLOW_CREDENTIAL_REF,
       isEnabled: (config) => config.embeddingEnabled && config.externalInference,
       createProvider: (providerDeps) => new SiliconFlowEmbeddingProvider(providerDeps),

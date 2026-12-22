@@ -11,7 +11,27 @@ export const SILICONFLOW_CREDENTIAL_REF = 'SILICONFLOW_API_KEY';
 const CREDENTIAL_HEADER_PATTERN = /^[\x21-\x7e]+$/;
 const MODEL_PATTERN = /^[A-Za-z0-9._:/@+-]{1,200}$/;
 
-export type ExternalRequestKind = 'embedding' | 'rerank';
+export type ExternalRequestKind = 'embedding' | 'rerank' | 'decision';
+
+/** Content-free cost event for an external provider call (embedding/rerank adapters). */
+export interface ExternalProviderCostEvent {
+  readonly purpose: 'embedding' | 'rerank';
+  readonly provider: string;
+  readonly model: string;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly totalTokens: number | null;
+  readonly latencyMs: number;
+  readonly outcome: 'success' | 'failure' | 'timeout' | 'skipped' | 'degraded';
+  readonly errorCode: string | null;
+}
+export type ExternalProviderCostSink = (event: ExternalProviderCostEvent) => void;
+
+export interface ExternalTokenUsage {
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly totalTokens: number | null;
+}
 
 /** Common shape of the protocol-specific request errors; messages stay stable and content-free. */
 export interface ExternalRequestFailure extends Error {
@@ -38,6 +58,7 @@ export interface SiliconFlowProviderDependencies {
   readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   readonly monitor?: ExternalInferenceMonitorLike | undefined;
+  readonly onCost?: ExternalProviderCostSink | undefined;
 }
 
 export function normalizeExternalModel(value: unknown, fallback: string): string {
@@ -84,6 +105,24 @@ export function usageTotalTokens(payload: unknown): number | undefined {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
   }
   return undefined;
+}
+
+/** Read content-free token usage from provider responses; missing fields stay null, never fabricated zero. */
+export function readExternalTokenUsage(payload: unknown): ExternalTokenUsage {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { inputTokens: null, outputTokens: null, totalTokens: null };
+  }
+  const usage = (payload as { usage?: unknown }).usage;
+  if (usage === null || typeof usage !== 'object' || Array.isArray(usage)) {
+    return { inputTokens: null, outputTokens: null, totalTokens: null };
+  }
+  const record = usage as Record<string, unknown>;
+  const read = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null;
+  const inputTokens = read(record.input_tokens ?? record.inputTokens ?? record.prompt_tokens ?? record.promptTokens);
+  const outputTokens = read(record.output_tokens ?? record.outputTokens ?? record.completion_tokens ?? record.completionTokens);
+  const explicitTotal = read(record.total_tokens ?? record.totalTokens);
+  const totalTokens = explicitTotal ?? (inputTokens !== null && outputTokens !== null ? inputTokens + outputTokens : null);
+  return { inputTokens, outputTokens, totalTokens };
 }
 
 export interface SiliconFlowCredentialOptions<E extends ExternalRequestFailure> {
