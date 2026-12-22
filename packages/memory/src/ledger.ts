@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MemoryKind, MemoryStatus } from './contracts.ts';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 interface Migration {
   readonly version: number;
@@ -143,6 +143,45 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_commitment_evidence_evidence ON commitment_evidence(evidence_id);
     `,
   },
+  {
+    version: 4,
+    sql: `
+      CREATE TABLE task_experiences (
+        id TEXT PRIMARY KEY,
+        record_type TEXT NOT NULL DEFAULT 'task_experience',
+        layer TEXT NOT NULL DEFAULT 'history_candidate',
+        status TEXT NOT NULL DEFAULT 'candidate',
+        task_id TEXT NOT NULL,
+        project_id TEXT,
+        child_session_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        parent_session_id TEXT NOT NULL,
+        root_session_id TEXT NOT NULL,
+        root_turn INTEGER NOT NULL,
+        depth INTEGER NOT NULL DEFAULT 1,
+        stop_reason TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        result_summary TEXT NOT NULL,
+        validated_findings_json TEXT NOT NULL,
+        failure_modes_json TEXT NOT NULL,
+        lessons_json TEXT NOT NULL,
+        evidence_refs_json TEXT NOT NULL,
+        lineage_json TEXT NOT NULL,
+        promotion_method TEXT,
+        promoted_commitment_id TEXT,
+        promoted_at TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(child_session_id, run_id)
+      );
+      CREATE INDEX idx_task_experiences_task ON task_experiences(task_id, recorded_at);
+      CREATE INDEX idx_task_experiences_project ON task_experiences(project_id, recorded_at);
+      CREATE INDEX idx_task_experiences_child ON task_experiences(child_session_id, run_id);
+    `,
+  },
 ];
 
 export interface EvidenceRow {
@@ -212,6 +251,37 @@ export interface RevisionRow {
   readonly policy_id: string | null;
   readonly decision_code: string | null;
   readonly details_json: string | null;
+}
+
+export interface TaskExperienceRow {
+  readonly id: string;
+  readonly record_type: string;
+  readonly layer: string;
+  readonly status: string;
+  readonly task_id: string;
+  readonly project_id: string | null;
+  readonly child_session_id: string;
+  readonly run_id: string;
+  readonly provider: string;
+  readonly parent_session_id: string;
+  readonly root_session_id: string;
+  readonly root_turn: number;
+  readonly depth: number;
+  readonly stop_reason: string;
+  readonly outcome: string;
+  readonly result_summary: string;
+  readonly validated_findings_json: string;
+  readonly failure_modes_json: string;
+  readonly lessons_json: string;
+  readonly evidence_refs_json: string;
+  readonly lineage_json: string;
+  readonly promotion_method: string | null;
+  readonly promoted_commitment_id: string | null;
+  readonly promoted_at: string | null;
+  readonly started_at: string;
+  readonly ended_at: string;
+  readonly recorded_at: string;
+  readonly updated_at: string;
 }
 
 export interface SkillRow {
@@ -402,6 +472,68 @@ export class MemoryLedger {
       INSERT INTO extraction_runs(run_key, session_id, turn, status, created_at, evidence_count, candidate_count)
       VALUES (?, ?, ?, 'completed', ?, ?, ?)
     `).run(runKey, sessionId, turn, createdAt, evidenceCount, candidateCount);
+  }
+
+  insertTaskExperience(row: TaskExperienceRow): boolean {
+    const result = this.db.prepare(`
+      INSERT OR IGNORE INTO task_experiences(
+        id, record_type, layer, status, task_id, project_id, child_session_id, run_id, provider,
+        parent_session_id, root_session_id, root_turn, depth, stop_reason, outcome, result_summary,
+        validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json,
+        promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.id, row.record_type, row.layer, row.status, row.task_id, row.project_id, row.child_session_id,
+      row.run_id, row.provider, row.parent_session_id, row.root_session_id, row.root_turn, row.depth,
+      row.stop_reason, row.outcome, row.result_summary, row.validated_findings_json,
+      row.failure_modes_json, row.lessons_json, row.evidence_refs_json, row.lineage_json,
+      row.promotion_method, row.promoted_commitment_id, row.promoted_at, row.started_at, row.ended_at,
+      row.recorded_at, row.updated_at,
+    );
+    return Number(result.changes) > 0;
+  }
+
+  getTaskExperience(id: string): TaskExperienceRow | undefined {
+    return this.db.prepare('SELECT * FROM task_experiences WHERE id = ?').get(id) as TaskExperienceRow | undefined;
+  }
+
+  getTaskExperienceByActivation(childSessionId: string, runId: string): TaskExperienceRow | undefined {
+    return this.db.prepare(
+      'SELECT * FROM task_experiences WHERE child_session_id = ? AND run_id = ?',
+    ).get(childSessionId, runId) as TaskExperienceRow | undefined;
+  }
+
+  listTaskExperiences(): TaskExperienceRow[] {
+    return this.db.prepare(
+      'SELECT * FROM task_experiences ORDER BY recorded_at DESC, id ASC',
+    ).all() as unknown as TaskExperienceRow[];
+  }
+
+  updateTaskExperiencePromotion(
+    id: string,
+    status: string,
+    promotedCommitmentId: string,
+    promotionMethod: string,
+    promotedAt: string,
+  ): void {
+    this.db.prepare(`
+      UPDATE task_experiences
+      SET status = ?, promoted_commitment_id = ?, promotion_method = ?, promoted_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(status, promotedCommitmentId, promotionMethod, promotedAt, promotedAt, id);
+  }
+
+  countTaskExperiences(): { total: number; candidate: number; promoted: number } {
+    const rows = this.db.prepare('SELECT status, COUNT(*) AS n FROM task_experiences GROUP BY status').all() as unknown as { status: string; n: number }[];
+    let total = 0;
+    let candidate = 0;
+    let promoted = 0;
+    for (const row of rows) {
+      total += row.n;
+      if (row.status === 'candidate') candidate += row.n;
+      if (row.status === 'promoted') promoted += row.n;
+    }
+    return { total, candidate, promoted };
   }
 
   countCommitments(): { active: number; candidate: number; total: number } {
