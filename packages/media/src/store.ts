@@ -784,6 +784,15 @@ export interface MediaInspectBundle {
   readonly request: MediaRequestWrite | null;
 }
 
+/** SQLITE_BUSY (5) / SQLITE_LOCKED (6): a transient lock clash, not a write failure. */
+function isSqliteBusyError(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false;
+  const candidate = error as { readonly errcode?: unknown; readonly message?: unknown };
+  if (candidate.errcode === 5 || candidate.errcode === 6) return true;
+  const message = typeof candidate.message === 'string' ? candidate.message.toLowerCase() : '';
+  return message.includes('database is locked') || message.includes('database is busy');
+}
+
 function asNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number') return value;
   if (typeof value === 'bigint') return Number(value);
@@ -944,6 +953,7 @@ export class MediaStore {
       }
     } catch (error) {
       if (error instanceof MediaError) throw error;
+      if (isSqliteBusyError(error)) throw new MediaError('MEDIA_BUSY', 'media store is busy; retry the operation', { retryable: true });
       throw new MediaError('MEDIA_WRITE_FAILED', 'media store write failed', { cause: error });
     }
   }
@@ -957,6 +967,7 @@ export class MediaStore {
     try { return operation(); }
     catch (error) {
       if (error instanceof MediaError) throw error;
+      if (isSqliteBusyError(error)) throw new MediaError('MEDIA_BUSY', 'media store is busy; retry the operation', { retryable: true });
       throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media store read failed');
     }
   }

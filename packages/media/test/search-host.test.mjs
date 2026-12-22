@@ -59,7 +59,7 @@ test('media_search is callable through the real apply host tools seam with bound
     assert.equal(typeof searchTool, 'object');
     assert.equal(searchTool.name, 'media_search');
     assert.equal(searchTool.host, 'independent');
-    assert.equal(searchTool.isConcurrencySafe({}), true);
+    assert.equal(searchTool.isConcurrencySafe({}), false, 'search may lazily rebuild its derived index; never claim pure read-only concurrency safety');
     assert.doesNotMatch(searchTool.description, /NOT IMPLEMENTED/);
     assert.match(searchTool.description, /transcript/i);
     assert.ok(searchTool.description.length < 400);

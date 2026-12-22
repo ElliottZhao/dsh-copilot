@@ -110,7 +110,7 @@ test('registers exactly the five media tools with supported schemas, writes only
     }
     assert.equal(tools.get('media_open').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_overview').isConcurrencySafe({}), false);
-    assert.equal(tools.get('media_search').isConcurrencySafe({}), true);
+    assert.equal(tools.get('media_search').isConcurrencySafe({}), false, 'search may lazily rebuild its derived FTS/embedding index (a write), so it is not declared pure read-only');
     assert.equal(tools.get('media_read').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_inspect').isConcurrencySafe({}), false);
     assert.doesNotMatch(tools.get('media_search').description, /NOT IMPLEMENTED/);
