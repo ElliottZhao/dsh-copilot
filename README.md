@@ -49,8 +49,13 @@ pnpm dev         # 监听并运行 src/index.ts
 pnpm typecheck   # 用 tsc 做类型检查
 pnpm build       # 编译根 src/，并构建 packages/memory（pnpm --filter dsh-copilot-memory build）
 pnpm test        # 运行 packages/memory 的 node:test 契约/集成测试
+pnpm eval:memory # 运行固定离线记忆评测夹具（不访问网络/真实模型）
+pnpm bench:memory # 运行多轮自动召回/主动深查离线基准（不访问真实网络）
+pnpm eval:memory:real # 真实 DSH 两臂对比 harness：默认 preflight；--run 需隔离真实凭据
 pnpm start       # 运行编译后的 dist/index.js（需先 build）
 ```
+
+- 评测与预算标定（工单 #15）：固定离线夹具、多轮离线基准（默认保留可配置 800ms/3000ms fail-open 预算）、真实 DSH 两臂对比 harness（当前环境缺少真实模型凭据，报告中明确 blocked，不伪造结果）与未验证限制见 [docs/implementation/ticket-15-eval-calibration.md](docs/implementation/ticket-15-eval-calibration.md)。
 
 - 入口源码在 [`src/index.ts`](src/index.ts)，目前是空实现的 Cordis 插件入口；`pnpm build` 后安装或运行。
 - 独立插件包放在 `packages/<name>/`，pnpm 会自动纳入 workspace；记忆子包为 `packages/memory`（包名 `dsh-copilot-memory`）。

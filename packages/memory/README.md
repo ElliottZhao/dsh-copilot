@@ -51,6 +51,8 @@ DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 
 ```
 
  凭据 `SILICONFLOW_API_KEY` 不在 Config 中；不要添加 `apiKey` 等明文字段；宿主 `ctx.llm` 默认路由也不需要额外 SiliconFlow 凭据。模型切换（model/dimension 变化）由 `loader/volatile-update` 触发 `setEmbeddingProvider` 全量重算且旧空间 stale；仅端点/超时/批大小/重试/开关变化不会 remount 或重复全量计算。`MemoryService.getStatus()` 的 `externalEmbedding`、`externalRerank`、`externalInference` 与 `retrieval.vectors` 给出只读运行状态。
+- 评测、基准与真实任务净收益门槛（工单 #15）：`eval/run.mjs` 运行固定夹具（`eval/fixtures/offline-eval.json`）覆盖冲突/过期/跨作用域/删除级联/中英检索/任务经验/编码任务 7 个场景；期望为字面真值并标注规格/术语/ADR/手工样例来源，驱动只经公共契约，使用确定性时钟、前缀计数 ID、固定 embedding/rerank/LLM 替身与技能发布器替身，数据库为真实临时 SQLite（FTS5 + 已加载 `sqlite-vec`），`globalThis.fetch` 离线守卫确保 0 网络。报告只含场景/检查/计数/别名字段并扫描夹具 denylist，不含秘密或记忆原文。`eval/benchmark.mjs` 做多轮自动召回（本地/混合向量）与主动深查基准及配置预算超时 fail-open 实测，支持 `--recall-budget-ms/--deep-budget-ms`；离线多轮结果保留暂定默认可配置预算 `recallBudgetMs: 800`、`deepSearchBudgetMs: 3000`（作为 fail-open 截止时间而非硬保证，生产默认注释与 ADR-0004/0005 已同步标定说明）。`eval/real-dsh.mjs` 提供真实 DSH 两任务（`eval/fixtures/real-tasks.json`）记忆开启 vs 无记忆基线对比 harness（隔离 `DSH_HOME`、`headless` profile、真实凭据 `DEEPSEEK_API_KEY` 缺失时只报告 `blocked`，不生成虚构 summary）；当前隔离环境无真实模型凭据，真实任务净收益仍待在该环境运行并记录。完整入口、实测数字、验收映射与未验证限制见 [工单 #15 实现说明](../../docs/implementation/ticket-15-eval-calibration.md)。
+
 - 可选宿主服务缺失时继续加载并进入明确降级状态（`getStatus().degraded` 与 `getStatus().services`）；设置页的暂停/恢复与索引维护在真实 DSH 0.3.0-rc.4 隔离 profile 中验证，证据见 [工单 #14 实现说明](../../docs/implementation/ticket-14-ops-recovery.md)。
 
 开发：
@@ -60,6 +62,9 @@ pnpm install
 pnpm --filter dsh-copilot-memory build
 pnpm --filter dsh-copilot-memory typecheck
 pnpm --filter dsh-copilot-memory test
+pnpm --filter dsh-copilot-memory eval -- --json
+pnpm --filter dsh-copilot-memory benchmark -- --json
+pnpm --filter dsh-copilot-memory eval:real -- --probe --json
 ```
 
 根 bundle 通过依赖声明和 `cordis.patch.yml` 暴露本行；本地安装先在仓库根运行 `pnpm install && pnpm build`，再用 DSH 的 Plugins > Add plugin / `dsh plugin --profile <name> add <repo>`。宿主接缝与验证记录见 `docs/implementation/ticket-2-host-integration.md`。

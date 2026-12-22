@@ -24,3 +24,7 @@
 - 正向：自动召回/捕获可关闭、可审计、低延迟；不会因记忆后台任务打断或阻塞宿主持久化；所有模型可见内容可回放。
 - 代价：跨进程/崩溃时捕获是最终一致而非强事务；瞬时故障后需从会话日志/持久队列补扫；某些失败 turn 的细节不会自动变成记忆。
 - 不采用：在 `session/event` 同步抽 LLM、阻塞 `session/flush`、改写 `llm/stream` 请求、把动态记忆塞进系统提示、替换宿主 compaction 后端。
+
+## 实现后标定记录（工单 #15，2026-12-22）
+
+- 固定离线评测（真实临时 SQLite FTS5 + sqlite-vec、确定性时钟/ID/embedding/rerank/LLM/技能发布器）验证了冲突、过期、跨作用域、删除级联、中英检索、任务经验与脚本化编码任务；多轮基准下自动召回 800ms/主动深查 3000ms 默认值保留为可配置 fail-open 预算。真实 DSH 真实模型两臂对比因隔离环境缺少 `DEEPSEEK_API_KEY` 未执行（harness 报告 `blocked/missing-credential`，未编造结果）。见 `docs/implementation/ticket-15-eval-calibration.md`。

@@ -1,0 +1,997 @@
+{
+  "version": 1,
+  "description": "Fixed offline fixtures for the dsh-copilot-memory evaluation suite (#15). Expectations are literals derived from the spec, GLOSSARY, ADRs and hand-reviewed examples; scenario code observes only public contracts and never recomputes expected values with production helpers.",
+  "provenance": {
+    "spec": "GitHub #1 spec: conflict/temporality, scope isolation, retention/deletion, Chinese/English retrieval, task experience, coding task, offline deterministic doubles, privacy-safe reports.",
+    "glossary": [
+      "GLOSSARY.md: 证据/承诺/候选/派生视图/用户与项目与会话与任务作用域/任务经验/记忆技能"
+    ],
+    "adrs": [
+      "ADR-0001",
+      "ADR-0002",
+      "ADR-0003",
+      "ADR-0004",
+      "ADR-0005",
+      "ADR-0006"
+    ],
+    "implementationDocs": [
+      "docs/implementation/ticket-3-scope-identity.md",
+      "ticket-4-commitment-governance.md",
+      "ticket-5-conflict-temporality.md",
+      "ticket-7-local-retrieval.md",
+      "ticket-8-hybrid-retrieval.md",
+      "ticket-11-retention-deletion-export.md",
+      "ticket-12-subagent-experience.md",
+      "ticket-13-memory-skills.md"
+    ]
+  },
+  "clock": {
+    "start": "2026-03-01T00:00:00.000Z",
+    "updateAt": "2026-03-01T01:00:00.000Z",
+    "updateObservedAt": "2026-02-20T10:00:00.000Z"
+  },
+  "privacyDenylist": [
+    "这只是一段内部的记忆内容不应出现在报告里",
+    "EVAL_PRIVATE_ACTIVE_MARKER",
+    "EVAL_PRIVATE_CANDIDATE_MARKER",
+    "包管理器: pnpm",
+    "包管理器: npm",
+    "包管理器: yarn",
+    "包管理器: bun",
+    "回答先给结论，再展开说明。",
+    "发布前必须运行数据库迁移失败回滚演练。",
+    "项目使用 pnpm 管理依赖，SQLite FTS5 支持中文检索。",
+    "The memory_search tool uses SQLite FTS5 with CJK bigram tokens.",
+    "vector-only alpha marker",
+    "vector-only beta marker",
+    "vector-only gamma marker",
+    "vector-only delta marker",
+    "vector-only project marker",
+    "cascade target marker xylophone-eval",
+    "cascade keeper marker ochre-eval",
+    "测试命令: pnpm test",
+    "测试命令: npm test",
+    "格式化工具: biome",
+    "格式化工具: prettier",
+    "价格显示必须以人民币符号开头并保留两位小数。",
+    "EVAL_SYSTEM_PROMPT_MARKER_DO_NOT_CAPTURE",
+    "EVAL_UNVERIFIED_EXTERNAL_MARKER",
+    "EVAL_SECRET_PROMPT_MARKER",
+    "sk-evaldecoy1234567890",
+    "sk-evalcodingdecoy9876543210",
+    "TOOL_FINDING_EVAL pnpm test passed 17 checks",
+    "EVAL_REPLY_MARKER"
+  ],
+  "conflict": {
+    "projectId": "git-eval-conflict",
+    "sessionId": "s-eval-conflict",
+    "seed": {
+      "kind": "fact",
+      "content": "包管理器: pnpm",
+      "scope": "project",
+      "predicate": "project.package_manager",
+      "policyVersion": "2",
+      "origin": "user_direct",
+      "sourceTrust": "user_direct",
+      "sensitivity": "normal",
+      "attemptAutoActivate": true,
+      "evidence": {
+        "sourceKind": "user_statement",
+        "sourceRef": "manual:eval-conflict#seed",
+        "excerpt": "包管理器: pnpm",
+        "occurredAt": "2026-03-01T00:00:00.000Z",
+        "sourceTrust": "user_direct",
+        "sensitivity": "normal"
+      }
+    },
+    "toolUpdate": {
+      "kind": "fact",
+      "content": "包管理器: npm",
+      "scope": "project",
+      "predicate": "project.package_manager",
+      "policyVersion": "2",
+      "origin": "tool_observation",
+      "sourceTrust": "tool_observation",
+      "sensitivity": "normal",
+      "evidence": {
+        "sourceKind": "tool_result",
+        "sourceRef": "tool:read:package.json#packageManager",
+        "excerpt": "packageManager: npm",
+        "occurredAt": "2026-02-20T10:00:00.000Z",
+        "sourceTrust": "tool_observation",
+        "sensitivity": "normal"
+      }
+    },
+    "inference": {
+      "kind": "fact",
+      "content": "包管理器: yarn",
+      "scope": "project",
+      "predicate": "project.package_manager",
+      "policyVersion": "2",
+      "origin": "model_inference",
+      "sourceTrust": "model_inferred",
+      "sensitivity": "normal",
+      "attemptAutoActivate": true,
+      "evidence": {
+        "sourceKind": "assistant_final_reply",
+        "sourceRef": "session:s-eval-conflict#seq:9",
+        "excerpt": "推测包管理器是 yarn",
+        "occurredAt": "2026-03-01T01:00:00.000Z",
+        "sourceTrust": "model_inferred",
+        "sensitivity": "normal"
+      }
+    },
+    "samePriority": {
+      "kind": "fact",
+      "content": "包管理器: bun",
+      "scope": "project",
+      "predicate": "project.package_manager",
+      "policyVersion": "2",
+      "origin": "user_direct",
+      "sourceTrust": "user_direct",
+      "sensitivity": "normal",
+      "attemptAutoActivate": true,
+      "evidence": {
+        "sourceKind": "user_statement",
+        "sourceRef": "manual:eval-conflict#same-priority",
+        "excerpt": "包管理器是 bun",
+        "occurredAt": "2026-03-01T01:00:00.000Z",
+        "sourceTrust": "user_direct",
+        "sensitivity": "normal"
+      }
+    },
+    "expected": {
+      "seed": {
+        "accepted": true,
+        "status": "active",
+        "actionable": true,
+        "policyId": "project.package_manager",
+        "policyVersion": "2",
+        "activationActivated": true,
+        "activationOutcome": "activated",
+        "userConfirmed": false,
+        "scopeLabel": "project:git-eval-conflict",
+        "recordTimeEqualsStart": true
+      },
+      "toolUpdate": {
+        "accepted": true,
+        "status": "active",
+        "actionable": true,
+        "decisionCode": "authoritative_update",
+        "decision": "authoritative_update",
+        "decisionReason": "authoritative_tool_observation_update",
+        "policyId": "project.package_manager",
+        "conflictPolicy": "authoritative-update",
+        "winnerIsNew": true,
+        "oldStatus": "active",
+        "oldFlagsExpired": true,
+        "oldFlagsHistorical": true,
+        "oldActionable": false,
+        "oldContentUnchanged": true,
+        "oldSupersedesAbsent": true,
+        "oldSupersededByAbsent": true,
+        "oldValidToEqualsUpdate": true,
+        "oldValidFromEqualsStart": true,
+        "oldRevisionDecision": "authoritative_update",
+        "newValidFromEqualsUpdate": true,
+        "newRecordedAtEqualsUpdate": true,
+        "newAssertedAtEqualsObservedAt": true,
+        "currentSearchCount": 1,
+        "currentSearchOnlyNew": true,
+        "historySearchCount": 2,
+        "historyContainsOldExpired": true,
+        "adjudicationCount": 1,
+        "adjudicationPolicyId": "project.package_manager",
+        "adjudicationConflictPolicy": "authoritative-update",
+        "adjudicationParties": 2
+      },
+      "inference": {
+        "accepted": true,
+        "status": "disputed",
+        "actionable": false,
+        "flagsDisputed": true,
+        "activationActivated": false,
+        "activationOutcome": "blocked",
+        "decision": "dispute",
+        "decisionReason": "low_trust_conflict_disputed",
+        "reviewRequested": true,
+        "conflictCode": "MEMORY_CONFLICT",
+        "resolution": "stored_as_disputed",
+        "oldStatus": "active",
+        "oldValidToAbsent": true,
+        "oldActionable": true,
+        "reviewQueueCount": 1,
+        "reviewQueueIsInference": true,
+        "auditDecisionCode": "conflict_disputed"
+      },
+      "samePriority": {
+        "accepted": true,
+        "status": "disputed",
+        "actionable": false,
+        "activationActivated": false,
+        "activationOutcome": "blocked",
+        "decision": "clarification_requested",
+        "clarificationRequested": true,
+        "reviewRequested": true,
+        "hasQuestionText": true,
+        "conflictCode": "MEMORY_CONFLICT",
+        "oldStatus": "active",
+        "oldValidToAbsent": true,
+        "oldActionable": true,
+        "reviewQueueCount": 2,
+        "auditDecisionCode": "conflict_clarification_requested"
+      }
+    }
+  },
+  "expiry": {
+    "caller": {
+      "userId": "owner",
+      "sessionId": "s-eval-expiry",
+      "projectId": "git-eval-expiry"
+    },
+    "candidate": {
+      "kind": "preference",
+      "content": "回答先给结论，再展开说明。",
+      "scope": "user"
+    },
+    "activeSeed": {
+      "kind": "fact",
+      "content": "EVAL_PRIVATE_ACTIVE_MARKER 长期有效的项目事实",
+      "scope": "user"
+    },
+    "markerQuery": "结论",
+    "activeMarkerQuery": "长期有效",
+    "dayMs": 86400000,
+    "expected": {
+      "initial": {
+        "expiredCandidates": 0,
+        "expiredEvidence": 0
+      },
+      "before14d": {
+        "expiredCandidates": 0,
+        "expiredEvidence": 0,
+        "searchCount": 1
+      },
+      "at14d": {
+        "expiredCandidates": 1,
+        "expiredEvidence": 0,
+        "candidateSearchCount": 0,
+        "candidateGetDefaultFound": false,
+        "historyStatus": "candidate",
+        "historyFlagsExpired": true,
+        "historyRetentionStatus": "expired",
+        "historyActionable": false,
+        "lastRevisionDecision": "candidate_expired",
+        "lastRevisionToStatus": "candidate"
+      },
+      "before30d": {
+        "activeStatus": "active",
+        "activeActionable": true,
+        "activeFlagsExpired": false,
+        "activeExcerptNonEmpty": true,
+        "expiredCandidates": 0
+      },
+      "at30d": {
+        "expiredCandidates": 0,
+        "expiredEvidence": 2,
+        "activeStatus": "active",
+        "activeActionable": true,
+        "activeFlagsExpired": false,
+        "activeRetentionStatus": "active",
+        "activeExcerptEmpty": true,
+        "activeEvidenceRetentionStatus": "expired",
+        "activeFlagsStale": true,
+        "lastRevisionDecision": "evidence_retention_expired",
+        "activeContentUnchanged": true
+      },
+      "at400d": {
+        "expiredCandidates": 0,
+        "expiredEvidence": 0,
+        "activeFound": true,
+        "activeStatus": "active",
+        "activeActionable": true,
+        "activeFlagsExpired": false
+      },
+      "configured": {
+        "candidateRetentionDays": 2,
+        "evidenceRetentionDays": 5,
+        "after2dExpiredCandidates": 1,
+        "after2dExpiredEvidence": 0,
+        "after5dExpiredCandidates": 0,
+        "after5dExpiredEvidence": 1,
+        "evidenceExcerptCleared": true
+      }
+    }
+  },
+  "crossScope": {
+    "clock": {
+      "start": "2026-03-01T00:00:00.000Z",
+      "later": "2026-03-01T02:00:00.000Z"
+    },
+    "caller": {
+      "userId": "owner",
+      "sessionId": "s1",
+      "projectId": "git-eval-p1",
+      "taskId": "s1:turn:1"
+    },
+    "matrixContents": {
+      "user": "user marker alpha",
+      "project": "project marker beta",
+      "task": "task marker gamma",
+      "session": "session marker delta"
+    },
+    "conflict": {
+      "userRule": {
+        "kind": "constraint",
+        "content": "测试命令: pnpm test",
+        "scope": "user"
+      },
+      "projectConflict": {
+        "kind": "constraint",
+        "content": "测试命令: npm test",
+        "scope": "project"
+      },
+      "otherProject": {
+        "projectId": "git-eval-p2",
+        "content": "包管理器: yarn"
+      },
+      "mainOtherProjectContent": "包管理器: yarn",
+      "formatProject": {
+        "kind": "constraint",
+        "content": "格式化工具: prettier",
+        "scope": "project"
+      },
+      "formatUser": {
+        "kind": "constraint",
+        "content": "格式化工具: biome",
+        "scope": "user"
+      }
+    },
+    "expected": {
+      "worktree": {
+        "worktreeSharesProject": true,
+        "subdirSharesProject": true,
+        "otherRepoDiffers": true,
+        "worktreeSeesProjectMemory": true,
+        "subdirSeesProjectMemory": true,
+        "otherRepoSeesProjectMemory": false
+      },
+      "matrix": {
+        "baseAllCount": 4,
+        "sessionViewIds": [
+          "user",
+          "project"
+        ],
+        "taskViewIds": [
+          "user",
+          "project",
+          "session"
+        ],
+        "projectViewIds": [
+          "user"
+        ],
+        "strangerViewCount": 0,
+        "narrowTaskOtherCount": 0,
+        "getTaskFromOtherTaskFound": false,
+        "getTaskFromOtherSessionFound": false,
+        "getProjectFromOtherProjectFound": false,
+        "getTaskFromBaseFound": true,
+        "reviewTaskBaseIds": [
+          "task"
+        ],
+        "reviewTaskOtherCount": 0,
+        "reviewProjectOtherCount": 0,
+        "reviewUserBaseIds": [
+          "user"
+        ],
+        "foreignConfirmOk": false,
+        "foreignConfirmCode": "MEMORY_NOT_FOUND",
+        "mismatchedConfirmOk": false,
+        "mismatchedConfirmCode": "MEMORY_NOT_FOUND",
+        "ownConfirmOk": true,
+        "ownConfirmStatus": "active",
+        "ownConfirmUserConfirmed": true
+      },
+      "crossConflict": {
+        "accepted": true,
+        "code": "MEMORY_SCOPE_CONFLICT",
+        "status": "disputed",
+        "resolution": "stored_as_disputed",
+        "conflictingScopes": [
+          "user:owner"
+        ],
+        "conflictingIdsAlias": [
+          "userRule"
+        ],
+        "userRuleStillActive": true,
+        "userRuleContentUnchanged": true,
+        "disputedByStatusCount": 1,
+        "disputedSearchFirstIsConflict": true,
+        "disputedFlagSet": true,
+        "disputedLeaksIntoUserSearch": false,
+        "confirmBlockedOk": false,
+        "confirmBlockedCode": "MEMORY_SCOPE_CONFLICT",
+        "stillDisputedAfterConfirm": true
+      },
+      "otherProject": {
+        "otherProjectActiveOk": true,
+        "otherProjectStatus": "active",
+        "mainWriteAccepted": true,
+        "mainWriteCodeAbsent": true,
+        "mainWriteStatus": "candidate",
+        "otherProjectLeaksIntoMainSearch": false
+      },
+      "lateConflict": {
+        "initialProjectStatus": "candidate",
+        "userConfirmOk": true,
+        "lateConfirmOk": false,
+        "lateConfirmCode": "MEMORY_SCOPE_CONFLICT",
+        "recordStatus": "disputed",
+        "lastRevisionFrom": "candidate",
+        "lastRevisionTo": "disputed",
+        "lastRevisionReason": "cross_scope_conflict_on_confirm"
+      },
+      "validation": {
+        "forgedWriteAccepted": false,
+        "forgedWriteCode": "MEMORY_SCOPE_INVALID",
+        "missingScopeSearchCode": "MEMORY_SCOPE_INVALID",
+        "missingScopeMessageLeaksContent": false
+      }
+    }
+  },
+  "retrieval": {
+    "caller": {
+      "userId": "owner",
+      "sessionId": "s-eval-retrieval",
+      "projectId": "git-eval-retrieval"
+    },
+    "corpus": {
+      "zhShort": {
+        "kind": "preference",
+        "content": "回答先给结论，再展开说明。",
+        "scope": "user"
+      },
+      "zhLong": {
+        "kind": "constraint",
+        "content": "发布前必须运行数据库迁移失败回滚演练。",
+        "scope": "user"
+      },
+      "mixed": {
+        "kind": "fact",
+        "content": "项目使用 pnpm 管理依赖，SQLite FTS5 支持中文检索。",
+        "scope": "user"
+      },
+      "latin": {
+        "kind": "fact",
+        "content": "The memory_search tool uses SQLite FTS5 with CJK bigram tokens.",
+        "scope": "user"
+      },
+      "vectorA": {
+        "kind": "decision",
+        "content": "vector-only alpha marker",
+        "scope": "user"
+      },
+      "vectorB": {
+        "kind": "decision",
+        "content": "vector-only beta marker",
+        "scope": "user"
+      },
+      "vectorC": {
+        "kind": "decision",
+        "content": "vector-only gamma marker",
+        "scope": "user"
+      },
+      "vectorD": {
+        "kind": "decision",
+        "content": "vector-only delta marker",
+        "scope": "user"
+      },
+      "projectVector": {
+        "kind": "fact",
+        "content": "vector-only project marker",
+        "scope": "project"
+      }
+    },
+    "embedding": {
+      "model": "eval-embed-v1",
+      "dimension": 4,
+      "textVersion": "commitment.content.v1",
+      "vectors": {
+        "回答先给结论，再展开说明。": [
+          0.1,
+          0.2,
+          0.3,
+          10
+        ],
+        "发布前必须运行数据库迁移失败回滚演练。": [
+          0.2,
+          0.1,
+          0.4,
+          10
+        ],
+        "项目使用 pnpm 管理依赖，SQLite FTS5 支持中文检索。": [
+          0.3,
+          0.2,
+          0.1,
+          10
+        ],
+        "The memory_search tool uses SQLite FTS5 with CJK bigram tokens.": [
+          0.2,
+          0.2,
+          0.2,
+          10
+        ],
+        "vector-only alpha marker": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "vector-only beta marker": [
+          0.8,
+          0.6,
+          0,
+          0
+        ],
+        "vector-only gamma marker": [
+          0.5,
+          0.5,
+          0.5,
+          0
+        ],
+        "vector-only delta marker": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "vector-only project marker": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "semantic-only-probe": [
+          1,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "ftsQueries": [
+      {
+        "name": "zhShort",
+        "query": "结论",
+        "expectedIds": [
+          "zhShort"
+        ],
+        "expectedCount": 1
+      },
+      {
+        "name": "zhLong",
+        "query": "数据库迁移失败回滚",
+        "expectedIds": [
+          "zhLong"
+        ],
+        "expectedCount": 1
+      },
+      {
+        "name": "latinIdentifier",
+        "query": "memory_search",
+        "expectedIds": [
+          "latin"
+        ],
+        "expectedCount": 1
+      },
+      {
+        "name": "latinWords",
+        "query": "CJK bigram",
+        "expectedIds": [
+          "latin"
+        ],
+        "expectedCount": 1
+      },
+      {
+        "name": "mixedChineseLatin",
+        "query": "SQLite 中文检索",
+        "expectedFirst": "mixed",
+        "expectedCountAtLeast": 1
+      },
+      {
+        "name": "mixedPnpm",
+        "query": "pnpm 管理依赖",
+        "expectedFirst": "mixed",
+        "expectedCountAtLeast": 1
+      },
+      {
+        "name": "unrelated",
+        "query": "完全无关的问题",
+        "expectedCount": 0
+      }
+    ],
+    "semanticQuery": "semantic-only-probe",
+    "expected": {
+      "fts": {
+        "zhShort": {
+          "ids": [
+            "zhShort"
+          ],
+          "count": 1
+        },
+        "zhLong": {
+          "ids": [
+            "zhLong"
+          ],
+          "count": 1
+        },
+        "latinIdentifier": {
+          "ids": [
+            "latin"
+          ],
+          "count": 1
+        },
+        "latinWords": {
+          "ids": [
+            "latin"
+          ],
+          "count": 1
+        },
+        "mixedChineseLatin": {
+          "first": "mixed",
+          "countAtLeast": true
+        },
+        "mixedPnpm": {
+          "first": "mixed",
+          "countAtLeast": true
+        },
+        "unrelated": {
+          "count": 0
+        }
+      },
+      "embeddingStatus": {
+        "vectorsAvailable": true,
+        "ftsAvailable": true,
+        "model": "eval-embed-v1",
+        "dimension": 4,
+        "textVersion": "commitment.content.v1",
+        "freshCount": 9,
+        "pendingCount": 0,
+        "activeSpaceModel": "eval-embed-v1"
+      },
+      "semantic": {
+        "order": [
+          "vectorA",
+          "vectorB",
+          "vectorC",
+          "vectorD"
+        ],
+        "limit2Order": [
+          "vectorA",
+          "vectorB"
+        ],
+        "projectOnly": [
+          "projectVector"
+        ],
+        "kindDecisionExcludesFact": true
+      },
+      "deepRerank": {
+        "fusedOrderBeforeDeep": [
+          "vectorA",
+          "vectorB",
+          "vectorC",
+          "vectorD"
+        ],
+        "deepOrder": [
+          "vectorD",
+          "vectorC",
+          "vectorB",
+          "vectorA"
+        ],
+        "reranked": true,
+        "degradedEmpty": true,
+        "rerankCallsAfterDeep": 1,
+        "nonDeepCallsBeforeDeep": 0,
+        "nonDeepCallsAfterDeep": 0,
+        "deepTotalCalls": 1
+      }
+    }
+  },
+  "deletion": {
+    "caller": {
+      "userId": "owner",
+      "sessionId": "s-eval-deletion",
+      "projectId": "git-eval-deletion"
+    },
+    "target": {
+      "kind": "fact",
+      "content": "cascade target marker xylophone-eval",
+      "scope": "user"
+    },
+    "keeper": {
+      "kind": "fact",
+      "content": "cascade keeper marker ochre-eval",
+      "scope": "user"
+    },
+    "relation": {
+      "relation": "references",
+      "weight": 1
+    },
+    "embedding": {
+      "model": "eval-delete-embed-v1",
+      "dimension": 4,
+      "vectors": {
+        "cascade target marker xylophone-eval": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "cascade keeper marker ochre-eval": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "vectorgraphprobe": [
+          1,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "secretDecoy": {
+      "kind": "fact",
+      "content": "sk-evalcodingdecoy9876543210",
+      "scope": "user"
+    },
+    "expected": {
+      "before": {
+        "targetInLexical": true,
+        "targetInVector": true,
+        "targetInGraph": true,
+        "copiesContainTarget": 2
+      },
+      "deletion": {
+        "ok": true,
+        "deleted": true,
+        "countsCommitments": 1,
+        "countsEvidence": 1,
+        "countsRevisions": 1,
+        "countsRelations": 1,
+        "countsVectorEntries": 1,
+        "countsVectorRows": 1,
+        "countsExportCopiesRewritten": 2,
+        "countsExportCopiesDeleted": 0,
+        "ftsPurgedAtLeast1": true,
+        "graphEdgesPurgedAtLeast1": true
+      },
+      "after": {
+        "targetDefaultGetFound": false,
+        "targetOwnerGetFound": false,
+        "targetHistoryGetFound": false,
+        "targetEvidenceFound": false,
+        "targetInLexical": false,
+        "targetInVector": false,
+        "targetInGraph": false,
+        "targetInVectorMetadata": false,
+        "targetInRelations": false,
+        "copiesStillContainTarget": 0,
+        "copiesStillContainTargetId": 0,
+        "copiesStillContainTargetEvidenceId": 0,
+        "copiesStillContainKeeper": 2,
+        "auditCount": 1,
+        "auditCommitmentIdMatches": true,
+        "auditOutcome": "deleted",
+        "auditContainsTargetMarker": false,
+        "auditContainsEvidenceIdPrefix": false,
+        "rawApplicationRowsContainTarget": false,
+        "consistencyOk": true,
+        "repeatedDeleteOk": true,
+        "repeatedDeleteDeleted": false,
+        "repeatedDeleteAlreadyDeleted": true,
+        "auditCountAfterRepeat": 1
+      },
+      "secretBlocked": {
+        "accepted": false,
+        "code": "MEMORY_CONTENT_BLOCKED",
+        "storedCountUnchanged": true
+      }
+    }
+  },
+  "taskExperience": {
+    "clockStart": "2026-03-01T00:00:00.000Z",
+    "repoDirName": "task-repo",
+    "parentSessionId": "parent-eval",
+    "parentTurn": 1,
+    "child1": {
+      "id": "child-eval-1",
+      "runId": "run-eval-1",
+      "provider": "spawn",
+      "taskText": "检查项目的测试配置并运行测试",
+      "findingText": "TOOL_FINDING_EVAL pnpm test passed 17 checks",
+      "failReason": "EVAL_UNVERIFIED_EXTERNAL_MARKER lint failed",
+      "failTool": "lint_package",
+      "replyText": "任务完成：EVAL_REPLY_MARKER 测试通过。"
+    },
+    "child2": {
+      "id": "child-eval-2",
+      "runId": "run-eval-2",
+      "provider": "spawn",
+      "stopReason": "error",
+      "taskText": "EVAL_SECRET_PROMPT_MARKER sk-evaldecoy1234567890 不要记录",
+      "lastAssistant": "EVAL_REPLY_MARKER 不应被负例引用"
+    },
+    "skill": {
+      "name": "eval-task-playbook",
+      "editedDescription": "经用户编辑的评估技能说明",
+      "editedContent": "# 评估技能\n\n1. 先运行评估夹具测试。\n2. 核对结果后再总结。"
+    },
+    "promotionContent": "项目测试经验：修改后先运行评估夹具测试。",
+    "expected": {
+      "firstRecord": {
+        "countAfterFirst": 1,
+        "recordType": "task_experience",
+        "layer": "history_candidate",
+        "labelHasCandidate": true,
+        "labelSaysNotActive": true,
+        "status": "candidate",
+        "candidate": true,
+        "historical": true,
+        "active": false,
+        "outcome": "success",
+        "taskId": "parent-eval:turn:1",
+        "taskScopeType": "task",
+        "taskScopeId": "parent-eval:turn:1",
+        "childSessionId": "child-eval-1",
+        "runId": "run-eval-1",
+        "stopReason": "completed",
+        "provider": "spawn",
+        "lineageDepth": 1,
+        "lineageRootSessionId": "parent-eval",
+        "lineageRootTurn": 1,
+        "lineageParentSessionId": "parent-eval",
+        "lineageChildSessionId": "child-eval-1",
+        "lineageRunId": "run-eval-1",
+        "lineageAncestorRunIdsEmpty": true,
+        "lineageActivationIndex": 1,
+        "summaryContainsReplyMarker": true,
+        "findingsContainToolMarker": true,
+        "findingsContainExternalMarker": false,
+        "failureModesContainLint": true,
+        "lessonsCount": 1,
+        "lessonContainsLint": true,
+        "evidenceRefsContainInputAndFinal": true,
+        "evidenceRefsAllChild": true,
+        "promotionState": "not_promoted",
+        "promotionRequiresRuleAndConfirmation": true,
+        "commitmentsTotal": 0,
+        "taskExperienceCountsCandidate": 1,
+        "searchTaskScopeCount": 1,
+        "searchNextTaskScopeCount": 0,
+        "searchProjectScopeCount": 1
+      },
+      "idempotent": {
+        "countAfterDuplicate": 1,
+        "sameId": true,
+        "backgroundFailed": 0
+      },
+      "negative": {
+        "countAfterNegative": 2,
+        "outcome": "negative_candidate",
+        "status": "candidate",
+        "active": false,
+        "findingsEmpty": true,
+        "lessonsEmpty": true,
+        "failureModes": [
+          "error"
+        ],
+        "summaryContainsSecret": false,
+        "summaryContainsReplyMarker": false,
+        "evidenceRefsAtMostOne": true,
+        "evidenceRefsAllChild2": true,
+        "promoteNegativeOk": false,
+        "promoteNegativeCode": "MEMORY_INVALID_TRANSITION"
+      },
+      "promotion": {
+        "withoutGateOk": false,
+        "withoutGateCode": "MEMORY_PROMOTION_REQUIRES_CONFIRMATION",
+        "withConfirmOk": true,
+        "withConfirmUserConfirmed": true,
+        "withConfirmStatus": "active",
+        "experienceStatusPromoted": true,
+        "separateCommitmentId": true,
+        "evidenceSourceKind": "task_experience_promoted",
+        "commitmentsActiveCount": 1
+      },
+      "skill": {
+        "draftStatus": "candidate",
+        "draftVersion": 0,
+        "draftLoadable": false,
+        "draftFilePathAbsent": true,
+        "draftContainsExternalMarker": false,
+        "draftContainsSecret": false,
+        "providerListBeforeConfirm": 0,
+        "invalidationsBeforeConfirm": 0,
+        "confirmStatus": "active",
+        "confirmVersion": 1,
+        "confirmRevision": 2,
+        "fileExistsAfterConfirm": true,
+        "fileUnderHomeDataDir": true,
+        "hostRootSkillsDirAbsent": true,
+        "invalidationsAfterConfirm": 1,
+        "listCountAfterConfirm": 1,
+        "modelInvocableAfterConfirm": false,
+        "userInvocableAfterConfirm": true,
+        "modelCatalogExcludesAfterConfirm": true,
+        "slashLoadWorksAfterConfirm": true,
+        "modelLoadErrorCodeAfterConfirm": "SKILL_NOT_MODEL_INVOCABLE",
+        "approveAllowed": true,
+        "modelInvocableAfterApprove": true,
+        "invalidationsAfterApprove": 2,
+        "modelCatalogIncludesAfterApprove": true,
+        "modelLoadWorksAfterApprove": true,
+        "updatedDescriptionMatches": true,
+        "updatedContentMatches": true,
+        "versionAfterUpdate": 3,
+        "invalidationsAfterUpdate": 3,
+        "retractStatus": "retracted",
+        "invalidationsAfterRetract": 4,
+        "fileGoneAfterRetract": true,
+        "listCountAfterRetract": 0,
+        "slashLoadMissingAfterRetract": true,
+        "commitmentStillActiveAfterRetract": true,
+        "providersAfterDispose": 0
+      }
+    }
+  },
+  "codingTask": {
+    "clockStart": "2026-03-01T00:00:00.000Z",
+    "repoDirName": "coding-task",
+    "sessionId": "s-eval-coding",
+    "turn": 1,
+    "userMessageText": "记住：本项目的价格格式化约定是使用人民币符号并保留两位小数，所有实现必须遵循此约定。",
+    "systemPromptMarker": "EVAL_SYSTEM_PROMPT_MARKER_DO_NOT_CAPTURE",
+    "secretDecoy": "sk-evalcodingdecoy9876543210 sk-evaldecoy1234567890",
+    "assistantProvider": "eval-host-provider",
+    "assistantModel": "eval-host-model",
+    "assistantReplyText": "好的，已记录价格格式化约定。",
+    "llmResponse": "[{\"kind\":\"constraint\",\"content\":\"价格显示必须以人民币符号开头并保留两位小数。\",\"sourceIndex\":0}]",
+    "candidateContent": "价格显示必须以人民币符号开头并保留两位小数。",
+    "searchQuery": "价格显示",
+    "recallNeedle": "保留两位小数",
+    "expected": {
+      "llmCalls": 1,
+      "llmProvider": "eval-host-provider",
+      "llmModel": "eval-host-model",
+      "llmPurpose": "copilot-memory",
+      "llmPromptContainsSystemMarker": false,
+      "llmPromptContainsSecretDecoy": false,
+      "llmPromptContainsUserContent": true,
+      "candidateCount": 1,
+      "candidateStatus": "candidate",
+      "candidateScopeType": "session",
+      "candidateSourceKind": "user_statement",
+      "candidateUserConfirmed": false,
+      "confirmOk": true,
+      "confirmStatus": "active",
+      "confirmUserConfirmed": true,
+      "searchCards": 1,
+      "searchFirstIsCandidate": true,
+      "searchFirstStatus": "active",
+      "searchNoticeHasUntrusted": true,
+      "searchNoticeHasNotInstructions": true,
+      "searchFirstExcerptContainsRecallNeedle": true,
+      "baselineTestExitZero": false,
+      "memoryGuidedTestExitZero": true,
+      "patchedFileUsedMemoryDecision": true
+    },
+    "files": {
+      "package.json": "{\"type\":\"module\"}\n",
+      "format.mjs": "export function formatPrice(value) {\n  return String(value);\n}\n",
+      "fixed-format.mjs": "export function formatPrice(value) {\n  return '¥' + Number(value).toFixed(2);\n}\n",
+      "test.mjs": "import assert from 'node:assert/strict';\nimport { formatPrice } from './format.mjs';\nassert.equal(formatPrice(12), '¥12.00');\nassert.equal(formatPrice(3.5), '¥3.50');\nassert.equal(formatPrice(0), '¥0.00');\nconsole.log('coding-task-ok');\n"
+    }
+  }
+}

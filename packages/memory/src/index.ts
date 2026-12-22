@@ -20,6 +20,12 @@ import {
 } from './external-embeddings.ts';
 import { ExternalRerankRuntime } from './external-rerank.ts';
 
+/** Optional process-local runtime dependencies supplied by deterministic evaluation/tests. */
+export interface MemoryRuntimeOptions {
+  readonly clock?: () => Date;
+  readonly idGenerator?: (prefix?: string) => string;
+}
+
 export const name = 'dsh-copilot-memory';
 
 export type { MemoryConfig } from './contracts.ts';
@@ -144,7 +150,7 @@ interface SkillsHost {
  * optional Host services are discovered without being declared as hard injections, so a missing
  * optional service degrades features instead of failing Host startup.
  */
-export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<void> {
+export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOptions: MemoryRuntimeOptions = {}): Promise<void> {
   const readConfig = () => resolveMemoryConfig(config);
   const resolved = readConfig();
   let ledger: MemoryLedger | undefined;
@@ -167,6 +173,8 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
   const service = new MemoryService(ledger, readConfig, {
     ...(ledgerFailureCode === undefined ? {} : { ledgerFailureCode }),
     ...(ledgerFailureDiagnostic === undefined ? {} : { ledgerFailureDiagnostic }),
+    ...(runtimeOptions.clock === undefined ? {} : { clock: runtimeOptions.clock }),
+    ...(runtimeOptions.idGenerator === undefined ? {} : { idGenerator: runtimeOptions.idGenerator }),
   });
   if (ledger === undefined) {
     service.addDegraded('ledger-unavailable');
@@ -180,7 +188,10 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
     try { ledger?.close(); } catch { /* handle already closed */ }
   }, 'dsh-copilot-memory: ledger');
 
-  const lifecycle = attachLifecycle(ctx, service, resolved, { scopeRuntime });
+  const lifecycle = attachLifecycle(ctx, service, resolved, {
+    scopeRuntime,
+    ...(runtimeOptions.idGenerator === undefined ? {} : { idGenerator: runtimeOptions.idGenerator }),
+  });
   ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
 
   // Retention is deterministic on the injected clock in MemoryService.runRetention(). The Host wires

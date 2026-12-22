@@ -1,5 +1,6 @@
 /** Local hybrid retrieval: hard-filtered FTS5 + optional vec0 KNN + bounded typed-edge graph expansion + local fusion. */
 import type { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import {
   MemoryError,
   type MemoryEmbeddingProvider,
@@ -191,12 +192,14 @@ interface LexicalCandidate {
 export interface RetrievalIndexOptions {
   readonly clock?: (() => Date) | undefined;
   readonly claimKey?: ((content: string) => { key: string; value: string } | undefined) | undefined;
+  readonly idGenerator?: ((prefix?: string) => string) | undefined;
 }
 
 export class RetrievalIndex {
   private readonly ledger: MemoryLedger;
   private readonly db: DatabaseSync;
   private readonly clock: () => Date;
+  private readonly idGenerator: (prefix?: string) => string;
   private ftsAvailable = false;
   private readonly vectorIndex: VectorIndex;
   private readonly graphIndex: GraphIndex;
@@ -207,6 +210,7 @@ export class RetrievalIndex {
     this.ledger = ledger;
     this.db = ledger.database();
     this.clock = options.clock ?? (() => new Date());
+    this.idGenerator = options.idGenerator ?? (() => randomUUID());
     try {
       this.db.exec(FTS_SCHEMA_SQL);
       this.ftsAvailable = true;
@@ -214,7 +218,7 @@ export class RetrievalIndex {
       this.ftsAvailable = false;
     }
     this.vectorIndex = new VectorIndex(ledger);
-    this.graphIndex = new GraphIndex(ledger, { claimKey: options.claimKey });
+    this.graphIndex = new GraphIndex(ledger, { claimKey: options.claimKey, idGenerator: this.idGenerator });
   }
 
   get vectorAvailable(): boolean { return this.vectorIndex.available; }
@@ -387,7 +391,7 @@ export class RetrievalIndex {
       if (!sameSpace) {
         this.ledger.transaction(() => {
           this.vectorIndex.markAllStale(now);
-          this.vectorIndex.activateSpace(space, newVectorGeneration(), now);
+          this.vectorIndex.activateSpace(space, newVectorGeneration(this.idGenerator), now);
         });
         await this.recomputeVectorsInternal(provider, space);
       } else {
@@ -442,7 +446,7 @@ export class RetrievalIndex {
         vector: validateVector(raw[index], space.dimension),
       }));
       const now = this.clock().toISOString();
-      this.vectorIndex.writeVectors(items, space, newVectorGeneration(), now);
+      this.vectorIndex.writeVectors(items, space, newVectorGeneration(this.idGenerator), now);
     }
   }
 
@@ -459,7 +463,7 @@ export class RetrievalIndex {
       });
     }
     const now = this.clock().toISOString();
-    this.vectorIndex.replaceSpaceVectors(items, space, newVectorGeneration(), now);
+    this.vectorIndex.replaceSpaceVectors(items, space, newVectorGeneration(this.idGenerator), now);
     return items.length;
   }
 
@@ -489,7 +493,7 @@ export class RetrievalIndex {
       if (!sameSpace) {
         this.ledger.transaction(() => {
           this.vectorIndex.markAllStale(now);
-          this.vectorIndex.activateSpace(space, newVectorGeneration(), now);
+          this.vectorIndex.activateSpace(space, newVectorGeneration(this.idGenerator), now);
         });
       }
       await this.recomputeVectorsInternal(provider, space);

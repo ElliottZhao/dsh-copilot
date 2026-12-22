@@ -6,6 +6,7 @@ import type {
   ExternalInferenceStatus,
 } from './contracts.ts';
 
+/** Offline multi-round calibration (#15) retained this provisional fail-open deep-search deadline. */
 export const DEFAULT_DEEP_SEARCH_BUDGET_MS = 3_000;
 export const DEFAULT_EXTERNAL_MAX_CONCURRENCY = 4;
 export const DEFAULT_EMBEDDING_MAX_INPUT_CHARS = 2_000;

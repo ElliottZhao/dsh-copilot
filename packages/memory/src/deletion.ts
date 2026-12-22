@@ -9,6 +9,8 @@ export interface PurgeCommitmentOptions {
   readonly actor: string;
   readonly reasonCode: string;
   readonly now: string;
+  /** Optional deterministic audit id from the service's injected id source. */
+  readonly auditId?: string | undefined;
 }
 
 export interface PurgeCommitmentOutcome {
@@ -54,7 +56,7 @@ export function purgeCommitment(
     exportCopiesRewritten: 0, exportCopiesDeleted: 0,
   };
   const deletedEvidenceIds: string[] = [];
-  const auditId = 'del_' + randomUUID();
+  const auditId = options.auditId ?? 'del_' + randomUUID();
   ledger.transaction(() => {
     const linked = new Set<string>();
     if (row.evidence_id !== null) linked.add(row.evidence_id);
