@@ -302,7 +302,8 @@ export class MemoryLedger {
   constructor(file: string) {
     this.file = file;
     mkdirSync(dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
+    // allowExtension is required for the derived sqlite-vec index loaded by RetrievalIndex.
+    this.db = new DatabaseSync(file, { allowExtension: true });
     try {
       this.db.exec('PRAGMA journal_mode = WAL');
       this.db.exec('PRAGMA synchronous = NORMAL');
