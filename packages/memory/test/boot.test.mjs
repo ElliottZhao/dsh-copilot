@@ -14,7 +14,7 @@ test('loads without optional host services, provides ctx.copilotMemory and a sin
     assert.ok(mounted.service, 'ctx.copilotMemory must be provided');
     const status = mounted.service.getStatus();
     assert.equal(status.ready, true);
-    assert.equal(status.schemaVersion, 4);
+    assert.equal(status.schemaVersion, 5);
     assert.ok(status.degraded.includes('missing-service:tools'));
     assert.ok(status.degraded.includes('missing-service:skills'));
     assert.ok(status.degraded.includes('missing-service:credentials'));
@@ -60,7 +60,7 @@ test('registers three independent tools and one visible skill provider, and remo
     const remounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
     assert.equal(tools.tools.size, 3);
     assert.equal(skills.providers.size, 1);
-    assert.equal(remounted.service.getStatus().schemaVersion, 4);
+    assert.equal(remounted.service.getStatus().schemaVersion, 5);
     await remounted.dispose();
     assert.equal(tools.tools.size, 0);
     assert.equal(skills.providers.size, 0);

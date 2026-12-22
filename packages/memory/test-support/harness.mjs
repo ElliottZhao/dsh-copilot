@@ -84,6 +84,39 @@ export function makeFakeSkills() {
       }
       return undefined;
     },
+    /** Model-facing skill catalog consumer (dsh-tool-skill only advertises modelInvocable skills). */
+    async modelCatalog(options = {}) {
+      return (await this.list(options)).filter((entry) => entry.candidate.invocation.modelInvocable).map((entry) => entry.candidate);
+    },
+    /** Model-facing `skill` tool: unknown name -> SKILL_NOT_FOUND; user-only -> SKILL_NOT_MODEL_INVOCABLE. */
+    async modelLoad(name, options = {}) {
+      for (const provider of providers.values()) {
+        const result = await provider.list(options);
+        const candidates = Array.isArray(result) ? result : result.candidates;
+        const candidate = candidates.find((entry) => entry.name === name);
+        if (candidate === undefined) continue;
+        if (!candidate.invocation.modelInvocable) {
+          const error = new Error('skill "' + name + '" is not available for model invocation');
+          error.code = 'SKILL_NOT_MODEL_INVOCABLE';
+          throw error;
+        }
+        return provider.get(candidate, options);
+      }
+      const error = new Error('skill "' + name + '" is unknown or no longer available');
+      error.code = 'SKILL_NOT_FOUND';
+      throw error;
+    },
+    /** Explicit user gesture `/<name>`: only requires userInvocable, never modelInvocable. */
+    async slashLoad(name, options = {}) {
+      for (const provider of providers.values()) {
+        const result = await provider.list(options);
+        const candidates = Array.isArray(result) ? result : result.candidates;
+        const candidate = candidates.find((entry) => entry.name === name);
+        if (candidate === undefined || !candidate.invocation.userInvocable) continue;
+        return provider.get(candidate, options);
+      }
+      return undefined;
+    },
   };
 }
 

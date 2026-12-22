@@ -1,7 +1,11 @@
-/** Sole SkillProvider registered by the plugin; backs skills from the ledger's memory_skills table. */
-import type { MemorySkillSummary } from './contracts.ts';
-import type { MemoryService } from './service.ts';
-import { SKILL_PROVIDER_NAME } from './service.ts';
+/** Sole SkillProvider registered by the plugin; reads confirmed SKILL.md files from the plugin data directory. */
+import {
+  SKILL_PROVIDER_NAME,
+  SKILL_SOURCE,
+  listMemorySkillFiles,
+  readMemorySkillFile,
+  type StoredMemorySkill,
+} from './skill-files.ts';
 
 interface SkillCandidateLike {
   readonly name: string;
@@ -11,7 +15,8 @@ interface SkillCandidateLike {
   readonly source: string;
   readonly rank: number;
   readonly locator: unknown;
-  readonly resourceBase?: { readonly kind: 'opaque'; readonly description: string };
+  readonly path?: string;
+  readonly resourceBase?: { readonly kind: 'directory'; readonly path: string };
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -22,7 +27,8 @@ interface SkillDefinitionLike {
   readonly provider: string;
   readonly source: string;
   readonly content: string;
-  readonly resourceBase?: { readonly kind: 'opaque'; readonly description: string };
+  readonly path?: string;
+  readonly resourceBase?: { readonly kind: 'directory'; readonly path: string };
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -38,32 +44,49 @@ export interface SkillProviderLike {
   get(candidate: SkillCandidateLike, options: SkillLookupOptionsLike): Promise<SkillDefinitionLike | undefined>;
 }
 
-function invocationFor(skill: MemorySkillSummary): { readonly modelInvocable: boolean; readonly userInvocable: boolean } {
+export interface MemorySkillProviderOptions {
+  /** Plugin-owned writable directory containing one <name>/SKILL.md per confirmed skill. */
+  readonly skillsDir: string;
+}
+
+function invocationFor(skill: StoredMemorySkill): { readonly modelInvocable: boolean; readonly userInvocable: boolean } {
   return { modelInvocable: !skill.disableModelInvocation, userInvocable: true };
 }
 
-export const SKILL_SOURCE = 'copilot-memory';
+function metadataFor(skill: StoredMemorySkill): Readonly<Record<string, unknown>> {
+  return {
+    source: skill.source,
+    version: skill.version,
+    revision: skill.revision,
+    scope: skill.scope,
+    disableModelInvocation: skill.disableModelInvocation,
+  };
+}
 
-export function createMemorySkillProvider(service: MemoryService): SkillProviderLike {
+export { SKILL_SOURCE };
+
+export function createMemorySkillProvider(options: MemorySkillProviderOptions): SkillProviderLike {
+  const { skillsDir } = options;
   return {
     name: SKILL_PROVIDER_NAME,
-    async list(options) {
-      options.signal?.throwIfAborted();
-      const skills = await service.listMemorySkills();
-      return skills.map((skill) => ({
+    async list(lookup) {
+      lookup.signal?.throwIfAborted();
+      return listMemorySkillFiles(skillsDir).map((skill) => ({
         name: skill.name,
         description: skill.description,
         invocation: invocationFor(skill),
         provider: SKILL_PROVIDER_NAME,
         source: SKILL_SOURCE,
         rank: 250,
-        locator: { name: skill.name, version: skill.version },
-        metadata: { version: skill.version, updatedAt: skill.updatedAt, disableModelInvocation: skill.disableModelInvocation },
+        locator: { name: skill.name, filePath: skill.filePath, version: skill.version, revision: skill.revision },
+        path: skill.filePath,
+        resourceBase: { kind: 'directory', path: skill.dirPath },
+        metadata: metadataFor(skill),
       }));
     },
-    async get(candidate, options) {
-      options.signal?.throwIfAborted();
-      const skill = await service.getMemorySkill(candidate.name);
+    async get(candidate, lookup) {
+      lookup.signal?.throwIfAborted();
+      const skill = readMemorySkillFile(skillsDir, candidate.name);
       if (skill === undefined) return undefined;
       return {
         name: skill.name,
@@ -72,8 +95,9 @@ export function createMemorySkillProvider(service: MemoryService): SkillProvider
         provider: SKILL_PROVIDER_NAME,
         source: SKILL_SOURCE,
         content: skill.content,
-        resourceBase: { kind: 'opaque', description: 'Memory skills are stored in the dsh-copilot-memory ledger.' },
-        metadata: { version: skill.version, updatedAt: skill.updatedAt, disableModelInvocation: skill.disableModelInvocation },
+        path: skill.filePath,
+        resourceBase: { kind: 'directory', path: skill.dirPath },
+        metadata: metadataFor(skill),
       };
     },
   };

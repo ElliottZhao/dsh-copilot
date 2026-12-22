@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MemoryKind, MemoryStatus } from './contracts.ts';
 
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 interface Migration {
   readonly version: number;
@@ -182,6 +182,67 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_task_experiences_child ON task_experiences(child_session_id, run_id);
     `,
   },
+  {
+    version: 5,
+    sql: `
+      CREATE TABLE memory_skill_records (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 1,
+        disable_model_invocation INTEGER NOT NULL DEFAULT 1,
+        source_kind TEXT NOT NULL,
+        source_task_experience_id TEXT,
+        source_metadata_json TEXT NOT NULL DEFAULT '{}',
+        scope_type TEXT NOT NULL DEFAULT 'user',
+        scope_id TEXT NOT NULL DEFAULT 'owner',
+        scope_label TEXT NOT NULL DEFAULT 'User (owner)',
+        file_path TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        confirmed_at TEXT,
+        rejected_at TEXT,
+        retracted_at TEXT,
+        reason TEXT
+      );
+      CREATE INDEX idx_memory_skill_records_status ON memory_skill_records(status);
+      CREATE TABLE memory_skill_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        skill_id TEXT NOT NULL REFERENCES memory_skill_records(id),
+        revision INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        at TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL
+      );
+      CREATE INDEX idx_memory_skill_audit_skill ON memory_skill_audit(skill_id, id);
+      INSERT INTO memory_skill_records(
+        id, name, description, content, status, version, revision, disable_model_invocation,
+        source_kind, source_task_experience_id, source_metadata_json, scope_type, scope_id, scope_label,
+        file_path, created_at, updated_at, confirmed_at, rejected_at, retracted_at, reason
+      )
+      SELECT
+        'skl_legacy_' || lower(hex(randomblob(8))), name, description, content, 'candidate', 0, 1, 1,
+        'legacy_migration', NULL,
+        json_object('legacyTable', 'memory_skills', 'legacyVersion', version),
+        'user', 'owner', 'User (owner)',
+        NULL, created_at, updated_at, NULL, NULL, NULL, 'legacy unconfirmed skill row migrated to review queue'
+      FROM memory_skills;
+      INSERT INTO memory_skill_audit(skill_id, revision, version, action, from_status, to_status, actor, reason, at, snapshot_json)
+      SELECT id, 1, 0, 'migrated_legacy_candidate', NULL, 'candidate', 'system',
+        'legacy unconfirmed skill row migrated to review queue', updated_at,
+        json_object('name', name, 'status', 'candidate', 'legacy', 1)
+      FROM memory_skill_records WHERE source_kind = 'legacy_migration';
+      DROP TABLE memory_skills;
+    `,
+  },
 ];
 
 export interface EvidenceRow {
@@ -285,13 +346,41 @@ export interface TaskExperienceRow {
 }
 
 export interface SkillRow {
+  readonly id: string;
   readonly name: string;
   readonly description: string;
   readonly content: string;
-  readonly disable_model_invocation: number;
+  readonly status: string;
   readonly version: number;
+  readonly revision: number;
+  readonly disable_model_invocation: number;
+  readonly source_kind: string;
+  readonly source_task_experience_id: string | null;
+  readonly source_metadata_json: string;
+  readonly scope_type: string;
+  readonly scope_id: string;
+  readonly scope_label: string;
+  readonly file_path: string | null;
   readonly created_at: string;
   readonly updated_at: string;
+  readonly confirmed_at: string | null;
+  readonly rejected_at: string | null;
+  readonly retracted_at: string | null;
+  readonly reason: string | null;
+}
+
+export interface SkillAuditRow {
+  readonly id: number;
+  readonly skill_id: string;
+  readonly revision: number;
+  readonly version: number;
+  readonly action: string;
+  readonly from_status: string | null;
+  readonly to_status: string;
+  readonly actor: string;
+  readonly reason: string;
+  readonly at: string;
+  readonly snapshot_json: string;
 }
 
 export class MemoryLedger {
@@ -550,36 +639,72 @@ export class MemoryLedger {
   }
 
   listSkills(): SkillRow[] {
-    return this.db.prepare('SELECT * FROM memory_skills ORDER BY name ASC').all() as unknown as SkillRow[];
+    return this.db.prepare('SELECT * FROM memory_skill_records ORDER BY name ASC').all() as unknown as SkillRow[];
   }
 
-  getSkill(name: string): SkillRow | undefined {
-    return this.db.prepare('SELECT * FROM memory_skills WHERE name = ?').get(name) as SkillRow | undefined;
+  getSkillById(id: string): SkillRow | undefined {
+    return this.db.prepare('SELECT * FROM memory_skill_records WHERE id = ?').get(id) as SkillRow | undefined;
   }
 
-  upsertSkill(row: SkillRow): void {
+  getSkillByName(name: string): SkillRow | undefined {
+    return this.db.prepare('SELECT * FROM memory_skill_records WHERE name = ?').get(name) as SkillRow | undefined;
+  }
+
+  insertSkill(row: SkillRow): void {
     this.db.prepare(`
-      INSERT INTO memory_skills(name, description, content, disable_model_invocation, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(name) DO UPDATE SET
-        description = excluded.description,
-        content = excluded.content,
-        disable_model_invocation = excluded.disable_model_invocation,
-        version = memory_skills.version + 1,
-        updated_at = excluded.updated_at
+      INSERT INTO memory_skill_records(
+        id, name, description, content, status, version, revision, disable_model_invocation,
+        source_kind, source_task_experience_id, source_metadata_json, scope_type, scope_id, scope_label,
+        file_path, created_at, updated_at, confirmed_at, rejected_at, retracted_at, reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      row.name, row.description, row.content, row.disable_model_invocation, row.version, row.created_at, row.updated_at,
+      row.id, row.name, row.description, row.content, row.status, row.version, row.revision, row.disable_model_invocation,
+      row.source_kind, row.source_task_experience_id, row.source_metadata_json, row.scope_type, row.scope_id, row.scope_label,
+      row.file_path, row.created_at, row.updated_at, row.confirmed_at, row.rejected_at, row.retracted_at, row.reason,
     );
   }
 
-  deleteSkill(name: string): boolean {
-    const result = this.db.prepare('DELETE FROM memory_skills WHERE name = ?').run(name);
+  updateSkill(row: SkillRow): boolean {
+    const result = this.db.prepare(`
+      UPDATE memory_skill_records SET
+        description = ?, content = ?, status = ?, version = ?, revision = ?, disable_model_invocation = ?,
+        source_kind = ?, source_task_experience_id = ?, source_metadata_json = ?, scope_type = ?, scope_id = ?,
+        scope_label = ?, file_path = ?, updated_at = ?, confirmed_at = ?, rejected_at = ?, retracted_at = ?, reason = ?
+      WHERE id = ?
+    `).run(
+      row.description, row.content, row.status, row.version, row.revision, row.disable_model_invocation,
+      row.source_kind, row.source_task_experience_id, row.source_metadata_json, row.scope_type, row.scope_id,
+      row.scope_label, row.file_path, row.updated_at, row.confirmed_at, row.rejected_at, row.retracted_at, row.reason, row.id,
+    );
     return Number(result.changes) > 0;
   }
 
+  insertSkillAudit(row: Omit<SkillAuditRow, 'id'>): void {
+    this.db.prepare(`
+      INSERT INTO memory_skill_audit(skill_id, revision, version, action, from_status, to_status, actor, reason, at, snapshot_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.skill_id, row.revision, row.version, row.action, row.from_status, row.to_status, row.actor, row.reason, row.at, row.snapshot_json,
+    );
+  }
+
+  listSkillAudits(skillId: string): SkillAuditRow[] {
+    return this.db.prepare('SELECT * FROM memory_skill_audit WHERE skill_id = ? ORDER BY id ASC').all(skillId) as unknown as SkillAuditRow[];
+  }
+
   countSkills(): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS n FROM memory_skills').get() as { n: number };
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM memory_skill_records WHERE status = 'active'").get() as { n: number };
     return row.n;
+  }
+
+  countSkillsByStatus(): { total: number; candidate: number; active: number; rejected: number; retracted: number } {
+    const rows = this.db.prepare('SELECT status, COUNT(*) AS n FROM memory_skill_records GROUP BY status').all() as unknown as { status: string; n: number }[];
+    const counts = { total: 0, candidate: 0, active: 0, rejected: 0, retracted: 0 };
+    for (const row of rows) {
+      counts.total += row.n;
+      if (row.status === 'candidate' || row.status === 'active' || row.status === 'rejected' || row.status === 'retracted') counts[row.status] += row.n;
+    }
+    return counts;
   }
 }
 
