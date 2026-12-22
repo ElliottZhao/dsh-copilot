@@ -133,7 +133,7 @@ test('benchmark CLI is a repeatable entry point and reports content-free numbers
   assert.equal(report.kind, 'dsh-copilot-memory-benchmark');
   assert.equal(report.privacy.contentFree, true);
   assert.equal(report.offline.networkAttempts, 0);
-  assert.equal(report.budgetEnforcement.recallFailOpenNoCard, true);
+  assert.equal(report.budgetEnforcement.recallLocalFallbackCard, true, 'a slow query embedding still preserves locally matching recall cards');
   assert.equal(report.budgetEnforcement.deepFailOpen, true);
   assert.equal(report.calibration.defaultsUnchanged, true);
 });
@@ -151,4 +151,25 @@ test('real-DSH comparison harness preflight refuses to fabricate model results w
   assert.equal(report.blocker, report.environment.dshAvailable ? 'missing-credential' : 'missing-dsh');
   assert.equal(report.privacy.contentFree, true);
   assert.equal(report.summary, undefined, 'no comparison result may be invented when blocked');
+});
+
+test('optional real-network and visibility probes refuse to run without explicit credentials or entry URL', () => {
+  const benchmarkScript = fileURLToPath(new URL('../eval/benchmark-real.mjs', import.meta.url));
+  const benchmark = spawnSync(process.execPath, [benchmarkScript, '--json'], {
+    encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, SILICONFLOW_API_KEY: '' },
+  });
+  assert.equal(benchmark.status, 2);
+  const benchmarkReport = JSON.parse(benchmark.stdout);
+  assert.equal(benchmarkReport.status, 'blocked');
+  assert.equal(benchmarkReport.blocker, 'missing-credential');
+  assert.equal(benchmarkReport.privacy.contentFree, true);
+
+  const visibilityScript = fileURLToPath(new URL('../eval/verify-visibility.mjs', import.meta.url));
+  const visibility = spawnSync(process.execPath, [visibilityScript, '--json'], {
+    encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, DSH_EVAL_URL: '' },
+  });
+  assert.equal(visibility.status, 2);
+  assert.match(visibility.stderr, /DSH_EVAL_URL/);
 });

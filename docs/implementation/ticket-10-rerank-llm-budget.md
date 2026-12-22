@@ -68,7 +68,7 @@
 3. `...bounds payload text/count and blocks secrets, missing credentials and off scopes before fetch`：query/doc 截断、候选数上限、top_n 上限；secret/no-key/bad-header/disabled/off-scope 零 fetch；`allowsQuery/allowsText` gate。
 4. `deep memory_search reranks via /v1/rerank only on the explicit deep path...`：真实插件 + 工具：自动 recall、owner console、`deep:false` 与无 deep 搜索均零 rerank；`memory_search`/`service.search deep:true` 固定夹具按分数重排指定 id；body 只含五个键且无 id/ref/secret；状态指标 tokens/latency 可读且不含敏感内容。
 5. `rerank 429/5xx/timeout/invalid/auth failures and missing credentials fall back...`：插件集成中每种失败都返回完全相同的融合顺序、`reranked:false`、安全 degraded 码；状态 failures/timeouts/degraded/lastErrorCode 可观测且无泄漏；fixture 恢复后成功；无 key 回退。
-6. `deep-search budget bounds a hanging rerank and automatic recall budget aborts hanging query embeddings`：120ms 深查预算挂起 rerank 快速回退且 fetch 被 abort；80ms 召回预算挂起 query embedding 返回原 decision、保留 `startsRequestSeries`、fetch 被 abort、无 rerank；默认值为 800/3000ms；恢复后注入带来源的 memory card。
+6. `deep-search budget bounds a hanging rerank and automatic recall budget aborts hanging query embeddings`：120ms 深查预算挂起 rerank 快速回退且 fetch 被 abort；80ms 召回预算挂起 query embedding 时仍回退本地 FTS/graph 并注入本地匹配的 memory card（保留 `startsRequestSeries`、fetch 被 abort、无 rerank）；默认值为 800/3000ms；恢复后注入带来源的 memory card。
 7. `externalInference off per scope blocks rerank and embedding while allowed scopes still use both`：`session:s-off` 与类型级 `task` 的写入/深查零请求，FTS 仍命中，记录 `external-inference-off`；`user` scope 正常 embedding+rerank，请求内容不含被关闭 scope 的文本。
 8. `background LLM runtime defaults to the host turn route...`：consolidation 与 skill draft 默认 answered turn/session header 路由；无覆盖率；显式 `extractionProvider/Model` 覆盖；token 上限夹取；按 scope/全局 off 与 secret 拦截零 `ctx.llm`；超时/失败安全；tokens/latency/errors 指标；`externalMaxConcurrency:1` 下第二个调用排队、active 最终归零。
 9. `per-scope external inference off suppresses lifecycle ctx.llm requests...`：真实插件生命周期：关闭 scope 的 turn/end 不调用 `ctx.llm` 仍本地 deterministic 捕获；允许 scope 只调用一次且路由来自 `requestHeader`，指标计数器/`skipped` 正确；全局 `externalInference:false` 下 embedding/rerank/LLM 都零请求且 ledger 仍本地捕获。
@@ -104,7 +104,7 @@
 
 - 真实 SiliconFlow 1024 维质量/限流/延迟未在离线测试中访问；默认 `rerankTimeoutMs=2500`、`rerankMaxRetries=1` 是暂定值，`deepSearchBudgetMs=3000`/`recallBudgetMs=800` 仍应按 #15 多轮基准标定。
 - 深查重排把有界候选片段发给第三方；若部署要求零外发，应设 `externalInference:false` 或把 `session`/`task` 等 scope 加入 `externalInferenceOffScopes`（页面/配置已展示）。
-- `BackgroundLlmRuntime.completeForConsolidation` / `completeForSkillDraft` 提供路由/预算/指标/门控入口，但当前 #5/#6 的 consolidation 与已合并的 #13 `draftMemorySkillFromTaskExperience` 仍是确定性本地逻辑（不发 LLM 请求，因此不需要额外凭据也满足默认宿主路由语义）；后续若为巩固/技能草稿加入生成式 LLM，应直接调用该 runtime 并传宿主解析 `scopeKeys`，避免新增旁路 LLM 调用。
+- 复核修复（2026-12-22）：`BackgroundLlmRuntime.completeForConsolidation` 与 `completeForSkillDraft` 已接入真实生产路径：compaction 调度后台巩固调用宿主 `ctx.llm`（默认 `agentDefaultModel`/所属 turn 路由，显式 `extractionProvider`+`extractionModel` 才覆盖），失败回退本地检查；`draftMemorySkillFromTaskExperience` 调用宿主 LLM 生成受限 JSON 草稿，解析/校验失败回退确定性本地草稿。新增 `test/review-fixes.test.mjs` 验证默认路由、专用路由覆盖、无 LLM/失败回退与内容不含密钥。
 - `embeddingMaxInputChars` 截断会改变超长文本的向量语义（一致性优先、边界可控）；向量仍由 `maxExcerptChars` 有界的承诺内容生成。
 - 并发信号量是单 Host 进程内共享（与单写者/单 Host 假设一致），不跨进程协调；`externalMaxConcurrency` 降低时不会取消已获得槽位的调用。
 - 宿主 LLM route 解析只消费公开/文档化字段（assistant message source、session.requestHeader/requestContext、request/header 事件）；宿主变更这些字段时需按 #2 接缝说明复核。

@@ -1,6 +1,6 @@
 # 工单 #15 实现说明：评测与预算标定（证明真实任务净收益）
 
-- 状态：离线评测/基准与真实主机对比 harness 已实现；离线自动测试全部通过。真实 DSH 真实任务对比因隔离环境缺少真实模型凭据而未执行，已记录具体阻塞与可执行入口，未伪造任何真实模型结果（2026-12-22）。
+- 状态：离线评测/基准、真实 DSH 两臂任务评测与真实 SiliconFlow 多轮合成探针均已完成（2026-12-22 复核）；真实任务样本的净收益结论与预算保留决定见 §5.3/§4.4，限制见 §7。
 - 对应工单：GitHub #15；父规格 #1；依赖 #14（已合并 `8c8f56c`）。
 - 分支/工作树：`ticket/15-eval-calibration` / `D:/workspace/项目/dsh-copilot-worktrees/ticket-15`。开始前确认工作树 HEAD = 集成分支 tip `8c8f56c`（是 ticket 分支祖先）。
 - 主要新增/修改：
@@ -100,14 +100,19 @@ pnpm --filter dsh-copilot-memory benchmark:run -- --json
 - **决定：保留暂定默认值 `recallBudgetMs: 800`、`deepSearchBudgetMs: 3000`（均可在非敏感 volatile Config 覆盖）**。离线数据不足以证明应降低上限；在真实 SiliconFlow 网络/推理延迟与真实模型抽取可用前，贸然降低会让真实网络抖动触发更多 fail-open 降级。两者是“可配置的 fail-open 截止时间”，不是硬延迟保证，也不写死为代码不变量。
 - 已更新：`contracts.ts`/`external-inference.ts` 注释与 `packages/memory/README.md`、ADR-0004/0005、本文件记录标定证据与保留决定；`benchmark.mjs --recall-budget-ms/--deep-budget-ms` 可在不改代码的情况下做后续实验并报告 `defaultsUnchanged:false`/`custom-budget-experiment`。
 
-## 5. 真实 DSH 真实任务对比：证据、阻塞与可执行 harness
+### 4.4 真实 SiliconFlow 多轮合成探针（复核补充）
 
-### 5.1 实际获得的环境证据（未伪造真实模型结果）
+- 新增可重复入口 `packages/memory/eval/benchmark-real.mjs`（`pnpm --filter dsh-copilot-memory benchmark:real`），仅在**子进程环境**注入 `SILICONFLOW_API_KEY`；探针为脚本内固定的非敏感合成文本，报告不保存探针正文或密钥。
+- 命令（等价；key 不写入仓库/profile/报告）：`SILICONFLOW_API_KEY=<from credentials refs> node packages/memory/eval/benchmark-real.mjs --rounds 3 --queries 3 --warmup 1 --json --report docs/implementation/ticket-15-real-network-benchmark.json`。
+- 实测：Node v26.14.0 / win32-x64，`BAAI/bge-m3`（1024 维）9 个计时样本：min 130.12ms / p50 144.60ms / p95 318.96ms / max 318.96ms；`BAAI/bge-reranker-v2-m3` 9 个计时样本：min 138.10ms / p50 143.69ms / p95 185.69ms / max 185.69ms；12 次预热+计时请求各全部成功，错误码为空。估计深查外部路径 p95 ≈ 318.96 + 185.69 = 504.65ms。
+- 结论：在该网络/时段样本下 query embedding p95 < 800ms、deep 外部 p95 < 3000ms，**保留默认 800/3000ms 与 fail-open 行为**（不是硬保证）；样本小、只测延迟不测质量，详见 `ticket-15-real-network-benchmark.json`（`privacy.contentFree:true`、`keyLeaked:false`）。
 
-- 环境：`dsh` 0.3.0-rc.4 可用，Node v26.14.0，win32/x64；隔离环境没有 `DEEPSEEK_API_KEY`/`SILICONFLOW_API_KEY`（`credentialConfigured:false`）。
-- `node packages/memory/eval/real-dsh.mjs --json --probe`（隔离临时 `DSH_HOME`，不读取用户 profile）：退出码 2；报告 `status: "blocked"`, `blocker: "missing-credential"`；真实 headless probe 结果 `exitCode: 1`, `timedOut: false`, `category: "missing-credential"`, `durationMs: 7477`，报告 `privacy.contentFree: true`。
-- 另一次隔离 `DSH_HOME` 手工 headless 探针（同一环境，无凭据）退出码 1，stderr 安全错误为 `dsh: MISSING_CREDENTIAL: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY ...`。
-- 因此**未获得**真实任务两臂运行结果、真实模型净收益结论或真实 SiliconFlow 延迟/质量数据；本工单不给出虚构的结论/数值。真实任务评测的上线前门槛仍需在具备隔离真实模型凭据的环境运行下列 harness 后补齐。
+## 5. 真实 DSH 真实任务对比：harness、复跑证据与结论
+
+### 5.1 先前阻塞与复核解决
+
+- 初次实现时隔离环境没有 `DEEPSEEK_API_KEY`，preflight 只报告 `blocked/missing-credential`，未伪造结果。复核时本地 Magpie 模型网关经真实 DSH probe 验证可用，使用隔离 `DSH_HOME` 与 `--profile-patch` 覆盖模型配置完成真实两臂运行。
+- harness 复核修复：移除了 `dsh --profile <arm> headless --json -` 的多余 `headless` 位置参数；probe 先初始化 `eval-probe` profile 再执行；新增通用 `--profile-patch <yaml>`、`--credential-env <ENV_NAME>`、`--model-provider`、`--model-id`（只通过子进程环境取凭据，报告只记录环境变量名/模型名，不记录密钥、patch 内容或 transcript）。
 
 ### 5.2 可执行真实主机对比 harness
 
@@ -115,18 +120,37 @@ pnpm --filter dsh-copilot-memory benchmark:run -- --json
 
 - 固定两个可执行编码任务：`real-task-pagination`（实现 `paginate(items,page,size)`）与 `real-task-duration`（实现 `parseDuration(input)`），每个任务有可见文件/测试与隐藏测试；隐藏测试只检查精确错误类型/消息、大小写/空白/小数等约定，这些约定放在记忆臂的已审核项目记忆种子里。
 - 两臂（均使用 `headless` 模板的独立隔离 profile；同一临时 `DSH_HOME` 下）：`baseline` = 仅初始化 `eval-baseline` 模板（无记忆插件）；`memory` = 初始化 `eval-memory` 并 `dsh plugin --profile eval-memory add <repo-root>`（构建后的根 bundle 暴露独立记忆行）。每个任务在各自新的临时 git 仓库副本中运行；`memory` 臂在任务前用公开 `MemoryService.rememberCandidate + confirm` 将固定项目约定作为 active 项目承诺写入隔离账本（`resolveProjectId` 规范化项目身份），`baseline` 臂不写入。
-- 通过 `dsh --profile <arm> headless --json -` 以 stdin 传入真实任务 prompt（不在命令行/报告记录 prompt 或 transcript），记录墙钟耗时、退出码与安全失败分类（`completed`/`timeout`/`missing-credential`/`auth-failed`/`rate-limited`/`agent-failed`）；随后运行隐藏测试得到 `hiddenTestPassed` 布尔值；按任务比较两臂通过数与耗时差，输出 `summary.conclusion`（`net-benefit-positive`/`net-benefit-negative`/`possible-efficiency-benefit`/`no-clear-net-benefit`/`not-established`）。
+- 通过 `dsh --profile <arm> --json -`（可加 `--profile-patch`）以 stdin 传入真实任务 prompt（不在命令行/报告记录 prompt 或 transcript），记录墙钟耗时、退出码与安全失败分类（`completed`/`timeout`/`missing-credential`/`auth-failed`/`rate-limited`/`agent-failed`）；随后运行隐藏测试得到 `hiddenTestPassed` 布尔值；按任务比较两臂通过数与耗时差，输出 `summary.conclusion`（`net-benefit-positive`/`net-benefit-negative`/`possible-efficiency-benefit`/`no-clear-net-benefit`/`not-established`）。
 - 报告只保留任务 id、臂标签、分类、退出码、通过布尔值与数值耗时/差值；不包含 prompt、模型回复、文件内容、transcript、密钥或路径，并用夹具 marker 做内容无关扫描。harness 在真实凭据缺失/探测失败时只报告 blocked 且不生成 `summary`，离线测试已断言这一点。
 
 在具备隔离真实凭据的环境执行：
 
 ```sh
 pnpm build
-# 在运行 shell 中设置真实模型凭据；不要写入仓库、profile 配置或报告
+# 在运行 shell 中设置真实模型凭据（或仅注入子进程环境）；不要写入仓库、profile 配置或报告
 export DEEPSEEK_API_KEY=...
 node packages/memory/eval/real-dsh.mjs --probe --json
 node packages/memory/eval/real-dsh.mjs --run --report ./real-eval-report.json
+# 使用非默认模型/profile patch 时（报告只记录安全标签）：
+node packages/memory/eval/real-dsh.mjs --run \
+  --profile-patch /path/to/model-profile.patch.yml \
+  --credential-env MAGPIE_GATEWAY_KEY --model-provider magpie --model-id auto/deepseek-v4.1-flash \
+  --json --report ./real-eval-report.json
 ```
+
+### 5.3 复核真实运行结果（2026-12-22）
+
+- 环境：DSH 0.3.0-rc.4，Node v26.14.0，win32；隔离临时 `DSH_HOME`，模型经本地 Magpie provider（`magpie` / `auto/deepseek-v4.1-flash`），凭据只进入子进程环境；profile patch 来自隔离探针（不提交密钥）。
+- 真实 probe：`exitCode 0 / category completed / durationMs 7986 / privacy.contentFree true`。
+- 两臂真实结果（完整内容无关报告 `docs/implementation/ticket-15-real-dsh-report.json`）：
+
+| 任务 | baseline 隐藏测试 | memory 隐藏测试 | baseline 耗时 | memory 耗时 |
+| --- | --- | --- | ---: | ---: |
+| real-task-pagination | false | true | 26271ms | 23499ms |
+| real-task-duration | false | false | 31800ms | 20762ms |
+
+- 汇总：memoryPassed 1 / baselinePassed 0，passDelta +1；memory 总耗时 44261ms，baseline 58071ms，durationDelta -13810ms；harness 结论 `net-benefit-positive`。
+- 诚实边界：这是 2 个固定编码任务的单次小样本，真实模型回复有随机性；memory 臂仍有一个任务隐藏测试失败，耗时差只供参考，不能当作通用净收益或延迟保证，也不证明冲突/过期/删除等所有场景在真实模型下均受益（这些由离线固定夹具覆盖）。报告 `privacy.contentFree:true`，含 10 个标记检查。
 
 注意：`--run` 会真实调用模型/产生费用；`--home` 需指向全新空目录（否则拒绝）；默认临时 home 会在结束后清理。建议保留运行日志时由操作者自行保护，不将 transcript 提交到仓库。
 
@@ -137,22 +161,22 @@ node packages/memory/eval/real-dsh.mjs --run --report ./real-eval-report.json
 | 可执行评测与固定夹具覆盖冲突、过期、跨作用域、删除级联、中英检索、任务经验、编码任务 | `eval/run.mjs` + `fixtures/offline-eval.json` 7 场景 378 检查全过；`test/eval-suite.test.mjs` 验证；每个场景真值来源见 §2 |
 | 自动测试完全离线，确定性替身替换时钟、ID、embedding/rerank/LLM 与技能发布器；真实临时 SQLite（FTS5 + sqlite-vec） | `eval/lib/doubles.mjs` + `apply(..., {clock,idGenerator})`/`MemoryServiceOptions`；固定 provider/LLM/skill publisher；临时 SQLite 真加载 FTS5/vec0；`networkAttempts:0`，两次评测报告 `deepEqual` |
 | 期望来自独立真值（规格/GLOSSARY/ADR/手工样例/录制响应），不用生产辅助函数重算 | `fixtures/offline-eval.json` `provenance` + 字面 `expected`；驱动仅经公共契约观测；篡改期望负测试验证比较器有效 |
-| 真实 DSH 真实任务对比无记忆基线，记录净收益结论与证据 | harness 与固定任务已实现并可执行：preflight/probe 实测 `blocked/missing-credential`（退出码 2，probe exit 1 category missing-credential）；无真实模型凭据，**结论未成立、未伪造**；报告/文档明确记录阻塞、命令与所需环境 |
-| 多轮基准标定约 800ms/约 3s 暂定预算，更新默认值与文档；预算非硬编码保证 | 5 轮×16 查询×3 负载（80 样本/负载）实测见 §4；保留可配置默认 800/3000 并记录理由；预算超时 120/150ms 实测 fail-open；Source 注释、README、ADR、本文件同步 |
-| 记录未验证事项与剩余限制（更大数据量、并发写、WAL checkpoint、DLL 升级锁、better-sqlite3 后备等） | §7 明确逐项记录；文档/README/ADR 同步 |
+| 真实 DSH 真实任务对比无记忆基线，记录净收益结论与证据 | §5.3 真实两臂复跑：passDelta +1（memory 1/2，baseline 0/2），耗时差 -13810ms，harness `net-benefit-positive`；报告 `ticket-15-real-dsh-report.json` 内容无关且隐私扫描通过；明确小样本/随机性限制 |
+| 多轮基准标定约 800ms/约 3s 暂定预算，更新默认值与文档；预算非硬编码保证 | 离线 5 轮×16 查询×3 负载 + 真实 SiliconFlow 3 轮×3 查询（embedding p95 318.96ms、rerank p95 185.69ms、deep 外部 p95 ≈504.65ms）；保留可配置默认 800/3000 并记录理由；预算超时实测 fail-open；Source 注释、README、ADR、本文件同步 |
+| 记录未验证事项与剩余限制（更大数据量、并发写、WAL checkpoint、DLL 升级锁等；better-sqlite3 已由 ADR-0002 正式移出范围） | §7 明确逐项记录；文档/README/ADR 同步 |
 | 评测可重复运行；报告不含秘密或敏感记忆原文 | 三个入口脚本 + package scripts；评测/基准/真实 harness 报告最小字段并经 denylist 扫描 `contentFree:true`；`networkAttempts:0`；测试断言序列化报告不含夹具全部 30 个标记 |
 
 ## 7. 未验证事项与剩余限制
 
-1. **真实模型净收益尚未验证**：本机隔离环境无真实模型凭据（`missing-credential`），未完成真实 DSH 两臂任务对比，不能宣称净收益成立；需在具备隔离真实凭据/额度环境运行 §5 harness，并保存脱敏报告。真实 LLM 抽取质量、提示词外发与真实模型费用/限流也未实测。
-2. **真实外部推理延迟/质量未验证**：多轮基准用确定性本地 embedding/rerank 替身与合成 1024 维向量，未测量真实 SiliconFlow BGE/rerank 的 RTT、限流、模型输出质量或 1024 维 ABI 实际向量空间；800ms/3s 只基于本地处理余量保留为暂定可配置 fail-open 上限，最终值需真实网络/硬件多轮数据再标定。
+1. **真实模型净收益证据有限**：§5.3 已完成 2 个固定编码任务的真实两臂单次对比并得到样本内正收益，但样本量小、任务窄且模型有随机性；不能外推为通用质量保证，真实 LLM 抽取质量、提示词外发费用/限流与更多任务类型仍需后续扩大评测。
+2. **真实外部推理延迟样本有限**：§4.4 的多轮合成探针测出真实 SiliconFlow BGE/rerank 的 RTT（本机/当前网络单次会话），但未测真实限流、模型输出质量或长期波动，也未用真实 embedding 建大账本；800ms/3s 仍是可配置 fail-open 暂定值，不是硬上限。
 3. **规模限制**：基准仅 160 条记录（每负载 80 个计时样本 + 16 个预热）；未验证数万级承诺、超大导出/备份副本、稠密图、索引全量重建、磁盘/WAL 增长、冷缓存、低内存或并发查询压力；既有实现已知向量 KNN 候选池上限、图节点/边预算与 `asOf` 线性扫描等 v1 权衡。大账本下启用 key 的首轮全量重算启动耗时也未在本次评测覆盖。
 4. **并发写限制**：架构假设单 Host/单写者与短事务；#14 的离线测试覆盖同进程多实例写锁等待/回滚/重开，但未做真实多进程/多 Host 并发写、WAL checkpoint 竞争或崩溃时写队列压力验证；多 Host 直接并发写同一文件不受支持。
 5. **WAL checkpoint 与物理擦除**：WAL 启用且有重开/强制退出恢复测试，但未验证长时间运行下 checkpoint 频率、磁盘占用/只增不减、WAL 中已删除文本残留、VACUUM/安全擦除或 OS 备份/快照残留；`deletion` 场景只验证账本应用表、FTS5、vec0 元数据/行、图/关系与插件导出副本无目标内容。
-6. **sqlite-vec Windows DLL 升级/热重载锁与后备运行时**：真实临时 SQLite 已加载 `vec0` 并工作，但未验证 Windows 上 DLL 被进程加载时升级/覆盖的文件锁、热重载 ABI、旧维度表磁盘回收；`better-sqlite3` 后备未在本实现中启用/实测（当前 `node:sqlite` 路径可用；其它 Node 22.18/Electron ABI 组合的 ve0 后备仍未由本工单证明）。
+6. **sqlite-vec Windows DLL 升级/热重载锁**：真实临时 SQLite 已加载 `vec0` 并工作，但未验证 Windows 上 DLL 被进程加载时升级/覆盖的文件锁、热重载 ABI、旧维度表磁盘回收。`better-sqlite3` 运行时后备已由复核决定正式移出 v1（ADR-0002 决定 2）：当前要求 Node >=22.18 且 `node:sqlite` 可用，不承诺其它运行时的兼容后备。
 7. **离线编码任务为脚本化确定性求解器**：`coding-task` 演示了真实生命周期/工具/可执行测试与“召回决定补丁”的闭环，但不是模型能力评测，不能替代 §5 的真实模型任务证据。
 8. **报告/隐私边界**：报告已最小化字段、不记录记忆原文/查询/秘密并在测试中扫描夹具标记；但真实任务的原始 Session/模型输出仍由宿主/操作者环境保存，harness 只在内存处理 stdout/stderr；如手动保留 `--home`/日志需由操作者按敏感数据处理。报告扫描是固定夹具 denylist 回归，不是通用 DLP 审计。
-9. **真实 DSH UI/交互**：本工单未重新走真实 DSH 页面按钮；复用 #2/#14/#13 已有真实页面证据及真实 CLI headless。真实 DSH 模型凭据缺失也阻止了真实 headless 任务执行。
+9. **真实 DSH UI/交互**：本工单未重新走真实 DSH 页面按钮；复用 #2/#14/#13 已有真实页面证据及真实 CLI headless/web RPC。真实 headless 任务已由 §5.3 的 Magpie 隔离运行完成；预设/子代理可见性另有 `ticket-2-real-visibility-evidence.json`。
 
 
 ## 8. 验证命令与结果
@@ -161,12 +185,13 @@ node packages/memory/eval/real-dsh.mjs --run --report ./real-eval-report.json
 
 - `pnpm typecheck` → pass（根 + memory 子包严格 TypeScript）。
 - `pnpm build` → pass（根 facade + memory 子包）。
-- `pnpm test` → **118 tests / 118 pass / 0 fail**（原 111 项全部保留通过 + 新增 `test/eval-suite.test.mjs` 7 项；含真实临时 SQLite FTS5/sqlite-vec 既有测试）。
+- `pnpm test` → **126 tests / 126 pass / 0 fail**（复核新增 `test/review-fixes.test.mjs` 及非阻塞 embedding/离线可选探针守卫等；含真实临时 SQLite FTS5/sqlite-vec 既有测试）。
 - `node --test packages/memory/test/eval-suite.test.mjs` → 7/7 pass。
 - `pnpm --filter dsh-copilot-memory eval -- --json`（等价根 `pnpm eval:memory -- --json`；脚本先构建）→ exit 0，7/7 场景、378/378 检查通过，`networkAttempts: 0`，`privacy.contentFree: true`。
-- `node packages/memory/eval/benchmark.mjs --json` → exit 0，默认 5 轮 × 16 查询、160 条记录、1024 维，实测表见 §4.2；`networkAttempts: 0`，`privacy.contentFree: true`；小型复跑 `pnpm bench:memory -- --rounds 1 --queries 1 --dataset 4 --warmup 0 --dimension 4 --json` → exit 0。
-- `node packages/memory/eval/real-dsh.mjs --json --probe` → exit 2，`status: blocked`，`blocker: missing-credential`，probe `exitCode 1 / category missing-credential / timedOut false`；`privacy.contentFree: true`。真实 `--run` 未在本机执行（无凭据，避免伪造/无意义请求）。
-- 隔离 profile 冒烟（不接触用户 profile）：`DSH_HOME=<fresh temp> dsh --profile eval-baseline --from-default-profile headless --dump-config` 退出 0 并生成 profile 文件；`dsh plugin --profile eval-memory add <本工作树>` 在隔离临时 home 退出 0（依赖 link 成功）；随后真实任务运行被缺少 `DEEPSEEK_API_KEY` 阻塞。
+- `node packages/memory/eval/benchmark.mjs --json` → exit 0，默认 5 轮 × 16 查询、160 条记录、1024 维；复核复跑 p95：auto_recall_lexical 21.422ms、auto_recall_hybrid 60.173ms、deep_search_hybrid 56.255ms；`networkAttempts: 0`，`privacy.contentFree: true`；报告 `docs/implementation/offline-benchmark-report.json`。小型复跑 `pnpm bench:memory -- --rounds 1 --queries 1 --dataset 4 --warmup 0 --dimension 4 --json` → exit 0。
+- `node packages/memory/eval/real-dsh.mjs --run --profile-patch <isolated-model-patch> --credential-env MAGPIE_GATEWAY_KEY --model-provider magpie --model-id auto/deepseek-v4.1-flash --json --report docs/implementation/ticket-15-real-dsh-report.json`（凭据仅在子进程环境，由本地 `.credentials.yaml` refs 加载）→ exit 0，`status: completed`，真实两臂结果见 §5.3；`privacy.contentFree: true`。
+- `node packages/memory/eval/benchmark-real.mjs --rounds 3 --queries 3 --warmup 1 --json --report docs/implementation/ticket-15-real-network-benchmark.json`（同样只向子进程环境注入 `SILICONFLOW_API_KEY`）→ exit 0，真实网络样本见 §4.4。
+- 隔离 profile 冒烟（不接触用户 profile）：`DSH_HOME=<fresh temp> dsh --profile eval-baseline --from-default-profile headless --dump-config` 退出 0；`dsh plugin --profile eval-memory add <本工作树>` 在隔离临时 home 退出 0；真实两臂运行已按 §5.3 完成。
 - 固定真实任务隐藏测试已用隔离参考实现验证可见测试与隐藏测试均可退出 0（验证夹具可解，不作为真实模型结果）。
 
 ## 9. 实现决定与风险

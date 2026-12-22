@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { MemoryError, type MemoryKind, type MemoryStatus } from './contracts.ts';
 import { safeErrorCode } from './diagnostics.ts';
 
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 
 export interface MemoryLedgerOptions {
@@ -284,6 +284,37 @@ const MIGRATIONS: readonly Migration[] = [
       DROP TABLE memory_skills;
     `,
   },
+  {
+    version: 7,
+    name: 'durable-capture-and-relations',
+    sql: `
+      CREATE TABLE IF NOT EXISTS memory_relations (
+        id TEXT PRIMARY KEY,
+        from_id TEXT NOT NULL,
+        relation TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        weight REAL NOT NULL DEFAULT 1.0,
+        created_at TEXT NOT NULL,
+        UNIQUE (from_id, relation, to_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_relations_from ON memory_relations(from_id);
+      CREATE INDEX IF NOT EXISTS idx_memory_relations_to ON memory_relations(to_id);
+      CREATE TABLE IF NOT EXISTS capture_jobs (
+        job_key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        turn INTEGER,
+        end_seq INTEGER,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        last_error_code TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_capture_jobs_recovery ON capture_jobs(status, updated_at);
+    `,
+  },
 ];
 
 /** Public, ordered migration manifest (versions must be contiguous). */
@@ -452,6 +483,21 @@ export interface ExportCopyRow {
   readonly size: number;
   readonly summary_json: string;
   readonly payload_json: string;
+}
+
+/** Durable idempotent background capture job; payload holds only bounded job metadata, never memory text. */
+export interface CaptureJobRow {
+  readonly job_key: string;
+  readonly kind: string;
+  readonly session_id: string;
+  readonly turn: number | null;
+  readonly end_seq: number | null;
+  readonly status: string;
+  readonly attempts: number;
+  readonly payload_json: string;
+  readonly last_error_code: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
 }
 
 export class MemoryLedger {
@@ -724,6 +770,30 @@ export class MemoryLedger {
     ).run(validTo, updatedAt, id);
   }
 
+  expireCandidateRetention(id: string, validTo: string, now: string): void {
+    this.db.prepare(
+      "UPDATE commitments SET valid_to = ?, retention_status = 'expired', updated_at = ? WHERE id = ?",
+    ).run(validTo, now, id);
+  }
+
+  listActiveEvidenceExcerpts(): EvidenceRow[] {
+    return this.db.prepare(
+      "SELECT * FROM evidence WHERE retention_status = 'active' AND excerpt <> ''",
+    ).all() as unknown as EvidenceRow[];
+  }
+
+  expireEvidenceExcerpt(id: string): void {
+    this.db.prepare("UPDATE evidence SET excerpt = '', retention_status = 'expired' WHERE id = ?").run(id);
+  }
+
+  listCommitmentsByEvidence(evidenceId: string): CommitmentRow[] {
+    return this.db.prepare(`
+      SELECT DISTINCT c.* FROM commitments c
+      LEFT JOIN commitment_evidence ce ON ce.commitment_id = c.id
+      WHERE c.evidence_id = ? OR ce.evidence_id = ?
+    `).all(evidenceId, evidenceId) as unknown as CommitmentRow[];
+  }
+
   insertCommitmentEvidence(commitmentId: string, evidenceId: string, relation: string, linkedAt: string): void {
     this.db.prepare(`
       INSERT OR IGNORE INTO commitment_evidence(commitment_id, evidence_id, relation, linked_at)
@@ -768,6 +838,62 @@ export class MemoryLedger {
       INSERT INTO extraction_runs(run_key, session_id, turn, status, created_at, evidence_count, candidate_count)
       VALUES (?, ?, ?, 'completed', ?, ?, ?)
     `).run(runKey, sessionId, turn, createdAt, evidenceCount, candidateCount);
+  }
+
+  // ---- durable idempotent background capture jobs (run keys / activation keys) ----
+
+  upsertCaptureJob(row: {
+    readonly jobKey: string;
+    readonly kind: string;
+    readonly sessionId: string;
+    readonly turn?: number | null | undefined;
+    readonly endSeq?: number | null | undefined;
+    readonly payloadJson: string;
+    readonly now: string;
+  }): void {
+    this.db.prepare(`
+      INSERT INTO capture_jobs(job_key, kind, session_id, turn, end_seq, status, attempts, payload_json, last_error_code, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?)
+      ON CONFLICT(job_key) DO UPDATE SET
+        end_seq = COALESCE(excluded.end_seq, capture_jobs.end_seq),
+        payload_json = excluded.payload_json,
+        status = CASE WHEN capture_jobs.status = 'completed' THEN 'completed' ELSE 'pending' END,
+        last_error_code = CASE WHEN capture_jobs.status = 'completed' THEN capture_jobs.last_error_code ELSE NULL END,
+        updated_at = CASE WHEN capture_jobs.status = 'completed' THEN capture_jobs.updated_at ELSE excluded.updated_at END
+    `).run(row.jobKey, row.kind, row.sessionId, row.turn ?? null, row.endSeq ?? null, row.payloadJson, row.now, row.now);
+  }
+
+  beginCaptureJob(jobKey: string, now: string): boolean {
+    const result = this.db.prepare(`
+      UPDATE capture_jobs SET status = 'active', attempts = attempts + 1, updated_at = ?
+      WHERE job_key = ? AND status <> 'completed'
+    `).run(now, jobKey);
+    return Number(result.changes) > 0;
+  }
+
+  completeCaptureJob(jobKey: string, now: string): void {
+    this.db.prepare(`
+      UPDATE capture_jobs SET status = 'completed', last_error_code = NULL, updated_at = ? WHERE job_key = ?
+    `).run(now, jobKey);
+  }
+
+  failCaptureJob(jobKey: string, now: string, errorCode: string): void {
+    this.db.prepare(`
+      UPDATE capture_jobs SET status = 'failed', last_error_code = ?, updated_at = ? WHERE job_key = ?
+    `).run(errorCode, now, jobKey);
+  }
+
+  getCaptureJob(jobKey: string): CaptureJobRow | undefined {
+    return this.db.prepare('SELECT * FROM capture_jobs WHERE job_key = ?').get(jobKey) as CaptureJobRow | undefined;
+  }
+
+  listRecoverableCaptureJobs(limit = 50): CaptureJobRow[] {
+    const bounded = Number.isInteger(limit) ? Math.min(500, Math.max(1, limit)) : 50;
+    return this.db.prepare(`
+      SELECT * FROM capture_jobs
+      WHERE status IN ('pending', 'active', 'failed') AND attempts < 20
+      ORDER BY updated_at ASC, job_key ASC LIMIT ?
+    `).all(bounded) as unknown as CaptureJobRow[];
   }
 
   insertTaskExperience(row: TaskExperienceRow): boolean {

@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-real-host-eval",
+  "status": "completed",
+  "blocker": null,
+  "environment": {
+    "dshAvailable": true,
+    "dshVersion": "0.3.0-rc.4",
+    "nodeVersion": "v26.14.0",
+    "platform": "win32",
+    "credentialEnv": "MAGPIE_GATEWAY_KEY",
+    "credentialConfigured": true,
+    "isolatedHomeRequired": true,
+    "buildPresent": true
+  },
+  "model": {
+    "provider": "magpie",
+    "model": "auto/deepseek-v4.1-flash",
+    "credentialEnv": "MAGPIE_GATEWAY_KEY"
+  },
+  "profilePatch": "provided (not copied into reports)",
+  "tasks": [
+    {
+      "id": "real-task-pagination",
+      "seedMemories": 1
+    },
+    {
+      "id": "real-task-duration",
+      "seedMemories": 1
+    }
+  ],
+  "arms": [
+    "baseline",
+    "memory"
+  ],
+  "limitations": [
+    "Preflight does not call a model. --probe or --run performs real network model calls.",
+    "Real comparison requires a fresh isolated --home (or temp dir) and MAGPIE_GATEWAY_KEY in the launching environment.",
+    "Transcripts are never written to reports; only task ids, categories, booleans and numeric timings are retained."
+  ],
+  "taskIds": [
+    "real-task-pagination",
+    "real-task-duration"
+  ],
+  "results": [
+    {
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 26271,
+      "hiddenTestPassed": false
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 23499,
+      "hiddenTestPassed": true
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 31800,
+      "hiddenTestPassed": false
+    },
+    {
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 20762,
+      "hiddenTestPassed": false
+    }
+  ],
+  "comparisons": [
+    {
+      "taskId": "real-task-pagination",
+      "baselinePassed": false,
+      "memoryPassed": true,
+      "baselineDurationMs": 26271,
+      "memoryDurationMs": 23499
+    },
+    {
+      "taskId": "real-task-duration",
+      "baselinePassed": false,
+      "memoryPassed": false,
+      "baselineDurationMs": 31800,
+      "memoryDurationMs": 20762
+    }
+  ],
+  "summary": {
+    "memoryPassed": 1,
+    "baselinePassed": 0,
+    "memoryDurationMs": 44261,
+    "baselineDurationMs": 58071,
+    "passDelta": 1,
+    "durationDeltaMs": -13810,
+    "conclusion": "net-benefit-positive"
+  },
+  "privacy": {
+    "contentFree": true,
+    "checked": 10
+  }
+}

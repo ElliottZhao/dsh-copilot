@@ -27,4 +27,4 @@
 
 ## 实现后标定记录（工单 #15，2026-12-22）
 
-- 固定离线评测（真实临时 SQLite FTS5 + sqlite-vec、确定性时钟/ID/embedding/rerank/LLM/技能发布器）验证了冲突、过期、跨作用域、删除级联、中英检索、任务经验与脚本化编码任务；多轮基准下自动召回 800ms/主动深查 3000ms 默认值保留为可配置 fail-open 预算。真实 DSH 真实模型两臂对比因隔离环境缺少 `DEEPSEEK_API_KEY` 未执行（harness 报告 `blocked/missing-credential`，未编造结果）。见 `docs/implementation/ticket-15-eval-calibration.md`。
+- 固定离线评测（真实临时 SQLite FTS5 + sqlite-vec、确定性时钟/ID/embedding/rerank/LLM/技能发布器）验证了冲突、过期、跨作用域、删除级联、中英检索、任务经验与脚本化编码任务；多轮离线基准与真实 SiliconFlow 合成探针支持保留自动召回 800ms/主动深查 3000ms 默认可配置 fail-open 预算。复核后已在隔离真实 DSH/Magpie 上完成 2 个固定编码任务的两臂对比：memory 1/2、baseline 0/2，样本内正收益但限制见 `docs/implementation/ticket-15-eval-calibration.md` §5.3（报告 `ticket-15-real-dsh-report.json`）。

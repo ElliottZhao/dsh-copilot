@@ -135,7 +135,7 @@ export async function runOfflineEval({ fixture, scenarioNames } = {}) {
 
 export function formatEvalSummary(report) {
   const lines = [
-    `offline evaluation: ${report.summary.passed}/${report.summary.total} scenarios passed, ${report.summary.checksPassed} checks passed, ${report.summary.checksFailed} failed; network attempts=${report.summary.networkAttempts}; content-free=${report.privacy.contentFree}`, 
+    `offline evaluation: ${report.summary.passed}/${report.summary.total} scenarios passed, ${report.summary.checksPassed} checks passed, ${report.summary.checksFailed} failed; network attempts=${report.summary.networkAttempts}; content-free=${report.privacy.contentFree}`,
   ];
   for (const scenario of report.scenarios) {
     lines.push(`- ${scenario.name}: ${scenario.status} (${scenario.checks.passed} passed, ${scenario.checks.failed} failed)`);

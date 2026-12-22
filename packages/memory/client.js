@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
       opsHint: 'Derived FTS5, vec0 vector and typed graph indexes can be rebuilt from the authoritative SQLite ledger and verified read-only. The ledger stays authoritative.',
       indexStatusLine: 'FTS5: {ftsState} · {ftsIndexed} indexed · vec0: {vecState} fresh {fresh} / pending {pending} / stale {stale} · graph: {graphState} · {graphEdges} edges',
       indexAvailable: 'available',
-      indexUnavailable: 'unavailable',
+      indexUnavailableShort: 'unavailable',
       queueStatusLine: 'Queues: background pending {pending} (active {active}, queued {queued}) · completed {completed} · failed {failed} · task experience pending {taskPending} · consolidation pending {consolidationPending} · embeddings pending {embeddingsPending}',
       storageStatusLine: 'Ledger: {state} · journal {journal} · busy timeout {busyTimeout} ms · committed writes {writesCommitted} · failed writes {writesFailed}',
       storageReady: 'ready',
@@ -335,7 +335,7 @@ window.__ModuleLoader__.load({
       opsHint: '派生的 FTS5、vec0 向量与有类型图索引可从权威 SQLite 账本重建，并可进行只读一致性校验；权威数据始终保留在账本中。',
       indexStatusLine: 'FTS5：{ftsState} · 已索引 {ftsIndexed} · vec0：{vecState} · 新鲜 {fresh} / 待处理 {pending} / 过期 {stale} · 图：{graphState} · {graphEdges} 条边',
       indexAvailable: '可用',
-      indexUnavailable: '不可用',
+      indexUnavailableShort: '不可用',
       queueStatusLine: '队列：后台待处理 {pending}（进行中 {active}，排队 {queued}）· 已完成 {completed} · 失败 {failed} · 任务经验待处理 {taskPending} · 巩固待处理 {consolidationPending} · embedding 待处理 {embeddingsPending}',
       storageStatusLine: '账本：{state} · 日志模式 {journal} · busy timeout {busyTimeout} ms · 已提交写入 {writesCommitted} · 失败写入 {writesFailed}',
       storageReady: '就绪',
@@ -1516,11 +1516,11 @@ window.__ModuleLoader__.load({
           var children = [
             h('p', { key: 'index-status', style: style.meta, 'data-memory-index-status': 'true', 'data-memory-fts-available': fts.available ? 'true' : 'false', 'data-memory-fts-indexed': String(fts.indexed || 0), 'data-memory-vector-available': vectors.available ? 'true' : 'false', 'data-memory-vector-pending': String(vectors.pending || 0), 'data-memory-vector-fresh': String(vectors.fresh || 0), 'data-memory-graph-edges': String(graph.edges || 0) },
               t('indexStatusLine', {
-                ftsState: fts.available ? t('indexAvailable') : t('indexUnavailable'),
+                ftsState: fts.available ? t('indexAvailable') : t('indexUnavailableShort'),
                 ftsIndexed: fts.indexed || 0,
-                vecState: vectors.available ? t('indexAvailable') : t('indexUnavailable'),
+                vecState: vectors.available ? t('indexAvailable') : t('indexUnavailableShort'),
                 fresh: vectors.fresh || 0, pending: vectors.pending || 0, stale: vectors.stale || 0,
-                graphState: graph.available ? t('indexAvailable') : t('indexUnavailable'),
+                graphState: graph.available ? t('indexAvailable') : t('indexUnavailableShort'),
                 graphEdges: graph.edges || 0,
               })),
             h('div', { key: 'controls', style: style.row }, [

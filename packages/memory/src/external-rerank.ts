@@ -10,6 +10,7 @@ import type {
 } from './contracts.ts';
 import {
   acquireExternalSlot,
+  allowsExternalScope,
   ExternalInferenceConcurrencyError,
   safeRecord,
   type ExternalInferenceMonitorLike,
@@ -100,14 +101,8 @@ function operationSettings(config: ResolvedMemoryConfig): RerankOperationSetting
 }
 
 function scopeBlocked(settings: Pick<RerankOperationSettings, 'externalInference' | 'offScopes'>, scopeType: string | undefined, scopeId: string | undefined): boolean {
-  if (!settings.externalInference) return true;
-  if (settings.offScopes.length === 0) return false;
-  if (scopeType === undefined) return true;
-  for (const entry of settings.offScopes) {
-    if (entry === scopeType) return true;
-    if (scopeId !== undefined && entry === `${scopeType}:${scopeId}`) return true;
-  }
-  return false;
+  const keys = scopeType === undefined ? undefined : [scopeId === undefined ? scopeType : `${scopeType}:${scopeId}`];
+  return !allowsExternalScope({ externalInference: settings.externalInference, offScopes: settings.offScopes }, keys);
 }
 
 function boundedChars(text: string, limit: number): string {
@@ -168,21 +163,7 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
   allowsQuery(scopeKeys: readonly string[] | undefined, scopeType: string | undefined): boolean {
     const settings = operationSettings(this.deps.getConfig());
     if (!settings.enabled || !settings.externalInference) return false;
-    const off = settings.offScopes;
-    if (off.length === 0) return true;
-    if (scopeKeys !== undefined) {
-      if (scopeKeys.length === 0) return false;
-      for (const key of scopeKeys) {
-        const separator = key.indexOf(':');
-        const type = separator === -1 ? key : key.slice(0, separator);
-        if (off.includes(key) || off.includes(type)) return false;
-      }
-      return true;
-    }
-    if (scopeType !== undefined) {
-      return !off.some((entry) => entry === scopeType || entry.startsWith(`${scopeType}:`));
-    }
-    return false;
+    return allowsExternalScope({ externalInference: settings.externalInference, offScopes: settings.offScopes }, scopeKeys, scopeType);
   }
 
   async rerank(query: string, candidates: readonly MemoryRerankCandidate[], options: MemoryRerankOptions = {}): Promise<readonly MemoryRerankResult[]> {
@@ -296,7 +277,7 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
     outerSignal: AbortSignal | undefined,
   ): Promise<readonly MemoryRerankResult[]> {
     const monitor = this.deps.monitor;
-    const twoStart = Date.now();
+    const startedAt = Date.now();
     let release: (() => void) | undefined;
     try {
       release = await acquireExternalSlot(monitor, 'rerank', {
@@ -306,7 +287,7 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
     } catch (error) {
       if (error instanceof ExternalInferenceConcurrencyError) {
         const code: RerankFailureCode = error.code === 'external-inference-aborted' ? 'rerank-aborted' : 'rerank-timeout';
-        if (code === 'rerank-timeout') safeRecord(monitor, { kind: 'rerank', outcome: 'timeout', code, latencyMs: Date.now() - twoStart });
+        if (code === 'rerank-timeout') safeRecord(monitor, { kind: 'rerank', outcome: 'timeout', code, latencyMs: Date.now() - startedAt });
         throw new RerankRequestError(code, code === 'rerank-timeout');
       }
       throw new RerankRequestError('rerank-network-error', true);
@@ -360,7 +341,7 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
       }
       const ranked = validateRerankPayload(payload, candidates, body.top_n);
       safeRecord(monitor, {
-        kind: 'rerank', outcome: 'success', latencyMs: Date.now() - twoStart,
+        kind: 'rerank', outcome: 'success', latencyMs: Date.now() - startedAt,
         ...(usageTotalTokens(payload) === undefined ? {} : { totalTokens: usageTotalTokens(payload) as number }),
       });
       return ranked;
@@ -374,7 +355,7 @@ export class SiliconFlowRerankProvider implements MemoryRerankProvider {
         kind: 'rerank',
         outcome: failure.code === 'rerank-timeout' ? 'timeout' : 'failure',
         code: failure.code,
-        latencyMs: Date.now() - twoStart,
+        latencyMs: Date.now() - startedAt,
       });
       throw failure;
     } finally {

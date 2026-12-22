@@ -339,13 +339,14 @@ test('automatic capture stays temporary and never auto-promotes into project or 
     const captured = all.items[0];
     assert.equal(captured.scope.type, 'session');
     assert.equal(captured.scope.id, 'capture-session');
-    assert.equal(captured.status, 'candidate');
+    assert.equal(captured.status, 'active', 'the explicit low-risk direct user preference activates only in its temporary session scope');
+    assert.equal(captured.actionable, true);
     assert.equal(captured.evidence.scope.type, 'session');
     assert.equal((await service.search({ query: '结论', scope: 'user' }, caller)).items.length, 0);
     assert.equal((await service.search({ query: '结论', scope: 'project' }, caller)).items.length, 0);
     assert.equal((await service.search({ query: '结论', scope: 'task' }, caller)).items.length, 0);
 
-    // Confirming a temporary candidate does not copy or promote it into a wider scope.
+    // Confirming a temporary active/candidate record never copies or promotes it into a wider scope.
     const confirmed = await service.confirm(captured.id, 'confirmed temporary', caller, 'session');
     assert.equal(confirmed.ok, true);
     assert.equal(confirmed.record.status, 'active');

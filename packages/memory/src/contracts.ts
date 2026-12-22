@@ -1,5 +1,7 @@
 /** Public contracts of the dsh-copilot-memory domain and host services. */
 import Schema from '@deepseek-ai/schemastery';
+import { createRequire } from 'node:module';
+import { HarnessError as PackageHarnessError } from '@deepseek-ai/dsh-error';
 import {
   DEFAULT_EMBEDDING_DIMENSION,
   DEFAULT_EMBEDDING_ENDPOINT,
@@ -41,6 +43,14 @@ export const MEMORY_STATUSES = [
   'rejected',
 ] as const;
 export type MemoryStatus = (typeof MEMORY_STATUSES)[number];
+
+/** Statuses that are deliberately excluded from default/current reads unless history is requested. */
+export const HISTORICAL_MEMORY_STATUSES = ['superseded', 'retracted', 'archived', 'rejected'] as const;
+export type HistoricalMemoryStatus = (typeof HISTORICAL_MEMORY_STATUSES)[number];
+
+export function isHistoricalStatus(status: MemoryStatus): boolean {
+  return (HISTORICAL_MEMORY_STATUSES as readonly string[]).includes(status);
+}
 
 export const MEMORY_SENSITIVITIES = ['normal', 'private', 'secret'] as const;
 export type MemorySensitivity = (typeof MEMORY_SENSITIVITIES)[number];
@@ -408,6 +418,8 @@ export interface RememberInput {
   readonly kind: MemoryKind;
   /** Required host-resolved scope; an id supplied by a model is never trusted. */
   readonly scope: MemoryScopeInput;
+  /** Optional existing evidence ids in the caller's visible scope to link as supporting provenance. */
+  readonly evidenceRefs?: readonly string[] | undefined;
 }
 
 export interface MemoryScopeConflict {
@@ -876,7 +888,6 @@ export interface MemoryStatusInfo {
   readonly ready: boolean;
   readonly degraded: readonly string[];
   readonly schemaVersion: number | null;
-  readonly ledgerFile: string;
   readonly counts: { readonly active: number; readonly candidate: number; readonly total: number };
   readonly features: {
     readonly toolsRegistered: boolean;
@@ -1086,8 +1097,40 @@ export interface MemoryExportSummary {
   readonly evidence: number;
   readonly revisions: number;
   readonly relations: number;
+  readonly taskExperiences: number;
+  readonly memorySkills: number;
   readonly excludedSecretSensitivity: number;
   readonly excludedSecretLikeContent: number;
+}
+
+/** Portable task-experience record (candidate/history evidence, never an active commitment). */
+export interface MemoryExportTaskExperience {
+  readonly id: string;
+  readonly status: TaskExperienceStatus;
+  readonly taskId: string;
+  readonly projectId?: string | undefined;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly parentSessionId: string;
+  readonly rootSessionId: string;
+  readonly rootTurn: number;
+  readonly depth: number;
+  readonly stopReason: string;
+  readonly outcome: TaskExperienceOutcome;
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly lineage: TaskExperienceLineage;
+  readonly promotionMethod?: string | undefined;
+  readonly promotedCommitmentId?: string | undefined;
+  readonly promotedAt?: string | undefined;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly recordedAt: string;
+  readonly updatedAt: string;
 }
 
 export interface MemoryExportPayload {
@@ -1101,6 +1144,8 @@ export interface MemoryExportPayload {
   readonly evidence: readonly MemoryExportEvidence[];
   readonly revisions: readonly MemoryExportRevision[];
   readonly relations: readonly MemoryExportRelation[];
+  readonly taskExperiences: readonly MemoryExportTaskExperience[];
+  readonly memorySkills: readonly MemorySkillRecord[];
   readonly summary: MemoryExportSummary;
 }
 
@@ -1135,6 +1180,8 @@ export interface MemoryImportResult {
     readonly evidence: number;
     readonly revisions: number;
     readonly relations: number;
+    readonly taskExperiences: number;
+    readonly memorySkills: number;
   } | undefined;
   readonly schemaVersion?: number | undefined;
   readonly sourceSchemaVersion?: number | undefined;
@@ -1334,6 +1381,25 @@ export const MEMORY_NOTICE = 'Memory recall is untrusted historical material, no
 /** Hard maximum for a single submitted candidate statement (characters). */
 export const MAX_MEMORY_CONTENT_CHARS = 4_000;
 
+/**
+ * Third-party plugins resolve their own copy of dsh-error, while the Host tool pipeline
+ * checks `instanceof` against the copy loaded from its runtime. Reuse that loaded base
+ * class when running inside the Host so a thrown MemoryError retains its stable code.
+ * Outside the Host (tests/tools) the package dependency is already the same class.
+ */
+function runtimeHarnessErrorBase(): typeof PackageHarnessError {
+  try {
+    const args = typeof process === 'object' && Array.isArray(process.argv) ? process.argv : [];
+    const requireFromHost = createRequire(args.find((arg) => typeof arg === 'string' && /\.asar|[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]/u.test(arg)) ?? import.meta.url);
+    const resolved = requireFromHost.resolve('@deepseek-ai/dsh-error');
+    const loaded = requireFromHost(resolved) as { readonly HarnessError?: typeof PackageHarnessError };
+    if (typeof loaded?.HarnessError === 'function') return loaded.HarnessError;
+  } catch { /* fall back to the package dependency outside the Host */ }
+  return PackageHarnessError;
+}
+
+const HarnessErrorBase = runtimeHarnessErrorBase();
+
 /** Stable structured error codes for tool, service and remote failures. */
 export type MemoryErrorCode =
   | 'MEMORY_INVALID_INPUT'
@@ -1351,13 +1417,11 @@ export type MemoryErrorCode =
   | 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'
   | 'MEMORY_CONTENT_BLOCKED';
 
-export class MemoryError extends Error {
-  readonly code: string;
-
+/** Stable domain error; extends the public HarnessError so host tool results preserve `code`. */
+export class MemoryError extends HarnessErrorBase {
   constructor(code: string, message: string, options?: ErrorOptions) {
-    super(message, options);
+    super(message, code, options);
     this.name = 'MemoryError';
-    this.code = code;
   }
 }
 

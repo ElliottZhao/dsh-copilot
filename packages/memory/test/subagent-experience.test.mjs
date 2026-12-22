@@ -8,6 +8,10 @@ import {
 
 const BASE_TIME = 1_700_000_000_000;
 
+async function findTaskExperience(service, id) {
+  return (await service.listTaskExperiencesForReview(100)).find((entry) => entry.id === id);
+}
+
 function event(seq, type, data, extra = {}) {
   return { seq, time: BASE_TIME + seq * 1000, type, data, ...extra };
 }
@@ -115,11 +119,11 @@ test('paired local subagent end asynchronously records one structured task exper
       runId: 'run-1', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-1', local: true,
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '任务完成：测试全部通过。' }],
     });
-    assert.equal((await service.listTaskExperiences()).length, 0, 'subagent/end must not write task experience synchronously');
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0, 'subagent/end must not write task experience synchronously');
     assert.ok(service.getStatus().background.pending >= 1);
     releaseRead();
     await service.whenIdle();
-    const records = await service.listTaskExperiences();
+    const records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 1);
     const record = records[0];
     assert.match(record.id, /^texp_/);
@@ -178,8 +182,8 @@ test('paired local subagent end asynchronously records one structured task exper
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '任务完成：测试全部通过。' }],
     });
     await service.whenIdle();
-    assert.equal((await service.listTaskExperiences()).length, 1);
-    assert.equal((await service.getTaskExperience(record.id)).id, record.id);
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 1);
+    assert.equal((await findTaskExperience(service, record.id)).id, record.id);
 
     // Idempotency survives a plugin restart + re-pairing the same (childSessionId, runId).
     await mounted.dispose();
@@ -191,7 +195,7 @@ test('paired local subagent end asynchronously records one structured task exper
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '任务完成：测试全部通过。' }],
     });
     await remounted.service.whenIdle();
-    const afterRestart = await remounted.service.listTaskExperiences();
+    const afterRestart = await remounted.service.listTaskExperiencesForReview(100);
     assert.equal(afterRestart.length, 1);
     assert.equal(afterRestart[0].id, record.id);
     await remounted.dispose();
@@ -231,25 +235,25 @@ test('only paired local activations produce experience; external, unmatched, tur
     assert.equal(externalDecision.messages.length, 1, 'external agent must not receive a memory card');
     ctx.emit('subagent/end', { runId: 'run-ext', provider: 'acp', parentSessionId: 'parent-1', id: 'external-1', local: false, stopReason: 'completed' });
     await service.whenIdle();
-    assert.equal((await service.listTaskExperiences()).length, 0, 'external run must not produce a task experience');
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0, 'external run must not produce a task experience');
     assert.equal(service.getStatus().counts.total, 0, 'external child transcript must not be captured as a main memory');
 
     // Unmatched maintenance/cold-recovery pseudo completion is ignored.
     ctx.emit('subagent/end', { runId: 'run-cold', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-cold', local: true, stopReason: 'completed' });
-    assert.equal((await service.listTaskExperiences()).length, 0);
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0);
 
     ctx.emit('subagent/start', { runId: 'run-1', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-1', local: true });
     // An end claiming a different child does not pair with the pending runId.
     ctx.emit('subagent/end', { runId: 'run-1', provider: 'spawn', parentSessionId: 'parent-1', id: 'other-child', local: true, stopReason: 'completed' });
     await service.whenIdle();
-    assert.equal((await service.listTaskExperiences()).length, 0);
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0);
     assert.equal(service.getStatus().subagents.active, 1);
     ctx.emit('subagent/end', {
       runId: 'run-1', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-1', local: true,
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'child one completed' }],
     });
     await service.whenIdle();
-    assert.equal((await service.listTaskExperiences()).length, 1);
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 1);
 
     // Child turn/end and a bare agent/disposed never complete an activation.
     ctx.emit('subagent/start', { runId: 'run-2', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-2', local: true });
@@ -257,12 +261,12 @@ test('only paired local activations produce experience; external, unmatched, tur
     for (const item of child2Events.events) ctx.emit('session/event', child2Session, item);
     ctx.emit('agent/disposed', { agent: { id: 'child-2', session: child2Session } });
     await service.whenIdle();
-    assert.equal((await service.listTaskExperiences()).length, 1, 'turn/end and agent/disposed are not activation completion');
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 1, 'turn/end and agent/disposed are not activation completion');
     assert.equal(service.getStatus().subagents.active, 1);
     assert.equal(service.getStatus().counts.total, 0, 'child transcript is never processed as a main turn capture');
     ctx.emit('subagent/end', { runId: 'run-2', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-2', local: true, stopReason: 'completed' });
     await service.whenIdle();
-    assert.equal((await service.listTaskExperiences()).length, 2);
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 2);
     assert.equal(service.getStatus().subagents.active, 0);
     await mounted.dispose();
   } finally {
@@ -323,7 +327,7 @@ test('fork seed prefix is never re-extracted; a later activation on the same chi
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'FORK_CHILD_REPLY_MARKER 子代理首次激活完成。' }],
     });
     await service.whenIdle();
-    let records = await service.listTaskExperiences();
+    let records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 1);
     const first = records[0];
     assert.match(first.resultSummary, /FORK_CHILD_REPLY_MARKER/);
@@ -345,7 +349,7 @@ test('fork seed prefix is never re-extracted; a later activation on the same chi
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'SECOND_ACTIVATION_REPLY_MARKER 第二次激活完成。' }],
     });
     await service.whenIdle();
-    records = await service.listTaskExperiences();
+    records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 2);
     const second = records.find((entry) => entry.runId === 'run-fork-2');
     assert.ok(second);
@@ -357,7 +361,7 @@ test('fork seed prefix is never re-extracted; a later activation on the same chi
     for (const ref of second.evidenceRefs) assert.ok(ref.seq >= forkTurn.nextSeq, `previous activation seq leaked: ${ref.seq}`);
     assert.equal(second.lineage.activationIndex, 2);
     // The first record remains immutable and unchanged.
-    const firstAgain = await service.getTaskExperience(first.id);
+    const firstAgain = await findTaskExperience(service, first.id);
     assert.deepEqual(firstAgain, first);
 
     // Parent turn completion captures only the parent's own transcript, never the child's.
@@ -423,7 +427,7 @@ test('failed and cancelled activations produce only a minimal negative candidate
         stopReason, lastAssistantMessage: [{ type: 'text', text: 'SUCCESS_LOOKING_REPLY_MARKER 不应被当作完成经验。' }],
       });
       await service.whenIdle();
-      const records = await service.listTaskExperiences();
+      const records = await service.listTaskExperiencesForReview(100);
       const record = records.find((entry) => entry.runId === runId);
       assert.ok(record, `negative record expected for ${stopReason}`);
       assert.equal(record.outcome, 'negative_candidate');
@@ -444,7 +448,7 @@ test('failed and cancelled activations produce only a minimal negative candidate
     assert.equal(service.getStatus().counts.active, 0, 'negative candidates never become active commitments');
     assert.equal(service.getStatus().taskExperiences.total, 2);
     assert.equal(service.getStatus().taskExperiences.candidate, 2);
-    const negativeRecord = (await service.listTaskExperiences()).find((entry) => entry.runId === 'run-abort');
+    const negativeRecord = (await service.listTaskExperiencesForReview(100)).find((entry) => entry.runId === 'run-abort');
     const negativePromotion = await service.promoteTaskExperience(
       { id: negativeRecord.id, kind: 'fact', userConfirmed: true },
       { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId: memoryPlugin.resolveProjectId(repo) },
@@ -500,15 +504,15 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     for (const item of logs.get('grandchild').events) ctx.emit('session/event', grandchildSession, item);
     await service.whenIdle();
     // A completed child turn/end without paired subagent/end is not committed experience.
-    assert.equal((await service.searchTaskExperiences('GRANDCHILD_REPLY_MARKER', { taskId })).total, 0, 'in-flight output must stay invisible');
-    assert.equal((await service.listTaskExperiences()).length, 0);
+    assert.equal((await service.searchTaskExperiencesForCaller('GRANDCHILD_REPLY_MARKER', parentTasks, { scope: 'task' })).total, 0, 'in-flight output must stay invisible');
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0);
 
     ctx.emit('subagent/end', {
       runId: 'run-g', provider: 'spawn', parentSessionId: 'child-a', id: 'grandchild', local: true,
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'GRANDCHILD_REPLY_MARKER 嵌套任务完成。' }],
     });
     await service.whenIdle();
-    let committed = await service.listTaskExperiences();
+    let committed = await service.listTaskExperiencesForReview(100);
     assert.equal(committed.length, 1);
     assert.equal(committed[0].taskId, taskId);
     assert.equal(committed[0].lineage.depth, 2);
@@ -526,8 +530,8 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     const visibleWhileInFlight = await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', callerB, { scope: 'task' });
     assert.equal(visibleWhileInFlight.items.length, 1, 'only the committed grandchild experience is visible while sibling B is uncommitted');
     assert.equal(visibleWhileInFlight.items[0].childSessionId, 'grandchild');
-    assert.equal((await service.searchTaskExperiences('CHILD_B_REPLY_MARKER', { taskId })).total, 0);
-    assert.equal((await service.listTaskExperiences()).length, 1);
+    assert.equal((await service.searchTaskExperiencesForCaller('CHILD_B_REPLY_MARKER', parentTasks, { scope: 'task' })).total, 0);
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 1);
 
     // Finishing A and then B commits each one; all three are shared within the same task tree.
     ctx.emit('subagent/end', { runId: 'run-a', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-a', local: true, stopReason: 'completed' });
@@ -537,7 +541,7 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'CHILD_B_REPLY_MARKER 兄弟任务完成。' }],
     });
     await service.whenIdle();
-    committed = await service.listTaskExperiences();
+    committed = await service.listTaskExperiencesForReview(100);
     assert.equal(committed.length, 3);
     const siblingView = await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', callerB, { scope: 'task' });
     assert.equal(siblingView.items.length, 3);
@@ -556,8 +560,8 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     // Search by the canonical project id also returns the experiences.
     const byProject = await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', callerB, { scope: 'project' });
     assert.equal(byProject.items.length, 3);
-    assert.equal((await service.searchTaskExperiences('TASK_TREE_MARKER', { projectId })).total, 3);
-    assert.equal((await service.searchTaskExperiences('TASK_TREE_MARKER', { projectId: 'git-other' })).total, 0);
+    assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', callerB, { scope: 'project' })).total, 3);
+    assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', { ...callerB, projectId: 'git-other' }, { scope: 'project' })).total, 0);
     const otherProjectCaller = { userId: 'owner', sessionId: 'other', taskId: 'other:turn:1', projectId: 'git-other' };
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', otherProjectCaller, { scope: 'all' })).items.length, 0);
 
@@ -671,7 +675,7 @@ test('each local subagent activation recalls on its first step from its own task
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'CHILD_ONE_REPLY_MARKER 已运行 pnpm 测试并确认通过。' }],
     });
     await service.whenIdle();
-    const committed = await service.listTaskExperiences();
+    const committed = await service.listTaskExperiencesForReview(100);
     assert.equal(committed.length, 1);
     ctx.emit('subagent/start', { runId: 'run-sibling', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-two', local: true });
     const siblingSession = { id: 'child-two', header: { cwd: repo, origin: 'subagent', parentSession: 'parent-1', delegationDepth: 1 } };
@@ -806,7 +810,7 @@ test('task experience promotion is gated by a verified rule or explicit user con
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'USER_PROMOTE_SUMMARY_MARKER 用户确认升格的任务总结。' }],
     });
     await service.whenIdle();
-    const first = (await service.listTaskExperiences()).find((entry) => entry.runId === 'run-user');
+    const first = (await service.listTaskExperiencesForReview(100)).find((entry) => entry.runId === 'run-user');
     assert.ok(first);
     const caller = { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId };
 
@@ -817,7 +821,7 @@ test('task experience promotion is gated by a verified rule or explicit user con
     assert.equal(deniedRule.ok, false);
     assert.equal(deniedRule.code, 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
     assert.equal(service.getStatus().counts.active, 0, 'no promotion without a gate');
-    assert.equal((await service.getTaskExperience(first.id)).status, 'candidate');
+    assert.equal((await findTaskExperience(service, first.id)).status, 'candidate');
     const wrongCaller = await service.promoteTaskExperience({ id: first.id, kind: 'fact', userConfirmed: true }, { userId: 'owner', sessionId: 'elsewhere', taskId: 'elsewhere:turn:1', projectId: 'git-other' });
     assert.equal(wrongCaller.ok, false);
     assert.equal(wrongCaller.code, 'MEMORY_NOT_FOUND');
@@ -855,7 +859,7 @@ test('task experience promotion is gated by a verified rule or explicit user con
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RULE_PROMOTE_SUMMARY_MARKER 规则验证升格的任务总结。' }],
     });
     await service.whenIdle();
-    const second = (await service.listTaskExperiences()).find((entry) => entry.runId === 'run-rule');
+    const second = (await service.listTaskExperiencesForReview(100)).find((entry) => entry.runId === 'run-rule');
     assert.ok(second);
     assert.equal(second.status, 'candidate');
     const rulePromoted = await service.promoteTaskExperience({ id: second.id, kind: 'fact', rule: { id: 'verified-tool-rule', verified: true } }, caller);
@@ -902,7 +906,7 @@ test('memory tools expose task experiences as clearly labelled candidate/history
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'TOOL_TASK_EXPERIENCE_MARKER 子代理工具链测试完成并通过。' }],
     });
     await service.whenIdle();
-    const record = (await service.listTaskExperiences())[0];
+    const record = (await service.listTaskExperiencesForReview(100))[0];
     assert.ok(record);
     const search = tools.get('memory_search');
     const get = tools.get('memory_get');
@@ -1044,7 +1048,7 @@ test('overlapping activations on one persistent child are sliced to their own en
       runId: 'run-race-a', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true,
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RACE_A_REPLY_MARKER 第一次激活完成。' }],
     });
-    assert.equal((await service.listTaskExperiences()).length, 0, 'task experience capture stays asynchronous');
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0, 'task experience capture stays asynchronous');
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(readCount, 1, 'A background capture is waiting on its delayed read');
 
@@ -1056,11 +1060,11 @@ test('overlapping activations on one persistent child are sliced to their own en
       runId: 'run-race-b', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true,
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RACE_B_REPLY_MARKER 第二次激活完成。' }],
     });
-    assert.equal((await service.listTaskExperiences()).length, 0, 'neither activation writes synchronously');
+    assert.equal((await service.listTaskExperiencesForReview(100)).length, 0, 'neither activation writes synchronously');
 
     releaseFirstRead();
     await service.whenIdle();
-    let records = await service.listTaskExperiences();
+    let records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 2);
     const recordA = records.find((entry) => entry.runId === 'run-race-a');
     const recordB = records.find((entry) => entry.runId === 'run-race-b');
@@ -1094,7 +1098,7 @@ test('overlapping activations on one persistent child are sliced to their own en
       stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RACE_C_REPLY_MARKER 第三次激活完成。' }],
     });
     await service.whenIdle();
-    records = await service.listTaskExperiences();
+    records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 3);
     const recordC = records.find((entry) => entry.runId === 'run-race-c');
     assert.ok(recordC);
@@ -1107,8 +1111,8 @@ test('overlapping activations on one persistent child are sliced to their own en
       assert.ok(ref.seq >= third.events[0].seq, `C evidence escaped its start boundary: ${ref.seq}`);
     }
     assert.equal(recordC.lineage.activationIndex, 3);
-    assert.deepEqual(await service.getTaskExperience(recordA.id), recordA);
-    assert.deepEqual(await service.getTaskExperience(recordB.id), recordB);
+    assert.deepEqual(await findTaskExperience(service, recordA.id), recordA);
+    assert.deepEqual(await findTaskExperience(service, recordB.id), recordB);
     await mounted.dispose();
   } finally {
     restore();
@@ -1148,7 +1152,7 @@ test('duplicate completed subagent start/end stays inert and does not inflate th
     fullLog.push(...first.events);
     ctx.emit('subagent/end', endInfo);
     await service.whenIdle();
-    let records = await service.listTaskExperiences();
+    let records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 1);
     const firstRecord = records[0];
     assert.equal(firstRecord.lineage.activationIndex, 1);
@@ -1159,7 +1163,7 @@ test('duplicate completed subagent start/end stays inert and does not inflate th
     ctx.emit('subagent/end', endInfo);
     await service.whenIdle();
     assert.equal(service.getStatus().subagents.completed, 1, 'duplicate completed end is not recorded twice');
-    records = await service.listTaskExperiences();
+    records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 1);
     assert.deepEqual(records[0], firstRecord);
 
@@ -1175,7 +1179,7 @@ test('duplicate completed subagent start/end stays inert and does not inflate th
     ctx.emit('subagent/start', { ...startInfo, runId: 'run-index-2' });
     ctx.emit('subagent/end', { ...endInfo, runId: 'run-index-2', lastAssistantMessage: [{ type: 'text', text: 'INDEX_SECOND_REPLY_MARKER 第二次激活完成。' }] });
     await service.whenIdle();
-    records = await service.listTaskExperiences();
+    records = await service.listTaskExperiencesForReview(100);
     assert.equal(records.length, 2);
     const secondRecord = records.find((entry) => entry.runId === 'run-index-2');
     assert.ok(secondRecord);
@@ -1183,7 +1187,7 @@ test('duplicate completed subagent start/end stays inert and does not inflate th
     assert.match(secondRecord.resultSummary, /INDEX_SECOND_REPLY_MARKER/);
     assert.ok(secondRecord.validatedFindings.some((finding) => finding.includes('INDEX_SECOND_FINDING_MARKER')));
     assert.equal(JSON.stringify(secondRecord).includes('INDEX_FIRST_'), false);
-    assert.deepEqual(await service.getTaskExperience(firstRecord.id), firstRecord);
+    assert.deepEqual(await findTaskExperience(service, firstRecord.id), firstRecord);
     await mounted.dispose();
   } finally {
     restore();

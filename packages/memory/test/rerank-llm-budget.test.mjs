@@ -512,7 +512,7 @@ test('rerank 429/5xx/timeout/invalid/auth failures and missing credentials fall 
     // Without a credential no rerank provider is registered; deep search still falls back to fused order.
     credentials.state.key = undefined;
     mounted.ctx.emit('credentials/reference-updated', 'SILICONFLOW_API_KEY');
-    await service.whenExternalInferenceSettled();
+    await service.whenExternalEmbeddingsSettled();
     const noKey = await searchTool.execute({ query: 'fallbackmark', limit: 3 }, exec);
     assert.equal(noKey.reranked, false);
     assert.deepEqual(noKey.cards.map((card) => card.id), baselineIds);
@@ -608,6 +608,7 @@ test('deep-search budget bounds a hanging rerank and automatic recall budget abo
       assert.equal(written.accepted, true);
       const confirmed = await service.confirm(written.record.id, 'confirmed for recall', caller, 'user');
       assert.equal(confirmed.ok, true);
+      await service.whenExternalEmbeddingsSettled();
       assert.equal(embeddingCalls.length, 1, 'write-side embedding uses the fixed fixture');
 
       mode = 'hang';
@@ -626,10 +627,10 @@ test('deep-search budget bounds a hanging rerank and automatic recall budget abo
       assert.equal(rerankCalls.length, 0, 'automatic recall must never rerank');
       assert.equal(embeddingCalls.length >= 2, true);
       assert.equal(embeddingCalls.at(-1).init.signal.aborted, true, 'the hanging query embedding must be aborted at the recall budget');
-      if (result.messages.length > 1) {
-        assert.equal(result.messages[1].source.kind, 'copilot-memory');
-        assert.match(result.messages[1].content[0].text, /untrusted historical/i);
-      }
+      assert.equal(result.messages.length, 2, 'a slow query embedding must still return the locally matching FTS/graph card');
+      assert.equal(result.messages[1].source.kind, 'copilot-memory');
+      assert.match(result.messages[1].content[0].text, /untrusted historical/i);
+      assert.match(result.messages[1].content[0].text, new RegExp(written.record.id));
       const statusWhileFailing = service.getStatus();
       assert.equal(statusWhileFailing.externalInference.operations.embedding.timeouts + statusWhileFailing.externalInference.operations.embedding.failures >= 1, true);
       assert.equal(JSON.stringify(statusWhileFailing).includes('recallhangmark'), false);
@@ -696,6 +697,7 @@ test('externalInference off per scope blocks rerank and embedding while allowed 
 
     const userRecord = await service.rememberCandidate({ kind: 'fact', content: 'offscopemark user allowed fact', scope: 'user' }, offCaller);
     assert.equal(userRecord.accepted, true);
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(fetchSpy.calls.length, 1, 'the allowed user scope still embeds');
     const userSearch = await service.search({ query: 'offscopemark', scope: 'user', deep: true, limit: 2 }, offCaller);
     assert.equal(userSearch.reranked, true);
@@ -1009,7 +1011,7 @@ test('rerank switch, endpoint and deep-search budget are volatile hot config wit
     assert.equal(rerankCalls.length, 1);
 
     volatileUpdate(mounted, { rerankEnabled: false });
-    await service.whenExternalInferenceSettled();
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(mounted.service, service, 'volatile config must not remount the plugin');
     assert.equal(service.config.rerankEnabled, false);
     const disabled = await deep();
@@ -1018,7 +1020,7 @@ test('rerank switch, endpoint and deep-search budget are volatile hot config wit
     assert.equal(rerankCalls.length, 1, 'disabled rerank sends no request');
 
     volatileUpdate(mounted, { rerankEnabled: true, rerankEndpoint: 'https://rerank.example.test/api/', deepSearchBudgetMs: 120 });
-    await service.whenExternalInferenceSettled();
+    await service.whenExternalEmbeddingsSettled();
     assert.equal(service.config.rerankEndpoint, 'https://rerank.example.test/api');
     assert.equal(service.config.deepSearchBudgetMs, 120);
     const enabled = await deep();

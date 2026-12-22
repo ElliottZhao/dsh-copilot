@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createDeterministicIds, createFixedEmbeddingProvider, createManualClock, mountEvalMemory } from '../lib/doubles.mjs';
 import { cleanupDir, makeTempDir } from './common.mjs';
+import { join } from 'node:path';
 
 const RAW_TABLES = ['commitments', 'evidence', 'commitment_revisions', 'commitment_evidence', 'memory_relations',
   'vector_entries', 'export_copies', 'deletion_audit', 'graph_edges', 'task_experiences', 'memory_skills',
@@ -43,8 +44,10 @@ export async function runDeletion(fixture) {
     const vectorFor = (text) => fx.embedding.vectors[text] ?? [0, 0, 0, 10];
     const provider = createFixedEmbeddingProvider({ model: fx.embedding.model, dimension: fx.embedding.dimension, vectorFor });
     await service.setEmbeddingProvider(provider);
+    await service.whenExternalEmbeddingsSettled();
     const target = await service.rememberCandidate(fx.target, caller);
     const keeper = await service.rememberCandidate(fx.keeper, caller);
+    await service.whenExternalEmbeddingsSettled();
     const targetId = target.record.id;
     const keeperId = keeper.record.id;
     const targetEvidenceId = target.record.evidence.id;
@@ -101,7 +104,7 @@ export async function runDeletion(fixture) {
     const consistency = await service.verifyRetrievalConsistency();
     const repeated = await service.forgetForOwnerConsole(targetId);
     const auditAfterRepeat = await service.listDeletionAudit(100);
-    const ledgerFile = service.getStatus().ledgerFile;
+    const ledgerFile = join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite');
     const after = {
       targetDefaultGetFound: defaultGet !== undefined,
       targetOwnerGetFound: ownerGet !== undefined,

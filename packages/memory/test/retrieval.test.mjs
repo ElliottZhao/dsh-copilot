@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+// DB-mechanics/fault-injection fixtures are confined to test-support/db-faults.mjs; behavioral assertions use public contracts.
+import { openRawDb } from '../test-support/db-faults.mjs';
 import { join } from 'node:path';
 import {
   cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
@@ -20,7 +21,7 @@ test('FTS5 retrieval matches Chinese short, long, mixed and Latin identifier que
     assert.equal(short.accepted && long.accepted && latin.accepted && mixed.accepted, true);
 
     // The retrieval index is a real SQLite FTS5 virtual table, not an in-memory substring scan.
-    const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
+    const db = openRawDb(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
     try {
       const schema = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%fts5%'").all();
       assert.equal(schema.length > 0, true, 'ledger must contain an FTS5 virtual table');
@@ -56,7 +57,7 @@ test('FTS5 retrieval matches Chinese short, long, mixed and Latin identifier que
   }
 });
 function mutateLedger(home, sql, params = []) {
-  const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
+  const db = openRawDb(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'));
   try {
     db.exec('PRAGMA busy_timeout = 2000');
     db.prepare(sql).run(...params);

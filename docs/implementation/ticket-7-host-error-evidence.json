@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-host-tool-error-evidence",
+  "date": "2026-12-22",
+  "host": {
+    "dsh": "0.3.0-rc.4",
+    "node": "v26.14.0",
+    "platform": "win32"
+  },
+  "method": "Isolated real DSH web profile + temporary tools/result observer (not shipped); prompted standard session to call memory_search with query=\" \".",
+  "observed": {
+    "tool": "memory_search",
+    "code": "MEMORY_INVALID_INPUT",
+    "name": "MemoryError"
+  },
+  "modelFacingResult": {
+    "isError": true,
+    "text": "Error: query must be a non-empty string of at most 500 characters"
+  },
+  "notes": [
+    "Earlier MemoryError extended Error and the same observer recorded code:null.",
+    "After host HarnessError resolution, tools/result.error.info retains name/code."
+  ]
+}

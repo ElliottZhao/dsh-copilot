@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-visibility-evidence",
+  "status": "completed",
+  "checks": {
+    "standardPreset": {
+      "memoryTools": [
+        "memory_get",
+        "memory_remember",
+        "memory_search"
+      ],
+      "memoryRememberCalled": true,
+      "memoryRememberSaved": true,
+      "hasSubagentTool": true
+    },
+    "ptcPreset": {
+      "headerTools": [
+        "run_code"
+      ],
+      "runCodeCalled": true,
+      "memorySearchAvailableThroughTools": true
+    },
+    "chatPreset": {
+      "headerTools": [
+        "web_fetch",
+        "web_search"
+      ],
+      "memoryToolsHidden": true
+    },
+    "localSubagent": {
+      "spawned": true,
+      "memoryTools": [
+        "memory_get",
+        "memory_remember",
+        "memory_search"
+      ],
+      "memorySearchCalled": true,
+      "memorySearchReturnedCard": true
+    }
+  },
+  "passed": true,
+  "privacy": {
+    "contentFree": true
+  }
+}

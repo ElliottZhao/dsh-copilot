@@ -184,6 +184,7 @@ async function runBudgetEnforcement({ enforcementRecallBudgetMs, enforcementDeep
     await service.setEmbeddingProvider(createFixedEmbeddingProvider({
       model: 'bench-enforce-embed-v1', dimension: 4, vectorFor: makeVectorFor(4),
     }));
+    await service.whenExternalEmbeddingsSettled();
     await service.setEmbeddingProvider(createHangingEmbeddingProvider({
       model: 'bench-enforce-embed-v1', dimension: 4,
     }));
@@ -192,6 +193,7 @@ async function runBudgetEnforcement({ enforcementRecallBudgetMs, enforcementDeep
     });
     result.recallElapsedMs = round3(outcome.elapsed);
     result.recallFailOpenNoCard = !outcome.injected;
+    result.recallLocalFallbackCard = outcome.injected;
     result.recallWithinDeadlineMargin = outcome.elapsed < enforcementRecallBudgetMs + 1000;
   } finally {
     await recallMounted.dispose();
@@ -213,6 +215,7 @@ async function runBudgetEnforcement({ enforcementRecallBudgetMs, enforcementDeep
     await service.setEmbeddingProvider(createFixedEmbeddingProvider({
       model: 'bench-enforce-embed-v1', dimension: 4, vectorFor: makeVectorFor(4),
     }));
+    await service.whenExternalEmbeddingsSettled();
     await service.setRerankProvider(createFixedRerankProvider({ model: 'bench-hanging-rerank-v1', mode: 'hang' }));
     const started = performance.now();
     const searchResult = await service.search({ query: QUERY_TEMPLATES[0], scope: 'user', deep: true, limit: 3 },
@@ -266,6 +269,7 @@ export async function runBenchmark(input = {}) {
         vectorFor: makeVectorFor(embeddingDimension),
       });
       await service.setEmbeddingProvider(embedding);
+      await service.whenExternalEmbeddingsSettled();
       const autoHybrid = await runRecallWorkload({
         ctx, sessionId: 'bench-hybrid', rounds, warmupRounds, queriesPerRound,
         budgetMs: recallBudgetMs, rerank,

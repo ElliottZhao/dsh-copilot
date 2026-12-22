@@ -4,7 +4,7 @@ import {
   type TaskExperienceLineage,
   type TaskExperienceRecordInput,
 } from './contracts.ts';
-import { collectTurnCapture, textFromContent, type SessionEventLike } from './capture.ts';
+import { collectTurnCapture, stripAgentPrefix, textFromContent, type SessionEventLike } from './capture.ts';
 import { boundedText, containsSecretLikeText } from './service.ts';
 
 export interface TaskExperienceBuildInput {
@@ -38,10 +38,6 @@ function safeText(text: string, maxChars: number): string {
   if (typeof text !== 'string' || text.length === 0) return '';
   if (containsSecretLikeText(text)) return '';
   return boundedText(text, maxChars);
-}
-
-function stripAgentPrefix(text: string): string {
-  return text.replace(/^Agent\s+[^\n]*?\s+sent a message:\s*/iu, '').trim();
 }
 
 function eventMessage(event: SessionEventLike): Record<string, unknown> | undefined {

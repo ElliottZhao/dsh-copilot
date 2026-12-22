@@ -116,7 +116,10 @@ test('capture includes direct user, final assistant and durable tool/file observ
     assert.match(bySourceKind.get('file_observation').content, /README\.md/);
     assert.equal(bySourceKind.get('tool_result').evidence.sourceRef, `session:${session.id}#seq:9`);
     assert.match(bySourceKind.get('tool_result').content, /commit abc1234/);
-    for (const record of records) assert.equal(record.status, 'candidate');
+    for (const record of records) {
+      assert.equal(record.status, record.evidence.sourceKind === 'user_statement' ? 'active' : 'candidate',
+        'only the explicit low-risk direct user instruction may auto-activate; other captured material stays candidate');
+    }
     const dump = JSON.stringify(records);
     for (const forbidden of [
       'SYSTEM_PROMPT_MARKER', 'PLUGIN_INJECTED_MARKER', 'ATTEMPT_STREAM_MARKER', 'NON_FINAL_ASSISTANT_MARKER',
@@ -695,6 +698,5 @@ test('session/disposed only clears caches and lets bounded in-flight capture set
     cleanupHome(home);
   }
 });
-
 
 

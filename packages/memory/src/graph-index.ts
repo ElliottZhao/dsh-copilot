@@ -31,15 +31,6 @@ export interface GraphExpandOptions {
 interface GraphEdgeRow { readonly src_id: string; readonly relation: string; readonly dst_id: string }
 
 const GRAPH_SCHEMA_SQL = `
-  CREATE TABLE IF NOT EXISTS memory_relations (
-    id TEXT PRIMARY KEY,
-    from_id TEXT NOT NULL,
-    relation TEXT NOT NULL,
-    to_id TEXT NOT NULL,
-    weight REAL NOT NULL DEFAULT 1.0,
-    created_at TEXT NOT NULL,
-    UNIQUE (from_id, relation, to_id)
-  );
   CREATE TABLE IF NOT EXISTS graph_edges (
     src_id TEXT NOT NULL,
     relation TEXT NOT NULL,

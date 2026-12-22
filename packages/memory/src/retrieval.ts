@@ -165,6 +165,8 @@ export interface RetrievalSearchInput extends HardFilterInput {
   readonly graphDepth?: number | undefined;
   readonly relations?: readonly string[] | undefined;
   readonly signal?: AbortSignal | undefined;
+  /** Local-only recall fallback: never syncs pending vectors or requests a query embedding. */
+  readonly localOnly?: boolean | undefined;
 }
 
 export interface RetrievalHit {
@@ -376,6 +378,11 @@ export class RetrievalIndex {
     return candidates.slice(0, pool);
   }
 
+  /**
+   * Register the provider and select its vector space synchronously. Pending/full vector work
+   * is always reconciled by the service-owned background sync, never awaited inside activation
+   * or a tool write.
+   */
   async setEmbeddingProvider(provider: MemoryEmbeddingProvider | undefined): Promise<void> {
     if (provider === undefined) {
       this.provider = undefined;
@@ -393,9 +400,6 @@ export class RetrievalIndex {
           this.vectorIndex.markAllStale(now);
           this.vectorIndex.activateSpace(space, newVectorGeneration(this.idGenerator), now);
         });
-        await this.recomputeVectorsInternal(provider, space);
-      } else {
-        await this.syncPendingVectorsInternal(provider, current);
       }
       this.vectorError = undefined;
     } catch (error) {
@@ -537,7 +541,7 @@ export class RetrievalIndex {
     lexical = lexical.filter((hit) => allowedIds.has(hit.row.id));
 
     let vectorHits: { commitmentId: string; distance: number }[] = [];
-    const provider = this.provider;
+    const provider = input.localOnly === true ? undefined : this.provider;
     let activeSpace: MemoryEmbeddingSpace | null = null;
     if (provider !== undefined && this.vectorIndex.available) {
       try {

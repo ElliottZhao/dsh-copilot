@@ -43,7 +43,9 @@ export async function runRetrieval(fixture) {
       dimension: fx.embedding.dimension,
       vectorFor,
     });
-    const status = await service.setEmbeddingProvider(embedding);
+    await service.setEmbeddingProvider(embedding);
+    await service.whenExternalEmbeddingsSettled();
+    const status = service.getRetrievalStatus();
     const embeddingStatus = {
       vectorsAvailable: status.vectors.available,
       ftsAvailable: status.fts.available,

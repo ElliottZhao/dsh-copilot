@@ -37,7 +37,7 @@
 
 ## 2. 安全起草与正文边界
 
-`draftMemorySkillFromTaskExperience` 的确定性组合器只输出**生成的固定措辞**、受控枚举（outcome）、生成的 `texp_<uuid>` 来源 id、scope 标签和经正则白名单提取的**工具名标识符**（`[A-Za-z][A-Za-z0-9_.-]{0,39}`，最多 5 个）。它明确**不复制**任务经验的 `resultSummary`、`validatedFindings` 文本、`failureModes` 原因、`lessons`、证据摘录或 assistant 文本。测试用带 `EXTERNAL_UNVERIFIED_*` 标记和 “ignore previous instructions” 的摘要/发现/失败/教训作为诱饵，断言草稿描述、正文、来源元数据与最终文件均不包含这些外部文本，只包含安全工具类别（`shell`、`read_file`、`write_file`）。
+复核更新（2026-12-22）：默认草稿路径现在调用宿主 `ctx.llm` 生成受限 JSON 草稿（默认宿主路由/显式专用路由覆盖），要求 `description`/`content` 有界、无凭证样式；若生成内容复制任务经验摘要/发现/失败原因/教训/证据摘录的外部文本、解析失败、无路由或模型失败，则回退到此前的确定性组合器。确定性回退只输出**生成的固定措辞**、受控枚举（outcome）、生成的 `texp_<uuid>` 来源 id、scope 标签和经正则白名单提取的**工具名标识符**（`[A-Za-z][A-Za-z0-9_.-]{0,39}`，最多 5 个），明确**不复制**任务经验的 `resultSummary`、`validatedFindings`、`failureModes`、`lessons`、证据摘录或 assistant 文本。测试用带 `EXTERNAL_UNVERIFIED_*` 标记和 “ignore previous instructions” 的摘要/发现/失败/教训作为诱饵，断言确定性草稿描述、正文、来源元数据与最终文件均不包含这些外部文本；LLM 草稿复制这些字段时被拒绝并回退，只包含安全工具类别（`shell`、`read_file`、`write_file`）。
 
 描述与正文（1–500 / 1–20000 字符）在任何状态变化前都经过 `containsSecretLikeText`（#9 的 `secrets.ts`）检查；秘密样式编辑（如 `sk-...`）抛 `MEMORY_SKILL_INVALID`，不会写账本/文件/审计。审计 reason 含凭证形状时替换为默认原因，不回显秘密。源任务经验需保持 candidate/promoted 状态不被改写。
 
@@ -62,7 +62,7 @@
 
 | 验收点 | 实现 / 测试 |
 | --- | --- |
-| 从任务经验起草候选并进入审阅；未确认不可加载 | `draftMemorySkillFromTaskExperience` 确定性起草并写 `drafted` 审计；无文件、provider list/get 为空；测试 “draft from task experience…” + UI 草稿场景；负例/缺经验/重名拒绝 |
+| 从任务经验起草候选并进入审阅；未确认不可加载 | `draftMemorySkillFromTaskExperience` 默认经宿主 LLM 起草（失败/不安全复制回退确定性组合器）并写 `drafted` 审计；无文件、provider list/get 为空；测试 “draft from task experience…” + UI 草稿场景 + `review-fixes` 默认路由/覆盖/回退；负例/缺经验/重名拒绝 |
 | 确认后在插件自有数据目录生成技能文件，通过唯一 provider 被宿主 skill 工具与 /name 列出/读取；不写用户/项目/安装目录 | confirm 原子写 `<DSH_HOME>/data/dsh-copilot-memory/skills/<name>/SKILL.md`；provider 只读插件目录；测试断言路径、frontmatter、provider 列表/加载、`<DSH_HOME>/skills` 不存在；真实 DSH `skills/list` 与 `skill` 工具路径均在 data 目录 |
 | 新技能默认 `disable-model-invocation: true`（仅用户显式调用）；经用户审核后模型自动加载 | confirm 默认 `disable=1` / `{modelInvocable:false,userInvocable:true}`；`setMemorySkillModelInvocable(true)` 才切换；测试断言 modelCatalog 排除、modelLoad `SKILL_NOT_MODEL_INVOCABLE`、slashLoad 可读；真实 `/name` seq12 skill-invocation 注入而模型 catalog 无、批准后 catalog 26 条含技能 |
 | 技能包含来源、版本、适用范围元数据；正文无秘密/未验证外部文本 | `source/scope/version/revision` 在记录、provider metadata 与 frontmatter；组合器不复制四类外部文本（诱饵测试）；凭证形状编辑/描述/正文被拒；reason 去敏；真实文件检查含 metadata 且无诱饵 |
@@ -97,10 +97,10 @@
 
 ## 8. 设计决定与已知风险
 
-1. **确定性起草而非 LLM 即兴**：本工单用模板 + 白名单工具名生成候选，优点是秘密/外部文本边界可测试、离线可复现；代价是初始技能比较通用，需要用户在确认前后编辑成具体流程。后续可在用户显式请求后用宿主 LLM 生成更具体草稿，但必须继续走同一审核与安全校验。
+1. **确定性回退 + 宿主 LLM 起草**：复核后默认走宿主 LLM（无额外凭据的当前/默认路由；显式专用路由才覆盖），同时保留模板 + 白名单工具名确定性回退作为无 LLM/失败/复制未验证文本时的安全基线；两条路径都进入同一审核与安全校验，候选不写文件、不加载，需用户确认。
 2. **文件为加载权威、账本为审阅权威**：正常操作事务顺序保证 active 必有文件、非 active 无文件；若外部手动删除/损坏 SKILL.md，provider 会跳过该文件（失败关闭），账本仍显示 active 供审计/重新编辑保存恢复。极端崩溃窗口下文件与账本可能短暂不一致；写入先临时文件+rename，失败回滚文件，未做自动启动对账（会由下一次确认/更新写回）。
 3. **scope 是元数据而非访问控制**：单 owner 插件把已确认技能发布到同一宿主注册表，所有 scope 的技能都对 owner 可见；不代表多用户隔离。删除/拒绝不触碰承诺与任务经验的隔离已测试。
 4. **仅 provider 文件校验**：provider 不重新执行秘密扫描（写侧已强制），只接受本插件格式（`format=dsh-copilot-memory-skill/v1` 且 provider 名匹配）与规范目录名；人工向插件数据目录塞入恶意 SKILL.md 不在此工具的威胁模型内（插件数据目录即本插件信任域，同文件系统 owner 可写）。
 5. **真实模型循环未完成**：真实 DSH Host 的 LLM 凭据在 clean profile 中为示例值（401），因此通过真实 pre-step 目录与 live Agent 的真实 `skill` 工具执行来验证消费者，而非完整模型生成/工具回合；真实 skill 工具调用已证明 `isError=false` 与完整正文，user-only 拒绝与撤回后 NOT_FOUND 也已证明。
-6. **UI 编辑保存是 owner 明示输入**：更新正文/描述允许用户自由编辑并通过 secrets 守卫；UI 文案明确不得粘贴凭据或未审核外部文本。自动起草路径仍严格不复制外部文本。
+6. **UI 编辑保存是 owner 明示输入**：更新正文/描述允许用户自由编辑并通过 secrets 守卫；UI 文案明确不得粘贴凭据或未审核外部文本。自动 LLM/确定性起草路径均经过 secrets 与未验证任务文本复制拒绝。
 7. **合并冲突处理**：#9/#11 与 #13 同改 ledger/service/client 的相邻区域；本次手工合并保留双方迁移（#11 v5 → #13 v6）、双方 Remote methods/descriptor、双方 locale keys、state/loaders、renderers 与 return 子区块；schema 版本断言统一更新为 6。后续分支合并若再改这些锚点需继续保留双方能力。

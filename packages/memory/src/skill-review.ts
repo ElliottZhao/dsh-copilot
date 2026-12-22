@@ -275,6 +275,7 @@ export function draftMemorySkillRecord(
   ctx: SkillReviewContext,
   experience: TaskExperienceRecord,
   input: MemorySkillDraftInput,
+  generated?: { readonly description: string; readonly content: string } | undefined,
 ): MemorySkillRecord {
   if (experience.outcome !== 'success') {
     throw new MemoryError('MEMORY_INVALID_TRANSITION', 'only a successful task experience can seed a memory skill candidate');
@@ -295,8 +296,8 @@ export function draftMemorySkillRecord(
   }
   const name = requestedName.length > 0 ? requestedName : nextDraftMemorySkillName(ledger, experience.id);
   const source = memorySkillSourceForExperience(experience);
-  const content = composeMemorySkillContent(experience, scope);
-  const description = composeMemorySkillDescription(experience);
+  const content = generated === undefined ? composeMemorySkillContent(experience, scope) : generated.content;
+  const description = generated === undefined ? composeMemorySkillDescription(experience) : generated.description;
   assertValidMemorySkillFields(description, content);
   const now = nowIso(ctx.clock);
   const row: SkillRow = {

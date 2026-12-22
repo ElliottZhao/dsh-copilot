@@ -4,6 +4,7 @@ import type { MemoryModelRoute, ResolvedMemoryConfig } from './contracts.ts';
 import { containsSecretLikeText } from './secrets.ts';
 import {
   acquireExternalSlot,
+  allowsExternalScope,
   ExternalInferenceConcurrencyError,
   safeRecord,
   type ExternalInferenceMonitorLike,
@@ -87,6 +88,8 @@ export interface BackgroundLlmResult {
 export interface BackgroundLlmRuntimeDependencies {
   readonly getConfig: () => ResolvedMemoryConfig;
   readonly getLlm: () => HostLlmLike | undefined;
+  /** Optional host default route (e.g. ctx.agentDefaultModel) when no turn/session route is in hand. */
+  readonly getDefaultRoute?: (() => MemoryModelRoute | undefined) | undefined;
   readonly monitor?: ExternalInferenceMonitorLike | undefined;
 }
 
@@ -147,22 +150,15 @@ export class BackgroundLlmRuntime {
     const override = input.provider !== undefined || input.model !== undefined
       ? { provider: input.provider, model: input.model }
       : { provider: config.extractionProvider, model: config.extractionModel };
-    return resolveTurnRoute(input.events ?? [], input.session, override);
+    const route = resolveTurnRoute(input.events ?? [], input.session, override);
+    if (route !== undefined) return route;
+    try { return this.deps.getDefaultRoute?.(); } catch { return undefined; }
   }
 
   /** True when global external inference is on and none of the relevant scopes is off. */
   allowsScope(scopeKeys: readonly string[] | undefined): boolean {
     const config = this.deps.getConfig();
-    if (!config.externalInference) return false;
-    const off = config.externalInferenceOffScopes;
-    if (off.length === 0) return true;
-    if (scopeKeys === undefined || scopeKeys.length === 0) return false;
-    for (const key of scopeKeys) {
-      const separator = key.indexOf(':');
-      const type = separator === -1 ? key : key.slice(0, separator);
-      if (off.includes(key) || off.includes(type)) return false;
-    }
-    return true;
+    return allowsExternalScope({ externalInference: config.externalInference, offScopes: config.externalInferenceOffScopes }, scopeKeys);
   }
 
   async complete(request: BackgroundLlmRequest): Promise<BackgroundLlmResult> {

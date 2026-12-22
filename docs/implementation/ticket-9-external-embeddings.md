@@ -117,7 +117,7 @@
 ## 10. 风险与限制
 
 - 外部检索仍受既有自动召回 800ms deadline 约束，但 `MemorySearchQuery` 没有传递 AbortSignal 给 provider：deadline 到期后 lifecycle 已返回本地结果，进行中的 embedding fetch 最多持续到 `embeddingTimeoutMs`（默认 8s）后自行 abort；不会阻塞召回但会多占用一次连接/请求。后续可把 signal 贯通到 search/provider（未在本工单改 lifecycle 以减少与 #12 的热点合并面）。
-- 启动时若已有大量承诺且 key 已配置，`apply` 会 `await` 首次全量重算（按批顺序网络请求）后才完成插件激活；小账本可接受，大账本应有 #14/#15 的后台化/预算优化。当前为满足“有 key 默认启用”和测试确定性采用同步激活。
+- 复核修复（2026-12-22）：`apply`/`setEmbeddingProvider` 只同步选择向量空间并调度后台 coalesced sync，不再等待首次全量重算或网络重试；写入工具提交账本后只调度后台 sync，pending 持久保留并在后续写入/检索/刷新重试，`whenExternalEmbeddingsSettled()` 可等待收敛。真实激活与挂起 embedding 的非阻塞测试见 `test/external-embeddings.test.mjs`。
 - `externalInferenceOffScopes` 是对 profile 插件行的静态范围列表；尚未提供按会话/任务的动态 UI 控制（可写配置 + 热生效已实现）。owner console 在存在关闭项时保守跳过 query embedding（只影响语义查询，不影响 FTS/图）。
 - 仅在命中 429/5xx 时按配置重试；不解析 `Retry-After` 响应头（统一指数退避）。
 - `containsSecretLikeText` 为保守正则启发式（sk-/gh*_/PEM/Bearer/`api_key=`/`token:`/`password=` 等），可能误伤普通文本导致该条不外发/不存储；这是有意的安全默认值，仍不覆盖任意编码或未知凭据格式。

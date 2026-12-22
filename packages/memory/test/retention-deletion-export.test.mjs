@@ -305,7 +305,7 @@ test('export/import roundtrip preserves schema version, evidence references and 
     exported = await service.exportMemories();
     assert.equal(exported.format, 'dsh-copilot-memory-export');
     assert.equal(exported.formatVersion, 1);
-    assert.equal(exported.schemaVersion, 6);
+    assert.equal(exported.schemaVersion, 7);
     assert.equal(exported.includesSecrets, false);
     assert.equal(exported.commitments.length, 4);
     const evidenceIds = new Set(exported.evidence.map((entry) => entry.id));
@@ -322,16 +322,16 @@ test('export/import roundtrip preserves schema version, evidence references and 
     assert.equal(oldRevisions.at(-1).decisionCode, 'user_correction');
     assert.ok(byId.get(multi.record.id).evidenceLinks.length >= 2, 'multiple evidence references are exported');
     assert.ok(exported.relations.some((entry) => entry.id === relation.id && entry.fromId === corrected.id && entry.toId === second.record.id));
-    assert.deepEqual(exported.summary, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 });
+    assert.deepEqual(exported.summary, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 });
   });
 
   await withClockedService({}, '2026-04-01T00:00:00.000Z', async ({ service: fresh }) => {
     const imported = await fresh.importMemories(exported);
     assert.equal(imported.ok, true, JSON.stringify(imported.errors));
     assert.equal(imported.code, 'MEMORY_IMPORT_OK');
-    assert.deepEqual(imported.imported, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1 });
-    assert.equal(imported.schemaVersion, 6);
-    assert.equal(imported.sourceSchemaVersion, 6);
+    assert.deepEqual(imported.imported, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0 });
+    assert.equal(imported.schemaVersion, 7);
+    assert.equal(imported.sourceSchemaVersion, 7);
     const got = await fresh.get(corrected.id, caller, { scope: 'project', includeHistory: true });
     assert.ok(got);
     assert.equal(got.content, 'roundtrip marker first fact corrected');
@@ -442,8 +442,8 @@ test('export excludes secret-sensitive rows and credential-like legacy content b
 
     const exportCopy = await service.createExport();
     const backupCopy = await service.createLocalBackup();
-    assert.equal(exportCopy.schemaVersion, 6);
-    assert.equal(exportCopy.payload.schemaVersion, 6);
+    assert.equal(exportCopy.schemaVersion, 7);
+    assert.equal(exportCopy.payload.schemaVersion, 7);
     assert.match(exportCopy.sha256, /^[0-9a-f]{64}$/);
     assert.ok(exportCopy.size > 0);
     assert.equal(backupCopy.kind, 'backup');
