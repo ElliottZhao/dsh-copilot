@@ -375,6 +375,7 @@ export function createMemoryTools(
         sensitivities: { type: 'array', items: { type: 'string', enum: [...MEMORY_SENSITIVITIES] }, description: 'Optional sensitivity filter; secret memories are never returned.' },
         includeHistory: { type: 'boolean', description: 'Include superseded, retracted, archived, or rejected memories and expired validity windows.' },
         limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum cards to return (1-20).' },
+        deep: { type: 'boolean', description: 'Explicit active deep-search path. Default true for memory_search: allows bounded SiliconFlow rerank within the deep-search budget; set false for local-only/hybrid search. Automatic recall never reranks.' },
       },
       required: ['query'],
     },
@@ -388,6 +389,8 @@ export function createMemoryTools(
           notice: { type: 'string' },
           total: { type: 'integer' },
           truncated: { type: 'boolean' },
+          reranked: { type: 'boolean' },
+          degraded: { type: 'array', items: { type: 'string' } },
           cards: { type: 'array', items: CARD_SCHEMA },
           taskExperiences: { type: 'array', items: TASK_EXPERIENCE_CARD_SCHEMA },
         },
@@ -433,6 +436,7 @@ export function createMemoryTools(
           sensitivities = raw.sensitivities as string[];
         }
         const caller = checkContext(exec, scopeRuntime);
+        const deep = optionalBoolean(raw.deep, 'deep') ?? true;
         const result = await service.search(
           {
             query,
@@ -442,6 +446,8 @@ export function createMemoryTools(
             includeHistory,
             limit,
             scope: scopeFilterFor(raw.scope, caller),
+            deep,
+            ...(exec.signal === undefined ? {} : { signal: exec.signal }),
           },
           caller,
         );
@@ -473,6 +479,8 @@ export function createMemoryTools(
           truncated: result.truncated,
           cards: result.items.map(cardValue),
           taskExperiences,
+          ...(result.reranked === undefined ? {} : { reranked: result.reranked }),
+          ...(result.degraded === undefined ? {} : { degraded: [...result.degraded] }),
           // The renderer also receives canonical records in the internal non-enumerable slot below.
           // Keeping only serializable card fields keeps the canonical value bounded.
         } as unknown as Record<string, unknown>;

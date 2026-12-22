@@ -1,6 +1,12 @@
 /** SiliconFlow embedding adapter plus host credential and per-scope external-inference gates. */
 import { containsSecretLikeText } from './secrets.ts';
 import type { MemoryEmbeddingProvider, ResolvedMemoryConfig } from './contracts.ts';
+import {
+  acquireExternalSlot,
+  ExternalInferenceConcurrencyError,
+  safeRecord,
+  type ExternalInferenceMonitorLike,
+} from './external-inference.ts';
 
 export const SILICONFLOW_CREDENTIAL_REF = 'SILICONFLOW_API_KEY';
 export const SILICONFLOW_PROVIDER_NAME = 'siliconflow';
@@ -23,6 +29,7 @@ export type EmbeddingFailureCode =
   | 'embedding-blocked-secret'
   | 'embedding-invalid-input'
   | 'embedding-timeout'
+  | 'embedding-aborted'
   | 'embedding-network-error'
   | 'embedding-invalid-response'
   | `embedding-http-${number}`;
@@ -103,6 +110,7 @@ interface EmbeddingOperationSettings {
   readonly dimension: number;
   readonly endpoint: string;
   readonly timeoutMs: number;
+  readonly maxInputChars: number;
   readonly batchSize: number;
   readonly maxRetries: number;
   readonly externalInference: boolean;
@@ -116,6 +124,7 @@ function operationSettings(config: ResolvedMemoryConfig): EmbeddingOperationSett
     dimension: config.embeddingDimension,
     endpoint: normalizeEmbeddingEndpoint(config.embeddingEndpoint),
     timeoutMs: Math.max(1, config.embeddingTimeoutMs),
+    maxInputChars: Math.max(1, config.embeddingMaxInputChars),
     batchSize: Math.max(1, Math.min(MAX_EMBEDDING_BATCH_SIZE, config.embeddingBatchSize)),
     maxRetries: Math.max(0, Math.min(10, config.embeddingMaxRetries)),
     externalInference: config.externalInference,
@@ -138,6 +147,7 @@ export interface SiliconFlowEmbeddingDependencies {
   readonly resolveCredential: (ref: string) => Promise<string | undefined>;
   readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  readonly monitor?: ExternalInferenceMonitorLike | undefined;
 }
 
 /**
@@ -186,21 +196,38 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
     return false;
   }
 
-  async embed(texts: readonly string[]): Promise<readonly (readonly number[])[]> {
+  async embed(texts: readonly string[], options: { readonly signal?: AbortSignal | undefined } = {}): Promise<readonly (readonly number[])[]> {
+    const monitor = this.deps.monitor;
     if (!Array.isArray(texts)) throw new EmbeddingRequestError('embedding-invalid-input', false);
     if (texts.length === 0) return [];
     const settings = operationSettings(this.deps.getConfig());
-    if (!settings.enabled || !settings.externalInference) throw new EmbeddingRequestError('embedding-disabled', false);
+    if (!settings.enabled || !settings.externalInference) {
+      safeRecord(monitor, { kind: 'embedding', outcome: 'skipped', code: 'embedding-disabled' });
+      throw new EmbeddingRequestError('embedding-disabled', false);
+    }
+    if (options.signal?.aborted === true) throw new EmbeddingRequestError('embedding-aborted', false);
+    const outerSignal = options.signal;
     for (const text of texts) {
       if (typeof text !== 'string') throw new EmbeddingRequestError('embedding-invalid-input', false);
-      if (containsSecretLikeText(text)) throw new EmbeddingRequestError('embedding-blocked-secret', false);
+      if (containsSecretLikeText(text)) {
+        safeRecord(monitor, { kind: 'embedding', outcome: 'skipped', code: 'embedding-blocked-secret' });
+        throw new EmbeddingRequestError('embedding-blocked-secret', false);
+      }
     }
-    const key = await this.resolveKey();
+    let key: string;
+    try {
+      key = await this.resolveKey();
+    } catch (error) {
+      if (error instanceof EmbeddingRequestError) safeRecord(monitor, { kind: 'embedding', outcome: 'skipped', code: error.code });
+      throw error;
+    }
     const url = embeddingRequestUrl(settings.endpoint);
     const results: (readonly number[])[] = [];
     for (let start = 0; start < texts.length; start += settings.batchSize) {
-      const batch = texts.slice(start, start + settings.batchSize);
-      const vectors = await this.embedBatch(url, key, batch, settings);
+      if (aborted(outerSignal)) throw new EmbeddingRequestError('embedding-aborted', false);
+      const batch = texts.slice(start, start + settings.batchSize)
+        .map((text) => boundedEmbeddingText(text, settings.maxInputChars));
+      const vectors = await this.embedBatch(url, key, batch, settings, outerSignal);
       results.push(...vectors);
     }
     return results;
@@ -220,14 +247,15 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
     return key;
   }
 
-  private async embedBatch(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings): Promise<(readonly number[])[]> {
+  private async embedBatch(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings, outerSignal?: AbortSignal): Promise<(readonly number[])[]> {
     for (let attempt = 0; attempt <= settings.maxRetries; attempt += 1) {
+      if (aborted(outerSignal)) throw new EmbeddingRequestError('embedding-aborted', false);
       try {
-        return await this.requestOnce(url, key, batch, settings);
+        return await this.requestOnce(url, key, batch, settings, outerSignal);
       } catch (error) {
         const failure = error instanceof EmbeddingRequestError
           ? error : new EmbeddingRequestError('embedding-network-error', true);
-        if (!failure.retryable || attempt >= settings.maxRetries) throw failure;
+        if (!failure.retryable || attempt >= settings.maxRetries || aborted(outerSignal)) throw failure;
         const delay = Math.min(1000, 100 * 2 ** attempt);
         try {
           if (this.deps.sleep !== undefined) await this.deps.sleep(delay);
@@ -238,17 +266,56 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
     throw new EmbeddingRequestError('embedding-network-error', true);
   }
 
-  private async requestOnce(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings): Promise<(readonly number[])[]> {
+  private async requestOnce(url: string, key: string, batch: readonly string[], settings: EmbeddingOperationSettings, outerSignal?: AbortSignal): Promise<(readonly number[])[]> {
+    const monitor = this.deps.monitor;
+    const startedAt = Date.now();
+    let release: (() => void) | undefined;
+    try {
+      release = await acquireExternalSlot(monitor, 'embedding', {
+        ...(outerSignal === undefined ? {} : { signal: outerSignal }),
+        timeoutMs: settings.timeoutMs,
+      });
+    } catch (error) {
+      if (error instanceof ExternalInferenceConcurrencyError) {
+        if (error.code === 'external-inference-aborted') throw new EmbeddingRequestError('embedding-aborted', false);
+        safeRecord(monitor, { kind: 'embedding', outcome: 'timeout', code: 'embedding-timeout', latencyMs: Date.now() - startedAt });
+        throw new EmbeddingRequestError('embedding-timeout', true);
+      }
+      throw new EmbeddingRequestError('embedding-network-error', true);
+    }
+    const remaining = settings.timeoutMs - (Date.now() - startedAt);
+    if (remaining <= 0) {
+      try { release(); } finally { /* released once */ }
+      throw new EmbeddingRequestError('embedding-timeout', true);
+    }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        try { controller.abort(); } catch { /* ignore */ }
-        reject(new EmbeddingRequestError('embedding-timeout', true));
-      }, settings.timeoutMs);
-    });
+    let onOuterAbort: (() => void) | undefined;
+    let timedOut = false;
+    let abortedByOuter = false;
     const fetchImpl = this.deps.fetch ?? ((input: string, init: RequestInit) => globalThis.fetch(input, init));
     try {
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          try { controller.abort(); } catch { /* ignore */ }
+          reject(new EmbeddingRequestError('embedding-timeout', true));
+        }, remaining);
+      });
+      let abort: Promise<never> | undefined;
+      if (outerSignal !== undefined) {
+        abort = new Promise<never>((_resolve, reject) => {
+          onOuterAbort = () => {
+            abortedByOuter = true;
+            try { controller.abort(); } catch { /* ignore */ }
+            reject(new EmbeddingRequestError('embedding-aborted', false));
+          };
+          if (outerSignal.aborted) onOuterAbort();
+          else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+        });
+      }
+      const races: Promise<never>[] = [timeout];
+      if (abort !== undefined) races.push(abort);
       const response = await Promise.race([
         fetchImpl(url, {
           method: 'POST',
@@ -256,7 +323,7 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
           body: JSON.stringify({ model: settings.model, input: batch }),
           signal: controller.signal,
         }),
-        timeout,
+        ...races,
       ]);
       if (response === null || typeof response !== 'object' || typeof response.ok !== 'boolean') {
         throw new EmbeddingRequestError('embedding-invalid-response', false);
@@ -269,20 +336,57 @@ export class SiliconFlowEmbeddingProvider implements MemoryEmbeddingProvider {
       }
       let payload: unknown;
       try {
-        payload = await Promise.race([response.json(), timeout]);
+        payload = await Promise.race([response.json(), ...races]);
       } catch (error) {
         if (error instanceof EmbeddingRequestError) throw error;
         throw new EmbeddingRequestError('embedding-invalid-response', false);
       }
-      return validateEmbeddingPayload(payload, batch.length, settings.dimension);
+      const vectors = validateEmbeddingPayload(payload, batch.length, settings.dimension);
+      safeRecord(monitor, {
+        kind: 'embedding', outcome: 'success', latencyMs: Date.now() - startedAt,
+        ...(embeddingUsageTotalTokens(payload) === undefined ? {} : { totalTokens: embeddingUsageTotalTokens(payload) as number }),
+      });
+      return vectors;
     } catch (error) {
-      if (error instanceof EmbeddingRequestError) throw error;
-      if (controller.signal.aborted) throw new EmbeddingRequestError('embedding-timeout', true);
-      throw new EmbeddingRequestError('embedding-network-error', true);
+      let failure: EmbeddingRequestError;
+      if (error instanceof EmbeddingRequestError) failure = error;
+      else if (timedOut) failure = new EmbeddingRequestError('embedding-timeout', true);
+      else if (abortedByOuter || aborted(outerSignal)) failure = new EmbeddingRequestError('embedding-aborted', false);
+      else failure = new EmbeddingRequestError('embedding-network-error', true);
+      safeRecord(monitor, {
+        kind: 'embedding',
+        outcome: failure.code === 'embedding-timeout' ? 'timeout' : 'failure',
+        code: failure.code,
+        latencyMs: Date.now() - startedAt,
+      });
+      throw failure;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      if (onOuterAbort !== undefined && outerSignal !== undefined) outerSignal.removeEventListener('abort', onOuterAbort);
+      try { release?.(); } catch { /* release is best effort */ }
     }
   }
+}
+
+function boundedEmbeddingText(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return Array.from(text).slice(0, limit).join('');
+}
+
+function aborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+function embeddingUsageTotalTokens(payload: unknown): number | undefined {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
+  const usage = (payload as { usage?: unknown }).usage;
+  if (usage === null || typeof usage !== 'object' || Array.isArray(usage)) return undefined;
+  const record = usage as Record<string, unknown>;
+  for (const key of ['total_tokens', 'totalTokens', 'prompt_tokens', 'promptTokens']) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  }
+  return undefined;
 }
 
 function validateEmbeddingPayload(payload: unknown, expectedCount: number, dimension: number): (readonly number[])[] {
@@ -339,6 +443,7 @@ export interface ExternalEmbeddingRuntimeDependencies {
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
+  readonly monitor?: ExternalInferenceMonitorLike | undefined;
 }
 
 /**
@@ -395,6 +500,7 @@ export class ExternalEmbeddingRuntime {
       resolveCredential: (ref) => this.resolveCredential(ref),
       ...(this.deps.fetch === undefined ? {} : { fetch: this.deps.fetch }),
       ...(this.deps.sleep === undefined ? {} : { sleep: this.deps.sleep }),
+      ...(this.deps.monitor === undefined ? {} : { monitor: this.deps.monitor }),
     });
     try {
       await this.deps.service.setEmbeddingProvider(provider);
