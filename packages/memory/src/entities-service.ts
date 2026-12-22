@@ -604,3 +604,23 @@ export function purgeConflictCasesReferencing(db: ReturnType<typeof getLedgerDat
   }
   return removed;
 }
+
+/** Best-effort entity indexing for a legacy commitment (fail-open; never blocks the write path). */
+export function indexCommitmentEntities(host: EntitiesHost, record: { readonly id: string; readonly scope: MemoryScope; readonly content: string; readonly evidence?: { readonly id: string } | undefined }): void {
+  try {
+    indexMemoryEntities(host, {
+      scope: { type: record.scope.type, id: record.scope.id }, memoryKind: 'commitment', memoryId: record.id, text: record.content,
+      ...(record.evidence === undefined ? {} : { evidenceId: record.evidence.id }),
+    });
+  } catch { /* derived entity index is fail-open */ }
+}
+
+/** Best-effort entity indexing for a ContextMemoryRecord (fail-open; never blocks admission). */
+export function indexRecordEntities(host: EntitiesHost, record: import('./record-contracts.ts').ContextMemoryRecord): void {
+  try {
+    indexMemoryEntities(host, {
+      scope: record.scope, memoryKind: 'record', memoryId: record.logicalId, memoryVersionId: record.versionId,
+      text: [record.claim, record.context?.taskGoal, record.context?.situation].filter((entry): entry is string => typeof entry === 'string' && entry.length > 0).join('\n'),
+    });
+  } catch { /* derived entity index is fail-open */ }
+}

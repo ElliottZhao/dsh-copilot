@@ -75,6 +75,7 @@ export * from './verification-contracts.ts';
 export * from './entities-conflicts-contracts.ts';
 export { CONFLICT_POLICY_TABLE, evaluateConflict } from './conflict-adjudication.ts';
 export { extractEntityMentions, normalizeEntityKey } from './entities-service.ts';
+export * from './correct-forget-contracts.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,

@@ -34,6 +34,8 @@ import { rewriteExportPayloadForRecordDeletion } from './portability.ts';
 import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
 import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
 import { createHash } from 'node:crypto';
+import { cascadeMemoryForget, evidenceIdsForForgottenVersions } from './correct-forget-cascade.ts';
+import { safeErrorCode } from './diagnostics.ts';
 
 const PIN_AUTHORITIES = new Set(['host_policy', 'user_directive', 'user_preference']);
 const PIN_ACTORS = new Set(['user', 'owner', 'host', 'policy_engine']);
@@ -1144,26 +1146,50 @@ export async function forgetMemoryRecord(
   if (!scopeKeys.has(recordScopeKey)) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory record not found', logicalId, deleted: false };
   const now = effectiveNow(host);
   let versions = 0;
-  ledger.transaction(() => {
-    const versionIds = listVersionRowsForLogical(db, logicalId as string).map((row) => row.version_id);
-    versions = versionIds.length;
-    db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
-    purgeMemoryEntitiesForMemory(db, 'record', logicalId as string);
-    purgeConflictCasesReferencing(db, [logicalId as string, ...versionIds]);
-    purgeWorldExperimentsForMemory(db, logicalId as string, versionIds);
-    db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId);
-    db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId);
-    const counts: MemoryRecordDeletionCounts = { records: 1, versions };
-    db.prepare('INSERT INTO memory_record_deletion_audit(id, logical_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(host.newId('mdel'), logicalId, header!.scope_type, header!.scope_id, safeLabel(caller?.userId, 'user', 64), 'hard_delete_record', 'deleted', now, JSON.stringify(counts));
-  });
+  let cascadeCounts: Record<string, number> = {};
+  let nonzeroCascade: Record<string, number> = {};
+  try {
+    ledger.transaction(() => {
+      const versionRows = listVersionRowsForLogical(db, logicalId as string);
+      versions = versionRows.length;
+      const evidenceIds = evidenceIdsForForgottenVersions(versionRows);
+      db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
+      cascadeCounts = cascadeMemoryForget(db, logicalId as string, versionRows.map((row) => row.version_id), evidenceIds, now);
+      // T11: entity mentions/aliases, conflict cases and world experiments cascade in the same transaction.
+      const entityPurge = purgeMemoryEntitiesForMemory(db, 'record', logicalId as string);
+      const conflictCases = purgeConflictCasesReferencing(db, [logicalId as string, ...versionRows.map((row) => row.version_id)], evidenceIds);
+      const worldExperiments = purgeWorldExperimentsForMemory(db, logicalId as string, evidenceIds);
+      cascadeCounts = {
+        ...cascadeCounts,
+        ...(entityPurge.mentions > 0 ? { entityMentions: entityPurge.mentions } : {}),
+        ...(entityPurge.entities > 0 ? { entities: entityPurge.entities } : {}),
+        ...(entityPurge.aliases > 0 ? { entityAliases: entityPurge.aliases } : {}),
+        ...(conflictCases > 0 ? { conflictCases } : {}),
+        ...(worldExperiments > 0 ? { worldExperiments } : {}),
+      };
+      nonzeroCascade = Object.fromEntries(Object.entries(cascadeCounts).filter(([, value]) => value > 0));
+      db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId);
+      db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId);
+      const counts: MemoryRecordDeletionCounts = { records: 1, versions, ...nonzeroCascade };
+      db.prepare('INSERT INTO memory_record_deletion_audit(id, logical_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(host.newId('mdel'), logicalId, header!.scope_type, header!.scope_id, safeLabel(caller?.userId, 'user', 64), 'hard_delete_record', 'deleted', now, JSON.stringify(counts));
+    });
+  } catch (error) {
+    const errorCode = safeErrorCode(error, 'cascade-failed');
+    try {
+      db.prepare('INSERT INTO memory_cascade_audits(id, audit_kind, target_ref, scope_type, scope_id, actor, reason_code, outcome, counts_json, error_code, sensitivity, retention_policy, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(host.newId('caud'), 'memory_forget', logicalId as string, header!.scope_type, header!.scope_id, safeLabel(caller?.userId, 'user', 64), 'hard_delete_record', 'failed', '{}', errorCode, 'normal', 'evidence-30d', now);
+    } catch { /* best-effort numeric failure audit */ }
+    return { ok: false, code: 'MEMORY_CASCADE_DELETE_FAILED', reason: 'cascade delete failed: ' + errorCode, logicalId: logicalId as string, deleted: false, warnings: [errorCode] };
+  }
+  try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* derived calibration rebuild is fail-open */ }
   const copies = rewriteExportCopiesForRecord(ledger, logicalId);
   const warnings = [...copies.warnings];
   const checkpoint = ledger.checkpoint('TRUNCATE');
   if (!checkpoint.ok) warnings.push(checkpoint.busy ? 'wal-checkpoint-busy' : 'wal-checkpoint-failed');
   void reason;
   return {
-    ok: true, logicalId, deleted: true, counts: { records: 1, versions },
+    ok: true, logicalId, deleted: true, counts: { records: 1, versions, ...nonzeroCascade },
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

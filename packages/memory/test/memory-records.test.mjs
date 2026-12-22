@@ -529,7 +529,7 @@ test('v2 export, fresh import, scope isolation, hard delete and export-copy rewr
     const deleted = await service.forgetMemoryRecord(first.versionId, 'user requested hard delete', caller, 'task');
     assert.equal(deleted.ok, true, JSON.stringify(deleted));
     assert.equal(deleted.deleted, true);
-    assert.deepEqual(deleted.counts, { records: 1, versions: 2 });
+    assert.deepEqual(deleted.counts, { records: 1, versions: 2, entityMentions: 2, entities: 2 });
     assert.equal(await service.getMemoryRecord(first.logicalId, caller), undefined);
     assert.equal(await service.getMemoryRecord(first.versionId, caller), undefined);
     assert.equal(await service.getMemoryUnitView(first.logicalId, caller), undefined);
