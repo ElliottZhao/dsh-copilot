@@ -26,6 +26,7 @@ import {
   type ReflectionReport, type ReflectionRequest, type ReflectionStatus, type ReflectionTriggerKind, type ReflectionUsage,
 } from './reflection-contracts.ts';
 import { ReflectionStore } from './reflection-store.ts';
+import type { PageReflectHit } from './observations-pages-contracts.ts';
 
 export interface ReflectionHost {
   readonly clock: () => Date;
@@ -39,6 +40,8 @@ export interface ReflectionHost {
   recordRecallReceipt(input: RecallReceiptInput): RecallReceipt;
   listMemoryRecords?(caller: MemoryCaller, options?: ReflectionContextRecordOptions): Promise<readonly ContextMemoryRecord[]>;
   getEvaluationEventReader?(): unknown;
+  /** T10 pages provider: derived pages available to the already-resolved visible scopes. */
+  searchPagesForReflect?(query: string, scopes: readonly MemoryScope[]): readonly PageReflectHit[];
 }
 
 interface ReflectionContextRecordOptions {
@@ -140,6 +143,24 @@ function citationFromContextRecord(record: ContextMemoryRecord): ReflectionRetri
   };
 }
 
+function evidenceIdForPageCitation(host: ReflectionHost, memoryId: string, versionId: string): string | undefined {
+  try {
+    const db = getLedgerDatabase(host.requireLedger());
+    const record = db.prepare('SELECT evidence_refs_json FROM memory_record_versions WHERE logical_id = ? AND version_id = ?').get(memoryId, versionId) as { evidence_refs_json?: unknown } | undefined;
+    if (record !== undefined && typeof record.evidence_refs_json === 'string') {
+      const parsed = JSON.parse(record.evidence_refs_json) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (entry !== null && typeof entry === 'object' && typeof (entry as { evidenceId?: unknown }).evidenceId === 'string' && (entry as { evidenceId: string }).evidenceId.length > 0) return (entry as { evidenceId: string }).evidenceId;
+        }
+      }
+    }
+    const commitment = db.prepare('SELECT evidence_id FROM commitments WHERE id = ?').get(memoryId) as { evidence_id?: unknown } | undefined;
+    if (commitment !== undefined && typeof commitment.evidence_id === 'string' && commitment.evidence_id.length > 0) return commitment.evidence_id;
+  } catch { /* pages provider is best effort */ }
+  return undefined;
+}
+
 function tokenizeQuery(query: string): string[] {
   const tokens = query.toLowerCase().match(/[a-z0-9_\u4e00-\u9fff]{2,}/gu) ?? [];
   return [...new Set(tokens)].slice(0, 16);
@@ -200,6 +221,34 @@ async function retrieveForReflect(host: ReflectionHost, input: ReflectInput, cal
         if (records.length >= maxMemories) break;
       }
     } catch { /* context records are an optional additional source */ }
+  }
+  if (typeof host.searchPagesForReflect === 'function' && records.length < maxMemories) {
+    try {
+      const hits = host.searchPagesForReflect(input.query, filter) ?? [];
+      let usedPage = false;
+      for (const hit of hits) {
+        for (const citation of hit.citations) {
+          const key = citation.memoryId + '@' + citation.versionId;
+          if (seen.has(key)) continue;
+          const evidenceId = evidenceIdForPageCitation(host, citation.memoryId, citation.versionId);
+          if (!nonEmpty(evidenceId)) continue;
+          seen.add(key);
+          records.push({
+            memoryId: citation.memoryId, versionId: citation.versionId, evidenceId,
+            kind: 'page', status: 'derived', scope: scopeLabel(hit.scope),
+            excerpt: boundedText(hit.content, 600),
+          });
+          usedPage = true;
+          if (records.length >= maxMemories) break;
+        }
+        if (records.length >= maxMemories) break;
+      }
+      if (usedPage) {
+        const index = degraded.indexOf('pages-unavailable');
+        if (index >= 0) degraded.splice(index, 1);
+        degraded.push('pages-provided');
+      }
+    } catch { /* page provider is an optional additional source */ }
   }
   if (records.length === 0) degraded.push('empty-fallback');
   return { records, degraded };

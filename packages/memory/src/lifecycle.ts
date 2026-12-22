@@ -153,7 +153,19 @@ export function attachLifecycle(
   });
   const idleActivity = new Map<string, { readonly turn: number | undefined; readonly seq: number; readonly at: number; readonly taskId: string | undefined }>();
   const idleTriggered = new Set<string>();
+  const consolidationIdleTriggered = new Set<string>();
   const pendingReflectionRuns = new Set<string>();
+  let turnsSinceConsolidation = 0;
+  const scheduleConsolidation = (request: Parameters<MemoryService['enqueueConsolidationJob']>[0]): void => {
+    if (disposed || !service.config.consolidationEnabled) return;
+    scheduler.defer(async () => {
+      if (disposed) return;
+      try {
+        await service.enqueueConsolidationJob(request);
+        await service.runConsolidationJobs({ kind: request.kind });
+      } catch { /* background consolidation is fail-open */ }
+    });
+  };
   const scheduleAutomaticReflection = (request: Parameters<MemoryService['requestReflection']>[0]): void => {
     if (disposed || !service.config.reflectionEnabled) return;
     scheduler.defer(async () => {
@@ -230,6 +242,36 @@ export function attachLifecycle(
           ...(evidenceRefs === undefined ? {} : { evidenceRefs }),
         });
       }
+      if (service.config.consolidationEnabled) {
+        const consolidationTurn = typeof event.data?.turn === 'number' ? event.data.turn : undefined;
+        let consolidationTaskId: string | undefined;
+        try { consolidationTaskId = runtime.callerFromSession(session, consolidationTurn).taskId; } catch { consolidationTaskId = undefined; }
+        const consolidationScope = consolidationTaskId === undefined
+          ? { type: 'session' as const, id: session.id }
+          : { type: 'task' as const, id: consolidationTaskId };
+        if (event.type === 'turn/end' || reflectionTrigger !== undefined) {
+          scheduleConsolidation({ kind: 'observation_refresh', jobKey: 'observation_refresh:' + session.id + ':' + event.seq, scope: consolidationScope, sessionId: session.id, ...(consolidationTaskId === undefined ? {} : { taskId: consolidationTaskId }), ...(consolidationTurn === undefined ? {} : { turn: consolidationTurn }) });
+          scheduleConsolidation({ kind: 'page_refresh', jobKey: 'page_refresh:' + session.id + ':' + event.seq, scope: consolidationScope, sessionId: session.id, ...(consolidationTaskId === undefined ? {} : { taskId: consolidationTaskId }), ...(consolidationTurn === undefined ? {} : { turn: consolidationTurn }) });
+        }
+        if (event.type === 'turn/end') {
+          turnsSinceConsolidation += 1;
+          const every = service.config.consolidationCumulativeEvery;
+          if (every > 0 && turnsSinceConsolidation % every === 0) {
+            scheduleConsolidation({ kind: 'derived_maintenance', jobKey: 'derived_maintenance:cumulative:' + session.id + ':' + event.seq, scope: consolidationScope, sessionId: session.id, ...(consolidationTaskId === undefined ? {} : { taskId: consolidationTaskId }), ...(consolidationTurn === undefined ? {} : { turn: consolidationTurn }) });
+          }
+        }
+        if (reflectionTrigger === 'prediction_settled') {
+          const data = event.data ?? {};
+          const predictionId = typeof data.predictionId === 'string' && data.predictionId.length > 0 ? data.predictionId : 'event:' + session.id + ':' + event.seq;
+          scheduler.defer(async () => {
+            if (disposed) return;
+            try {
+              await service.onPredictionSettled({ type: 'prediction_settled', predictionId, sessionId: session.id, ...(consolidationTaskId === undefined ? {} : { taskId: consolidationTaskId }), ...(consolidationTurn === undefined ? {} : { turn: consolidationTurn }), scope: consolidationScope, ...(typeof data.outcome === 'string' ? { outcome: data.outcome } : {}) });
+              await service.runConsolidationJobs({ kind: 'page_refresh' });
+            } catch { /* prediction-settled page refresh is fail-open */ }
+          });
+        }
+      }
     } catch {
       // Listener failures never propagate into the Host append path.
     }
@@ -269,6 +311,9 @@ export function attachLifecycle(
       service.recoverReflectionsOnStartup();
       if (disposed) return;
       await service.runReflectionJobs();
+      service.recoverConsolidationOnStartup();
+      if (disposed) return;
+      await service.runConsolidationJobs();
     } catch { /* startup reflection recovery is fail-open */ }
   });
   const idleMs = service.config.reflectionIdleMs;
@@ -294,16 +339,51 @@ export function attachLifecycle(
             scope: activity.taskId === undefined ? { type: 'session', id: sessionId } : { type: 'task', id: activity.taskId },
             ...(activity.turn === undefined ? {} : { turn: activity.turn }),
           });
+          if (service.config.consolidationEnabled) {
+            scheduleConsolidation({
+              kind: 'derived_maintenance', jobKey: 'derived_maintenance:idle:' + sessionId + ':' + activity.seq, sessionId,
+              ...(activity.taskId === undefined ? {} : { taskId: activity.taskId }),
+              scope: activity.taskId === undefined ? { type: 'session', id: sessionId } : { type: 'task', id: activity.taskId },
+              ...(activity.turn === undefined ? {} : { turn: activity.turn }),
+            });
+          }
         }
       }, Math.max(10, Math.min(30_000, Math.floor(idleMs / 2))))
     : undefined;
   idleTimer?.unref?.();
+  const maintenanceMs = service.config.consolidationMaintenanceMs;
+  const maintenanceTimer = service.config.consolidationEnabled && maintenanceMs > 0
+    ? setInterval(() => {
+        if (disposed || !service.config.consolidationEnabled) return;
+        scheduleConsolidation({ kind: 'derived_maintenance', jobKey: 'derived_maintenance:periodic:' + Math.floor(Date.now() / Math.max(1, maintenanceMs)), priority: -10 });
+      }, maintenanceMs)
+    : undefined;
+  maintenanceTimer?.unref?.();
+  const consolidationIdleMs = service.config.consolidationIdleMs;
+  const consolidationIdleTimer = service.config.consolidationEnabled && consolidationIdleMs > 0
+    ? setInterval(() => {
+        if (disposed || !service.config.consolidationEnabled) return;
+        const now = Date.now();
+        for (const [sessionId, activity] of idleActivity) {
+          if (now - activity.at < consolidationIdleMs) continue;
+          const key = sessionId + ':' + activity.seq;
+          if (consolidationIdleTriggered.has(key)) continue;
+          consolidationIdleTriggered.add(key);
+          while (consolidationIdleTriggered.size > 1_000) { const oldest = consolidationIdleTriggered.values().next().value; if (oldest === undefined) break; consolidationIdleTriggered.delete(oldest); }
+          scheduleConsolidation({ kind: 'derived_maintenance', jobKey: 'derived_maintenance:idle:' + key, sessionId, ...(activity.taskId === undefined ? {} : { taskId: activity.taskId }), scope: activity.taskId === undefined ? { type: 'session', id: sessionId } : { type: 'task', id: activity.taskId }, ...(activity.turn === undefined ? {} : { turn: activity.turn }) });
+        }
+      }, Math.max(10, Math.min(30_000, Math.floor(consolidationIdleMs / 2))))
+    : undefined;
+  consolidationIdleTimer?.unref?.();
   const whenIdle = (): Promise<void> => scheduler.whenIdle();
 
   const dispose = async (): Promise<void> => {
     if (disposed) return;
     disposed = true;
     if (idleTimer !== undefined) clearInterval(idleTimer);
+    if (maintenanceTimer !== undefined) clearInterval(maintenanceTimer);
+    if (consolidationIdleTimer !== undefined) clearInterval(consolidationIdleTimer);
+    consolidationIdleTriggered.clear();
     idleActivity.clear();
     idleTriggered.clear();
     pendingReflectionRuns.clear();
