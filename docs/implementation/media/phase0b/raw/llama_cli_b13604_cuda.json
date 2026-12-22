@@ -1,0 +1,115 @@
+{
+  "schema": "phase0b.llama-cli-bench.v1",
+  "exe": "C:/Users/ellio/.dsh/media-spike/phase0b/downloads/llama-b13604/cuda/llama-mtmd-cli.exe",
+  "args": [
+    "-m",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--mmproj",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--audio",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+    "-p",
+    "Please transcribe the speech in this audio accurately. Output only the transcribed words.",
+    "-n",
+    "96",
+    "-ngl",
+    "99",
+    "-c",
+    "4096",
+    "--temp",
+    "0",
+    "--no-warmup"
+  ],
+  "cwd": "C:/Users/ellio/.dsh/media-spike/phase0b/downloads/llama-b13604/cuda",
+  "startedAt": "2026-12-22T13:28:57.339Z",
+  "steps": [],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 20
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 20
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 24
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 24
+      }
+    ],
+    "usedMedian": 4863
+  },
+  "spawnAt": "2026-12-22T13:28:58.392Z",
+  "pid": 26352,
+  "gpuSamples": [
+    {
+      "t": 1797946138710,
+      "used": 4863,
+      "free": 3094,
+      "util": 49
+    },
+    {
+      "t": 1797946138974,
+      "used": 4955,
+      "free": 3002,
+      "util": 30
+    },
+    {
+      "t": 1797946139237,
+      "used": 4955,
+      "free": 3002,
+      "util": 30
+    },
+    {
+      "t": 1797946139501,
+      "used": 5561,
+      "free": 2396,
+      "util": 7
+    },
+    {
+      "t": 1797946139762,
+      "used": 6517,
+      "free": 1440,
+      "util": 7
+    },
+    {
+      "t": 1797946140013,
+      "used": 6659,
+      "free": 1298,
+      "util": 44
+    },
+    {
+      "t": 1797946140261,
+      "used": 5317,
+      "free": 2640,
+      "util": 44
+    }
+  ],
+  "elapsedMs": 2037.7,
+  "exitCode": 0,
+  "signal": null,
+  "stdout": "\r\nlanguage English<asr_text>Please remember to water the plants on the balcony before the meeting starts at three o'clock.\r\n\r\n\r\n",
+  "stderr": "0.00.633.466 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden\r\n0.01.036.397 I cmn          init: llama threadpool init, n_threads = 16\r\n0.01.265.486 W init_audio: audio input is in experimental stage and may have reduced quality:\r\n    https://github.com/ggml-org/llama.cpp/discussions/13759\r\n0.01.267.690 I mtmd_cli_context: chat template example:\r\n<|im_start|>system\r\nYou are a helpful assistant<|im_end|>\r\n<|im_start|>user\r\nHello<|im_end|>\r\n<|im_start|>assistant\r\nHi there<|im_end|>\r\n<|im_start|>user\r\nHow are you?<|im_end|>\r\n<|im_start|>assistant\r\n\r\n0.01.267.695 I main: loading model: C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf\r\n0.01.267.718 W WARN: This is an experimental CLI for testing multimodal capability.\r\n0.01.267.718 W       For normal use cases, please use the standard llama-cli\r\n0.01.309.825 I encoding mtmd batch, n_chunks = 1 (done = 1, total = 3)\r\n0.01.419.583 I mtmd batch encoding done in 110 ms\r\n",
+  "stdoutBytes": 128,
+  "stderrBytes": 1051,
+  "postExitGpu": {
+    "used": 4863,
+    "free": 3094,
+    "util": 10
+  },
+  "gpuPeak": {
+    "usedMiB": 6659,
+    "at": "2026-12-22T13:29:00.013Z",
+    "deltaOverBaselineMiB": 1796
+  },
+  "finishedAt": "2026-12-22T13:29:01.679Z"
+}

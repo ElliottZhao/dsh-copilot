@@ -1,0 +1,704 @@
+{
+  "schema": "phase0b.llama-node-bench.v1",
+  "variant": "vulkan",
+  "runtime": {
+    "execPath": "C:\\Program Files\\nodejs\\node.exe",
+    "versions": {
+      "node": "26.14.0",
+      "acorn": "8.19.0",
+      "ada": "4.0.0",
+      "amaro": "1.3.0",
+      "ares": "1.34.9",
+      "brotli": "1.2.1",
+      "cldr": "48.0",
+      "icu": "78.3",
+      "libffi": "3.8.0",
+      "lief": "1.0.0",
+      "llhttp": "9.4.4",
+      "merve": "1.2.2",
+      "modules": "147",
+      "napi": "10",
+      "nbytes": "0.1.4",
+      "ncrypto": "0.0.1",
+      "nghttp2": "1.71.0",
+      "nghttp3": "",
+      "ngtcp2": "",
+      "openssl": "3.5.9",
+      "simdjson": "5.1.1",
+      "simdutf": "7.7.0",
+      "sqlite": "3.54.1",
+      "tz": "2026e",
+      "undici": "8.12.4",
+      "unicode": "17.0",
+      "uv": "1.52.1",
+      "uvwasi": "0.0.23",
+      "v8": "14.6.202.34-node.58",
+      "zlib": "1.3.2.1-motley-9f9f52c",
+      "zstd": "1.5.7"
+    },
+    "packageVersion": "1.8.0",
+    "build": {
+      "number": "13151",
+      "commit": "f7c9e79"
+    },
+    "startedAt": "2026-12-22T13:11:16.231Z",
+    "defaultBinary": {
+      "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64\\index.node",
+      "size": 15353856,
+      "packageVersion": "1.8.0"
+    },
+    "vulkanBinary": {
+      "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-vulkan\\index.node",
+      "size": 51882496,
+      "packageVersion": "1.8.0"
+    },
+    "cudaBinary": {
+      "path": "C:\\Users\\ellio\\.dsh\\media-spike\\phase0b\\llama-node\\node_modules\\@fugood\\node-llama-win32-x64-cuda\\index.node",
+      "size": 183252992,
+      "packageVersion": "1.8.0"
+    }
+  },
+  "inputs": {
+    "model": "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+    "mmproj": "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+    "audio": "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav"
+  },
+  "steps": [
+    {
+      "tag": "after-import",
+      "at": "2026-12-22T13:11:16.233Z",
+      "rssMiB": 59.9
+    },
+    {
+      "tag": "after-loadModel",
+      "at": "2026-12-22T13:11:20.230Z",
+      "rssMiB": 1265.1
+    },
+    {
+      "tag": "after-initMultimodal",
+      "at": "2026-12-22T13:11:20.819Z",
+      "rssMiB": 1285.8
+    },
+    {
+      "tag": "completion-start",
+      "run": 0,
+      "at": "2026-12-22T13:11:20.823Z"
+    },
+    {
+      "tag": "completion-start-0",
+      "at": "2026-12-22T13:11:20.823Z",
+      "rssMiB": 1314.2
+    },
+    {
+      "tag": "after-error",
+      "at": "2026-12-22T13:11:25.776Z",
+      "rssMiB": 1875.5
+    },
+    {
+      "tag": "before-release",
+      "at": "2026-12-22T13:11:25.776Z",
+      "rssMiB": 1875.5
+    },
+    {
+      "tag": "after-release",
+      "at": "2026-12-22T13:11:27.248Z",
+      "rssMiB": 210.5
+    }
+  ],
+  "nativeLogTail": [
+    ": ggml_vulkan: Found 2 Vulkan devices:\n",
+    ": ggml_vulkan: 0 = Intel(R) RaptorLake-S Mobile Graphics Controller (Intel Corporation) | uma: 1 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 32768 | int dot: 1 | matrix cores: none\n",
+    ": ggml_vulkan: 1 = NVIDIA GeForce RTX 4060 Laptop GPU (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2\n",
+    "info: llama_model_loader: loaded meta data with 31 key-value pairs and 311 tensors from C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf (version GGUF V3 (latest))\n",
+    "info: llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.\n",
+    "info: llama_model_loader: - kv   0:                       general.architecture str              = qwen3vl\n",
+    "info: llama_model_loader: - kv   1:                               general.type str              = model\n",
+    "info: llama_model_loader: - kv   2:                      general.sampling.temp f32              = 0.000001\n",
+    "info: llama_model_loader: - kv   3:                               general.name str              = Qwen3-ASR-0.6B\n",
+    "info: llama_model_loader: - kv   4:                         general.size_label str              = 752M\n",
+    "info: llama_model_loader: - kv   5:                            general.license str              = apache-2.0\n",
+    "info: llama_model_loader: - kv   6:                               general.tags arr[str,1]       = [\"automatic-speech-recognition\"]\n",
+    "info: llama_model_loader: - kv   7:                        qwen3vl.block_count u32              = 28\n",
+    "info: llama_model_loader: - kv   8:                     qwen3vl.context_length u32              = 65536\n",
+    "info: llama_model_loader: - kv   9:                   qwen3vl.embedding_length u32              = 1024\n",
+    "info: llama_model_loader: - kv  10:                qwen3vl.feed_forward_length u32              = 3072\n",
+    "info: llama_model_loader: - kv  11:               qwen3vl.attention.head_count u32              = 16\n",
+    "info: llama_model_loader: - kv  12:            qwen3vl.attention.head_count_kv u32              = 8\n",
+    "info: llama_model_loader: - kv  13:            qwen3vl.rope.dimension_sections arr[i32,4]       = [24, 20, 20, 0]\n",
+    "info: llama_model_loader: - kv  14:                     qwen3vl.rope.freq_base f32              = 1000000.000000\n",
+    "info: llama_model_loader: - kv  15:   qwen3vl.attention.layer_norm_rms_epsilon f32              = 0.000001\n",
+    "info: llama_model_loader: - kv  16:               qwen3vl.attention.key_length u32              = 128\n",
+    "info: llama_model_loader: - kv  17:             qwen3vl.attention.value_length u32              = 128\n",
+    "info: llama_model_loader: - kv  18:                 qwen3vl.n_deepstack_layers u32              = 0\n",
+    "info: llama_model_loader: - kv  19:                       tokenizer.ggml.model str              = gpt2\n",
+    "info: llama_model_loader: - kv  20:                         tokenizer.ggml.pre str              = qwen2\n",
+    "info: llama_model_loader: - kv  21:                      tokenizer.ggml.tokens arr[str,151936]  = [\"!\", \"\\\"\", \"#\", \"$\", \"%\", \"&\", \"'\", ...\n",
+    "info: llama_model_loader: - kv  22:                  tokenizer.ggml.token_type arr[i32,151936]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...\n",
+    "info: llama_model_loader: - kv  23:                      tokenizer.ggml.merges arr[str,151387]  = [\"Ġ Ġ\", \"ĠĠ ĠĠ\", \"i n\", \"Ġ t\",...\n",
+    "info: llama_model_loader: - kv  24:               tokenizer.ggml.add_bos_token bool             = false\n",
+    "info: llama_model_loader: - kv  25:                    tokenizer.chat_template str              = {%- for message in messages -%}\\n{{- '...\n",
+    "info: llama_model_loader: - kv  26:                tokenizer.ggml.clean_spaces bool             = false\n",
+    "info: llama_model_loader: - kv  27:                tokenizer.ggml.bos_token_id u32              = 151645\n",
+    "info: llama_model_loader: - kv  28:                tokenizer.ggml.eos_token_id u32              = 151645\n",
+    "info: llama_model_loader: - kv  29:               general.quantization_version u32              = 2\n",
+    "info: llama_model_loader: - kv  30:                          general.file_type u32              = 7\n",
+    "info: llama_model_loader: - type  f32:  113 tensors\n",
+    "info: llama_model_loader: - type q8_0:  198 tensors\n",
+    "info: print_info: file format = GGUF V3 (latest)\n",
+    "info: print_info: file type   = Q8_0\n",
+    "info: print_info: file size   = 761.80 MiB (8.50 BPW) \n",
+    "info: llama_prepare_model_devices: using device Vulkan1 (NVIDIA GeForce RTX 4060 Laptop GPU) (0000:01:00.0) - 7188 MiB free\n",
+    "info: llama_prepare_model_devices: using device CPU (Intel(R) Core(TM) i7-14650HX) (unknown id) - 2297 MiB free\n",
+    ": init_tokenizer: initializing tokenizer for type 2\n",
+    "info: load: 0 unused tokens\n",
+    ": load: control token: 151700 '<blank24>' is not marked as EOG\n",
+    ": load: control token: 151698 '<blank22>' is not marked as EOG\n",
+    ": load: control token: 151697 '<blank21>' is not marked as EOG\n",
+    ": load: control token: 151696 '<blank20>' is not marked as EOG\n",
+    ": load: control token: 151692 '<blank16>' is not marked as EOG\n",
+    ": load: control token: 151690 '<blank14>' is not marked as EOG\n",
+    ": load: control token: 151682 '<blank6>' is not marked as EOG\n",
+    ": load: control token: 151679 '<blank3>' is not marked as EOG\n",
+    ": load: control token: 151674 '<tts_text_bos_single>' is not marked as EOG\n",
+    ": load: control token: 151672 '<tts_text_bos>' is not marked as EOG\n",
+    ": load: control token: 151671 '<tts_pad>' is not marked as EOG\n",
+    ": load: control token: 151670 '<|audio_end|>' is not marked as EOG\n",
+    ": load: control token: 151659 '<|fim_prefix|>' is not marked as EOG\n",
+    ": load: control token: 151655 '<|image_pad|>' is not marked as EOG\n",
+    ": load: control token: 151652 '<|vision_start|>' is not marked as EOG\n",
+    ": load: control token: 151651 '<|quad_end|>' is not marked as EOG\n",
+    ": load: control token: 151649 '<|box_end|>' is not marked as EOG\n",
+    ": load: control token: 151647 '<|object_ref_end|>' is not marked as EOG\n",
+    ": load: control token: 151644 '<|im_start|>' is not marked as EOG\n",
+    ": load: control token: 151683 '<blank7>' is not marked as EOG\n",
+    "warn: load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden\n",
+    ": load: control token: 151678 '<blank2>' is not marked as EOG\n",
+    ": load: control token: 151693 '<blank17>' is not marked as EOG\n",
+    ": load: control token: 151685 '<blank9>' is not marked as EOG\n",
+    ": load: control token: 151703 '<blank27>' is not marked as EOG\n",
+    ": load: control token: 151684 '<blank8>' is not marked as EOG\n",
+    ": load: control token: 151653 '<|vision_end|>' is not marked as EOG\n",
+    ": load: control token: 151676 '<|audio_pad|>' is not marked as EOG\n",
+    ": load: control token: 151687 '<blank11>' is not marked as EOG\n",
+    ": load: control token: 151701 '<blank25>' is not marked as EOG\n",
+    ": load: control token: 151702 '<blank26>' is not marked as EOG\n",
+    ": load: control token: 151669 '<|audio_start|>' is not marked as EOG\n",
+    ": load: control token: 151660 '<|fim_middle|>' is not marked as EOG\n",
+    ": load: control token: 151673 '<tts_text_eod>' is not marked as EOG\n",
+    ": load: control token: 151689 '<blank13>' is not marked as EOG\n",
+    ": load: control token: 151688 '<blank12>' is not marked as EOG\n",
+    ": load: control token: 151680 '<blank4>' is not marked as EOG\n",
+    ": load: control token: 151650 '<|quad_start|>' is not marked as EOG\n",
+    ": load: control token: 151677 '<blank1>' is not marked as EOG\n",
+    ": load: control token: 151686 '<blank10>' is not marked as EOG\n",
+    ": load: control token: 151691 '<blank15>' is not marked as EOG\n",
+    ": load: control token: 151661 '<|fim_suffix|>' is not marked as EOG\n",
+    ": load: control token: 151648 '<|box_start|>' is not marked as EOG\n",
+    ": load: control token: 151681 '<blank5>' is not marked as EOG\n",
+    ": load: control token: 151695 '<blank19>' is not marked as EOG\n",
+    ": load: control token: 151654 '<|vision_pad|>' is not marked as EOG\n",
+    ": load: control token: 151646 '<|object_ref_start|>' is not marked as EOG\n",
+    ": load: control token: 151694 '<blank18>' is not marked as EOG\n",
+    ": load: control token: 151656 '<|video_pad|>' is not marked as EOG\n",
+    ": load: control token: 151699 '<blank23>' is not marked as EOG\n",
+    "info: load: printing all EOG tokens:\n",
+    "info: load:   - 128247 ('</s>')\n",
+    "info: load:   - 151643 ('<|endoftext|>')\n",
+    "info: load:   - 151645 ('<|im_end|>')\n",
+    "info: load:   - 151662 ('<|fim_pad|>')\n",
+    "info: load:   - 151663 ('<|repo_name|>')\n",
+    "info: load:   - 151664 ('<|file_sep|>')\n",
+    "info: load: special tokens cache size = 63\n",
+    "info: load: token to piece cache size = 0.9314 MB\n",
+    "info: print_info: arch                  = qwen3vl\n",
+    "info: print_info: vocab_only            = 0\n",
+    "info: print_info: no_alloc              = 0\n",
+    "info: print_info: n_ctx_train           = 65536\n",
+    "info: print_info: n_embd_inp            = 1024\n",
+    "info: print_info: n_embd                = 1024\n",
+    "info: print_info: n_embd_out            = 1024\n",
+    "info: print_info: n_layer               = 28\n",
+    "info: print_info: n_layer_all           = 28\n",
+    "info: print_info: n_head                = 16\n",
+    "info: print_info: n_head_kv             = 8\n",
+    "info: print_info: n_rot                 = 128\n",
+    "info: print_info: n_swa                 = 0\n",
+    "info: print_info: is_swa_any            = 0\n",
+    "info: print_info: non_causal_type       = 0\n",
+    "info: print_info: n_embd_head_k         = 128\n",
+    "info: print_info: n_embd_head_v         = 128\n",
+    "info: print_info: n_gqa                 = 2\n",
+    "info: print_info: n_embd_k_gqa          = 1024\n",
+    "info: print_info: n_embd_v_gqa          = 1024\n",
+    "info: print_info: f_norm_eps            = 0.0e+00\n",
+    "info: print_info: f_norm_rms_eps        = 1.0e-06\n",
+    "info: print_info: f_clamp_kqv           = 0.0e+00\n",
+    "info: print_info: f_max_alibi_bias      = 0.0e+00\n",
+    "info: print_info: f_logit_scale         = 0.0e+00\n",
+    "info: print_info: f_attn_scale          = 0.0e+00\n",
+    "info: print_info: f_attn_value_scale    = 0.0000\n",
+    "info: print_info: n_ff                  = 3072\n",
+    "info: print_info: n_expert              = 0\n",
+    "info: print_info: n_expert_used         = 0\n",
+    "info: print_info: n_expert_groups       = 0\n",
+    "info: print_info: n_group_used          = 0\n",
+    "info: print_info: causal attn           = 1\n",
+    "info: print_info: pooling type          = -1\n",
+    "info: print_info: rope type             = 40\n",
+    "info: print_info: rope scaling          = linear\n",
+    "info: print_info: freq_base_train       = 1000000.0\n",
+    "info: print_info: freq_scale_train      = 1\n",
+    "info: print_info: n_ctx_orig_yarn       = 65536\n",
+    "info: print_info: rope_yarn_log_mul     = 0.0000\n",
+    "info: print_info: rope_finetuned        = unknown\n",
+    "info: print_info: mrope sections        = [24, 20, 20, 0]\n",
+    "info: print_info: model type            = 1.7B\n",
+    "info: print_info: model params          = 751.63 M\n",
+    "info: print_info: general.name          = Qwen3-ASR-0.6B\n",
+    "info: print_info: vocab type            = BPE\n",
+    "info: print_info: n_vocab               = 151936\n",
+    "info: print_info: n_merges              = 151387\n",
+    "info: print_info: BOS token             = 151645 '<|im_end|>'\n",
+    "info: print_info: EOS token             = 151645 '<|im_end|>'\n",
+    "info: print_info: EOT token             = 151645 '<|im_end|>'\n",
+    "info: print_info: LF token              = 198 'Ċ'\n",
+    "info: print_info: FIM PRE token         = 151659 '<|fim_prefix|>'\n",
+    "info: print_info: FIM SUF token         = 151661 '<|fim_suffix|>'\n",
+    "info: print_info: FIM MID token         = 151660 '<|fim_middle|>'\n",
+    "info: print_info: FIM PAD token         = 151662 '<|fim_pad|>'\n",
+    "info: print_info: FIM REP token         = 151663 '<|repo_name|>'\n",
+    "info: print_info: FIM SEP token         = 151664 '<|file_sep|>'\n",
+    "info: print_info: EOG token             = 128247 '</s>'\n",
+    "info: print_info: EOG token             = 151643 '<|endoftext|>'\n",
+    "info: print_info: EOG token             = 151645 '<|im_end|>'\n",
+    "info: print_info: EOG token             = 151662 '<|fim_pad|>'\n",
+    "info: print_info: EOG token             = 151663 '<|repo_name|>'\n",
+    "info: print_info: EOG token             = 151664 '<|file_sep|>'\n",
+    "info: print_info: max token length      = 256\n",
+    "info: load_tensors: loading model tensors, this can take a while... (load_mode = mmap)\n",
+    ": load_tensors: layer   0 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   1 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   2 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   3 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   4 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   5 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   6 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   7 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   8 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer   9 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  10 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  11 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  12 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  13 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  14 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  15 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  16 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  17 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  18 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  19 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  20 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  21 assigned to device Vulkan1, is_swa = 0\n",
+    ": load_tensors: layer  22 assigned to device CPU, is_swa = 0\n",
+    ": load_tensors: layer  23 assigned to device CPU, is_swa = 0\n",
+    ": load_tensors: layer  24 assigned to device CPU, is_swa = 0\n",
+    ": load_tensors: layer  25 assigned to device CPU, is_swa = 0\n",
+    ": load_tensors: layer  26 assigned to device CPU, is_swa = 0\n",
+    ": load_tensors: layer  27 assigned to device CPU, is_swa = 0\n",
+    ": load_tensors: layer  28 assigned to device CPU, is_swa = 0\n",
+    ": create_tensor: loading tensor token_embd.weight\n",
+    ": create_tensor: loading tensor output_norm.weight\n",
+    ": create_tensor: loading tensor output.weight\n",
+    ": create_tensor: loading tensor cls.output.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.0.attn_k.bias\n",
+    ": create_tensor: loading tensor blk.0.attn_v.bias\n",
+    ": create_tensor: loading tensor blk.0.attn_output.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_k_norm.weight\n",
+    ": create_tensor: loading tensor blk.0.attn_q_norm.weight\n",
+    ": create_tensor: loading tensor blk.0.ffn_norm.weight\n",
+    ": create_tensor: loading tensor blk.0.ffn_gate.weight\n",
+    ": create_tensor: loading tensor blk.0.ffn_down.weight\n",
+    ": create_tensor: loading tensor blk.0.ffn_up.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.1.attn_k.bias\n",
+    ": create_tensor: loading tensor blk.1.attn_v.bias\n",
+    ": create_tensor: loading tensor blk.1.attn_output.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_k_norm.weight\n",
+    ": create_tensor: loading tensor blk.1.attn_q_norm.weight\n",
+    ": create_tensor: loading tensor blk.1.ffn_norm.weight\n",
+    ": create_tensor: loading tensor blk.1.ffn_gate.weight\n",
+    ": create_tensor: loading tensor blk.1.ffn_down.weight\n",
+    ": create_tensor: loading tensor blk.1.ffn_up.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.2.attn_k.bias\n",
+    ": create_tensor: loading tensor blk.2.attn_v.bias\n",
+    ": create_tensor: loading tensor blk.2.attn_output.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_k_norm.weight\n",
+    ": create_tensor: loading tensor blk.2.attn_q_norm.weight\n",
+    ": create_tensor: loading tensor blk.2.ffn_norm.weight\n",
+    ": create_tensor: loading tensor blk.2.ffn_gate.weight\n",
+    ": create_tensor: loading tensor blk.2.ffn_down.weight\n",
+    ": create_tensor: loading tensor blk.2.ffn_up.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.3.attn_k.bias\n",
+    ": create_tensor: loading tensor blk.3.attn_v.bias\n",
+    ": create_tensor: loading tensor blk.3.attn_output.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_k_norm.weight\n",
+    ": create_tensor: loading tensor blk.3.attn_q_norm.weight\n",
+    ": create_tensor: loading tensor blk.3.ffn_norm.weight\n",
+    ": create_tensor: loading tensor blk.3.ffn_gate.weight\n",
+    ": create_tensor: loading tensor blk.3.ffn_down.weight\n",
+    ": create_tensor: loading tensor blk.3.ffn_up.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.4.attn_k.bias\n",
+    ": create_tensor: loading tensor blk.4.attn_v.bias\n",
+    ": create_tensor: loading tensor blk.4.attn_output.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_k_norm.weight\n",
+    ": create_tensor: loading tensor blk.4.attn_q_norm.weight\n",
+    ": create_tensor: loading tensor blk.4.ffn_norm.weight\n",
+    ": create_tensor: loading tensor blk.4.ffn_gate.weight\n",
+    ": create_tensor: loading tensor blk.4.ffn_down.weight\n",
+    ": create_tensor: loading tensor blk.4.ffn_up.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.5.attn_k.bias\n",
+    ": create_tensor: loading tensor blk.5.attn_v.bias\n",
+    ": create_tensor: loading tensor blk.5.attn_output.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_k_norm.weight\n",
+    ": create_tensor: loading tensor blk.5.attn_q_norm.weight\n",
+    ": create_tensor: loading tensor blk.5.ffn_norm.weight\n",
+    ": create_tensor: loading tensor blk.5.ffn_gate.weight\n",
+    ": create_tensor: loading tensor blk.5.ffn_down.weight\n",
+    ": create_tensor: loading tensor blk.5.ffn_up.weight\n",
+    ": create_tensor: loading tensor blk.6.attn_norm.weight\n",
+    ": create_tensor: loading tensor blk.6.attn_qkv.weight\n",
+    ": create_tensor: loading tensor blk.6.attn_q.weight\n",
+    ": create_tensor: loading tensor blk.6.attn_k.weight\n",
+    ": create_tensor: loading tensor blk.6.attn_v.weight\n",
+    ": create_tensor: loading tensor blk.6.attn_q.bias\n",
+    ": create_tensor: loading tensor blk.6.attn_k.bias\n"
+  ],
+  "errors": [
+    {
+      "at": "2026-12-22T13:11:25.776Z",
+      "name": "Error",
+      "message": "Failed to evaluate chunks",
+      "stack": "Error: Failed to evaluate chunks"
+    }
+  ],
+  "gpuSamples": [
+    {
+      "t": 1797945076554,
+      "used": 4863,
+      "free": 3094,
+      "util": 45
+    },
+    {
+      "t": 1797945076799,
+      "used": 4863,
+      "free": 3094,
+      "util": 45
+    },
+    {
+      "t": 1797945077061,
+      "used": 4863,
+      "free": 3094,
+      "util": 35
+    },
+    {
+      "t": 1797945080828,
+      "used": 4863,
+      "free": 3094,
+      "util": 35
+    },
+    {
+      "t": 1797945081202,
+      "used": 5826,
+      "free": 2131,
+      "util": 6
+    },
+    {
+      "t": 1797945081384,
+      "used": 5826,
+      "free": 2131,
+      "util": 6
+    },
+    {
+      "t": 1797945081627,
+      "used": 5826,
+      "free": 2131,
+      "util": 23
+    },
+    {
+      "t": 1797945081892,
+      "used": 5826,
+      "free": 2131,
+      "util": 23
+    },
+    {
+      "t": 1797945082129,
+      "used": 5827,
+      "free": 2130,
+      "util": 18
+    },
+    {
+      "t": 1797945082376,
+      "used": 5827,
+      "free": 2130,
+      "util": 18
+    },
+    {
+      "t": 1797945082640,
+      "used": 5827,
+      "free": 2130,
+      "util": 18
+    },
+    {
+      "t": 1797945082882,
+      "used": 5827,
+      "free": 2130,
+      "util": 18
+    },
+    {
+      "t": 1797945083187,
+      "used": 5827,
+      "free": 2130,
+      "util": 8
+    },
+    {
+      "t": 1797945083383,
+      "used": 5827,
+      "free": 2130,
+      "util": 8
+    },
+    {
+      "t": 1797945083628,
+      "used": 5827,
+      "free": 2130,
+      "util": 19
+    },
+    {
+      "t": 1797945083894,
+      "used": 5827,
+      "free": 2130,
+      "util": 19
+    },
+    {
+      "t": 1797945084134,
+      "used": 5827,
+      "free": 2130,
+      "util": 35
+    },
+    {
+      "t": 1797945084380,
+      "used": 5827,
+      "free": 2130,
+      "util": 35
+    },
+    {
+      "t": 1797945084641,
+      "used": 5827,
+      "free": 2130,
+      "util": 0
+    },
+    {
+      "t": 1797945084887,
+      "used": 5827,
+      "free": 2130,
+      "util": 0
+    },
+    {
+      "t": 1797945085134,
+      "used": 5828,
+      "free": 2129,
+      "util": 12
+    },
+    {
+      "t": 1797945085410,
+      "used": 5830,
+      "free": 2127,
+      "util": 12
+    },
+    {
+      "t": 1797945085706,
+      "used": 5830,
+      "free": 2127,
+      "util": 18
+    },
+    {
+      "t": 1797945085954,
+      "used": 5577,
+      "free": 2380,
+      "util": 18
+    },
+    {
+      "t": 1797945086168,
+      "used": 4874,
+      "free": 3083,
+      "util": 18
+    },
+    {
+      "t": 1797945086402,
+      "used": 4874,
+      "free": 3083,
+      "util": 18
+    },
+    {
+      "t": 1797945086638,
+      "used": 4874,
+      "free": 3083,
+      "util": 24
+    },
+    {
+      "t": 1797945087006,
+      "used": 4874,
+      "free": 3083,
+      "util": 24
+    },
+    {
+      "t": 1797945087145,
+      "used": 4874,
+      "free": 3083,
+      "util": 12
+    }
+  ],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 34
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 45
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 45
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 35
+      }
+    ],
+    "usedMedian": 4863
+  },
+  "libVariantAvailable": true,
+  "backendDevices": [
+    {
+      "backend": "Vulkan",
+      "type": "igpu",
+      "deviceName": "Vulkan0",
+      "maxMemorySize": 17037545472,
+      "name": "Vulkan0"
+    },
+    {
+      "backend": "Vulkan",
+      "type": "gpu",
+      "deviceName": "Vulkan1",
+      "maxMemorySize": 8342470656,
+      "name": "Vulkan1"
+    },
+    {
+      "backend": "CPU",
+      "type": "cpu",
+      "deviceName": "CPU",
+      "maxMemorySize": 34075090944,
+      "name": "CPU"
+    }
+  ],
+  "loadModel": {
+    "startedAt": "2026-12-22T13:11:17.467Z",
+    "ms": 2762.7
+  },
+  "selectedDevices": [
+    "Vulkan1",
+    "CPU"
+  ],
+  "modelInfo": {
+    "desc": "qwen3vl 1.7B Q8_0",
+    "size": 798801920,
+    "nParams": 751632384,
+    "isChatTemplateSupported": true,
+    "chatTemplates": {
+      "llamaChat": true,
+      "jinja": {
+        "default": true,
+        "defaultCaps": {
+          "tools": false,
+          "toolCalls": false,
+          "systemRole": true,
+          "parallelToolCalls": false
+        },
+        "toolUse": false
+      }
+    }
+  },
+  "usedDevices": [
+    "Vulkan1",
+    "CPU"
+  ],
+  "systemInfo": "system_info: n_threads = 8 (n_threads_batch = 8) / 24 | CPU : LLAMAFILE = 1 | REPACK = 1 | ",
+  "initMultimodal": {
+    "ms": 585.6,
+    "returnValue": true,
+    "isEnabled": true,
+    "support": {
+      "vision": false,
+      "audio": true
+    }
+  },
+  "formattedChat": {
+    "type": "jinja",
+    "has_media": true,
+    "media_paths": [
+      "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav"
+    ],
+    "promptTail": "<|im_start|>user\nPlease transcribe the speech in this audio accurately. Output only the transcribed words.\n<__media__><|im_end|>\n<|im_start|>assistant\n"
+  },
+  "completions": [],
+  "loadProgress": 100,
+  "ok": false,
+  "rssPeakMiB": 1973.6,
+  "released": true,
+  "gpuPeak": {
+    "usedMiB": 5830,
+    "at": "2026-12-22T13:11:25.410Z",
+    "deltaOverBaselineMiB": 967
+  },
+  "afterReleaseRssMiB": 210.5,
+  "finishedAt": "2026-12-22T13:11:27.249Z"
+}

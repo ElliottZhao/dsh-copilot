@@ -1,0 +1,575 @@
+{
+  "schema": "phase0b.onnx-bench.v1",
+  "task": "ast",
+  "device": "cpu",
+  "dtype": "q8",
+  "runtime": {
+    "execPath": "C:\\Program Files\\nodejs\\node.exe",
+    "versions": {
+      "node": "26.14.0",
+      "acorn": "8.19.0",
+      "ada": "4.0.0",
+      "amaro": "1.3.0",
+      "ares": "1.34.9",
+      "brotli": "1.2.1",
+      "cldr": "48.0",
+      "icu": "78.3",
+      "libffi": "3.8.0",
+      "lief": "1.0.0",
+      "llhttp": "9.4.4",
+      "merve": "1.2.2",
+      "modules": "147",
+      "napi": "10",
+      "nbytes": "0.1.4",
+      "ncrypto": "0.0.1",
+      "nghttp2": "1.71.0",
+      "nghttp3": "",
+      "ngtcp2": "",
+      "openssl": "3.5.9",
+      "simdjson": "5.1.1",
+      "simdutf": "7.7.0",
+      "sqlite": "3.54.1",
+      "tz": "2026e",
+      "undici": "8.12.4",
+      "unicode": "17.0",
+      "uv": "1.52.1",
+      "uvwasi": "0.0.23",
+      "v8": "14.6.202.34-node.58",
+      "zlib": "1.3.2.1-motley-9f9f52c",
+      "zstd": "1.5.7"
+    },
+    "transformers": "4.3.2",
+    "onnxruntimeNodeResolved": "1.30.0",
+    "onnxruntimeNodeTopLevel": "1.31.1",
+    "startedAt": "2026-12-22T12:08:12.230Z"
+  },
+  "audio": {},
+  "steps": [
+    {
+      "tag": "after-import",
+      "at": "2026-12-22T12:08:12.230Z",
+      "rssMiB": 79.1,
+      "heapUsedMiB": 13.8,
+      "externalMiB": 6.1
+    },
+    {
+      "tag": "before-load",
+      "at": "2026-12-22T12:08:13.795Z",
+      "rssMiB": 80.7,
+      "heapUsedMiB": 14.8,
+      "externalMiB": 6.1
+    },
+    {
+      "step": "load-pipeline",
+      "ms": 310.28
+    },
+    {
+      "tag": "after-load",
+      "at": "2026-12-22T12:08:14.105Z",
+      "rssMiB": 203,
+      "heapUsedMiB": 17.2,
+      "externalMiB": 6.3
+    },
+    {
+      "step": "infer",
+      "clip": "master16k",
+      "run": 0,
+      "ms": 2035.11
+    },
+    {
+      "step": "infer",
+      "clip": "master16k",
+      "run": 1,
+      "ms": 1487.28
+    },
+    {
+      "step": "infer",
+      "clip": "master16k",
+      "run": 2,
+      "ms": 1372.14
+    },
+    {
+      "tag": "after-infer-master16k",
+      "at": "2026-12-22T12:08:20.380Z",
+      "rssMiB": 417.5,
+      "heapUsedMiB": 15,
+      "externalMiB": 15.1
+    },
+    {
+      "step": "infer",
+      "clip": "speech16k",
+      "run": 0,
+      "ms": 1156.35
+    },
+    {
+      "step": "infer",
+      "clip": "speech16k",
+      "run": 1,
+      "ms": 1295.82
+    },
+    {
+      "step": "infer",
+      "clip": "speech16k",
+      "run": 2,
+      "ms": 1254.46
+    },
+    {
+      "tag": "after-infer-speech16k",
+      "at": "2026-12-22T12:08:24.088Z",
+      "rssMiB": 412.6,
+      "heapUsedMiB": 13.8,
+      "externalMiB": 11
+    },
+    {
+      "step": "infer",
+      "clip": "tone16k",
+      "run": 0,
+      "ms": 1603.82
+    },
+    {
+      "step": "infer",
+      "clip": "tone16k",
+      "run": 1,
+      "ms": 1422.66
+    },
+    {
+      "step": "infer",
+      "clip": "tone16k",
+      "run": 2,
+      "ms": 1371.56
+    },
+    {
+      "tag": "after-infer-tone16k",
+      "at": "2026-12-22T12:08:28.486Z",
+      "rssMiB": 401.2,
+      "heapUsedMiB": 14.5,
+      "externalMiB": 11.7
+    },
+    {
+      "step": "infer",
+      "clip": "noise16k",
+      "run": 0,
+      "ms": 1842.87
+    },
+    {
+      "step": "infer",
+      "clip": "noise16k",
+      "run": 1,
+      "ms": 1258.06
+    },
+    {
+      "step": "infer",
+      "clip": "noise16k",
+      "run": 2,
+      "ms": 1497.02
+    },
+    {
+      "tag": "after-infer-noise16k",
+      "at": "2026-12-22T12:08:33.085Z",
+      "rssMiB": 402.5,
+      "heapUsedMiB": 15.5,
+      "externalMiB": 12.3
+    },
+    {
+      "step": "infer",
+      "clip": "silence16k",
+      "run": 0,
+      "ms": 1400.8
+    },
+    {
+      "step": "infer",
+      "clip": "silence16k",
+      "run": 1,
+      "ms": 1333.9
+    },
+    {
+      "step": "infer",
+      "clip": "silence16k",
+      "run": 2,
+      "ms": 1245.61
+    },
+    {
+      "tag": "after-infer-silence16k",
+      "at": "2026-12-22T12:08:37.065Z",
+      "rssMiB": 402.4,
+      "heapUsedMiB": 16.3,
+      "externalMiB": 13
+    },
+    {
+      "step": "dispose",
+      "ms": 37.59
+    },
+    {
+      "tag": "after-dispose",
+      "at": "2026-12-22T12:08:37.610Z",
+      "rssMiB": 198.1,
+      "heapUsedMiB": 12.1,
+      "externalMiB": 93.1
+    }
+  ],
+  "errors": [],
+  "initialRssMiB": 79.1,
+  "gpuSamples": [
+    {
+      "t": 1797941292537,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941292799,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941293057,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941293300,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941293573,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941294125,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941297531,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941300387,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941302841,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941305696,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941308490,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941311590,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941314489,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941317103,
+      "used": 4971,
+      "free": 2986
+    },
+    {
+      "t": 1797941317376,
+      "used": 4971,
+      "free": 2986
+    }
+  ],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "usedMiB": 4971,
+        "freeMiB": 2986
+      },
+      {
+        "usedMiB": 4971,
+        "freeMiB": 2986
+      },
+      {
+        "usedMiB": 4971,
+        "freeMiB": 2986
+      },
+      {
+        "usedMiB": 4971,
+        "freeMiB": 2986
+      },
+      {
+        "usedMiB": 4971,
+        "freeMiB": 2986
+      }
+    ],
+    "usedMiBMin": 4971,
+    "usedMiBMax": 4971,
+    "usedMiBMedian": 4971,
+    "freeMiBMedian": 2986
+  },
+  "model": {
+    "id": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+    "task": "audio-classification",
+    "revision": "main (unpinned; lastModified 2025-05-01)",
+    "dtype": "q8",
+    "device": "cpu"
+  },
+  "load": {
+    "loadMs": 310.28,
+    "note": "first run may include network download; see warm-run for cached load"
+  },
+  "afterLoadRssMiB": 203,
+  "clips": {
+    "master16k": {
+      "samples": 163840,
+      "sampleRate": 16000,
+      "runsMs": [
+        2035.11,
+        1487.28,
+        1372.14
+      ],
+      "medianMs": 1487.28,
+      "topk": [
+        {
+          "label": "Sine wave",
+          "score": 0.31983470916748047
+        },
+        {
+          "label": "Speech",
+          "score": 0.2729279696941376
+        },
+        {
+          "label": "Busy signal",
+          "score": 0.18033252656459808
+        },
+        {
+          "label": "Dial tone",
+          "score": 0.12609201669692993
+        },
+        {
+          "label": "White noise",
+          "score": 0.03633953630924225
+        },
+        {
+          "label": "Sidetone",
+          "score": 0.011778630316257477
+        },
+        {
+          "label": "Beep, bleep",
+          "score": 0.0082801328971982
+        },
+        {
+          "label": "Silence",
+          "score": 0.00410217372700572
+        }
+      ]
+    },
+    "speech16k": {
+      "samples": 85760,
+      "sampleRate": 16000,
+      "runsMs": [
+        1156.35,
+        1295.82,
+        1254.46
+      ],
+      "medianMs": 1254.46,
+      "topk": [
+        {
+          "label": "Speech",
+          "score": 0.8070895671844482
+        },
+        {
+          "label": "Speech synthesizer",
+          "score": 0.09890475124120712
+        },
+        {
+          "label": "Narration, monologue",
+          "score": 0.01947978138923645
+        },
+        {
+          "label": "Male speech, man speaking",
+          "score": 0.010468313470482826
+        },
+        {
+          "label": "Television",
+          "score": 0.006760729011148214
+        },
+        {
+          "label": "Conversation",
+          "score": 0.004028791561722755
+        },
+        {
+          "label": "Female speech, woman speaking",
+          "score": 0.004007753450423479
+        },
+        {
+          "label": "Radio",
+          "score": 0.0034788514021784067
+        }
+      ]
+    },
+    "tone16k": {
+      "samples": 32000,
+      "sampleRate": 16000,
+      "runsMs": [
+        1603.82,
+        1422.66,
+        1371.56
+      ],
+      "medianMs": 1422.66,
+      "topk": [
+        {
+          "label": "Sine wave",
+          "score": 0.9555085897445679
+        },
+        {
+          "label": "Chirp tone",
+          "score": 0.017633378505706787
+        },
+        {
+          "label": "Tuning fork",
+          "score": 0.004921599291265011
+        },
+        {
+          "label": "Beep, bleep",
+          "score": 0.003062016563490033
+        },
+        {
+          "label": "Dial tone",
+          "score": 0.002387006999924779
+        },
+        {
+          "label": "Music",
+          "score": 0.0012943403562530875
+        },
+        {
+          "label": "Sound effect",
+          "score": 0.0011440725065767765
+        },
+        {
+          "label": "Busy signal",
+          "score": 0.001050583552569151
+        }
+      ]
+    },
+    "noise16k": {
+      "samples": 19840,
+      "sampleRate": 16000,
+      "runsMs": [
+        1842.87,
+        1258.06,
+        1497.02
+      ],
+      "medianMs": 1497.02,
+      "topk": [
+        {
+          "label": "Static",
+          "score": 0.5464785695075989
+        },
+        {
+          "label": "White noise",
+          "score": 0.16226090490818024
+        },
+        {
+          "label": "Pink noise",
+          "score": 0.08091513067483902
+        },
+        {
+          "label": "Speech",
+          "score": 0.031217295676469803
+        },
+        {
+          "label": "Music",
+          "score": 0.025400644168257713
+        },
+        {
+          "label": "Waterfall",
+          "score": 0.01300879381597042
+        },
+        {
+          "label": "Rustle",
+          "score": 0.011204822920262814
+        },
+        {
+          "label": "Rustling leaves",
+          "score": 0.005764869973063469
+        }
+      ]
+    },
+    "silence16k": {
+      "samples": 26240,
+      "sampleRate": 16000,
+      "runsMs": [
+        1400.8,
+        1333.9,
+        1245.61
+      ],
+      "medianMs": 1333.9,
+      "topk": [
+        {
+          "label": "Silence",
+          "score": 0.3254035711288452
+        },
+        {
+          "label": "Music",
+          "score": 0.08061760663986206
+        },
+        {
+          "label": "Sound effect",
+          "score": 0.05912770703434944
+        },
+        {
+          "label": "Speech",
+          "score": 0.029828302562236786
+        },
+        {
+          "label": "Male speech, man speaking",
+          "score": 0.019925955682992935
+        },
+        {
+          "label": "Vehicle",
+          "score": 0.017891574651002884
+        },
+        {
+          "label": "Ringtone",
+          "score": 0.01750260405242443
+        },
+        {
+          "label": "Slap, smack",
+          "score": 0.015307518653571606
+        }
+      ]
+    }
+  },
+  "warmupMs": 1379.2,
+  "warmup": [
+    {
+      "label": "Sine wave",
+      "score": 0.31983470916748047
+    },
+    {
+      "label": "Speech",
+      "score": 0.2729279696941376
+    },
+    {
+      "label": "Busy signal",
+      "score": 0.18033252656459808
+    }
+  ],
+  "rssPeakMiB": 419.5,
+  "afterDisposeRssMiB": 198.1,
+  "ok": true,
+  "gpuPeak": {
+    "usedMiB": 4971,
+    "at": "2026-12-22T12:08:12.537Z",
+    "deltaOverBaselineMedianMiB": 0
+  },
+  "finishedAt": "2026-12-22T12:08:37.610Z"
+}

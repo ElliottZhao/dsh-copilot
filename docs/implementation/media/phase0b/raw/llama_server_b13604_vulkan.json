@@ -1,0 +1,698 @@
+{
+  "schema": "phase0b.llama-server-bench.v1",
+  "exe": "C:/Users/ellio/.dsh/media-spike/phase0b/downloads/llama-b13604/vulkan/llama-server.exe",
+  "model": "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+  "mmproj": "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+  "audioFile": "C:/Users/ellio/.dsh/media-spike/phase0b/audio/speech16k.wav",
+  "extra": [
+    "-ngl",
+    "99",
+    "-dev",
+    "Vulkan1",
+    "-c",
+    "4096"
+  ],
+  "startedAt": "2026-12-22T13:13:36.695Z",
+  "steps": [
+    {
+      "tag": "health",
+      "at": "2026-12-22T13:13:49.288Z",
+      "bootMs": 11455.8
+    }
+  ],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 44
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 44
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 44
+      },
+      {
+        "used": 4863,
+        "free": 3094,
+        "util": 23
+      }
+    ],
+    "usedMedian": 4863
+  },
+  "port": 18608,
+  "args": [
+    "-m",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--mmproj",
+    "C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18608",
+    "--no-webui",
+    "-ngl",
+    "99",
+    "-dev",
+    "Vulkan1",
+    "-c",
+    "4096"
+  ],
+  "spawnAt": "2026-12-22T13:13:37.817Z",
+  "pid": 4300,
+  "gpuSamples": [
+    {
+      "t": 1797945218668,
+      "used": 4863,
+      "free": 3094,
+      "util": 24
+    },
+    {
+      "t": 1797945218916,
+      "used": 4863,
+      "free": 3094,
+      "util": 24
+    },
+    {
+      "t": 1797945219168,
+      "used": 4865,
+      "free": 3092,
+      "util": 28
+    },
+    {
+      "t": 1797945219474,
+      "used": 4868,
+      "free": 3089,
+      "util": 28
+    },
+    {
+      "t": 1797945219689,
+      "used": 4868,
+      "free": 3089,
+      "util": 10
+    },
+    {
+      "t": 1797945219955,
+      "used": 4868,
+      "free": 3089,
+      "util": 10
+    },
+    {
+      "t": 1797945220218,
+      "used": 4868,
+      "free": 3089,
+      "util": 10
+    },
+    {
+      "t": 1797945220502,
+      "used": 4868,
+      "free": 3089,
+      "util": 10
+    },
+    {
+      "t": 1797945220764,
+      "used": 4868,
+      "free": 3089,
+      "util": 9
+    },
+    {
+      "t": 1797945221011,
+      "used": 4868,
+      "free": 3089,
+      "util": 9
+    },
+    {
+      "t": 1797945221281,
+      "used": 4868,
+      "free": 3089,
+      "util": 3
+    },
+    {
+      "t": 1797945221761,
+      "used": 4868,
+      "free": 3089,
+      "util": 3
+    },
+    {
+      "t": 1797945222054,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945222302,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945222569,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945222834,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945223096,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945223358,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945223616,
+      "used": 5346,
+      "free": 2611,
+      "util": 11
+    },
+    {
+      "t": 1797945223902,
+      "used": 5348,
+      "free": 2609,
+      "util": 11
+    },
+    {
+      "t": 1797945224146,
+      "used": 5348,
+      "free": 2609,
+      "util": 23
+    },
+    {
+      "t": 1797945224416,
+      "used": 5348,
+      "free": 2609,
+      "util": 23
+    },
+    {
+      "t": 1797945224651,
+      "used": 5348,
+      "free": 2609,
+      "util": 17
+    },
+    {
+      "t": 1797945224885,
+      "used": 5348,
+      "free": 2609,
+      "util": 17
+    },
+    {
+      "t": 1797945225165,
+      "used": 5348,
+      "free": 2609,
+      "util": 18
+    },
+    {
+      "t": 1797945225407,
+      "used": 5348,
+      "free": 2609,
+      "util": 18
+    },
+    {
+      "t": 1797945225683,
+      "used": 5348,
+      "free": 2609,
+      "util": 19
+    },
+    {
+      "t": 1797945225948,
+      "used": 5348,
+      "free": 2609,
+      "util": 19
+    },
+    {
+      "t": 1797945226193,
+      "used": 5348,
+      "free": 2609,
+      "util": 18
+    },
+    {
+      "t": 1797945226451,
+      "used": 5348,
+      "free": 2609,
+      "util": 18
+    },
+    {
+      "t": 1797945226713,
+      "used": 5350,
+      "free": 2607,
+      "util": 32
+    },
+    {
+      "t": 1797945226979,
+      "used": 5350,
+      "free": 2607,
+      "util": 32
+    },
+    {
+      "t": 1797945227249,
+      "used": 5350,
+      "free": 2607,
+      "util": 5
+    },
+    {
+      "t": 1797945227511,
+      "used": 5350,
+      "free": 2607,
+      "util": 5
+    },
+    {
+      "t": 1797945227773,
+      "used": 5350,
+      "free": 2607,
+      "util": 5
+    },
+    {
+      "t": 1797945228020,
+      "used": 5350,
+      "free": 2607,
+      "util": 5
+    },
+    {
+      "t": 1797945228336,
+      "used": 5555,
+      "free": 2402,
+      "util": 5
+    },
+    {
+      "t": 1797945228553,
+      "used": 5555,
+      "free": 2402,
+      "util": 5
+    },
+    {
+      "t": 1797945228805,
+      "used": 5555,
+      "free": 2402,
+      "util": 5
+    },
+    {
+      "t": 1797945229063,
+      "used": 5557,
+      "free": 2400,
+      "util": 11
+    },
+    {
+      "t": 1797945229341,
+      "used": 5557,
+      "free": 2400,
+      "util": 11
+    },
+    {
+      "t": 1797945229605,
+      "used": 5557,
+      "free": 2400,
+      "util": 11
+    },
+    {
+      "t": 1797945229853,
+      "used": 5557,
+      "free": 2400,
+      "util": 11
+    },
+    {
+      "t": 1797945230103,
+      "used": 5557,
+      "free": 2400,
+      "util": 2
+    },
+    {
+      "t": 1797945230372,
+      "used": 5557,
+      "free": 2400,
+      "util": 2
+    },
+    {
+      "t": 1797945230624,
+      "used": 5557,
+      "free": 2400,
+      "util": 6
+    },
+    {
+      "t": 1797945230884,
+      "used": 5557,
+      "free": 2400,
+      "util": 6
+    },
+    {
+      "t": 1797945231135,
+      "used": 5557,
+      "free": 2400,
+      "util": 22
+    },
+    {
+      "t": 1797945231401,
+      "used": 5557,
+      "free": 2400,
+      "util": 22
+    },
+    {
+      "t": 1797945231656,
+      "used": 5559,
+      "free": 2398,
+      "util": 20
+    },
+    {
+      "t": 1797945231920,
+      "used": 5559,
+      "free": 2398,
+      "util": 20
+    },
+    {
+      "t": 1797945232169,
+      "used": 5559,
+      "free": 2398,
+      "util": 18
+    },
+    {
+      "t": 1797945232429,
+      "used": 5559,
+      "free": 2398,
+      "util": 18
+    },
+    {
+      "t": 1797945232677,
+      "used": 5562,
+      "free": 2395,
+      "util": 53
+    },
+    {
+      "t": 1797945232927,
+      "used": 5562,
+      "free": 2395,
+      "util": 53
+    },
+    {
+      "t": 1797945233219,
+      "used": 5562,
+      "free": 2395,
+      "util": 8
+    },
+    {
+      "t": 1797945233470,
+      "used": 5562,
+      "free": 2395,
+      "util": 8
+    },
+    {
+      "t": 1797945233731,
+      "used": 5562,
+      "free": 2395,
+      "util": 2
+    },
+    {
+      "t": 1797945233994,
+      "used": 5562,
+      "free": 2395,
+      "util": 2
+    },
+    {
+      "t": 1797945234224,
+      "used": 5562,
+      "free": 2395,
+      "util": 5
+    },
+    {
+      "t": 1797945234503,
+      "used": 5562,
+      "free": 2395,
+      "util": 5
+    },
+    {
+      "t": 1797945234757,
+      "used": 5562,
+      "free": 2395,
+      "util": 6
+    },
+    {
+      "t": 1797945235019,
+      "used": 5564,
+      "free": 2393,
+      "util": 6
+    },
+    {
+      "t": 1797945235324,
+      "used": 5564,
+      "free": 2393,
+      "util": 23
+    },
+    {
+      "t": 1797945235536,
+      "used": 5564,
+      "free": 2393,
+      "util": 23
+    },
+    {
+      "t": 1797945235791,
+      "used": 5564,
+      "free": 2393,
+      "util": 4
+    },
+    {
+      "t": 1797945236071,
+      "used": 5564,
+      "free": 2393,
+      "util": 6
+    },
+    {
+      "t": 1797945236331,
+      "used": 5564,
+      "free": 2393,
+      "util": 6
+    },
+    {
+      "t": 1797945236595,
+      "used": 5564,
+      "free": 2393,
+      "util": 6
+    },
+    {
+      "t": 1797945236835,
+      "used": 5564,
+      "free": 2393,
+      "util": 6
+    },
+    {
+      "t": 1797945237099,
+      "used": 5564,
+      "free": 2393,
+      "util": 18
+    },
+    {
+      "t": 1797945237376,
+      "used": 5564,
+      "free": 2393,
+      "util": 18
+    },
+    {
+      "t": 1797945237624,
+      "used": 5564,
+      "free": 2393,
+      "util": 18
+    },
+    {
+      "t": 1797945237887,
+      "used": 5564,
+      "free": 2393,
+      "util": 18
+    },
+    {
+      "t": 1797945238148,
+      "used": 5564,
+      "free": 2393,
+      "util": 34
+    },
+    {
+      "t": 1797945238430,
+      "used": 5564,
+      "free": 2393,
+      "util": 34
+    },
+    {
+      "t": 1797945238693,
+      "used": 5564,
+      "free": 2393,
+      "util": 45
+    },
+    {
+      "t": 1797945238957,
+      "used": 5564,
+      "free": 2393,
+      "util": 45
+    },
+    {
+      "t": 1797945239234,
+      "used": 5564,
+      "free": 2393,
+      "util": 19
+    },
+    {
+      "t": 1797945239475,
+      "used": 5564,
+      "free": 2393,
+      "util": 19
+    },
+    {
+      "t": 1797945239745,
+      "used": 5564,
+      "free": 2393,
+      "util": 60
+    },
+    {
+      "t": 1797945240087,
+      "used": 5564,
+      "free": 2393,
+      "util": 18
+    },
+    {
+      "t": 1797945240363,
+      "used": 5564,
+      "free": 2393,
+      "util": 18
+    },
+    {
+      "t": 1797945240631,
+      "used": 5564,
+      "free": 2393,
+      "util": 19
+    },
+    {
+      "t": 1797945240843,
+      "used": 5564,
+      "free": 2393,
+      "util": 19
+    },
+    {
+      "t": 1797945241037,
+      "used": 5564,
+      "free": 2393,
+      "util": 19
+    },
+    {
+      "t": 1797945241297,
+      "used": 5564,
+      "free": 2393,
+      "util": 23
+    },
+    {
+      "t": 1797945241579,
+      "used": 5582,
+      "free": 2375,
+      "util": 87
+    },
+    {
+      "t": 1797945241836,
+      "used": 5582,
+      "free": 2375,
+      "util": 87
+    },
+    {
+      "t": 1797945242082,
+      "used": 5582,
+      "free": 2375,
+      "util": 21
+    },
+    {
+      "t": 1797945242327,
+      "used": 5582,
+      "free": 2375,
+      "util": 21
+    },
+    {
+      "t": 1797945242593,
+      "used": 5582,
+      "free": 2375,
+      "util": 99
+    },
+    {
+      "t": 1797945242876,
+      "used": 5582,
+      "free": 2375,
+      "util": 99
+    },
+    {
+      "t": 1797945243137,
+      "used": 5582,
+      "free": 2375,
+      "util": 99
+    },
+    {
+      "t": 1797945243418,
+      "used": 5582,
+      "free": 2375,
+      "util": 99
+    },
+    {
+      "t": 1797945243647,
+      "used": 5582,
+      "free": 2375,
+      "util": 99
+    }
+  ],
+  "bootMs": 11455.8,
+  "ready": true,
+  "request": {
+    "status": 200,
+    "ms": 14277.1,
+    "bodyPreview": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Please remember to water the plants on the balcony before the meeting starts at three o'clock.\",\"reasoning_content\":\"language English\"}}],\"created\":1797945243,\"model\":\"C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf\",\"system_fingerprint\":\"b13604-eab7ba7ff\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":22,\"prompt_tokens\":97,\"total_tokens\":119,\"prompt_tokens_details\":{\"cached_tokens\":0}},\"id\":\"chatcmpl-gHo6UGgwU5aeFFPcLW7axq2cVmcvwuii\",\"timings\":{\"cache_n\":0,\"prompt_n\":97,\"prompt_ms\":12766.363,\"prompt_per_token_ms\":131.61198969072166,\"prompt_per_second\":7.5980919546154215,\"predicted_n\":22,\"predicted_ms\":1477.165,\"predicted_per_token_ms\":70.34119047619048,\"predicted_per_second\":14.216421320570147}}",
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": "Please remember to water the plants on the balcony before the meeting starts at three o'clock.",
+          "reasoning_content": "language English"
+        }
+      }
+    ],
+    "usage": {
+      "completion_tokens": 22,
+      "prompt_tokens": 97,
+      "total_tokens": 119,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 97,
+      "prompt_ms": 12766.363,
+      "prompt_per_token_ms": 131.61198969072166,
+      "prompt_per_second": 7.5980919546154215,
+      "predicted_n": 22,
+      "predicted_ms": 1477.165,
+      "predicted_per_token_ms": 70.34119047619048,
+      "predicted_per_second": 14.216421320570147
+    }
+  },
+  "ok": true,
+  "postExitGpu": {
+    "used": 4863,
+    "free": 3094,
+    "util": 23
+  },
+  "stdoutTail": "",
+  "stderrTail": "0.01.036.447 I srv  llama_server: initializing ...\r\n0.01.036.463 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)\r\n0.01.129.071 I srv  init_listene: The UI is disabled\r\n0.01.129.088 I srv  init_listene: Use --ui/--no-ui (or deprecated --webui/--no-webui) to enable/disable\r\n0.01.131.574 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)\r\n0.01.155.863 I srv    load_model: loading model 'C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/Qwen3-ASR-0.6B-Q8_0.gguf'\r\n0.02.637.000 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden\r\n0.03.952.221 I cmn          init: llama threadpool init, n_threads = 16\r\n0.10.849.762 W init_audio: audio input is in experimental stage and may have reduced quality:\r\n    https://github.com/ggml-org/llama.cpp/discussions/13759\r\n0.10.903.879 I srv    load_model: loaded multimodal model, 'C:/Users/ellio/.dsh/media-spike/phase0b/models/gguf/Qwen3-ASR-0.6B/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf'\r\n0.10.985.758 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'\r\n0.10.985.856 I srv    load_model: prompt sharing between slots is enabled\r\n0.10.996.230 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)\r\n0.10.996.318 I srv  server_run_i: model loaded\r\n0.11.001.737 I srv  server_on_li: listening on http://localhost:18608\r\n0.11.434.002 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1\r\n0.11.434.125 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0\r\n0.14.685.984 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =     21, progress = 0.22, t =   3.25 s / 6.46 tokens per second\r\n0.25.677.868 I slot print_timing: id  0 | task 0 | prompt eval time =   12766.36 ms /    97 tokens (  131.61 ms per token,     7.60 tokens per second)\r\n0.25.677.876 I slot print_timing: id  0 | task 0 |        eval time =    1477.16 ms /    22 tokens (   70.34 ms per token,    14.22 tokens per second)\r\n0.25.677.877 I slot print_timing: id  0 | task 0 |       total time =   14243.53 ms /   119 tokens\r\n0.25.677.878 I slot print_timing: id  0 | task 0 |    graphs reused =         21\r\n0.25.677.879 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)\r\n0.25.677.915 I slot      release: id  0 | task 0 | stop processing: n_tokens = 118, truncated = 0\r\n",
+  "stdoutBytes": 0,
+  "stderrBytes": 2646,
+  "gpuPeak": {
+    "usedMiB": 5582,
+    "at": "2026-12-22T13:14:01.579Z",
+    "deltaOverBaselineMiB": 719
+  },
+  "finishedAt": "2026-12-22T13:14:06.170Z"
+}

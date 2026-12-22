@@ -1,0 +1,3 @@
+[{"Name":"NVIDIA GeForce RTX 4060 Laptop GPU","DriverVersion":"32.0.15.9174","AdapterRAM":4293918720,"PNPDeviceID":"PCI\\VEN_10DE\u0026DEV_28A0\u0026SUBSYS_139A1D05\u0026REV_A1\\4\u002615FA1D26\u00260\u00260008"},{"Name":"Intel(R) UHD Graphics","DriverVersion":"31.0.101.5445","AdapterRAM":134217728,"PNPDeviceID":"PCI\\VEN_8086\u0026DEV_A78B\u0026SUBSYS_139A1D05\u0026REV_04\\3\u002611583659\u00260\u002610"}]
+{"NumberOfLogicalProcessors":24,"TotalPhysicalMemory":34075090944}
+{"Caption":"Microsoft Windows 11 家庭版 中文版","Version":"10.0.26300","FreePhysicalMemory":3442112}

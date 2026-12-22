@@ -1,0 +1,485 @@
+{
+  "schema": "phase0b.onnx-bench.v1",
+  "task": "clap-zs",
+  "device": "cpu",
+  "dtype": "q8",
+  "dmlDeviceId": null,
+  "runtime": {
+    "execPath": "D:\\DeepSeek Harness\\DeepSeek Harness.exe",
+    "versions": {
+      "node": "24.22.3",
+      "acorn": "8.18.0",
+      "ada": "4.0.0",
+      "amaro": "1.1.11",
+      "ares": "1.34.9",
+      "brotli": "1.2.0",
+      "cldr": "48.0",
+      "icu": "78.2",
+      "llhttp": "9.4.4",
+      "merve": "1.2.2",
+      "modules": "149",
+      "napi": "10",
+      "nbytes": "0.1.4",
+      "ncrypto": "0.0.1",
+      "nghttp2": "1.70.0",
+      "nghttp3": "",
+      "ngtcp2": "",
+      "openssl": "0.0.0",
+      "simdjson": "4.6.11",
+      "simdutf": "7.7.0",
+      "sqlite": "3.54.1",
+      "tz": "2026e",
+      "undici": "7.30.2",
+      "unicode": "17.0",
+      "uv": "1.52.1",
+      "uvwasi": "0.0.23",
+      "v8": "15.2.124.45-electron.0",
+      "zlib": "1.3.2.1-motley",
+      "zstd": "1.6.0",
+      "electron": "44.11.5",
+      "chrome": "152.0.7977.169"
+    },
+    "transformers": "4.3.2",
+    "onnxruntimeNodeResolved": "1.30.0",
+    "onnxruntimeNodeTopLevel": "1.31.1",
+    "startedAt": "2026-12-22T12:53:53.052Z"
+  },
+  "audio": {},
+  "steps": [
+    {
+      "tag": "after-import",
+      "at": "2026-12-22T12:53:53.053Z",
+      "rssMiB": 143.1,
+      "heapUsedMiB": 8.1,
+      "externalMiB": 5.5
+    },
+    {
+      "tag": "before-load",
+      "at": "2026-12-22T12:53:57.494Z",
+      "rssMiB": 143.8,
+      "heapUsedMiB": 8.3,
+      "externalMiB": 5.5
+    },
+    {
+      "step": "load-pipeline",
+      "ms": 22186.28
+    },
+    {
+      "tag": "after-load",
+      "at": "2026-12-22T12:54:19.681Z",
+      "rssMiB": 458,
+      "heapUsedMiB": 26.6,
+      "externalMiB": 10.3
+    },
+    {
+      "step": "infer",
+      "clip": "master48k",
+      "run": 0,
+      "ms": 3776.89
+    },
+    {
+      "step": "infer",
+      "clip": "master48k",
+      "run": 1,
+      "ms": 3970.07
+    },
+    {
+      "step": "infer",
+      "clip": "master48k",
+      "run": 2,
+      "ms": 3937.1
+    },
+    {
+      "tag": "after-infer-master48k",
+      "at": "2026-12-22T12:54:34.768Z",
+      "rssMiB": 538,
+      "heapUsedMiB": 29.4,
+      "externalMiB": 32.9
+    },
+    {
+      "step": "infer",
+      "clip": "speech48k",
+      "run": 0,
+      "ms": 3889.21
+    },
+    {
+      "step": "infer",
+      "clip": "speech48k",
+      "run": 1,
+      "ms": 4243.71
+    },
+    {
+      "step": "infer",
+      "clip": "speech48k",
+      "run": 2,
+      "ms": 4388.06
+    },
+    {
+      "tag": "after-infer-speech48k",
+      "at": "2026-12-22T12:54:47.317Z",
+      "rssMiB": 510.8,
+      "heapUsedMiB": 19.4,
+      "externalMiB": 23.4
+    },
+    {
+      "step": "infer",
+      "clip": "tone48k",
+      "run": 0,
+      "ms": 4261.96
+    },
+    {
+      "step": "infer",
+      "clip": "tone48k",
+      "run": 1,
+      "ms": 4314.72
+    },
+    {
+      "step": "infer",
+      "clip": "tone48k",
+      "run": 2,
+      "ms": 4673.77
+    },
+    {
+      "tag": "after-infer-tone48k",
+      "at": "2026-12-22T12:55:00.586Z",
+      "rssMiB": 512.5,
+      "heapUsedMiB": 20.1,
+      "externalMiB": 27.2
+    },
+    {
+      "step": "infer",
+      "clip": "noise48k",
+      "run": 0,
+      "ms": 5430.22
+    },
+    {
+      "step": "infer",
+      "clip": "noise48k",
+      "run": 1,
+      "ms": 5296.43
+    },
+    {
+      "step": "infer",
+      "clip": "noise48k",
+      "run": 2,
+      "ms": 7958.17
+    },
+    {
+      "tag": "after-infer-noise48k",
+      "at": "2026-12-22T12:55:19.304Z",
+      "rssMiB": 520.3,
+      "heapUsedMiB": 19.4,
+      "externalMiB": 34.1
+    },
+    {
+      "step": "infer",
+      "clip": "silence48k",
+      "run": 0,
+      "ms": 5860.57
+    },
+    {
+      "step": "infer",
+      "clip": "silence48k",
+      "run": 1,
+      "ms": 4360.11
+    },
+    {
+      "step": "infer",
+      "clip": "silence48k",
+      "run": 2,
+      "ms": 3983.83
+    },
+    {
+      "tag": "after-infer-silence48k",
+      "at": "2026-12-22T12:55:33.533Z",
+      "rssMiB": 511.7,
+      "heapUsedMiB": 19.3,
+      "externalMiB": 26.1
+    },
+    {
+      "step": "dispose",
+      "ms": 167.05
+    },
+    {
+      "tag": "after-dispose",
+      "at": "2026-12-22T12:55:34.200Z",
+      "rssMiB": 228.6,
+      "heapUsedMiB": 19.6,
+      "externalMiB": 44.5
+    }
+  ],
+  "errors": [],
+  "initialRssMiB": 143.1,
+  "gpuSamples": [
+    {
+      "t": 1797944033923,
+      "used": 5018,
+      "free": 2939
+    },
+    {
+      "t": 1797944034432,
+      "used": 5018,
+      "free": 2939
+    },
+    {
+      "t": 1797944035991,
+      "used": 5018,
+      "free": 2939
+    },
+    {
+      "t": 1797944036486,
+      "used": 5018,
+      "free": 2939
+    },
+    {
+      "t": 1797944037009,
+      "used": 5018,
+      "free": 2939
+    },
+    {
+      "t": 1797944037388,
+      "used": 5018,
+      "free": 2939
+    },
+    {
+      "t": 1797944059479,
+      "used": 0
+    },
+    {
+      "t": 1797944063256,
+      "used": 5033,
+      "free": 2924
+    },
+    {
+      "t": 1797944070989,
+      "used": 5033,
+      "free": 2924
+    },
+    {
+      "t": 1797944079057,
+      "used": 5033,
+      "free": 2924
+    },
+    {
+      "t": 1797944087575,
+      "used": 5033,
+      "free": 2924
+    },
+    {
+      "t": 1797944096158,
+      "used": 5038,
+      "free": 2919
+    },
+    {
+      "t": 1797944106313,
+      "used": 0
+    },
+    {
+      "t": 1797944119596,
+      "used": 0
+    },
+    {
+      "t": 1797944129757,
+      "used": 5038,
+      "free": 2919
+    }
+  ],
+  "gpuBaseline": {
+    "samples": [
+      {
+        "usedMiB": 5018,
+        "freeMiB": 2939
+      },
+      {
+        "usedMiB": 5018,
+        "freeMiB": 2939
+      },
+      {
+        "usedMiB": 5018,
+        "freeMiB": 2939
+      },
+      {
+        "usedMiB": 5018,
+        "freeMiB": 2939
+      },
+      {
+        "usedMiB": 5018,
+        "freeMiB": 2939
+      }
+    ],
+    "usedMiBMin": 5018,
+    "usedMiBMax": 5018,
+    "usedMiBMedian": 5018,
+    "freeMiBMedian": 2939
+  },
+  "model": {
+    "id": "Xenova/larger_clap_music_and_speech",
+    "task": "zero-shot-audio-classification (ClapModel combined)",
+    "revision": "main (unpinned; lastModified 2024-10-08)",
+    "dtype": "q8",
+    "device": "cpu"
+  },
+  "load": {
+    "loadMs": 22186.28,
+    "note": "first run may include network download; see warm-run for cached load"
+  },
+  "afterLoadRssMiB": 458,
+  "labels": [
+    "speech",
+    "a pure tone beep",
+    "white noise",
+    "silence"
+  ],
+  "clips": {
+    "master48k": {
+      "samples": 491520,
+      "sampleRate": 48000,
+      "runsMs": [
+        3776.89,
+        3970.07,
+        3937.1
+      ],
+      "medianMs": 3937.1,
+      "scores": [
+        {
+          "label": "speech",
+          "score": 0.984112
+        },
+        {
+          "label": "a pure tone beep",
+          "score": 0.008433
+        },
+        {
+          "label": "silence",
+          "score": 0.005345
+        },
+        {
+          "label": "white noise",
+          "score": 0.00211
+        }
+      ]
+    },
+    "speech48k": {
+      "samples": 257280,
+      "sampleRate": 48000,
+      "runsMs": [
+        3889.21,
+        4243.71,
+        4388.06
+      ],
+      "medianMs": 4243.71,
+      "scores": [
+        {
+          "label": "speech",
+          "score": 0.983176
+        },
+        {
+          "label": "white noise",
+          "score": 0.011202
+        },
+        {
+          "label": "silence",
+          "score": 0.005118
+        },
+        {
+          "label": "a pure tone beep",
+          "score": 0.000505
+        }
+      ]
+    },
+    "tone48k": {
+      "samples": 96000,
+      "sampleRate": 48000,
+      "runsMs": [
+        4261.96,
+        4314.72,
+        4673.77
+      ],
+      "medianMs": 4314.72,
+      "scores": [
+        {
+          "label": "a pure tone beep",
+          "score": 0.965393
+        },
+        {
+          "label": "silence",
+          "score": 0.033704
+        },
+        {
+          "label": "white noise",
+          "score": 0.000592
+        },
+        {
+          "label": "speech",
+          "score": 0.000312
+        }
+      ]
+    },
+    "noise48k": {
+      "samples": 59520,
+      "sampleRate": 48000,
+      "runsMs": [
+        5430.22,
+        5296.43,
+        7958.17
+      ],
+      "medianMs": 5430.22,
+      "scores": [
+        {
+          "label": "white noise",
+          "score": 0.995291
+        },
+        {
+          "label": "a pure tone beep",
+          "score": 0.003952
+        },
+        {
+          "label": "silence",
+          "score": 0.000733
+        },
+        {
+          "label": "speech",
+          "score": 0.000024
+        }
+      ]
+    },
+    "silence48k": {
+      "samples": 78720,
+      "sampleRate": 48000,
+      "runsMs": [
+        5860.57,
+        4360.11,
+        3983.83
+      ],
+      "medianMs": 4360.11,
+      "scores": [
+        {
+          "label": "silence",
+          "score": 0.962235
+        },
+        {
+          "label": "white noise",
+          "score": 0.032453
+        },
+        {
+          "label": "speech",
+          "score": 0.004131
+        },
+        {
+          "label": "a pure tone beep",
+          "score": 0.00118
+        }
+      ]
+    }
+  },
+  "warmupMs": 3376.11,
+  "rssPeakMiB": 537.1,
+  "afterDisposeRssMiB": 228.6,
+  "ok": true,
+  "gpuPeak": {
+    "usedMiB": 5038,
+    "at": "2026-12-22T12:54:56.158Z",
+    "deltaOverBaselineMedianMiB": 20
+  },
+  "finishedAt": "2026-12-22T12:55:34.200Z"
+}
