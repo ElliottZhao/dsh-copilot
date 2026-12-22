@@ -14,7 +14,7 @@ import {
 import { TracerDeterministicExtractor } from './extraction.ts';
 import { HostLlmExtractor } from './llm-extraction.ts';
 import { BackgroundLlmRuntime } from './background-llm.ts';
-import { readConsolidationSignal } from './consolidation.ts';
+import { copiesRawExcerpt, readConsolidationSignal } from './consolidation.ts';
 import { boundedText, containsSecretLikeText, visibleScopesFor, type MemoryService } from './service.ts';
 import { controlledLowRiskPredicateForUserStatement } from './policy.ts';
 import { raceBackgroundDeadline } from './deadline.ts';
@@ -375,10 +375,7 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
               messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
             });
             const candidate = completion.text.trim();
-            const copiesRawInput = candidate.length > 0 && eligible.some((record) => {
-              const raw = record.excerpt.trim();
-              return raw.length >= 16 && candidate.includes(raw);
-            });
+            const copiesRawInput = candidate.length > 0 && copiesRawExcerpt(candidate, eligible.map((record) => record.excerpt));
             if (candidate.length > 0 && !containsSecretLikeText(candidate) && !copiesRawInput) {
               summary = boundedText(candidate, 2_000);
               generatorVersion = CONSOLIDATION_LLM_GENERATOR_VERSION;

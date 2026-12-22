@@ -135,19 +135,24 @@ function fixedEmbeddingProvider(model = 'fixed-embed-v1') {
   return { model, dimension: 3, embed(texts) { return texts.map(() => [1, 0, 0]); } };
 }
 
-function rawApplicationRowsContain(ledger, marker) {
-  const tables = ['commitments', 'evidence', 'commitment_revisions', 'commitment_evidence', 'memory_relations',
-    'vector_entries', 'export_copies', 'deletion_audit', 'graph_edges', 'task_experiences', 'memory_skills', 'extraction_runs'];
+function rawApplicationTablesContaining(ledger, marker) {
+  // Derive the table set from the live schema so new ledger tables (e.g. consolidation_artifacts) are automatically covered.
+  const tables = rawLedgerDatabase(ledger)
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all()
+    .map((row) => row.name)
+    .filter((name) => typeof name === 'string');
+  const found = [];
   for (const table of tables) {
     try {
       const rows = rawLedgerDatabase(ledger).prepare(`SELECT * FROM ${table}`).all();
       for (const row of rows) {
         const serialized = JSON.stringify(row);
-        if (serialized.includes(marker)) return table;
+        if (serialized.includes(marker)) { found.push(table); break; }
       }
     } catch { /* table not present */ }
   }
-  return undefined;
+  return found;
 }
 
 test('hard delete cascades through evidence, commitments, revisions, FTS5, vec0, graph, vector metadata and export copies, leaving a minimal audit', async () => {
@@ -165,6 +170,15 @@ test('hard delete cascades through evidence, commitments, revisions, FTS5, vec0,
     const backupCopy = await service.createLocalBackup();
     assert.equal(exportCopy.kind, 'export');
     assert.equal(backupCopy.kind, 'backup');
+    const derivedArtifact = await service.recordConsolidationArtifact({
+      sessionId: caller.sessionId,
+      summary: 'Derived consolidation summary holds xylophonealpha until deletion.',
+      generatorVersion: 'test-derived-1',
+      inputRefs: [{ id: targetId, updatedAt: T0 }],
+    });
+    assert.ok(derivedArtifact);
+    assert.equal(rawApplicationTablesContaining(ledger, 'xylophonealpha').includes('consolidation_artifacts'), true,
+      'raw application scan covers the derived consolidation artifact table');
     const payloadBefore = JSON.stringify((await service.getExportCopy(exportCopy.id)).payload);
     assert.ok(payloadBefore.includes('xylophonealpha'));
     assert.ok(payloadBefore.includes(targetId));
@@ -242,7 +256,9 @@ test('hard delete cascades through evidence, commitments, revisions, FTS5, vec0,
     assert.equal(scopedAgain.alreadyDeleted, true);
     assert.equal((await service.listDeletionAudit(100)).length, 1, 'idempotent delete does not duplicate the audit');
 
-    assert.equal(rawApplicationRowsContain(ledger, 'xylophonealpha'), undefined, 'no application-table row retains deleted content');
+    assert.equal((await service.listConsolidationArtifacts()).length, 0, 'hard delete clears derived consolidation artifacts');
+    assert.deepEqual(rawApplicationTablesContaining(ledger, 'xylophonealpha'), [],
+      'no raw application-table row (including consolidation_artifacts) retains deleted content');
   });
 });
 

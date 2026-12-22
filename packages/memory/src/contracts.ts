@@ -924,6 +924,7 @@ export interface MemoryStatusInfo {
   readonly retention: {
     readonly candidateRetentionDays: number;
     readonly evidenceRetentionDays: number;
+    readonly consolidationArtifactRetention: number;
   };
   readonly retrieval: MemoryRetrievalStatus;
   readonly externalEmbedding: MemoryExternalEmbeddingStatus;
@@ -1287,6 +1288,8 @@ export interface MemoryConfig {
   readonly candidateRetentionDays?: number | undefined;
   /** Days an evidence excerpt is kept before the retention sweep clears it. Default 30; 0 disables. */
   readonly evidenceRetentionDays?: number | undefined;
+  /** Maximum derived consolidation artifacts retained per session (1..100, volatile). Default 8. */
+  readonly consolidationArtifactRetention?: number | undefined;
   /** Enable SiliconFlow embedding when SILICONFLOW_API_KEY is available. Volatile (hot). Default true. */
   readonly embeddingEnabled?: boolean | undefined;
   /** SiliconFlow embedding model id. Volatile (hot). Default BAAI/bge-m3. */
@@ -1346,6 +1349,7 @@ export interface ResolvedMemoryConfig {
   readonly searchTokenBudget: number;
   readonly candidateRetentionDays: number;
   readonly evidenceRetentionDays: number;
+  readonly consolidationArtifactRetention: number;
   readonly embeddingEnabled: boolean;
   readonly embeddingModel: string;
   readonly embeddingDimension: number;
@@ -1384,6 +1388,7 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   searchTokenBudget: 600,
   candidateRetentionDays: 14,
   evidenceRetentionDays: 30,
+  consolidationArtifactRetention: 8,
   embeddingEnabled: true,
   embeddingModel: DEFAULT_EMBEDDING_MODEL,
   embeddingDimension: DEFAULT_EMBEDDING_DIMENSION,
@@ -1489,6 +1494,7 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     searchTokenBudget: int(raw.searchTokenBudget, DEFAULT_MEMORY_CONFIG.searchTokenBudget, 20, 5_000),
     candidateRetentionDays: int(raw.candidateRetentionDays, DEFAULT_MEMORY_CONFIG.candidateRetentionDays, 0, 3_650),
     evidenceRetentionDays: int(raw.evidenceRetentionDays, DEFAULT_MEMORY_CONFIG.evidenceRetentionDays, 0, 3_650),
+    consolidationArtifactRetention: int(raw.consolidationArtifactRetention, DEFAULT_MEMORY_CONFIG.consolidationArtifactRetention, 1, 100),
     embeddingEnabled: bool(raw.embeddingEnabled, DEFAULT_MEMORY_CONFIG.embeddingEnabled),
     embeddingModel: normalizeEmbeddingModel(unwrap(raw.embeddingModel)),
     embeddingDimension: int(raw.embeddingDimension, DEFAULT_MEMORY_CONFIG.embeddingDimension, 1, 4096),
@@ -1553,6 +1559,7 @@ export const Config: Schema<MemoryConfig> = Schema.object({
   rerankMaxQueryChars: Schema.number().default(DEFAULT_MEMORY_CONFIG.rerankMaxQueryChars).volatile(),
   candidateRetentionDays: Schema.number().default(DEFAULT_MEMORY_CONFIG.candidateRetentionDays).volatile(),
   evidenceRetentionDays: Schema.number().default(DEFAULT_MEMORY_CONFIG.evidenceRetentionDays).volatile(),
+  consolidationArtifactRetention: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationArtifactRetention).volatile(),
   busyTimeoutMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.busyTimeoutMs).volatile(),
 }) as unknown as Schema<MemoryConfig>;
 
