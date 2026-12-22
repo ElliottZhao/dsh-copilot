@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "phase0a-fixed-speech-v1",
+  "file": "phase0a-fixed-speech-16k-mono.wav",
+  "format": {
+    "container": "WAV",
+    "codec": "pcm_s16le",
+    "sampleRate": 16000,
+    "channels": 1,
+    "bitsPerSample": 16
+  },
+  "durationMs": 29860,
+  "sha256": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143",
+  "pcmSha256": "6f90f7cc2818a0174499e5086d6f2a4ff72cb258f2b9579ea3b700514cc48ec1",
+  "provenance": {
+    "kind": "synthetic-local-tts",
+    "generator": "Windows System.Speech.Synthesis.SpeechSynthesizer via PowerShell; no network or external service",
+    "voices": [
+      "Microsoft Huihui Desktop (zh-CN, female)",
+      "Microsoft Zira Desktop (en-US, female)"
+    ],
+    "rate": 0,
+    "volume": 100,
+    "construction": "per-turn TTS -> RMS gate >=320/32768 on 20 ms frames, keep 40 ms speech padding -> 300 ms lead-in, 450 ms inter-turn gap, 200 ms tail-out",
+    "limitation": "Synthetic speech, only two installed voices, one female per language; not a field recording or multi-speaker human benchmark."
+  },
+  "truth": {
+    "language": "bilingual zh-CN/en-US",
+    "turns": [
+      {
+        "speaker": "SPK_A",
+        "language": "zh-CN",
+        "id": "t1",
+        "text": "大家好，欢迎参加今天的项目评审。我们先确认本季度的交付目标。",
+        "voice": "Microsoft Huihui Desktop",
+        "startMs": 300,
+        "endMs": 7540,
+        "durationMs": 7240,
+        "rawWavMs": 8075,
+        "pcmSha256": "cc12a51533fd8f3497f2ca55a668694534ef88d069144ed2bb5054a152e12d5a"
+      },
+      {
+        "speaker": "SPK_B",
+        "language": "en-US",
+        "id": "t2",
+        "text": "Thanks everyone. Please review the local audio evidence and note the exact time of each decision.",
+        "voice": "Microsoft Zira Desktop",
+        "startMs": 7990,
+        "endMs": 13830,
+        "durationMs": 5840,
+        "rawWavMs": 6685,
+        "pcmSha256": "92aca1db23e3b595a3fc5f8d9e09a82336681298edce2c3574b4df7294c4c1a9"
+      },
+      {
+        "speaker": "SPK_A",
+        "language": "zh-CN",
+        "id": "t3",
+        "text": "第二项议题是模型部署。我们要验证离线环境中的速度、准确率和显存占用。",
+        "voice": "Microsoft Huihui Desktop",
+        "startMs": 14280,
+        "endMs": 22220,
+        "durationMs": 7940,
+        "rawWavMs": 8830,
+        "pcmSha256": "66bd8da0c44e05b1e2ebf2f342f4bf091882310abc07e0c69b9a0db14c68ed2b"
+      },
+      {
+        "speaker": "SPK_B",
+        "language": "en-US",
+        "id": "t4",
+        "text": "We tested version twelve point four on the laptop GPU. The final deadline is Friday afternoon.",
+        "voice": "Microsoft Zira Desktop",
+        "startMs": 22670,
+        "endMs": 29210,
+        "durationMs": 6540,
+        "rawWavMs": 7315,
+        "pcmSha256": "26ed0b70aeb9f718843bbd591e6c2f947a5d982e7011965ea8c4bdc520923417"
+      }
+    ]
+  }
+}
