@@ -31,6 +31,8 @@ import {
   type MemoryRecordHeaderRow, type MemoryRecordVersionRow, type PrivacyAuditRow, type TaskStateRow,
 } from './memory-record-store.ts';
 import { rewriteExportPayloadForRecordDeletion } from './portability.ts';
+import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
+import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
 import { createHash } from 'node:crypto';
 
 const PIN_AUTHORITIES = new Set(['host_policy', 'user_directive', 'user_preference']);
@@ -1143,8 +1145,12 @@ export async function forgetMemoryRecord(
   const now = effectiveNow(host);
   let versions = 0;
   ledger.transaction(() => {
-    versions = listVersionRowsForLogical(db, logicalId as string).length;
+    const versionIds = listVersionRowsForLogical(db, logicalId as string).map((row) => row.version_id);
+    versions = versionIds.length;
     db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
+    purgeMemoryEntitiesForMemory(db, 'record', logicalId as string);
+    purgeConflictCasesReferencing(db, [logicalId as string, ...versionIds]);
+    purgeWorldExperimentsForMemory(db, logicalId as string, versionIds);
     db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId);
     db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId);
     const counts: MemoryRecordDeletionCounts = { records: 1, versions };
@@ -1205,6 +1211,9 @@ export function purgeMemoryRecordsForEvidence(
     const header = getRecordHeader(db, logicalId);
     if (header === undefined) continue;
     db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
+    purgeMemoryEntitiesForMemory(db, 'record', logicalId);
+    purgeConflictCasesReferencing(db, [logicalId, ...rows.map((row) => row.version_id)], evidenceIds);
+    purgeWorldExperimentsForMemory(db, logicalId, evidenceIds);
     const removedVersions = Number(db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId).changes);
     const removedRecords = Number(db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId).changes);
     if (removedRecords > 0) {

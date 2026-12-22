@@ -301,6 +301,21 @@ import {
 } from './decision-calibration.ts';
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
+import type {
+  ConflictAdjudicationInput, ConflictAdjudicationResult, ConflictCase, ConflictCaseListOptions, ConflictPolicyTable,
+  EntityListOptions, EntityMergeInput, EntityMergeResult, EntityUpsertInput, MemoryEntity, MemoryEntityLink,
+  WorldExperiment, WorldExperimentInput, WorldExperimentListFilter, WorldExperimentRunResult,
+} from './entities-conflicts-contracts.ts';
+import {
+  getEntity, indexMemoryEntities, listEntities, listMemoryEntities, mergeEntities, splitEntity, upsertEntity,
+} from './entities-service.ts';
+import {
+  adjudicateConflict, autoAdjudicateNewRecord, getConflictCase, getConflictPolicyTable as conflictPolicyTable,
+  listConflictCases as listConflictCaseRecords, normalizeConflictCaseListArgs,
+} from './conflict-service.ts';
+import {
+  createWorldExperiment, getWorldExperiment, listWorldExperiments, runWorldExperiment,
+} from './world-experiment-service.ts';
 
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 export { SKILL_PROVIDER_NAME };
@@ -716,6 +731,23 @@ export class MemoryService {
   recoverPendingReflections(): void { recoverReflections(this); }
   /** @internal Startup recovery trigger for interrupted/unreflected outcomes. */
   recoverReflectionsOnStartup(): void { recoverStartupReflections(this); }
+
+  // ---- T11 entities/aliases, typed conflict cases and world experiments (#48) ----
+  listEntities(caller: MemoryCaller, options: EntityListOptions = {}): readonly MemoryEntity[] { return listEntities(this, caller, options); }
+  memoryListEntities(caller: MemoryCaller, options: EntityListOptions = {}): readonly MemoryEntity[] { return listEntities(this, caller, options); }
+  getEntity(caller: MemoryCaller, ref: string): MemoryEntity | undefined { return getEntity(this, caller, ref); }
+  upsertEntity(input: EntityUpsertInput, caller: MemoryCaller): MemoryEntity { return upsertEntity(this, input, caller); }
+  mergeEntities(input: EntityMergeInput, caller: MemoryCaller): EntityMergeResult { return mergeEntities(this, caller, input); }
+  splitEntity(entityId: string, caller: MemoryCaller, reason?: string): EntityMergeResult { return splitEntity(this, caller, entityId, reason); }
+  listMemoryEntities(caller: MemoryCaller, options: { readonly memoryId?: string | undefined; readonly entityId?: string | undefined; readonly memoryKind?: string | undefined; readonly limit?: number | undefined } = {}): readonly MemoryEntityLink[] { return listMemoryEntities(this, caller, options); }
+  adjudicateConflict(input: ConflictAdjudicationInput, caller: MemoryCaller): ConflictAdjudicationResult { return adjudicateConflict(this, input, caller); }
+  listConflictCases(scopeOrOptions: import('./contracts.ts').MemoryScopeFilter | ConflictCaseListOptions = {}, caller?: MemoryCaller): readonly ConflictCase[] { const options = normalizeConflictCaseListArgs(scopeOrOptions); return listConflictCaseRecords(this, { ...options, ...(caller === undefined && options.caller === undefined ? {} : { caller: options.caller ?? caller }) }); }
+  getConflictCase(id: string, caller?: MemoryCaller): ConflictCase | undefined { return getConflictCase(this, id, caller); }
+  getConflictPolicyTable(): ConflictPolicyTable { return conflictPolicyTable(); }
+  createWorldExperiment(input: WorldExperimentInput, caller: MemoryCaller): WorldExperiment { return createWorldExperiment(this, input, caller); }
+  getWorldExperiment(id: string, caller: MemoryCaller): WorldExperiment | undefined { return getWorldExperiment(this, id, caller); }
+  listWorldExperiments(caller: MemoryCaller, filter: WorldExperimentListFilter = {}): readonly WorldExperiment[] { return listWorldExperiments(this, caller, filter); }
+  runWorldExperiment(id: string, caller: MemoryCaller, options: { readonly signal?: AbortSignal | undefined } = {}): Promise<WorldExperimentRunResult> { return runWorldExperiment(this, id, caller, options); }
 
   // ---- derived observations, pages and background consolidation (Spec #37 T10) ----
   listObservations(caller: MemoryCaller, options: ObservationListOptions = {}): readonly Observation[] { return listObservations(this, caller, options); }
@@ -1207,11 +1239,36 @@ export class MemoryService {
    * active. A blocked attempt is still stored as a candidate with its reasons and audit revision.
    */
   async proposeCommitment(input: CommitmentProposal, caller: MemoryCaller): Promise<RememberResult> {
-    return proposeCommitment(this, input, caller);
+    const result = await proposeCommitment(this, input, caller);
+    if (result.record !== undefined) this.indexCommitmentEntities(result.record, result.record.content);
+    return result;
+  }
+
+  /** @internal Best-effort entity indexing for a legacy commitment (never blocks the write path). */
+  indexCommitmentEntities(record: MemoryRecord, text: string): void {
+    try {
+      const scope = record.scope;
+      indexMemoryEntities(this, {
+        scope: { type: scope.type, id: scope.id }, memoryKind: 'commitment', memoryId: record.id, text,
+        ...(record.evidence === undefined ? {} : { evidenceId: record.evidence.id }),
+      });
+    } catch { /* derived entity index is fail-open */ }
+  }
+
+  /** @internal Best-effort entity indexing for a ContextMemoryRecord (never blocks admission). */
+  indexRecordEntities(record: import('./record-contracts.ts').ContextMemoryRecord): void {
+    try {
+      indexMemoryEntities(this, {
+        scope: record.scope, memoryKind: 'record', memoryId: record.logicalId, memoryVersionId: record.versionId,
+        text: [record.claim, record.context?.taskGoal, record.context?.situation].filter((entry): entry is string => typeof entry === 'string' && entry.length > 0).join('\n'),
+      });
+    } catch { /* derived entity index is fail-open */ }
   }
 
   async rememberCandidate(input: RememberInput, caller: MemoryCaller): Promise<RememberResult> {
-    return rememberCandidate(this, input, caller);
+    const result = await rememberCandidate(this, input, caller);
+    if (result.record !== undefined) this.indexCommitmentEntities(result.record, result.record.content);
+    return result;
   }
 
   async search(
@@ -1665,7 +1722,12 @@ export class MemoryService {
 
   /** Admit a context-rich record; task-progress statements route only to TaskState. */
   async admitMemoryRecord(input: MemoryRecordAdmissionInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
-    return admitMemoryRecord(this, input, caller);
+    const result = await admitMemoryRecord(this, input, caller);
+    if (result.record !== undefined && result.accepted) {
+      this.indexRecordEntities(result.record);
+      try { autoAdjudicateNewRecord(this, result.record, caller); } catch { /* automatic cross-claim reconciliation is fail-open */ }
+    }
+    return result;
   }
 
   /** Append an immutable revision under the same stable logicalId. */

@@ -72,6 +72,9 @@ export * from './reflection-contracts.ts';
 export * from './observations-pages-contracts.ts';
 export * from './promotion-policy-contracts.ts';
 export * from './verification-contracts.ts';
+export * from './entities-conflicts-contracts.ts';
+export { CONFLICT_POLICY_TABLE, evaluateConflict } from './conflict-adjudication.ts';
+export { extractEntityMentions, normalizeEntityKey } from './entities-service.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,

@@ -61,6 +61,8 @@ import {
 import { createDeadlineSignal, raceWithDeadline } from './deadline.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { toRecord } from './commitment-records.ts';
+import { entityIdsForMemory, entityIdsMatchingNames } from './entities-service.ts';
+import { TEMPORAL_INTENTS } from './entities-conflicts-contracts.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -256,11 +258,46 @@ export async function search(host: MemoryServiceHost,
     throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
   }
   if (query.asOf !== undefined && (typeof query.asOf !== 'string' || Number.isNaN(Date.parse(query.asOf)))) {
-    throw new MemoryError('MEMORY_INVALID_INPUT', 'asOf must be an ISO timestamp');
+    throw new MemoryError('MEMORY_INVALID_INPUT', 'asOf must be an ISO timestamp (timezone offsets are accepted)');
+  }
+  const rawIntent = query.intent ?? query.temporalIntent;
+  if (rawIntent !== undefined && (typeof rawIntent !== 'string' || !(TEMPORAL_INTENTS as readonly string[]).includes(rawIntent))) {
+    throw new MemoryError('MEMORY_INVALID_INPUT', 'intent must be one of current, past, upcoming');
+  }
+  const intent = rawIntent as import('./entities-conflicts-contracts.ts').TemporalIntent | undefined;
+  let timeRange: import('./entities-conflicts-contracts.ts').MemoryTimeRange | undefined;
+  if (query.timeRange !== undefined) {
+    if (query.timeRange === null || typeof query.timeRange !== 'object' || Array.isArray(query.timeRange)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'timeRange must be an object with from/to ISO timestamps');
+    }
+    const from = (query.timeRange as { readonly from?: unknown }).from;
+    const to = (query.timeRange as { readonly to?: unknown }).to;
+    if (from !== undefined && (typeof from !== 'string' || Number.isNaN(Date.parse(from)))) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'timeRange.from must be an ISO timestamp (timezone offsets are accepted)');
+    }
+    if (to !== undefined && (typeof to !== 'string' || Number.isNaN(Date.parse(to)))) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'timeRange.to must be an ISO timestamp (timezone offsets are accepted)');
+    }
+    if (from === undefined && to === undefined) throw new MemoryError('MEMORY_INVALID_INPUT', 'timeRange requires at least one bound');
+    if (from !== undefined && to !== undefined && Date.parse(from) > Date.parse(to)) throw new MemoryError('MEMORY_INVALID_INPUT', 'timeRange.from must not be after timeRange.to');
+    // Canonical UTC ISO keeps lexical SQL comparisons correct for any timezone offset.
+    timeRange = {
+      ...(from === undefined ? {} : { from: new Date(Date.parse(from)).toISOString() }),
+      ...(to === undefined ? {} : { to: new Date(Date.parse(to)).toISOString() }),
+    };
+  }
+  let entityNames: readonly string[] | undefined;
+  if (query.entities !== undefined) {
+    if (!Array.isArray(query.entities) || query.entities.length === 0 || query.entities.length > 20
+      || query.entities.some((entry) => typeof entry !== 'string' || entry.trim().length === 0 || entry.length > 200)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'entities must be a non-empty array of bounded entity names');
+    }
+    entityNames = query.entities;
   }
   const graphOptions = validateGraphSearchOptions(query.relations, query.graphDepth);
   const ledger = host.requireLedger();
-  const includeHistory = query.includeHistory === true;
+  // Temporal intents/timeRange browse historical windows even without includeHistory.
+  const includeHistory = query.includeHistory === true || intent === 'past' || intent === 'upcoming' || timeRange !== undefined;
   const kinds = query.kinds === undefined ? undefined : new Set(query.kinds);
   const statuses = query.statuses === undefined ? undefined : new Set(query.statuses);
   const sensitivities = query.sensitivities === undefined ? undefined : new Set(query.sensitivities);
@@ -268,7 +305,7 @@ export async function search(host: MemoryServiceHost,
   const limit = Math.min(20, Math.max(1, rawLimit));
   const visibleScopeKeysSet = new Set([...scopeKeys].filter((key) => visible.has(key)));
   const retrieval = host.retrieval;
-  const nowIso = query.asOf ?? host.clock().toISOString();
+  const nowIso = query.asOf === undefined ? host.clock().toISOString() : new Date(Date.parse(query.asOf)).toISOString();
   if (retrieval !== undefined) {
     const deep = query.deep === true;
     const deadline = createDeadlineSignal(query.signal, deep ? host.config.deepSearchBudgetMs : undefined);
@@ -284,15 +321,23 @@ export async function search(host: MemoryServiceHost,
         limit,
         relations: graphOptions.relations,
         graphDepth: graphOptions.graphDepth,
+        ...(intent === undefined ? {} : { intent }),
+        ...(timeRange === undefined ? {} : { timeRange }),
         ...(options.localOnly === true ? { localOnly: true } : {}),
         ...(deadline.signal === undefined ? {} : { signal: deadline.signal }),
       });
+      let allowedHits = outcome.hits;
+      if (entityNames !== undefined) {
+        const entitySet = entityIdsMatchingNames(host, visibleScopeKeysSet, entityNames);
+        allowedHits = allowedHits.filter((hit) => entityIdsForMemory(host, 'commitment', hit.row.id).some((id) => entitySet.has(id)));
+      }
+      const filteredTotal = allowedHits.length;
       if (!deep) {
-        return buildSearchResult(host, ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds);
+        return buildSearchResult(host, ledger, allowedHits.slice(0, limit).map(({ row }) => row), filteredTotal, limit, outcome.staleIds);
       }
       const reranked = await rerankForDeepSearch(host, {
         query: query.query,
-        hits: outcome.hits,
+        hits: allowedHits,
         limit,
         scopeKeys: visibleScopeKeysSet,
         signal: deadline.signal as AbortSignal,
@@ -301,7 +346,7 @@ export async function search(host: MemoryServiceHost,
       });
       const degraded = [...new Set([...outcome.degraded, ...reranked.degraded])];
       return buildSearchResult(host,
-        ledger, reranked.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds,
+        ledger, reranked.hits.slice(0, limit).map(({ row }) => row), filteredTotal, limit, outcome.staleIds,
         { reranked: reranked.reranked, degraded },
       );
     } finally {
@@ -313,6 +358,7 @@ export async function search(host: MemoryServiceHost,
   const terms = queryTerms(query.query);
   const lowerQuery = query.query.trim().toLowerCase();
   const nowMs = Date.parse(nowIso);
+  const entitySet = entityNames === undefined ? undefined : entityIdsMatchingNames(host, visibleScopeKeysSet, entityNames);
   const scored: { row: CommitmentRow; score: number }[] = [];
   for (const row of ledger.listCommitments()) {
     const status = normalizeStatus(row.status);
@@ -322,11 +368,27 @@ export async function search(host: MemoryServiceHost,
     if (statuses !== undefined && !statuses.has(status)) continue;
     if (Date.parse(row.recorded_at) > nowMs || Date.parse(row.asserted_at) > nowMs) continue;
     const historical = isHistoricalStatus(status);
+    if (historical && (intent === 'current' || intent === 'upcoming')) continue;
     if (historical && !includeHistory) continue;
-    if (!includeHistory) {
+    if (intent === 'current') {
+      if (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs) continue;
+      if (row.valid_from !== null && Date.parse(row.valid_from) > nowMs) continue;
+    } else if (intent === 'past') {
+      if (!(historical || (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs))) continue;
+    } else if (intent === 'upcoming') {
+      if (row.valid_from === null || Date.parse(row.valid_from) <= nowMs) continue;
+    } else if (!includeHistory) {
       if (row.valid_to !== null && Date.parse(row.valid_to) <= nowMs) continue;
       if (row.valid_from !== null && Date.parse(row.valid_from) > nowMs) continue;
     }
+    if (timeRange !== undefined) {
+      if (timeRange.from !== undefined && row.valid_to !== null && Date.parse(row.valid_to) < Date.parse(timeRange.from)) continue;
+      if (timeRange.to !== undefined) {
+        const start = row.valid_from ?? row.asserted_at;
+        if (Date.parse(start) > Date.parse(timeRange.to)) continue;
+      }
+    }
+    if (entitySet !== undefined && !entityIdsForMemory(host, 'commitment', row.id).some((id) => entitySet.has(id))) continue;
     const evidence = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
     const sensitivity = evidence?.sensitivity ?? 'normal';
     if (sensitivity === 'secret') continue;
