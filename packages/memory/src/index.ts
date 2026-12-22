@@ -29,6 +29,8 @@ export type * from './contracts.ts';
 export { MemoryService, SKILL_PROVIDER_NAME, visibleScopesFor } from './service.ts';
 export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
 export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
+export { EMBEDDING_TEXT_VERSION } from './vector-index.ts';
+export { MAX_GRAPH_DEPTH } from './graph-index.ts';
 
 function expandHome(path: string): string {
   if (path === '~') return homedir();
