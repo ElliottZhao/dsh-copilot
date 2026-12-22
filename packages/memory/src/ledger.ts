@@ -384,6 +384,9 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_memory_envelopes_scope ON memory_envelopes(scope_type, scope_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_memory_envelopes_source ON memory_envelopes(scope_type, source_kind, source_id);
       CREATE INDEX IF NOT EXISTS idx_memory_envelopes_snapshot ON memory_envelopes(scope_type, scope_id, source_kind, source_id, source_locator, source_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_envelopes_active_snapshot
+        ON memory_envelopes(scope_type, scope_id, source_kind, source_id, source_locator, source_hash)
+        WHERE stale = 0 AND retention_status = 'active';
       CREATE TABLE IF NOT EXISTS memory_envelope_blocks (
         id TEXT PRIMARY KEY,
         envelope_id TEXT NOT NULL REFERENCES memory_envelopes(id),
@@ -1012,6 +1015,57 @@ export class MemoryLedger {
 
   getEnvelope(id: string): EnvelopeRow | undefined {
     return this.db.prepare('SELECT * FROM memory_envelopes WHERE id = ?').get(id) as EnvelopeRow | undefined;
+  }
+
+  findActiveEnvelopeBySnapshot(filter: {
+    readonly scopeType: string;
+    readonly scopeId: string;
+    readonly sourceKind: string;
+    readonly sourceId: string;
+    readonly sourceLocator: string;
+    readonly sourceHash: string;
+  }): EnvelopeRow | undefined {
+    return this.db.prepare(`
+      SELECT * FROM memory_envelopes
+      WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ? AND source_locator = ? AND source_hash = ?
+        AND stale = 0 AND retention_status = 'active'
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(
+      filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId, filter.sourceLocator, filter.sourceHash,
+    ) as EnvelopeRow | undefined;
+  }
+
+  getLatestEnvelopeForSource(filter: {
+    readonly scopeType: string;
+    readonly scopeId: string;
+    readonly sourceKind: string;
+    readonly sourceId: string;
+  }): EnvelopeRow | undefined {
+    return this.db.prepare(`
+      SELECT * FROM memory_envelopes
+      WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ?
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId) as EnvelopeRow | undefined;
+  }
+
+  markSourceEnvelopesStale(filter: {
+    readonly scopeType: string;
+    readonly scopeId: string;
+    readonly sourceKind: string;
+    readonly sourceId: string;
+  }, reason: string, updatedAt: string): number {
+    const result = this.db.prepare(`
+      UPDATE memory_envelopes SET stale = 1, stale_reason = ?, updated_at = ?
+      WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ? AND stale = 0
+    `).run(reason, updatedAt, filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId);
+    return Number(result.changes);
+  }
+
+  markEnvelopeStale(id: string, reason: string, updatedAt: string): boolean {
+    const result = this.db.prepare(
+      'UPDATE memory_envelopes SET stale = 1, stale_reason = ?, updated_at = ? WHERE id = ? AND stale = 0',
+    ).run(reason, updatedAt, id);
+    return Number(result.changes) > 0;
   }
 
   listEnvelopes(filter: {
