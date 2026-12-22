@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { MediaError } from './contracts.ts';
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite.ts';
 
-export const CURRENT_MEDIA_SCHEMA_VERSION = 3;
+export const CURRENT_MEDIA_SCHEMA_VERSION = 4;
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
 const MEDIA_SEARCH_FTS_SQL = `CREATE VIRTUAL TABLE media_search_fts USING fts5(tokens, evidence_id UNINDEXED, media_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');`;
 const MEDIA_SEARCH_META_SQL = `CREATE TABLE IF NOT EXISTS media_search_index_meta (
@@ -18,6 +18,37 @@ const MEDIA_SEARCH_META_SQL = `CREATE TABLE IF NOT EXISTS media_search_index_met
   signature TEXT NOT NULL,
   built_at TEXT NOT NULL
 );`;
+const MEDIA_EMBEDDING_META_SQL = `CREATE TABLE IF NOT EXISTS media_embedding_index_meta (
+  media_id TEXT PRIMARY KEY REFERENCES media_assets(media_id) ON DELETE CASCADE,
+  index_id TEXT NOT NULL,
+  index_version TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  embedding_key TEXT NOT NULL,
+  model_json TEXT NOT NULL,
+  dimension INTEGER NOT NULL CHECK(dimension > 0),
+  text_version TEXT NOT NULL,
+  dtype TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  backend TEXT NOT NULL,
+  batch_size INTEGER NOT NULL CHECK(batch_size > 0),
+  document_count INTEGER NOT NULL CHECK(document_count >= 0),
+  signature TEXT NOT NULL,
+  built_at TEXT NOT NULL
+);`;
+const MEDIA_EMBEDDING_VECTORS_SQL = `CREATE TABLE IF NOT EXISTS media_embedding_vectors (
+  media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+  evidence_id TEXT NOT NULL REFERENCES media_evidence(evidence_id) ON DELETE CASCADE,
+  embedding_key TEXT NOT NULL,
+  input_kind TEXT NOT NULL,
+  input_hash TEXT NOT NULL,
+  text_version TEXT NOT NULL,
+  dimension INTEGER NOT NULL CHECK(dimension > 0),
+  batch_size INTEGER NOT NULL CHECK(batch_size > 0),
+  vector_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (media_id, evidence_id, embedding_key)
+);`;
+const MEDIA_EMBEDDING_VECTORS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS idx_media_embedding_vectors_media_key ON media_embedding_vectors(media_id, embedding_key);`;
 
 export interface MediaSchemaMigration {
   readonly version: number;
@@ -213,10 +244,17 @@ const V3_SQL = `
   ${MEDIA_SEARCH_FTS_SQL}
 `;
 
+const V4_SQL = `
+  ${MEDIA_EMBEDDING_META_SQL}
+  ${MEDIA_EMBEDDING_VECTORS_SQL}
+  ${MEDIA_EMBEDDING_VECTORS_INDEX_SQL}
+`;
+
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
   Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
   Object.freeze({ version: 3, name: 'media-search-fts-v3', sql: V3_SQL }),
+  Object.freeze({ version: 4, name: 'media-embedding-index-v4', sql: V4_SQL }),
 ]);
 
 export interface MediaAssetRow {
@@ -392,6 +430,49 @@ export interface MediaSearchIndexDocRow {
 export interface MediaSearchIndexDocWrite {
   readonly evidenceId: string;
   readonly tokens: string;
+}
+
+export interface MediaEmbeddingIndexMetaRow {
+  readonly media_id: string;
+  readonly index_id: string;
+  readonly index_version: string;
+  readonly schema_version: number;
+  readonly embedding_key: string;
+  readonly model_json: string;
+  readonly dimension: number;
+  readonly text_version: string;
+  readonly dtype: string;
+  readonly provider: string;
+  readonly backend: string;
+  readonly batch_size: number;
+  readonly document_count: number;
+  readonly signature: string;
+  readonly built_at: string;
+}
+
+export interface MediaEmbeddingVectorRow {
+  readonly media_id: string;
+  readonly evidence_id: string;
+  readonly embedding_key: string;
+  readonly input_kind: string;
+  readonly input_hash: string;
+  readonly text_version: string;
+  readonly dimension: number;
+  readonly batch_size: number;
+  readonly vector_json: string;
+  readonly created_at: string;
+}
+
+export interface MediaEmbeddingVectorWrite {
+  readonly evidenceId: string;
+  readonly embeddingKey: string;
+  readonly inputKind: string;
+  readonly inputHash: string;
+  readonly textVersion: string;
+  readonly dimension: number;
+  readonly batchSize: number;
+  readonly vectorJson: string;
+  readonly createdAt: string;
 }
 
 export interface MediaRequestWrite {
@@ -746,6 +827,72 @@ export class MediaStore {
       .run(meta.media_id, meta.index_id, meta.index_version, meta.tokenizer_id, meta.tokenizer_version, meta.schema_version, meta.document_count, meta.signature, meta.built_at);
   }
 
+  // ---- Derived embedding/vector index (disposable; never authoritative) ----
+
+  getEmbeddingIndexMeta(mediaId: string): MediaEmbeddingIndexMetaRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_embedding_index_meta WHERE media_id = ?').get(mediaId) as MediaEmbeddingIndexMetaRow | undefined);
+  }
+
+  listEmbeddingVectors(mediaId: string): MediaEmbeddingVectorRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_embedding_vectors WHERE media_id = ? ORDER BY evidence_id ASC, embedding_key ASC').all(mediaId) as MediaEmbeddingVectorRow[]);
+  }
+
+  /** Replace this media's derived vectors and metadata atomically. Authoritative evidence is never touched. */
+  replaceEmbeddingIndexForMedia(mediaId: string, vectors: readonly MediaEmbeddingVectorWrite[], meta: MediaEmbeddingIndexMetaRow): void {
+    this.write(() => {
+      this.db.prepare('DELETE FROM media_embedding_vectors WHERE media_id = ?').run(mediaId);
+      const insert = this.db.prepare(`INSERT INTO media_embedding_vectors(media_id, evidence_id, embedding_key, input_kind, input_hash, text_version, dimension, batch_size, vector_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const vector of vectors) {
+        insert.run(mediaId, vector.evidenceId, vector.embeddingKey, vector.inputKind, vector.inputHash, vector.textVersion, vector.dimension, vector.batchSize, vector.vectorJson, vector.createdAt);
+      }
+      this.insertEmbeddingMetaRow(meta);
+    });
+  }
+
+  /** Incrementally upsert derived vectors for one embedding key and replace its metadata atomically. */
+  upsertEmbeddingVectorsForMedia(mediaId: string, vectors: readonly MediaEmbeddingVectorWrite[], meta: MediaEmbeddingIndexMetaRow): void {
+    this.write(() => {
+      const statement = this.db.prepare(`INSERT INTO media_embedding_vectors(media_id, evidence_id, embedding_key, input_kind, input_hash, text_version, dimension, batch_size, vector_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(media_id, evidence_id, embedding_key) DO UPDATE SET
+        input_kind = excluded.input_kind, input_hash = excluded.input_hash, text_version = excluded.text_version, dimension = excluded.dimension,
+        batch_size = excluded.batch_size, vector_json = excluded.vector_json, created_at = excluded.created_at`);
+      for (const vector of vectors) {
+        statement.run(mediaId, vector.evidenceId, vector.embeddingKey, vector.inputKind, vector.inputHash, vector.textVersion, vector.dimension, vector.batchSize, vector.vectorJson, vector.createdAt);
+      }
+      this.insertEmbeddingMetaRow(meta);
+    });
+  }
+
+  /** Delete only derived vector rows and metadata for one media asset. */
+  deleteEmbeddingIndexForMedia(mediaId: string): boolean {
+    return this.write(() => {
+      const rows = this.db.prepare('DELETE FROM media_embedding_vectors WHERE media_id = ?').run(mediaId);
+      const meta = this.db.prepare('DELETE FROM media_embedding_index_meta WHERE media_id = ?').run(mediaId);
+      return Number(rows.changes) > 0 || Number(meta.changes) > 0;
+    });
+  }
+
+  /** Recreate the disposable embedding tables after missing/corrupt derived state; authoritative tables stay untouched. */
+  resetEmbeddingIndexTables(): void {
+    this.write(() => {
+      this.db.exec('DROP TABLE IF EXISTS media_embedding_vectors');
+      this.db.exec('DROP TABLE IF EXISTS media_embedding_index_meta');
+      this.db.exec(MEDIA_EMBEDDING_META_SQL);
+      this.db.exec(MEDIA_EMBEDDING_VECTORS_SQL);
+      this.db.exec(MEDIA_EMBEDDING_VECTORS_INDEX_SQL);
+    });
+  }
+
+  private insertEmbeddingMetaRow(meta: MediaEmbeddingIndexMetaRow): void {
+    this.db.prepare(`INSERT INTO media_embedding_index_meta(media_id, index_id, index_version, schema_version, embedding_key, model_json, dimension, text_version, dtype, provider, backend, batch_size, document_count, signature, built_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(media_id) DO UPDATE SET
+      index_id = excluded.index_id, index_version = excluded.index_version, schema_version = excluded.schema_version, embedding_key = excluded.embedding_key,
+      model_json = excluded.model_json, dimension = excluded.dimension, text_version = excluded.text_version, dtype = excluded.dtype, provider = excluded.provider,
+      backend = excluded.backend, batch_size = excluded.batch_size, document_count = excluded.document_count, signature = excluded.signature, built_at = excluded.built_at`)
+      .run(meta.media_id, meta.index_id, meta.index_version, meta.schema_version, meta.embedding_key, meta.model_json, meta.dimension, meta.text_version, meta.dtype, meta.provider, meta.backend, meta.batch_size, meta.document_count, meta.signature, meta.built_at);
+  }
+
   /** Atomically persist one first-open bundle (asset + source + streams + evidence + coverage). */
   insertBundle(bundle: MediaAssetBundle): void {
     this.write(() => {
@@ -827,6 +974,19 @@ export class MediaStore {
           this.db.exec(MEDIA_SEARCH_FTS_SQL);
           this.db.exec(MEDIA_SEARCH_META_SQL);
           this.db.prepare('DELETE FROM media_search_index_meta').run();
+        } catch { /* asset deletion still removes authoritative evidence below */ }
+      }
+      try {
+        this.db.prepare('DELETE FROM media_embedding_vectors WHERE media_id = ?').run(mediaId);
+        this.db.prepare('DELETE FROM media_embedding_index_meta WHERE media_id = ?').run(mediaId);
+      } catch {
+        // A damaged derived vector index must never block forgetting authoritative media rows.
+        try {
+          this.db.exec('DROP TABLE IF EXISTS media_embedding_vectors');
+          this.db.exec('DROP TABLE IF EXISTS media_embedding_index_meta');
+          this.db.exec(MEDIA_EMBEDDING_META_SQL);
+          this.db.exec(MEDIA_EMBEDDING_VECTORS_SQL);
+          this.db.exec(MEDIA_EMBEDDING_VECTORS_INDEX_SQL);
         } catch { /* asset deletion still removes authoritative evidence below */ }
       }
       const result = this.db.prepare('DELETE FROM media_assets WHERE media_id = ?').run(mediaId);

@@ -124,7 +124,7 @@
       },
       "vramObservedPeakIncrementBytes": 506462208,
       "vramBasis": "Phase 0B DirectML adapter 1 observation: +483 MiB with 250 ms sampling; not a guaranteed peak and not applicable to CPU fallback.",
-      "notes": "Phase 0B optional embedding/zero-shot component. Natural-language text-query retrieval was not reliable on the small fixture; the text encoder is English-only. Not part of a tier in this build; no inference wiring or runtime provisioning is claimed. Downloading only stores and verifies the pinned model file."
+      "notes": "Phase 0B selected combined CLAP embedding/zero-shot component. #25 adds an optional local MediaEmbeddingAdapter that can load this q8 file together with a full local processor/text-processing/config repository cache and locally installed @huggingface/transformers/onnxruntime-node modules (DirectML explicit deviceId or CPU fallback), with no cloud API or implicit download. Natural-language text-query retrieval was unreliable on the small fixture and the text encoder is English-only, so hybrid ranking is thresholded and lexical-first. This manifest entry still only downloads and verifies the pinned ONNX file: runtime npm packages and processor/text-processing/config files are not provisioned here, so embedding search stays unconfigured unless they are supplied explicitly."
     },
     {
       "id": "diarization-segmentation-3.0",

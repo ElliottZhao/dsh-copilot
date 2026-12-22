@@ -39,7 +39,7 @@ Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`read
 - 兼容版本：`engines.dsh` 为 `^0.3.0-rc.4`，对应创建时本机运行的 DSH `0.3.0-rc.4`。
 - 根 bundle 通过 `cordis.patch.yml` 暴露独立 `dsh-copilot-memory` 与 `dsh-copilot-media` 插件行（依赖声明于根 `package.json`）。先在仓库根运行 `pnpm install && pnpm build`，再在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
 - 独立记忆包实现说明、宿主接缝与实测记录见 [`docs/implementation/ticket-2-host-integration.md`](docs/implementation/ticket-2-host-integration.md)。
-- 媒体子插件基础接线与干净 profile 验收见 [`docs/implementation/media/ticket-19-host-tracer.md`](docs/implementation/media/ticket-19-host-tracer.md)；模型配置页与运行时/模型管理（#26）见 [`docs/implementation/media/ticket-26-model-settings.md`](docs/implementation/media/ticket-26-model-settings.md)；按需本地 Whisper 转写、后台任务、不可变转写证据与 `media_read`（#20）见 [`docs/implementation/media/ticket-20-asr-read.md`](docs/implementation/media/ticket-20-asr-read.md)；可重建的转写全文索引、带覆盖说明的有界命中与 `media_search`（#21）见 [`docs/implementation/media/ticket-21-fts-search.md`](docs/implementation/media/ticket-21-fts-search.md)。目前 `media_open`/`media_overview`/`media_search`/`media_read` 已实现并提供真实宿主验收记录；`media_inspect` 仍仅注册并返回结构化未实现结果，留给 #22。模型下载与配置管理本身不等于已实现语音识别；语音识别需本地分析器可用（已安装的固定 Whisper 制品或受控配置）后才启用；全文检索只覆盖已索引的转写证据，说话人/标签/向量检索尚未实现。
+- 媒体子插件基础接线与干净 profile 验收见 [`docs/implementation/media/ticket-19-host-tracer.md`](docs/implementation/media/ticket-19-host-tracer.md)；模型配置页与运行时/模型管理（#26）见 [`docs/implementation/media/ticket-26-model-settings.md`](docs/implementation/media/ticket-26-model-settings.md)；按需本地 Whisper 转写、后台任务、不可变转写证据与 `media_read`（#20）见 [`docs/implementation/media/ticket-20-asr-read.md`](docs/implementation/media/ticket-20-asr-read.md)；可重建的转写全文索引、带覆盖说明的有界命中与 `media_search`（#21）见 [`docs/implementation/media/ticket-21-fts-search.md`](docs/implementation/media/ticket-21-fts-search.md)；本地语义检索、派生可重建向量索引、混合排序与模型切换（#25）见 [`docs/implementation/media/ticket-25-semantic-embedding.md`](docs/implementation/media/ticket-25-semantic-embedding.md)。目前 `media_open`/`media_overview`/`media_search`/`media_read` 已实现并提供真实宿主验收记录；`media_inspect` 仍仅注册并返回结构化未实现结果，留给 #22。模型下载与配置管理本身不等于已实现语音识别；语音识别需本地分析器可用（已安装的固定 Whisper 制品或受控配置）后才启用；全文检索只覆盖已索引的转写证据；#25 增加可选的本地 CLAP q8 向量索引与 hybrid/semantic 排序（无 adapter/超预算/失败时显式降级到词法）；说话人/标签索引尚未实现。
 
 ## 开发
 
@@ -54,6 +54,7 @@ pnpm test        # 运行 packages/memory 与 packages/media 的 node:test 契�
 node packages/media/eval/real-dsh.mjs --report docs/implementation/media/ticket-19-host-tracer-evidence.json # 媒体真实 DSH 干净 profile 验收 #19（手动）
 node packages/media/eval/ticket-26-dsh.mjs --report docs/implementation/media/ticket-26-model-settings-evidence.json # 模型配置真实下载/取消/清理验收（手动，访问网络）
 node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json # #20 真实 Whisper 转写/读取验收（手动；需阶段 0A artifacts）
+node packages/media/eval/ticket-25-embedding.mjs --report docs/implementation/media/ticket-25-semantic-embedding-evidence.json # #25 真实本地 CLAP q8 适配器固定样本验收（手动；需既有本地 cache/modules）
 pnpm eval:memory # 运行固定离线记忆评测夹具（不访问网络/真实模型）
 pnpm bench:memory # 运行多轮自动召回/主动深查离线基准（不访问真实网络）
 pnpm bench:memory:storage # 大账本存储/重建/导出导入/冷重开基准（默认 2000 条、1024 维、6000 关系）

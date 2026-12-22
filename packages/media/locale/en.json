@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Copilot media",
-    "description": "Local, auditable audio/video evidence for DeepSeek Harness copilot: opaque media assets, light structural observations with per-stream coverage, on-demand bounded local Whisper transcript evidence and speech coverage, a derived rebuildable full-text index with media_search coverage statements, five media tools, and a native Settings section for hardware-aware, confirmation-gated model/runtime management."
+    "description": "Local, auditable audio/video evidence for DeepSeek Harness copilot: opaque media assets, light structural observations with per-stream coverage, on-demand bounded local Whisper transcript evidence and speech coverage, a derived rebuildable full-text index plus an optional local embedding index with hybrid/semantic media_search ranking, explicit degraded lexical fallback, five media tools, and a native Settings section for hardware-aware, confirmation-gated model/runtime management."
   }
 }
