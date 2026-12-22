@@ -68,6 +68,7 @@ export * from './decision-contracts.ts';
 export * from './decision-model.ts';
 export * from './recall-credit-contracts.ts';
 export * from './reflection-contracts.ts';
+export * from './observations-pages-contracts.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
   dirichletPosteriorSummary, effectQualificationReason, estimandInterpretation, normalizeVerification,
