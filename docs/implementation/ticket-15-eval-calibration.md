@@ -275,6 +275,7 @@ node packages/memory/eval/real-dsh.mjs --run \
   - `pnpm test` → exit 0，**144 tests / 144 pass / 0 fail**（含 eval-suite 14 项与全部离线真实临时 SQLite/FTS5/sqlite-vec 测试）。
   - `node packages/memory/eval/validate-real-fixtures.mjs` → exit 0，4/4（见上）；`node packages/memory/eval/run.mjs --json` → 7/7 场景、378/378 检查、0 网络；`node packages/memory/eval/benchmark.mjs --json` → exit 0、0 网络。
 - 时序诚实说明：§10.2 的 24 次真实 DSH 运行与 §10.4 的 120 样本真实网络运行是在合并 `289bf51` **之前**的 `b1f564b` 构建上采集并写入本报告的；合并后仅回归离线测试/构建，**未在合并后的新代码上重跑真实模型**（真实 DSH 结果反映 pre-refactor、pre-recall/get-fix 的产品行为，应视为该代码修订的历史证据，而不是最终修复后的效果估计；lead 计划在 recall/get 修复合入后复跑）。`pnpm typecheck`/`pnpm build`/`pnpm test` 的通过只说明合并后的代码通过离线回归与 eval harness 兼容性（preflight 模块导入等），不等于真实模型指标未变。
+- 合并后真实 host 冒烟（非正式报告，仅验证 harness/隔离 profile/Magpie 路径在合并后的构建上可运行）：fresh 临时 home、`--trials 1 --task real-task-pagination --arm baseline --arm memory` → completed；baseline completed exit 0 / hidden false / 23424ms / recall=false（matched=1, recall=0）；memory completed exit 0 / hidden true / 28330ms / recall=true（matched=1, recall=1, userMessages=4, baseline 3）；`privacy.contentFree:true`（24 标记）。该 2 次冒烟不写入正式 `ticket-15-real-dsh-report.json`（仍为 24 条 multi-trial 记录），也不用于结论；它只说明合并后真实运行未因重构失效。
 
 ### 10.6 剩余限制与诚实结论
 
