@@ -397,7 +397,7 @@ export async function rememberCandidate(host: MemoryServiceHost, input: Remember
   const linkedEvidence: EvidenceRow[] = [];
   if (input.evidenceRefs !== undefined) {
     if (!Array.isArray(input.evidenceRefs) || input.evidenceRefs.length > 8
-      || input.evidenceRefs.some((ref) => typeof ref !== 'string' || ref.length === 0 || ref.length > 128)) {
+      || Array.from(input.evidenceRefs).some((ref) => typeof ref !== 'string' || ref.length === 0 || ref.length > 128)) {
       return { accepted: false, reason: 'evidenceRefs must be an array of up to 8 bounded evidence ids', code: 'MEMORY_INVALID_INPUT' };
     }
     const visible = visibleScopeKeys(caller);
