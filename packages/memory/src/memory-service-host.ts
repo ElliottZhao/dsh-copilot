@@ -1,0 +1,25 @@
+/** Internal seam between the MemoryService facade and its cohesive collaborators. Not part of the public package contract. */
+import type { ExternalInferenceEvent, MemoryRerankProvider, MemoryRetrievalStatus, ResolvedMemoryConfig } from './contracts.ts';
+import type { MemoryLedger } from './ledger.ts';
+import type { RetrievalIndex } from './retrieval.ts';
+import type { BackgroundLlmRuntime } from './background-llm.ts';
+
+/** Members of MemoryService that the extracted internal collaborators may use. */
+export interface MemoryServiceHost {
+  readonly config: ResolvedMemoryConfig;
+  readonly clock: () => Date;
+  readonly idGenerator: (prefix?: string) => string;
+  ledger: MemoryLedger | undefined;
+  readonly retrieval: RetrievalIndex | undefined;
+  rerankProvider: MemoryRerankProvider | undefined;
+  backgroundLlmRuntime: BackgroundLlmRuntime | undefined;
+  readonly skillsDir: string | undefined;
+  readonly ledgerFailureCode: string | undefined;
+  invalidateSkills: (() => void) | undefined;
+  newId(prefix: string): string;
+  requireLedger(): MemoryLedger;
+  scheduleRetrievalSync(): void;
+  addDegraded(reason: string): void;
+  recordExternalInference(event: ExternalInferenceEvent): void;
+  getRetrievalStatus(): MemoryRetrievalStatus;
+}
