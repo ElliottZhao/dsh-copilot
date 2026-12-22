@@ -47,7 +47,8 @@
     "benchmark:storage": "pnpm build && node eval/benchmark-storage.mjs",
     "benchmark:real": "node eval/benchmark-real.mjs",
     "eval:real": "node eval/real-dsh.mjs",
-    "verify:dll": "pnpm build && node eval/verify-dll-lifecycle.mjs"
+    "verify:dll": "pnpm build && node eval/verify-dll-lifecycle.mjs",
+    "eval:learning-loop": "pnpm build && node eval/learning-loop.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
