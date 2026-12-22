@@ -110,3 +110,9 @@
 - **导入合并**：当前导入仅支持向不含相同 id 的账本合并；重复 id 作为校验错误返回，不做覆盖/替换；schema 旧于当前可接受（结构仍需满足当前校验），新于当前直接拒绝。
 - **真实页面**：本工单真实页面验证使用隔离 DSH_HOME/profile 与 headless Chrome；未验证真实网络 embedding/rerank（#9/#10 范围）。
 - **与 #9 合并结果**：`contracts.ts` 的冲突均为 additive（保留 retention 与 embedding/external-inference 配置字段，并在 #9 的 `Config` schema 增加两个 volatile retention 字段）；`service.ts` 合并双方导入块，凭证检测统一复用 #9 的 `secrets.ts`（删除本分支临时的 `sensitive.ts` 重复实现），`MemoryService(ledger, readConfig)` 的配置 getter 使 retention 天数可随 volatile config 热更新；`index.ts` 保留我们的 effect 托管周期清扫计时器并同时保留 #9 的 `ExternalEmbeddingRuntime` 接线；`client.js` 的 #9 embedding 区与 #11 数据治理区均保留（client DESCRIPTORS/locale key 测试通过）。后续合并仍应保留本报告的公共方法、Remote 标记、client DESCRIPTORS/locale key 与 `RetrievalIndex.purgeCommitment` 调用。
+
+## 9. final-fixes 补充（2026-12-22）
+
+- 以下均由 `followup-final-fixes` 实现提交 `58aa4a0` 修复并回归：硬删除前 fence 进行中的后台向量同步；向量批次发送前与写事务内按当前提交行/证据敏感级/content_hash/当前 provider 策略逐项复核，已删/变更/越出新策略的项不写入、不发给后批；`recordConsolidationArtifact` 以 deletion epoch 与 inputRefs 现行存在/updated_at/状态/敏感级复核，过期 consolidation 不落 fresh artifact；硬删除事务内刷新派生图签名，删除后直接一致性校验不再误报 stale graph。测试见 `test/followup-final-fixes.test.mjs` 的 4 个 R1 用例。
+- 导入校验补齐 `memorySkills[].audit[]` 每个 SQL 绑定字段（revision/version/action/fromStatus/toStatus/actor/reason/at）及 skill scope/source/可选时间戳字段；`[{}]` 等畸形对象返回 `MEMORY_IMPORT_INVALID` 字段级错误且无部分写入。
+- `MemoryLedger.database()` 运行期移除，内部模块经 `ledger-database.ts` WeakMap；但这不改变运行期 `MemoryService` 仍可访问 `@internal` 共享字段的残余风险，详见 `review-fixes.md` 末节。

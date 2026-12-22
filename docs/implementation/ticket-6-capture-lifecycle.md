@@ -12,7 +12,7 @@
 - 只有 `turn/end` 且 `reason.kind === 'completed'` 才调度后台抽取；失败、取消、`assistant/attempt`、`turn/end` 的其他 reason 都不产生候选。
 - 后台任务优先通过 `session.readEvents(firstLiveSeq)` 读取精确的会话切片（`turn/start` 到 `turn/end`），仅在宿主未提供该方法或读取失败时回退到有界内存快照；按 `turn` 精确定位最后一段 `turn/start .. turn/end`。
 - 幂等键：抽取运行使用 `runKey = \`${sessionId}:turn:${turn}\``（`extraction_runs` 主键）；证据使用 `(sessionId, seq, messageId)` 唯一来源约束。`extraction_runs` 的查询已移到后台任务内，不在 `session/event` 同步路径上。
-- 重试与恢复（复核更新）：后台调度先在 `capture_jobs` 持久化幂等 job key（主抽取为 `extraction:${runKey}`，任务经验为 `task_experience:${child}:${run}`），再标记 active/completed/failed；成功仍写 `extraction_runs`。失败不写 run 行，下一次同 turn 的完成信号或宿主重启时会重试；启动时有限恢复 pending/failed/active jobs（≤20）并扫描 live Session 日志补漏未持久化 turn（按 `firstLiveSeq` 切片）。不使用插件外 daemon。
+- 重试与恢复（final-fixes 更新）：后台 immediate 开始执行时才在 `capture_jobs` 持久化幂等 job key（主抽取为 `extraction:${runKey}`，任务经验为 `task_experience:${child}:${run}`），再标记 active/completed/failed；成功仍写 `extraction_runs`。`session/event`/turn-end 回调仍只做内存入队，不同步写 SQLite。失败不写 run 行；同一进程内后续 live 抽取成功后经 deferred recovery 重试 pending/failed/active 且 attempts<20 的 job（单飞锁，按 attempts 有界）；宿主重启时单次重放 ≤50 条可恢复 job（含已持久 pending/active/failed），另扫描 `sessions.list()` 可见的 live/可列 Session 日志补漏未持久化 turn，日志补扫上限 ≤20 turns（按 `firstLiveSeq` 切片）。`sessionQuery.readSession` 可读取已由 job/列表指名的冷 Session。**未闭合边界**：`sessions.list()` 不枚举全部冷持久 Session；turn/end 已提交但 immediate 尚未持久化 job 之间的崩溃窗口在“不同步写 SQLite”的规格约束下不保证恢复。不使用插件外 daemon。
 - 并发/取消：同一 run 在活动集合中时重复触发被合并；插件卸载会中止 AbortController 并等待所有待处理任务有界结束；`session/disposed` 只清缓存并让已调度的有界收尾用快照完成，不阻塞、不中止进行中的短任务。
 
 ## 2. 捕获范围（inclusion / exclusion）
