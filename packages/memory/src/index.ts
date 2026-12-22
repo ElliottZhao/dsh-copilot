@@ -21,6 +21,7 @@ import {
 import { ExternalRerankRuntime } from './external-rerank.ts';
 import { ExternalDecisionModelRuntime } from './decision-model.ts';
 import type { ExternalProviderCostSink } from './external-request.ts';
+import type { HostVerificationService } from './verification-contracts.ts';
 
 /** Optional process-local runtime dependencies supplied by deterministic evaluation/tests. */
 export interface MemoryRuntimeOptions {
@@ -69,6 +70,7 @@ export * from './decision-model.ts';
 export * from './recall-credit-contracts.ts';
 export * from './reflection-contracts.ts';
 export * from './promotion-policy-contracts.ts';
+export * from './verification-contracts.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
@@ -364,6 +366,8 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
   if (initialCredentials === undefined) service.addDegraded('missing-service:credentials');
   const initialLlm = ctx.get('llm' as never);
   if (initialLlm === undefined) service.addDegraded('missing-service:llm');
+  const initialHostVerification = ctx.get('hostVerification' as never) as HostVerificationService | undefined;
+  if (initialHostVerification !== undefined) service.setHostVerificationService(initialHostVerification);
 
   injectHost.inject(['tools'], (toolsCtx) => {
     const tools = toolsCtx.get('tools' as never) as ToolsHost | undefined;
@@ -422,6 +426,16 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       service.removeDegraded('missing-service:llm');
       return () => { service.addDegraded('missing-service:llm'); };
     }, 'dsh-copilot-memory: optional host LLM seam');
+  });
+
+  injectHost.inject(['hostVerification'], (verificationCtx) => {
+    verificationCtx.effect(() => {
+      const hostVerification = verificationCtx.get('hostVerification' as never) as HostVerificationService | undefined;
+      service.setHostVerificationService(hostVerification);
+      return () => {
+        service.setHostVerificationService(undefined);
+      };
+    }, 'dsh-copilot-memory: optional host verification seam');
   });
 
   // Initial availability check uses describe() only; no secret is resolved or cached for this step.
