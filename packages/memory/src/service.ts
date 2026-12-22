@@ -494,6 +494,8 @@ function validateGraphSearchOptions(
 export interface MemoryServiceOptions {
   readonly degraded?: readonly string[];
   readonly clock?: () => Date;
+  /** Deterministic domain-id source for evaluation/tests; defaults to crypto.randomUUID. */
+  readonly idGenerator?: (prefix?: string) => string | undefined;
   /** Plugin-owned writable skills directory; defaults to <ledger dir>/skills. */
   readonly skillsDir?: string | undefined;
   /** Stable diagnostic code when the ledger could not be opened (for example migration failure). */
@@ -670,6 +672,7 @@ export class MemoryService {
   private backgroundLlmRuntime: BackgroundLlmRuntime | undefined;
   private readonly degraded = new Set<string>();
   private readonly clock: () => Date;
+  private readonly idGenerator: (prefix?: string) => string;
   private ledger: MemoryLedger | undefined;
   private readonly retrieval: RetrievalIndex | undefined;
   private invalidateSkills: (() => void) | undefined;
@@ -700,6 +703,8 @@ export class MemoryService {
     this.ledger = ledger;
     this.configSource = typeof config === 'function' ? config : () => config;
     this.clock = options.clock ?? (() => new Date());
+    const generator = options.idGenerator ?? (() => randomUUID());
+    this.idGenerator = (prefix) => generator(prefix) ?? randomUUID();
     this.externalInferenceMonitor = new ExternalInferenceMonitor({
       getMaxConcurrency: () => this.config.externalMaxConcurrency,
       clock: this.clock,
@@ -712,7 +717,7 @@ export class MemoryService {
     let retrieval: RetrievalIndex | undefined;
     if (ledger !== undefined) {
       try {
-        retrieval = new RetrievalIndex(ledger, { clock: this.clock, claimKey: claimKeyForContent });
+        retrieval = new RetrievalIndex(ledger, { clock: this.clock, claimKey: claimKeyForContent, idGenerator: this.idGenerator });
         retrieval.syncIfNeeded();
         if (!retrieval.vectorAvailable) this.degraded.add('vec-unavailable');
       } catch {
@@ -725,6 +730,10 @@ export class MemoryService {
   }
 
   // ---- runtime coordination (host wiring) ----
+
+  private newId(prefix: string): string {
+    return `${prefix}_${this.idGenerator(prefix)}`;
+  }
 
   addDegraded(reason: string): void { this.degraded.add(reason); }
   removeDegraded(reason: string): void { this.degraded.delete(reason); }
@@ -1215,7 +1224,7 @@ export class MemoryService {
         ? input.lineage.activationIndex : 1,
     };
     const row: TaskExperienceRow = {
-      id: `texp_${randomUUID()}`,
+      id: this.newId('texp'),
       record_type: TASK_EXPERIENCE_RECORD_TYPE,
       layer: TASK_EXPERIENCE_LAYER,
       status: 'candidate',
@@ -1421,7 +1430,7 @@ export class MemoryService {
       return { ok: false, code: error instanceof MemoryError ? error.code : 'MEMORY_SCOPE_UNAVAILABLE', reason: error instanceof MemoryError ? error.message : 'scope unavailable' };
     }
     const now = nowIso(this.clock);
-    const evidenceId = `ev_${randomUUID()}`;
+    const evidenceId = this.newId('ev');
     const method = confirmed ? 'user_confirmation' : `rule:${ruleId}`;
     const bounded = boundedText(content, this.config.maxExcerptChars);
     let commitmentId = '';
@@ -1688,7 +1697,7 @@ export class MemoryService {
       inference: false,
     };
     const row: CommitmentRow = {
-      id: input.id ?? `mem_${randomUUID()}`,
+      id: input.id ?? this.newId('mem'),
       kind: input.kind,
       status: input.status,
       scope_type: input.scope.type,
@@ -1828,7 +1837,7 @@ export class MemoryService {
       ? `请澄清哪一条是当前状态：${input.existing.map((row) => `"${boundedText(row.excerpt, 80)}" (${row.id})`).join(' / ')} 与 "${boundedText(input.incoming.excerpt, 80)}" (${input.incoming.id})。`
       : undefined);
     return {
-      id: `adj_${randomUUID()}`,
+      id: this.newId('adj'),
       scope: { ...input.scope, label: scopeLabel(input.scope) },
       ...(predicate === undefined ? {} : { predicate }),
       policyId,
@@ -2231,7 +2240,7 @@ export class MemoryService {
       .map((entry) => isoOrUndefined(entry.existing?.occurred_at ?? entry.input.occurredAt))
       .find((value) => value !== undefined);
     const assertedAt = isoOrUndefined(input.assertedAt) ?? evidenceAssertedAt ?? now;
-    const recordId = `mem_${randomUUID()}`;
+    const recordId = this.newId('mem');
     const excerpt = boundedText(bounded, Math.min(this.config.maxExcerptChars, 240));
     const resolution = this.adjudicateWrite({
       ledger,
@@ -2265,7 +2274,7 @@ export class MemoryService {
           evidenceIds.push(entry.existing.id);
           continue;
         }
-        const evidenceId = `ev_${randomUUID()}`;
+        const evidenceId = this.newId('ev');
         const excerpt = boundedText(entry.excerpt ?? bounded, this.config.maxExcerptChars);
         ledger.insertEvidence({
           id: evidenceId,
@@ -2293,7 +2302,7 @@ export class MemoryService {
       }
       let primaryEvidenceId = evidenceIds[0];
       if (primaryEvidenceId === undefined) {
-        primaryEvidenceId = `ev_${randomUUID()}`;
+        primaryEvidenceId = this.newId('ev');
         ledger.insertEvidence({
           id: primaryEvidenceId,
           scope_type: scope.type,
@@ -2408,8 +2417,8 @@ export class MemoryService {
     }
     const ledger = this.requireLedger();
     const now = nowIso(this.clock);
-    const evidenceId = `ev_${randomUUID()}`;
-    const recordId = `mem_${randomUUID()}`;
+    const evidenceId = this.newId('ev');
+    const recordId = this.newId('mem');
     const sourceRef = `manual:${caller.sessionId ?? caller.userId}#${evidenceId}`;
     const excerpt = boundedText(bounded, Math.min(this.config.maxExcerptChars, 240));
     const decision: AutoActivationDecision = {
@@ -3275,7 +3284,7 @@ export class MemoryService {
     }
     void reason; // free-text reasons are intentionally not persisted in the contentless audit
     const outcome = purgeCommitment(ledger, this.retrieval, row, {
-      actor: 'user', reasonCode: 'scoped_hard_delete', now: nowIso(this.clock),
+      actor: 'user', reasonCode: 'scoped_hard_delete', now: nowIso(this.clock), auditId: this.newId('del'),
     });
     return this.deletionOutcome(ledger, id, outcome);
   }
@@ -3290,7 +3299,7 @@ export class MemoryService {
     const row = ledger.getCommitment(id);
     if (row === undefined) return this.deletionAlreadyGone(id, ledger);
     const outcome = purgeCommitment(ledger, this.retrieval, row, {
-      actor: 'owner', reasonCode: 'owner_console_hard_delete', now: nowIso(this.clock),
+      actor: 'owner', reasonCode: 'owner_console_hard_delete', now: nowIso(this.clock), auditId: this.newId('del'),
     });
     return this.deletionOutcome(ledger, id, outcome);
   }
@@ -3353,7 +3362,7 @@ export class MemoryService {
     const createdAt = nowIso(this.clock);
     const payload = buildExportPayload(ledger, createdAt);
     const payloadJson = JSON.stringify(payload);
-    const id = `${kind === 'backup' ? 'bkp' : 'exp'}_${randomUUID()}`;
+    const id = this.newId(kind === 'backup' ? 'bkp' : 'exp');
     ledger.insertExportCopy({
       id,
       kind,
@@ -3729,7 +3738,7 @@ export class MemoryService {
     }
     const targetScope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
     const assertedAt = isoOrUndefined(correction.assertedAt) ?? isoOrUndefined(correction.evidence?.occurredAt) ?? now;
-    const newRecordId = `mem_${randomUUID()}`;
+    const newRecordId = this.newId('mem');
     const adjudication = this.createAdjudication({
       scope: targetScope,
       predicate,
@@ -3761,7 +3770,7 @@ export class MemoryService {
     ledger.transaction(() => {
       let newEvidenceId = referencedEvidenceId;
       if (newEvidenceId === undefined) {
-        newEvidenceId = `ev_${randomUUID()}`;
+        newEvidenceId = this.newId('ev');
         const excerpt = boundedText(evidenceExcerpt, this.config.maxExcerptChars);
         ledger.insertEvidence({
           id: newEvidenceId,
@@ -4252,6 +4261,7 @@ export class MemoryService {
       ledger,
       skillsDir: this.skillsDir,
       clock: this.clock,
+      idGenerator: this.idGenerator,
       invalidate: () => { try { this.invalidateSkills?.(); } catch { /* host registration already disposed */ } },
     };
   }
@@ -4314,7 +4324,7 @@ export class MemoryService {
         if (content.length === 0 || containsSecretLikeText(content)) continue;
         if (ledger.findEvidenceBySource(input.sessionId, candidate.seq, candidate.messageId) !== undefined) continue;
         const occurredAt = new Date(candidate.eventTime).toISOString();
-        const evidenceId = `ev_${randomUUID()}`;
+        const evidenceId = this.newId('ev');
         const sourceRef = `session:${input.sessionId}#seq:${candidate.seq}`;
         // Automatic capture is temporary by construction: task/session only. A project/user draft is
         // never auto-promoted, even if a custom extractor asks for it.
@@ -4363,7 +4373,7 @@ export class MemoryService {
             policyVersion: policy?.version,
           };
         }
-        const recordId = `mem_${randomUUID()}`;
+        const recordId = this.newId('mem');
         const excerpt = boundedText(content, Math.min(this.config.maxExcerptChars, 240));
         const resolution = this.adjudicateWrite({
           ledger,

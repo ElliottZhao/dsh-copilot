@@ -77,8 +77,8 @@ export function embeddingText(row: Pick<CommitmentRow, 'content'>): string {
   return row.content;
 }
 
-export function newVectorGeneration(): string {
-  return `gen_${randomUUID()}`;
+export function newVectorGeneration(idGenerator: (prefix?: string) => string = () => randomUUID()): string {
+  return `gen_${idGenerator('gen')}`;
 }
 
 export function normalizeEmbeddingSpace(provider: MemoryEmbeddingProvider): VectorSpaceInput {

@@ -39,7 +39,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "pnpm build && node --test"
+    "test": "pnpm build && node --test",
+    "eval": "node eval/run.mjs",
+    "eval:run": "pnpm build && node eval/run.mjs",
+    "benchmark": "node eval/benchmark.mjs",
+    "benchmark:run": "pnpm build && node eval/benchmark.mjs",
+    "eval:real": "node eval/real-dsh.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

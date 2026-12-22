@@ -1187,7 +1187,7 @@ export interface MemoryConfig {
   readonly captureEnabled?: boolean | undefined;
   /** Maximum memory cards considered for one automatic recall. Default 3. */
   readonly recallLimit?: number | undefined;
-  /** Automatic recall deadline in milliseconds. Default 800. */
+  /** Automatic recall deadline in milliseconds. Default 800 (calibrated in #15; configurable fail-open budget, not a hard guarantee). */
   readonly recallBudgetMs?: number | undefined;
   /** Deadline for one background extraction attempt in milliseconds. Default 15000. */
   readonly extractionTimeoutMs?: number | undefined;
@@ -1229,7 +1229,7 @@ export interface MemoryConfig {
   readonly externalInference?: boolean | undefined;
   /** Scope labels (type:id) or scope types (session, task, ...) where external inference is off. Volatile (hot). */
   readonly externalInferenceOffScopes?: readonly string[] | undefined;
-  /** Active deep-search total budget for external steps. Volatile (hot). Default 3000 ms. */
+  /** Active deep-search total budget for external steps. Volatile (hot). Default 3000 ms (calibrated in #15; configurable fail-open budget). */
   readonly deepSearchBudgetMs?: number | undefined;
   /** Maximum concurrent in-flight external attempts across embedding/rerank/LLM. Volatile (hot). Default 4. */
   readonly externalMaxConcurrency?: number | undefined;

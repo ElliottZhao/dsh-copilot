@@ -39,7 +39,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck",
     "test": "pnpm --filter dsh-copilot-memory test",
     "dev": "node --watch src/index.ts",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "eval:memory": "pnpm --filter dsh-copilot-memory eval:run",
+    "bench:memory": "pnpm --filter dsh-copilot-memory benchmark:run",
+    "eval:memory:real": "pnpm --filter dsh-copilot-memory eval:real"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

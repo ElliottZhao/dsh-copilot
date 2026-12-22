@@ -69,13 +69,15 @@ export class GraphIndex {
   private readonly ledger: MemoryLedger;
   private readonly db: DatabaseSync;
   private readonly claimKey: ((content: string) => ClaimKeyLike | undefined) | undefined;
+  private readonly idGenerator: (prefix?: string) => string;
   private ready = false;
   private loadError: string | undefined;
 
-  constructor(ledger: MemoryLedger, options: { readonly claimKey?: ((content: string) => ClaimKeyLike | undefined) | undefined } = {}) {
+  constructor(ledger: MemoryLedger, options: { readonly claimKey?: ((content: string) => ClaimKeyLike | undefined) | undefined; readonly idGenerator?: ((prefix?: string) => string) | undefined } = {}) {
     this.ledger = ledger;
     this.db = ledger.database();
     this.claimKey = options.claimKey;
+    this.idGenerator = options.idGenerator ?? (() => randomUUID());
     try {
       this.db.exec(GRAPH_SCHEMA_SQL);
       this.ready = true;
@@ -237,7 +239,7 @@ export class GraphIndex {
         this.insertEdge(input.fromId, input.relation, input.toId, input.weight, 'explicit');
         result = { id: existing.id, fromId: existing.from_id, relation: existing.relation, toId: existing.to_id, weight: input.weight, createdAt: existing.created_at };
       } else {
-        const id = `rel_${randomUUID()}`;
+        const id = `rel_${this.idGenerator('rel')}`;
         this.db.prepare('INSERT INTO memory_relations(id, from_id, relation, to_id, weight, created_at) VALUES (?, ?, ?, ?, ?, ?)')
           .run(id, input.fromId, input.relation, input.toId, input.weight, now);
         this.insertEdge(input.fromId, input.relation, input.toId, input.weight, 'explicit');

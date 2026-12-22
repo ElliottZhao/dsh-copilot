@@ -33,6 +33,7 @@ export interface SkillReviewContext {
   readonly skillsDir: string | undefined;
   readonly clock: () => Date;
   readonly invalidate: () => void;
+  readonly idGenerator?: ((prefix?: string) => string) | undefined;
 }
 
 const SKILL_GENERATOR_VERSION = 'dsh-copilot-memory/skill-composer-1';
@@ -299,7 +300,7 @@ export function draftMemorySkillRecord(
   assertValidMemorySkillFields(description, content);
   const now = nowIso(ctx.clock);
   const row: SkillRow = {
-    id: 'skl_' + randomUUID(), name, description, content, status: 'candidate', version: 0, revision: 1,
+    id: 'skl_' + (ctx.idGenerator?.('skl') ?? randomUUID()), name, description, content, status: 'candidate', version: 0, revision: 1,
     disable_model_invocation: 1, source_kind: 'task_experience', source_task_experience_id: experience.id,
     source_metadata_json: JSON.stringify(source), scope_type: scope.type, scope_id: scope.id, scope_label: scope.label,
     file_path: null, created_at: now, updated_at: now, confirmed_at: null, rejected_at: null, retracted_at: null,

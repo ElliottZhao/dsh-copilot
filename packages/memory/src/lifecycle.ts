@@ -135,6 +135,7 @@ function resolveActivationEndBoundarySeq(
 export interface LifecycleOptions {
   readonly extractor?: MemoryExtractor;
   readonly scopeRuntime?: CallerScopeRuntime;
+  readonly idGenerator?: ((prefix?: string) => string) | undefined;
 }
 
 export interface LifecycleHandle {
@@ -627,7 +628,7 @@ export function attachLifecycle(
       const taskExperiences = experiences.items.slice(0, recallLimit);
       if (cards.length === 0 && taskExperiences.length === 0) return decision;
       const message = {
-        id: randomUUID(),
+        id: options.idGenerator?.('message') ?? randomUUID(),
         role: 'user',
         content: [{ type: 'text', text: renderRecallCard(cards, taskExperiences) }],
         source: { kind: 'copilot-memory', form: 'recall' },
