@@ -140,15 +140,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: 'Action failed. Refresh the status and try again.',
       policyLine: 'Policy: VRAM safety margin {vram} · keep {disk} free disk · idle unload {ttl}',
       capabilitiesHeading: 'Capabilities in this build',
-      capabilitiesLine: 'Available: light probing, structural overview, lexical transcript search over already indexed speech evidence, pinned model/runtime download and verification, tier/runtime selection, cleanup and minimal runtime smoke test. Not available: speech recognition without a configured analyzer, semantic embedding search, speaker/label indexing, frame inspection.',
-      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows, lexical transcript full-text search with evidence coverage, pinned model/runtime download and verification, cleanup and minimal runtime smoke test. Not available: semantic embedding search, speaker/label indexing, frame inspection.',
+      capabilitiesLine: 'Available: light probing, structural overview, lexical transcript search over already indexed speech evidence, pinned model/runtime download and verification, tier/runtime selection, cleanup and minimal runtime smoke test. Not available: speech recognition or sound/music labels without a configured analyzer, semantic embedding search, speaker indexing, frame inspection.',
+      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows, window-level sound/music label evidence when a local tag analyzer is configured, lexical transcript/label search with evidence coverage, pinned model/runtime download and verification, cleanup and minimal runtime smoke test. Not available: semantic embedding search, speaker indexing, frame inspection.',
       speechConfiguredLine: 'Local speech analyzer configured: {analyzer} (model {model}). No cloud audio API is used.',
       speechUnconfiguredLine: 'No local speech analyzer is configured; speech coverage remains unknown.',
       statusLine: 'Contract v{contract} · schema v{schema} · {ready}',
       ready: 'ready',
       degraded: 'degraded',
       degradedLine: 'Degraded: {reasons}',
-      readyNote: 'The light tier is built in. A verified local speech analyzer, when configured, runs only on demand for bounded windows; indexed transcript evidence is searchable lexically with explicit coverage. Semantic embedding search, speaker/label indexing and frame inspection are not implemented.',
+      readyNote: 'The light tier is built in. A verified local speech analyzer and local sound/music tag analyzer, when configured, run only on demand for bounded windows; indexed transcript and label evidence is searchable lexically with explicit coverage. Labels are window-level uncalibrated analyzer scores, not Work attributes. Semantic embedding search, speaker indexing and frame inspection are not implemented.',
       privacy: 'Only read-only hardware facts, pinned manifest metadata and model/runtime state are shown. This page never renders media content, filesystem paths or credentials. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
     };
     var zh = {
@@ -286,15 +286,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: '操作失败。请刷新状态后重试。',
       policyLine: '策略：显存安全余量 {vram} · 保留空闲磁盘 {disk} · 空闲卸载 {ttl}',
       capabilitiesHeading: '本构建的能力',
-      capabilitiesLine: '可用：轻量探测、结构概览、对已索引语音证据的转写全文检索、固定模型/运行时下载与校验、档位/运行时切换、清理、最小运行时 smoke test。不可用：未配置分析器时的语音识别、语义向量检索、说话人/标签索引、抽帧查看。',
-      capabilitiesLineSpeech: '可用：轻量探测、结构概览、对有限窗口按需本地语音转写、带证据覆盖说明的转写全文检索、固定模型/运行时下载与校验、清理、最小运行时 smoke test。不可用：语义向量检索、说话人/标签索引、抽帧查看。',
+      capabilitiesLine: '可用：轻量探测、结构概览、对已索引语音证据的转写全文检索、固定模型/运行时下载与校验、档位/运行时切换、清理、最小运行时 smoke test。不可用：未配置分析器时的语音识别或声音/音乐标签、语义向量检索、说话人索引、抽帧查看。',
+      capabilitiesLineSpeech: '可用：轻量探测、结构概览、对有限窗口按需本地语音转写、配置本地标签分析器后的窗口级声音/音乐标签证据、带证据覆盖说明的转写/标签词法检索、固定模型/运行时下载与校验、清理、最小运行时 smoke test。不可用：语义向量检索、说话人索引、抽帧查看。',
       speechConfiguredLine: '已配置本地语音分析器：{analyzer}（模型 {model}）。不使用云端音频 API。',
       speechUnconfiguredLine: '未配置本地语音分析器；语音覆盖保持未知。',
       statusLine: '契约 v{contract} · schema v{schema} · {ready}',
       ready: '就绪',
       degraded: '降级',
       degradedLine: '降级原因：{reasons}',
-      readyNote: '轻量档为内置能力。已配置并通过校验的本地语音分析器只在需要时对有限窗口运行；已索引的转写证据可按词法检索并带明确覆盖说明。语义向量检索、说话人/标签索引与抽帧查看仍未实现。',
+      readyNote: '轻量档为内置能力。已配置并通过校验的本地语音与声音/音乐标签分析器只在需要时对有限窗口运行；已索引的转写与标签证据可按词法检索并带明确覆盖说明。标签是窗口级、未校准的分析器分数，不是音乐作品属性。语义向量检索、说话人索引与抽帧查看仍未实现。',
       privacy: '仅显示只读硬件事实、固定清单元数据与模型/运行时状态。此页从不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
     };
     function strictCodec(typeSymbol) {

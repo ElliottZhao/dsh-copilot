@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { MediaError } from './contracts.ts';
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite.ts';
 
-export const CURRENT_MEDIA_SCHEMA_VERSION = 3;
+export const CURRENT_MEDIA_SCHEMA_VERSION = 4;
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
 const MEDIA_SEARCH_FTS_SQL = `CREATE VIRTUAL TABLE media_search_fts USING fts5(tokens, evidence_id UNINDEXED, media_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');`;
 const MEDIA_SEARCH_META_SQL = `CREATE TABLE IF NOT EXISTS media_search_index_meta (
@@ -213,10 +213,42 @@ const V3_SQL = `
   ${MEDIA_SEARCH_FTS_SQL}
 `;
 
+const V4_SQL = `
+  CREATE TABLE media_music_works (
+    music_work_id TEXT PRIMARY KEY,
+    title TEXT,
+    creators_json TEXT NOT NULL,
+    source_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE media_music_recordings (
+    recording_id TEXT PRIMARY KEY,
+    music_work_id TEXT REFERENCES media_music_works(music_work_id) ON DELETE SET NULL,
+    title TEXT,
+    performers_json TEXT NOT NULL,
+    source_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_media_music_recordings_work ON media_music_recordings(music_work_id);
+  CREATE TABLE media_music_recording_links (
+    link_id TEXT PRIMARY KEY,
+    recording_id TEXT NOT NULL REFERENCES media_music_recordings(recording_id) ON DELETE CASCADE,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT,
+    start_ms INTEGER,
+    end_ms INTEGER,
+    source_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_media_music_recording_links_media ON media_music_recording_links(media_id);
+  CREATE INDEX idx_media_music_recording_links_recording ON media_music_recording_links(recording_id);
+`;
+
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
   Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
   Object.freeze({ version: 3, name: 'media-search-fts-v3', sql: V3_SQL }),
+  Object.freeze({ version: 4, name: 'media-music-domain-v4', sql: V4_SQL }),
 ]);
 
 export interface MediaAssetRow {
@@ -417,6 +449,51 @@ export interface MediaAssetBundle {
   readonly analysisRuns: readonly MediaAnalysisRunRow[];
 }
 
+export interface MediaSamplingPlanRow {
+  readonly plan_id: string;
+  readonly media_id: string;
+  readonly stream_id: string | null;
+  readonly window_start_ms: number | null;
+  readonly window_end_ms: number | null;
+  readonly fps: number | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly crop_json: string | null;
+  readonly budget_json: string | null;
+  readonly reason: string | null;
+  readonly params_hash: string | null;
+  readonly plan_version: number;
+  readonly created_at: string;
+}
+
+export interface MediaMusicWorkRow {
+  readonly music_work_id: string;
+  readonly title: string | null;
+  readonly creators_json: string;
+  readonly source_json: string;
+  readonly created_at: string;
+}
+
+export interface MediaMusicRecordingRow {
+  readonly recording_id: string;
+  readonly music_work_id: string | null;
+  readonly title: string | null;
+  readonly performers_json: string;
+  readonly source_json: string;
+  readonly created_at: string;
+}
+
+export interface MediaMusicRecordingLinkRow {
+  readonly link_id: string;
+  readonly recording_id: string;
+  readonly media_id: string;
+  readonly stream_id: string | null;
+  readonly start_ms: number | null;
+  readonly end_ms: number | null;
+  readonly source_json: string;
+  readonly created_at: string;
+}
+
 function asNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number') return value;
   if (typeof value === 'bigint') return Number(value);
@@ -548,6 +625,10 @@ export class MediaStore {
 
   getAsset(mediaId: string): MediaAssetRow | undefined {
     return this.query(() => this.db.prepare('SELECT * FROM media_assets WHERE media_id = ?').get(mediaId) as MediaAssetRow | undefined);
+  }
+
+  listAssets(): MediaAssetRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_assets ORDER BY created_at ASC, media_id ASC').all() as MediaAssetRow[]);
   }
 
   listStreams(mediaId: string): MediaStreamRow[] {
@@ -832,6 +913,67 @@ export class MediaStore {
       const result = this.db.prepare('DELETE FROM media_assets WHERE media_id = ?').run(mediaId);
       return Number(result.changes) > 0;
     });
+  }
+
+  // ---- Sampling plans (no model output) ----
+
+  insertSamplingPlan(row: MediaSamplingPlanRow): void {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO sampling_plans(plan_id, media_id, stream_id, window_start_ms, window_end_ms, fps, width, height, crop_json, budget_json, reason, params_hash, plan_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        row.plan_id, row.media_id, row.stream_id, row.window_start_ms, row.window_end_ms, row.fps, row.width, row.height,
+        row.crop_json, row.budget_json, row.reason, row.params_hash, row.plan_version, row.created_at,
+      );
+    });
+  }
+
+  listSamplingPlans(mediaId: string): MediaSamplingPlanRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM sampling_plans WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as MediaSamplingPlanRow[]);
+  }
+
+  // ---- Reserved music domain registry: works and recordings are explicitly declared, never auto-created from labels ----
+
+  insertMusicWork(row: MediaMusicWorkRow): void {
+    this.write(() => {
+      this.db.prepare('INSERT INTO media_music_works(music_work_id, title, creators_json, source_json, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(row.music_work_id, row.title, row.creators_json, row.source_json, row.created_at);
+    });
+  }
+
+  getMusicWork(musicWorkId: string): MediaMusicWorkRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_music_works WHERE music_work_id = ?').get(musicWorkId) as MediaMusicWorkRow | undefined);
+  }
+
+  listMusicWorks(): MediaMusicWorkRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_music_works ORDER BY created_at ASC, music_work_id ASC').all() as MediaMusicWorkRow[]);
+  }
+
+  insertMusicRecording(row: MediaMusicRecordingRow): void {
+    this.write(() => {
+      this.db.prepare('INSERT INTO media_music_recordings(recording_id, music_work_id, title, performers_json, source_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(row.recording_id, row.music_work_id, row.title, row.performers_json, row.source_json, row.created_at);
+    });
+  }
+
+  getMusicRecording(recordingId: string): MediaMusicRecordingRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_music_recordings WHERE recording_id = ?').get(recordingId) as MediaMusicRecordingRow | undefined);
+  }
+
+  listMusicRecordings(): MediaMusicRecordingRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_music_recordings ORDER BY created_at ASC, recording_id ASC').all() as MediaMusicRecordingRow[]);
+  }
+
+  insertMusicRecordingLink(row: MediaMusicRecordingLinkRow): void {
+    this.write(() => {
+      this.db.prepare('INSERT INTO media_music_recording_links(link_id, recording_id, media_id, stream_id, start_ms, end_ms, source_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(row.link_id, row.recording_id, row.media_id, row.stream_id, row.start_ms, row.end_ms, row.source_json, row.created_at);
+    });
+  }
+
+  listMusicRecordingLinks(mediaId: string | undefined = undefined): MediaMusicRecordingLinkRow[] {
+    return this.query(() => mediaId === undefined
+      ? this.db.prepare('SELECT * FROM media_music_recording_links ORDER BY rowid ASC').all() as MediaMusicRecordingLinkRow[]
+      : this.db.prepare('SELECT * FROM media_music_recording_links WHERE media_id = ? ORDER BY rowid ASC').all(mediaId) as MediaMusicRecordingLinkRow[]);
   }
 
   close(): void {

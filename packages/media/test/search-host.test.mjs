@@ -176,7 +176,6 @@ test('media_search is callable through the real apply host tools seam with bound
       [{ mediaId: opened.mediaId, query: 'Apollo', modalities: ['speaker'] }, 'MEDIA_NOT_IMPLEMENTED', 'capability'],
       [{ mediaId: opened.mediaId, query: 'Apollo', modalities: ['embedding'] }, 'MEDIA_NOT_IMPLEMENTED', 'capability'],
       [{ mediaId: opened.mediaId, query: 'Apollo', speakerId: 'spk_1' }, 'MEDIA_NOT_IMPLEMENTED', 'capability'],
-      [{ mediaId: opened.mediaId, query: 'Apollo', label: 'music' }, 'MEDIA_NOT_IMPLEMENTED', 'capability'],
       [{ mediaId: opened.mediaId, query: 'Apollo', limit: 21 }, 'MEDIA_INVALID_INPUT', 'input'],
       [{ mediaId: opened.mediaId, query: 'Apollo', limit: 0 }, 'MEDIA_INVALID_INPUT', 'input'],
       [{ mediaId: opened.mediaId, query: 'Apollo', maxChars: 50 }, 'MEDIA_INVALID_INPUT', 'input'],

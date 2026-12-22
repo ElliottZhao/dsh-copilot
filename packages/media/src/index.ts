@@ -4,6 +4,10 @@ import { join, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   MEDIA_DATA_DIR_NAME,
+  MEDIA_MUSIC_DOMAIN_SCHEMA_VERSION,
+  MEDIA_MUSIC_ID_PREFIXES,
+  MEDIA_TAG_NOTICE,
+  MEDIA_TAG_UNCONFIGURED_NOTE,
   resolveMediaConfig,
   type MediaConfig,
   type MediaDependencies,
@@ -23,6 +27,7 @@ import { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 import { createSystemHardwareProbe } from './hardware.ts';
 import { authorizationFromExec, createImageCapabilityResolver } from './host.ts';
 import { createManagedSpeechAnalyzer } from './speech.ts';
+import { createManagedTagAnalyzer } from './tags.ts';
 
 export const name = 'dsh-copilot-media';
 
@@ -31,6 +36,8 @@ export {
   DEFAULT_MEDIA_CONFIG,
   MEDIA_CONTRACT_VERSION,
   MEDIA_COVERAGE_NOTE,
+  MEDIA_MUSIC_DOMAIN_SCHEMA_VERSION,
+  MEDIA_MUSIC_ID_PREFIXES,
   MEDIA_OPEN_NOTICE,
   MEDIA_OVERVIEW_NOTICE,
   MEDIA_SEARCH_DEFAULT_ITEMS,
@@ -40,6 +47,8 @@ export {
   MEDIA_SEARCH_MAX_ITEMS,
   MEDIA_SEARCH_NOTICE,
   MEDIA_SEARCH_TOKENIZER_ID,
+  MEDIA_TAG_NOTICE,
+  MEDIA_TAG_UNCONFIGURED_NOTE,
   MEDIA_TOOL_NAMES,
   MEDIA_UNIMPLEMENTED_NOTICE,
   MediaError,
@@ -53,6 +62,8 @@ export { createFfprobeProbe, normalizeFfprobeJson } from './probe.ts';
 export { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 export { buildFfmpegWindowArgs, buildWhisperCppArgs, createManagedSpeechAnalyzer, createWhisperCppSpeechAnalyzer, parseWhisperCppJson, runToolProcess } from './speech.ts';
 export type { ParsedWhisperCpp, ToolProcessOptions, ToolProcessResult, WhisperCppSpeechAnalyzerOptions } from './speech.ts';
+export { AST_TAG_ANALYZER_ID, AST_TAG_MODEL, AST_TAG_MODEL_ID, CLAP_TAG_ANALYZER_ID, CLAP_TAG_MODEL, CLAP_TAG_MODEL_ID, MEDIA_TAG_ROUTES, MEDIA_TAG_ROUTE_POLICY, buildFfmpegTagWindowArgs, createAstOnnxTagAnalyzer, createClapZeroShotTagAnalyzer, createManagedTagAnalyzer, normalizeTagClassifierOutput, tagLabelModality } from './tags.ts';
+export type { NormalizeTagOutputOptions, OnnxTagAnalyzerOptions } from './tags.ts';
 export { createSystemHardwareProbe } from './hardware.ts';
 export { loadBuiltInMediaManifest, parseMediaManifest } from './manifest.ts';
 export { MediaModelManager } from './models.ts';
@@ -111,6 +122,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
     speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
+    tagAnalyzer: injected.tagAnalyzer ?? createManagedTagAnalyzer(dataDir),
   };
   const service = new MediaService({ dataDir, config: resolvedConfig, dependencies, ...(runtimeOptions.manifest === undefined ? {} : { manifest: runtimeOptions.manifest }) });
 
