@@ -586,27 +586,13 @@ test('media_overview enforces fixed item limits, range filtering, ordering and s
   }
 });
 
-test('search reports no hits in indexed scope, inspect stays an honest unimplemented result; read reports coverage gaps and validates inputs', async () => {
+test('search reports no hits in indexed scope; inspect validates inputs and read reports coverage gaps without a speech analyzer', async () => {
   const w = workspace();
   const probe = makeFakeProbe(audioProbeResult({ durationMs: 1200 }));
   const { service } = makeService({ dataDir: w.dataDir, probe, analyzers: [makeAudioAnalyzer()] });
   try {
     const opened = await service.openMedia({ path: w.wav }, auth([w.wav]));
     const before = service.getStatus().counts;
-    const inspect = await service.inspectMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500, modalities: ['frames'], fps: 1 });
-    assert.equal(inspect.contractVersion, 1);
-    assert.equal(inspect.ok, false);
-    assert.equal(inspect.tool, 'media_inspect');
-    assert.equal(inspect.status, 'unimplemented');
-    assert.equal(inspect.error.code, 'MEDIA_NOT_IMPLEMENTED');
-    assert.equal(inspect.error.category, 'capability');
-    assert.equal(inspect.error.retryable, false);
-    assert.equal(inspect.coverageUnknown, true);
-    assert.match(inspect.error.message, /not implemented in this build/);
-    assert.match(inspect.notice, /not implemented in this build/i);
-    assert.match(inspect.notice, /no coverage was added/i);
-    assert.equal(Object.isFrozen(inspect), true);
-    assert.equal(Object.isFrozen(inspect.error), true);
     const noHits = await service.searchMedia({ mediaId: opened.mediaId, query: 'hello' });
     assert.equal(noHits.contractVersion, 1);
     assert.equal(noHits.ok, true);
@@ -623,7 +609,7 @@ test('search reports no hits in indexed scope, inspect stays an honest unimpleme
     assert.match(noHits.coverageStatement, /incomplete|unknown/i);
     assert.equal(Object.isFrozen(noHits), true);
     assert.equal(Object.isFrozen(noHits.coverage), true);
-    assert.deepEqual(service.getStatus().counts, before, 'inspect and derived-index search must not add authoritative evidence, coverage, tasks or requests');
+    assert.deepEqual(service.getStatus().counts, before, 'derived-index search and invalid inspect validation must not add authoritative evidence, coverage, tasks or requests');
     const gapRead = await service.readMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500, modalities: ['speech'] });
     assert.equal(gapRead.ok, true);
     assert.equal(gapRead.status, 'gap');
@@ -718,7 +704,7 @@ test('schema migration failure and corrupted/unsupported versions degrade with s
     try {
       const freshStatus = fresh.getStatus();
       assert.equal(freshStatus.ready, true);
-    assert.equal(freshStatus.schemaVersion, 3);
+      assert.equal(freshStatus.schemaVersion, 3);
       assert.equal(freshStatus.storage.singleFile, true);
       assert.equal(freshStatus.storage.journalMode, 'wal');
       assert.equal(freshStatus.storage.backend, 'node:sqlite');

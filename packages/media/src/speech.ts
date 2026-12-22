@@ -53,7 +53,7 @@ function signalAborted(signal: AbortSignal | undefined): boolean {
 }
 
 function timeoutError(): MediaError {
-  return new MediaError('MEDIA_TIMEOUT', 'speech analysis adapter timed out');
+  return new MediaError('MEDIA_TIMEOUT', 'local helper timed out');
 }
 
 function mentionProcessTree(pid: number | undefined): void {
@@ -75,7 +75,7 @@ function mentionProcessTree(pid: number | undefined): void {
 export function runToolProcess(executable: string, args: readonly string[], options: ToolProcessOptions): Promise<ToolProcessResult> {
   return new Promise((resolvePromise, rejectPromise) => {
     if (!isAbsolute(executable)) {
-      rejectPromise(new MediaError('MEDIA_UNAVAILABLE', 'speech executable path is not absolute'));
+      rejectPromise(new MediaError('MEDIA_UNAVAILABLE', 'helper executable path is not absolute'));
       return;
     }
     if (signalAborted(options.signal)) {
@@ -93,7 +93,7 @@ export function runToolProcess(executable: string, args: readonly string[], opti
         env: options.env === undefined ? process.env : { ...process.env, ...options.env },
       });
     } catch {
-      rejectPromise(new MediaError('MEDIA_UNAVAILABLE', 'speech helper could not be started'));
+      rejectPromise(new MediaError('MEDIA_UNAVAILABLE', 'local helper could not be started'));
       return;
     }
     const limit = Math.max(4096, options.maxOutputBytes ?? 1024 * 1024);
@@ -172,14 +172,14 @@ export function runToolProcess(executable: string, args: readonly string[], opti
     });
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (settled) return;
-      if (error.code === 'ENOENT') finish(new MediaError('MEDIA_UNAVAILABLE', 'speech executable or helper was not found'));
-      else finish(new MediaError('MEDIA_ANALYSIS_FAILED', 'speech helper could not be started'));
+      if (error.code === 'ENOENT') finish(new MediaError('MEDIA_UNAVAILABLE', 'local helper executable was not found'));
+      else finish(new MediaError('MEDIA_ANALYSIS_FAILED', 'local helper could not be started'));
     });
     child.once('close', (code: number | null) => {
       if (settled) return;
       if (stopReason === 'aborted') { finish(abortError()); return; }
       if (stopReason === 'timeout') { finish(timeoutError()); return; }
-      if (code !== 0) { finish(new MediaError('MEDIA_ANALYSIS_FAILED', 'local speech helper failed')); return; }
+      if (code !== 0) { finish(new MediaError('MEDIA_ANALYSIS_FAILED', 'local helper failed')); return; }
       finish(null, {
         code: code ?? 0,
         stdout: Buffer.concat(stdoutChunks).toString('utf8'),

@@ -1,11 +1,15 @@
 /** MediaService: the public media domain contract behind ctx.copilotMedia. No Cordis/SQLite/file handles escape. */
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, realpathSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import {
   MEDIA_CONTRACT_VERSION,
   MEDIA_COVERAGE_NOTE,
   MEDIA_MODEL_NOT_READY_MESSAGE,
+  MEDIA_INSPECT_MAX_AUDIO_CHARS,
+  MEDIA_INSPECT_MAX_AUDIO_ITEMS,
+  MEDIA_INSPECT_MAX_FPS,
+  MEDIA_INSPECT_NOTICE,
   MEDIA_OPEN_NOTICE,
   MEDIA_OVERVIEW_ABSOLUTE_MAX_ITEMS,
   MEDIA_OVERVIEW_NOTICE,
@@ -50,6 +54,15 @@ import {
   type MediaHardwareSnapshot,
   type MediaImageCapability,
   type MediaInspectInput,
+  type MediaInspectAudioItem,
+  type MediaInspectCrop,
+  type MediaInspectDelivered,
+  type MediaInspectDeliveredFrame,
+  type MediaInspectDeliveredInterval,
+  type MediaInspectModality,
+  type MediaInspectMissing,
+  type MediaInspectRequested,
+  type MediaInspectResult,
   type MediaInterval,
   type MediaJsonValue,
   type MediaModality,
@@ -72,6 +85,9 @@ import {
   type MediaReadAnalysisStatus,
   type MediaReadTextType,
   type MediaRequestRecord,
+  type MediaSamplingPlan,
+  type MediaFrameExtractionResult,
+  type MediaFrameExtractor,
   type MediaRuntimeStatus,
   type MediaModelManifest,
   type MediaSearchInput,
@@ -113,7 +129,9 @@ import {
   type MediaAssetRow,
   type MediaCoverageRow,
   type MediaEvidenceRow,
+  type MediaInspectFrameRow,
   type MediaRequestRow,
+  type MediaSamplingPlanRow,
   type MediaSearchIndexDocRow,
   type MediaSearchIndexMetaRow,
   type MediaSpeechJobPatch,
@@ -126,6 +144,7 @@ import { createManagedSpeechAnalyzer, MEDIA_SPEECH_FALLBACK_ROUTES, MEDIA_SPEECH
 import { MediaModelManager } from './models.ts';
 import { loadBuiltInMediaManifest } from './manifest.ts';
 import { defaultMediaFetch } from './downloader.ts';
+import { planFrameTargets } from './inspect.ts';
 import {
   compareMediaSearchHits,
   mediaSearchDocsSignature,
@@ -146,6 +165,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function freezeDeep<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
+  if (ArrayBuffer.isView(value)) return value;
   if (!Object.isFrozen(value)) Object.freeze(value);
   if (Array.isArray(value)) { for (const item of value) freezeDeep(item); return value; }
   for (const child of Object.values(value as Record<string, unknown>)) freezeDeep(child);
@@ -443,6 +463,43 @@ function readTextType(row: MediaEvidenceRow): MediaReadTextType {
   return 'observation';
 }
 
+function parseInspectResolution(value: string): { readonly width: number; readonly height: number } | null {
+  const match = /^(\d{1,5})x(\d{1,5})$/u.exec(value);
+  if (match === null) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 ? { width, height } : null;
+}
+
+function parseInspectSizeHeight(value: string): number | null {
+  const match = /^(\d{2,5})p$/u.exec(value);
+  if (match === null) return null;
+  const height = Number(match[1]);
+  return Number.isSafeInteger(height) && height > 0 ? height : null;
+}
+
+function addInspectMissing(list: MediaInspectMissing[], entry: MediaInspectMissing): void {
+  const key = [entry.modality, entry.streamId ?? '', entry.startMs ?? '', entry.endMs ?? '', entry.code].join('|');
+  if (list.some((existing) => [existing.modality, existing.streamId ?? '', existing.startMs ?? '', existing.endMs ?? '', existing.code].join('|') === key)) return;
+  list.push(entry);
+}
+
+function mergeInspectIntervals(intervals: readonly MediaInspectDeliveredInterval[]): MediaInspectDeliveredInterval[] {
+  const groups = new Map<string, { modality: MediaInspectModality; streamId: string; spans: MediaInterval[] }>();
+  for (const interval of intervals) {
+    if (interval.endMs <= interval.startMs) continue;
+    const key = interval.modality + '|' + interval.streamId;
+    const group = groups.get(key) ?? { modality: interval.modality, streamId: interval.streamId, spans: [] };
+    group.spans.push({ startMs: interval.startMs, endMs: interval.endMs });
+    groups.set(key, group);
+  }
+  const result: MediaInspectDeliveredInterval[] = [];
+  for (const group of groups.values()) {
+    for (const span of mergeRanges(group.spans)) result.push({ modality: group.modality, streamId: group.streamId, ...span });
+  }
+  return result.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs || a.streamId.localeCompare(b.streamId) || a.modality.localeCompare(b.modality));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // MediaService
 // ---------------------------------------------------------------------------------------------------------------
@@ -464,6 +521,9 @@ export class MediaService {
   private speechAnalyzer: MediaSpeechAnalyzer | undefined;
   private readonly speechJobPromises = new Map<string, Promise<void>>();
   private readonly speechJobControllers = new Map<string, AbortController>();
+  private readonly inspectControllers = new Set<AbortController>();
+  private readonly inspectPromises = new Set<Promise<unknown>>();
+  private closePromise: Promise<void> | undefined;
   private readonly speechSlotWaiters: (() => void)[] = [];
   private activeSpeechJobs = 0;
   private toolsRegistered = false;
@@ -521,16 +581,33 @@ export class MediaService {
   removeDegraded(reason: string): void { this.degraded.delete(reason); }
   setToolsRegistered(value: boolean): void { this.toolsRegistered = value; }
 
-  /** Abort downloads, release runtime processes, clear timers and close the SQLite handle. Idempotent. */
+  /** Abort downloads/inspect delegations, release runtime processes, clear timers and close the SQLite handle. Idempotent. */
   close(): Promise<void> {
-    if (this.closed) return Promise.resolve();
+    if (this.closePromise !== undefined) return this.closePromise;
     this.closed = true;
+    for (const controller of this.inspectControllers) {
+      try { controller.abort(); } catch { /* best effort */ }
+    }
     for (const controller of this.speechJobControllers.values()) {
       try { controller.abort(); } catch { /* best effort */ }
     }
     this.speechJobControllers.clear();
-    try { this.store?.close(); } catch { /* already closed */ }
-    return this.modelManager.dispose();
+    this.closePromise = (async () => {
+      const pending = [...this.inspectPromises];
+      if (pending.length > 0) {
+        let guard: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise((resolveWait) => { guard = setTimeout(resolveWait, 5000); guard.unref?.(); }),
+        ]);
+        if (guard !== undefined) clearTimeout(guard);
+      }
+      try { this.store?.close(); } catch { /* already closed */ }
+      try { rmSync(join(this.dataDir, 'cache', 'inspect', 'tmp'), { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); } catch { /* best effort temp cleanup */ }
+      try { await this.dependencies.frameExtractor?.dispose?.(); } catch { /* adapter cleanup is best effort */ }
+      await this.modelManager.dispose();
+    })();
+    return this.closePromise;
   }
 
   private nowIso(): string {
@@ -804,7 +881,11 @@ export class MediaService {
   async deleteMedia(mediaId: string, options: MediaOperationOptions = {}): Promise<boolean> {
     createGate(this.clock, options).check();
     const id = requireString(mediaId, 'mediaId', 128);
-    return this.requireStore().deleteMedia(id);
+    const deleted = this.requireStore().deleteMedia(id);
+    if (deleted) {
+      try { rmSync(join(this.dataDir, 'cache', 'inspect', 'frames', sha256Text(id)), { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); } catch { /* derived file cache cleanup is best effort */ }
+    }
+    return deleted;
   }
 
   async listTasks(options: MediaOperationOptions = {}): Promise<readonly MediaTaskSummary[]> {
@@ -820,6 +901,33 @@ export class MediaService {
     const id = requireString(mediaId, 'mediaId', 128);
     this.requireExistingAsset(id);
     return freezeDeep(this.requireStore().listRequests(id, 100).map((row) => this.requestRecord(row)));
+  }
+
+  /** Public audit query: sampling plans persisted by media_inspect (newest first, bounded). */
+  async listSamplingPlans(mediaId: string, options: MediaOperationOptions = {}): Promise<readonly MediaSamplingPlan[]> {
+    createGate(this.clock, options).check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    this.requireExistingAsset(id);
+    return freezeDeep(this.requireStore().listSamplingPlans(id, 200).map((row) => this.samplingPlanDto(row)));
+  }
+
+  /** Host-internal seam used only by the thin tool layer to attach a delivered frame as a host image block. Never exposes a path. */
+  async getInspectFrameImage(mediaId: string, evidenceId: string, options: MediaOperationOptions = {}): Promise<{ readonly mediaType: 'image/jpeg' | 'image/png'; readonly width: number; readonly height: number; readonly bytes: number; readonly data: Uint8Array }> {
+    createGate(this.clock, options).check();
+    const id = requireString(mediaId, 'mediaId', 128);
+    const evidence = requireString(evidenceId, 'evidenceId', 256);
+    this.requireExistingAsset(id);
+    const store = this.requireStore();
+    const row = store.getInspectFrameByEvidence(id, evidence);
+    if (row === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'inspect frame evidence was not found');
+    if (row.media_type !== 'image/jpeg' && row.media_type !== 'image/png') throw new MediaError('MEDIA_EXTRACT_FAILED', 'stored frame has an unsupported image type');
+    let data: Buffer;
+    try { data = readFileSync(join(this.inspectFramesDir(id), row.file_name)); } catch { throw new MediaError('MEDIA_EXTRACT_FAILED', 'cached frame image is unavailable'); }
+    if (data.byteLength !== row.byte_length) throw new MediaError('MEDIA_EXTRACT_FAILED', 'cached frame image failed its integrity check');
+    const digest = createHash('sha256').update(data).digest('hex');
+    if (digest !== row.sha256) throw new MediaError('MEDIA_EXTRACT_FAILED', 'cached frame image failed its integrity check');
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    return freezeDeep({ mediaType: row.media_type, width: row.width, height: row.height, bytes: row.byte_length, data: bytes });
   }
 
   // ---- Registered but intentionally unimplemented tool surfaces (#21-#22 complete them without changing the surface) ----
@@ -1177,11 +1285,518 @@ export class MediaService {
   }
 
 
-  async inspectMedia(input: MediaInspectInput, options: MediaOperationOptions = {}): Promise<MediaUnavailableResult> {
+  async inspectMedia(input: MediaInspectInput, options: MediaOperationOptions = {}): Promise<MediaInspectResult> {
     createGate(this.clock, options).check();
     this.validateInspectInput(input);
-    this.requireExistingAsset(input.mediaId);
-    return freezeDeep(this.unimplemented('media_inspect'));
+    const mediaId = requireString(input.mediaId, 'mediaId', 128);
+    const store = this.requireStore();
+    const asset = store.getAsset(mediaId);
+    if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
+    const durationMs = asset.duration_ms;
+    const range = resolveRange(input.startMs, input.endMs, durationMs);
+    const streams = store.listStreams(mediaId).map((row) => this.parseStoredStream(row));
+    const streamById = new Map(streams.map((stream) => [stream.streamId, stream]));
+    const rawModalities = input.modalities;
+    const requestedModalities: MediaInspectModality[] = rawModalities === undefined
+      ? ['frames']
+      : ['frames', 'audio'].filter((modality): modality is MediaInspectModality => rawModalities.includes(modality as MediaInspectModality));
+    const framesRequested = requestedModalities.includes('frames');
+    const audioRequested = requestedModalities.includes('audio');
+    const fps = input.fps ?? (framesRequested ? this.config.inspectDefaultFps : null);
+    const crop: MediaInspectCrop | null = input.crop === undefined ? null : { x: input.crop.x, y: input.crop.y, width: input.crop.width, height: input.crop.height };
+    const imageCapability: MediaImageCapability = options.imageCapability ?? 'unknown';
+    const requested: MediaInspectRequested = { mediaId, range, modalities: requestedModalities, fps, resolution: input.resolution ?? null, size: input.size ?? null, crop, imageCapability };
+    const requestedHash = sha256Text(stableJson({ tool: 'media_inspect', requested }));
+    const priorRow = store.findLatestRequest(mediaId, 'media_inspect', requestedHash);
+    const beforeEvidenceIds = new Set(store.listEvidence(mediaId).map((row) => row.evidence_id));
+    const beforeCoverageCount = store.listCoverage(mediaId).length;
+    const beforeFrameCount = store.listInspectFrameEvidence(mediaId).length;
+    const rangeDurationMs = range.endMs - range.startMs;
+    const notes: string[] = [];
+    const missing: MediaInspectMissing[] = [];
+    const inspectController = new AbortController();
+    const onCallerAbort = (): void => { inspectController.abort(); };
+    if (options.signal !== undefined) {
+      if (options.signal.aborted) inspectController.abort();
+      else options.signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+    const effectiveOptions: MediaOperationOptions = { ...options, signal: inspectController.signal };
+    const gate = createGate(this.clock, effectiveOptions);
+    this.inspectControllers.add(inspectController);
+    const operation = (async (): Promise<MediaInspectResult> => {
+      const requestId = this.ids('req');
+      try {
+        if (framesRequested && rangeDurationMs > this.config.inspectMaxDurationMs) {
+          throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'frame inspection range exceeds the configured duration budget');
+        }
+        if (audioRequested && rangeDurationMs > this.config.inspectAudioMaxDurationMs) {
+          throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'audio inspection range exceeds the configured duration budget');
+        }
+        const inspectBudgetInfo: Record<string, MediaJsonValue> = {
+          maxFrames: this.config.inspectMaxFrames, maxDurationMs: this.config.inspectMaxDurationMs,
+          maxFramePixels: this.config.inspectMaxFramePixels, maxTotalPixels: this.config.inspectMaxTotalPixels,
+          maxFrameBytes: this.config.inspectMaxFrameBytes, maxAudioDurationMs: this.config.inspectAudioMaxDurationMs,
+          timeoutMs: this.config.inspectTimeoutMs,
+        };
+        const allVideoStreams = streams.filter((stream) => stream.kind === 'video');
+        const usableVideoStreams = allVideoStreams.filter((stream) => isInt(stream.width) && isInt(stream.height) && stream.width > 0 && stream.height > 0);
+        const videoStream = usableVideoStreams.find((stream) => stream.isDefault) ?? usableVideoStreams[0];
+        let framePlanInfo: {
+          readonly videoStream: MediaStreamInfo; readonly targetWidth: number; readonly targetHeight: number;
+          readonly targets: number[]; readonly paramsHash: string; readonly requestKey: string;
+          readonly budget: Record<string, MediaJsonValue>;
+        } | null = null;
+        const plans: MediaSamplingPlanRow[] = [];
+        const framePlanIds: string[] = [];
+        let framePlanRow: MediaSamplingPlanRow | null = null;
+        const frameDelivered: MediaInspectDeliveredFrame[] = [];
+        const newFrameEvidence: MediaEvidenceRow[] = [];
+        const newFrameCoverage: MediaCoverageRow[] = [];
+        const newFrameRows: MediaInspectFrameRow[] = [];
+        const pendingFrameFiles: { readonly fileName: string; readonly data: Uint8Array }[] = [];
+        let frameDegradeReason: string | null = null;
+        let frameTruncated = false;
+        if (framesRequested) {
+          if (videoStream === undefined) {
+            frameDegradeReason = 'no video stream with known dimensions';
+            addInspectMissing(missing, { modality: 'frames', code: 'no_stream', reason: 'media has no video stream with known dimensions' });
+            notes.push('No video stream with known dimensions is available for this range; no frames were delivered.');
+          } else {
+            const srcW = videoStream.width as number;
+            const srcH = videoStream.height as number;
+            if (crop !== null && (crop.x + crop.width > srcW || crop.y + crop.height > srcH)) {
+              throw invalid('crop rectangle is outside the source video frame');
+            }
+            const baseW = crop !== null ? crop.width : srcW;
+            const baseH = crop !== null ? crop.height : srcH;
+            let targetW = baseW;
+            let targetH = baseH;
+            if (requested.resolution !== null) {
+              const dims = parseInspectResolution(requested.resolution);
+              if (dims === null) throw invalid('resolution must look like 640x360');
+              targetW = dims.width; targetH = dims.height;
+            } else if (requested.size !== null) {
+              const height = parseInspectSizeHeight(requested.size);
+              if (height === null) throw invalid('size must look like 360p');
+              targetW = Math.max(1, Math.round((baseW * height) / baseH));
+              targetH = height;
+            }
+            const fpsValue = fps as number;
+            const plannedCount = Math.max(1, Math.ceil((rangeDurationMs * fpsValue) / 1000 - 1e-9));
+            if (plannedCount > this.config.inspectMaxFrames) {
+              throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'planned frame count exceeds the configured frame budget');
+            }
+            const targets = planFrameTargets(range, fpsValue, plannedCount);
+            if (targets.length === 0) targets.push(range.startMs);
+            if (targetW > 16384 || targetH > 16384) {
+              throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'target frame dimensions exceed the configured safety limit');
+            }
+            const framePixels = targetW * targetH;
+            if (framePixels > this.config.inspectMaxFramePixels) {
+              throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'target frame pixels exceed the configured per-frame pixel budget');
+            }
+            if (framePixels * targets.length > this.config.inspectMaxTotalPixels) {
+              throw new MediaError('MEDIA_BUDGET_EXCEEDED', 'total target pixels exceed the configured pixel budget');
+            }
+            const frameBudget: Record<string, MediaJsonValue> = { ...inspectBudgetInfo, plannedFrames: targets.length, targetPixels: framePixels, plannedTotalPixels: framePixels * targets.length };
+            const extractorIdentity = this.dependencies.frameExtractor === undefined ? { id: 'unavailable', version: '0' } : { id: this.dependencies.frameExtractor.id, version: this.dependencies.frameExtractor.version };
+            const frameParams = {
+              schemaVersion: 1, mediaId, contentHash: asset.content_hash, streamId: videoStream.streamId, range, fps: fpsValue,
+              targetWidth: targetW, targetHeight: targetH, crop, extractorId: extractorIdentity.id, extractorVersion: extractorIdentity.version,
+            };
+            const paramsHash = sha256Text(stableJson(frameParams));
+            const requestKey = sha256Text(stableJson({ ...frameParams, maxFrames: this.config.inspectMaxFrames, maxFramePixels: this.config.inspectMaxFramePixels, maxTotalPixels: this.config.inspectMaxTotalPixels }));
+            framePlanInfo = { videoStream, targetWidth: targetW, targetHeight: targetH, targets, paramsHash, requestKey, budget: frameBudget };
+            for (const other of allVideoStreams) {
+              if (other.streamId === videoStream.streamId) continue;
+              addInspectMissing(missing, { modality: 'frames', streamId: other.streamId, startMs: range.startMs, endMs: range.endMs, code: 'other_video_stream_not_inspected', reason: 'only the default video stream is sampled by media_inspect; this video stream is coverage unknown' });
+            }
+            if (allVideoStreams.length > usableVideoStreams.length) {
+              notes.push('One or more video streams lack known dimensions and were not inspected; their coverage remains unknown.');
+            }
+          }
+        }
+        const frameExtractor = this.dependencies.frameExtractor;
+        if (framesRequested && framePlanInfo !== null) {
+          if (imageCapability !== 'supported') {
+            frameDegradeReason = 'session model image capability ' + imageCapability;
+            addInspectMissing(missing, {
+              modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: range.startMs, endMs: range.endMs,
+              code: 'image_capability_' + imageCapability,
+              reason: imageCapability === 'unsupported' ? 'the current session model does not accept image input' : 'the current session model image capability is unknown',
+            });
+            notes.push(imageCapability === 'unsupported'
+              ? 'Current session model does not accept image input (router capability: unsupported). Frames were not extracted or delivered. This is an explicit text-only degradation; no image placeholder and no substitute vision or OCR model was used.'
+              : 'Current session model image capability could not be determined (router capability: unknown). Frames were not extracted or delivered. This is an explicit text-only degradation; no image placeholder and no substitute vision or OCR model was used.');
+          } else if (frameExtractor === undefined) {
+            frameDegradeReason = 'frame extractor unavailable';
+            addInspectMissing(missing, { modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: range.startMs, endMs: range.endMs, code: 'extractor_unavailable', reason: 'no local frame extractor is configured' });
+            notes.push('No local frame extractor is configured; frames were not delivered. This is a text-only degradation and no substitute vision or OCR model was used.');
+          } else {
+            const framesDir = this.inspectFramesDir(mediaId);
+            const cachedRows = store.listInspectFramesByKey(mediaId, framePlanInfo.requestKey);
+            let cacheUsable = cachedRows.length > 0;
+            for (const row of cachedRows) {
+              const evidenceRow = store.getEvidence(row.evidence_id);
+              if (evidenceRow === undefined || !existsSync(join(framesDir, row.file_name))) { cacheUsable = false; break; }
+            }
+            if (cacheUsable) {
+              const sortedCached = [...cachedRows].sort((a, b) => a.at_ms - b.at_ms || a.pts - b.pts);
+              for (const row of sortedCached) {
+                const evidenceRow = store.getEvidence(row.evidence_id);
+                if (evidenceRow === undefined) continue;
+                framePlanIds.push(row.plan_id);
+                frameDelivered.push(this.inspectFrameFromRow(row, evidenceRow, streamById.get(row.stream_id)?.streamIndex ?? 0, true));
+              }
+              const cachedTargets = new Set<number>();
+              for (const row of cachedRows) if (isInt(row.target_ms)) cachedTargets.add(row.target_ms);
+              for (const target of framePlanInfo.targets) {
+                if (!cachedTargets.has(target)) {
+                  addInspectMissing(missing, { modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: target, endMs: Math.min(range.endMs, target + Math.max(1, Math.round(1000 / (fps as number)))), code: 'missing_cached_frame', reason: 'the cached extraction batch has no frame for this sample target' });
+                }
+              }
+              notes.push('Identical frame request reused cached frames and existing evidence; no frame was decoded again and reuse is not a new observation.');
+            } else {
+              const extractor = frameExtractor;
+              const runId = this.ids('run');
+              const planId = this.ids('plan');
+              const batchId = this.ids('ibatch');
+              const createdAt = this.nowIso();
+              const budgetMs = typeof effectiveOptions.budgetMs === 'number' && Number.isFinite(effectiveOptions.budgetMs) ? Math.max(1, effectiveOptions.budgetMs) : undefined;
+              const timeoutMs = Math.max(1, Math.min(this.config.inspectTimeoutMs, budgetMs ?? this.config.inspectTimeoutMs));
+              let extraction: MediaFrameExtractionResult;
+              try {
+                extraction = await extractor.extract({
+                  path: this.requireAvailableSource(mediaId), mediaId, contentHash: asset.content_hash, stream: framePlanInfo.videoStream,
+                  range, fps: fps as number, targetWidth: framePlanInfo.targetWidth, targetHeight: framePlanInfo.targetHeight, crop,
+                  maxFrames: framePlanInfo.targets.length, maxTotalPixels: this.config.inspectMaxTotalPixels, timeoutMs,
+                  signal: effectiveOptions.signal, workDir: join(this.dataDir, 'cache', 'inspect', 'tmp'),
+                });
+              } catch (error) {
+                if (error instanceof MediaError) throw error;
+                throw new MediaError('MEDIA_EXTRACT_FAILED', 'local frame extraction failed');
+              }
+              gate.check();
+              if (Array.isArray(extraction.missing)) {
+                for (const item of extraction.missing) {
+                  if (!isRecord(item) || !isInt(item.targetMs) || typeof item.code !== 'string' || typeof item.reason !== 'string') continue;
+                  addInspectMissing(missing, {
+                    modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: item.targetMs,
+                    endMs: Math.min(range.endMs, item.targetMs + Math.max(1, Math.round(1000 / (fps as number)))),
+                    code: item.code.slice(0, 64), reason: item.reason.slice(0, 300),
+                  });
+                }
+              }
+              const extractedFrames = Array.isArray(extraction.frames) ? extraction.frames : [];
+              if (extractedFrames.length > framePlanInfo.targets.length) {
+                notes.push('Frame extractor returned more frames than planned; excess frames were not delivered.');
+              }
+              let totalPixels = 0;
+              const usedPts = new Set<number>();
+              const deliveredTargets = new Set<number>();
+              const maxFrames = Math.min(framePlanInfo.targets.length, this.config.inspectMaxFrames);
+              for (const rawFrame of extractedFrames) {
+                if (!isRecord(rawFrame)) continue;
+                const frame = rawFrame as unknown as { pts?: unknown; frameIndex?: unknown; targetMs?: unknown; width?: unknown; height?: unknown; mediaType?: unknown; data?: unknown };
+                if (!isInt(frame.pts) || usedPts.has(frame.pts)) continue;
+                const atMs = mapStreamPtsToCanonicalMs(framePlanInfo.videoStream, frame.pts);
+                if (!isInt(atMs) || atMs < range.startMs || atMs >= range.endMs) {
+                  notes.push('An extracted frame had a PTS outside the requested half-open range and was not delivered.');
+                  continue;
+                }
+                if (frameDelivered.length >= maxFrames) { frameTruncated = true; break; }
+                if (!isInt(frame.width) || !isInt(frame.height) || frame.width <= 0 || frame.height <= 0) continue;
+                if (frame.mediaType !== 'image/jpeg' && frame.mediaType !== 'image/png') continue;
+                if (!(frame.data instanceof Uint8Array)) continue;
+                const data = frame.data as Uint8Array;
+                if (data.byteLength <= 0 || data.byteLength > this.config.inspectMaxFrameBytes) {
+                  addInspectMissing(missing, { modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: atMs, endMs: Math.min(durationMs, atMs + 1), code: 'frame_bytes_budget', reason: 'an extracted frame exceeded the configured per-frame byte budget and was not delivered' });
+                  continue;
+                }
+                const pixels = frame.width * frame.height;
+                if (pixels > this.config.inspectMaxFramePixels) {
+                  addInspectMissing(missing, { modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: atMs, endMs: Math.min(durationMs, atMs + 1), code: 'frame_pixels_budget', reason: 'an extracted frame exceeded the configured per-frame pixel budget and was not delivered' });
+                  continue;
+                }
+                if (totalPixels + pixels > this.config.inspectMaxTotalPixels) {
+                  frameTruncated = true;
+                  addInspectMissing(missing, { modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: atMs, endMs: Math.min(durationMs, atMs + 1), code: 'total_pixels_budget', reason: 'the configured total pixel budget was exhausted before this frame' });
+                  break;
+                }
+                const frameIndex = isInt(frame.frameIndex) && frame.frameIndex >= 0 ? frame.frameIndex : null;
+                const artifactId = this.ids('frm');
+                const fileName = artifactId + (frame.mediaType === 'image/png' ? '.png' : '.jpg');
+                const evidenceId = this.ids('evd');
+                const sha256 = createHash('sha256').update(data).digest('hex');
+                const payload: Record<string, MediaJsonValue> = {
+                  samplingPlanId: planId, artifactId, mediaType: frame.mediaType, width: frame.width, height: frame.height,
+                  byteLength: data.byteLength, sha256, fps: fps as number,
+                  crop: crop === null ? null : { x: crop.x, y: crop.y, width: crop.width, height: crop.height },
+                };
+                const analyzer = { id: extractor.id, version: extractor.version, model: null, runId, paramsHash: framePlanInfo.paramsHash };
+                newFrameEvidence.push({
+                  evidence_id: evidenceId, media_id: mediaId, stream_id: framePlanInfo.videoStream.streamId, modality: 'visual', kind: 'frame',
+                  timing_kind: 'point', at_ms: atMs, at_pts: frame.pts, at_frame_index: frameIndex, start_ms: null, end_ms: null, tolerance_ms: null,
+                  payload_json: JSON.stringify(payload), confidence: 1, basis: 'observed', analyzer_id: extractor.id, analyzer_version: extractor.version,
+                  analyzer_model: null, run_id: runId, params_hash: framePlanInfo.paramsHash, derived_from_json: '[]', created_at: createdAt,
+                });
+                newFrameCoverage.push({
+                  coverage_id: this.ids('cov'), media_id: mediaId, stream_id: framePlanInfo.videoStream.streamId, coverage_kind: 'sampled', modality: 'visual',
+                  start_ms: atMs, end_ms: Math.min(durationMs, atMs + 1),
+                  strategy: 'inspect_frame_sample:' + extractor.id + '@' + extractor.version + ':' + String(fps) + 'fps',
+                  analyzer_id: extractor.id, analyzer_version: extractor.version, evidence_ids_json: JSON.stringify([evidenceId]),
+                  representative_frames_json: JSON.stringify([{ atMs, frameIndex }]), updated_at: createdAt,
+                });
+                newFrameRows.push({
+                  artifact_id: artifactId, batch_id: batchId, request_key: framePlanInfo.requestKey, media_id: mediaId, stream_id: framePlanInfo.videoStream.streamId,
+                  evidence_id: evidenceId, plan_id: planId, at_ms: atMs, pts: frame.pts, frame_index: frameIndex,
+                  target_ms: isInt(frame.targetMs) ? frame.targetMs : null, media_type: frame.mediaType, width: frame.width, height: frame.height,
+                  byte_length: data.byteLength, sha256, file_name: fileName, analyzer_id: extractor.id, analyzer_version: extractor.version, created_at: createdAt,
+                });
+                pendingFrameFiles.push({ fileName, data });
+                frameDelivered.push({
+                  evidenceId, streamId: framePlanInfo.videoStream.streamId, streamIndex: framePlanInfo.videoStream.streamIndex, modality: 'visual', kind: 'frame',
+                  timing: 'point', atMs, pts: frame.pts, frameIndex, at: { ms: atMs, pts: frame.pts, frameIndex }, width: frame.width, height: frame.height,
+                  mediaType: frame.mediaType, bytes: data.byteLength, artifactId, samplingPlanId: planId, analyzer, reused: false,
+                });
+                usedPts.add(frame.pts);
+                totalPixels += pixels;
+                if (isInt(frame.targetMs)) deliveredTargets.add(frame.targetMs);
+              }
+              for (const target of framePlanInfo.targets) {
+                if (deliveredTargets.has(target)) continue;
+                if (missing.some((item) => item.modality === 'frames' && item.startMs === target)) continue;
+                addInspectMissing(missing, { modality: 'frames', streamId: framePlanInfo.videoStream.streamId, startMs: target, endMs: Math.min(range.endMs, target + Math.max(1, Math.round(1000 / (fps as number)))), code: 'missing_frame', reason: 'no decoded frame was delivered for this sample target' });
+              }
+              frameTruncated = frameTruncated || extraction.truncated === true;
+              framePlanRow = {
+                plan_id: planId, media_id: mediaId, stream_id: framePlanInfo.videoStream.streamId, modality: 'frames',
+                window_start_ms: range.startMs, window_end_ms: range.endMs, fps: fps as number, width: framePlanInfo.targetWidth, height: framePlanInfo.targetHeight,
+                crop_json: crop === null ? null : JSON.stringify(crop), budget_json: JSON.stringify(framePlanInfo.budget),
+                reason: 'explicit media_inspect frames request', params_hash: framePlanInfo.paramsHash, plan_version: 1, executed: 1,
+                request_id: requestId, created_at: createdAt,
+              };
+              plans.push(framePlanRow);
+              framePlanIds.push(planId);
+              if (frameDelivered.length === 0) notes.push('No frames were delivered for this request; the requested frame coverage remains unknown.');
+              else if (missing.some((item) => item.modality === 'frames')) notes.push('Some planned frame samples were not delivered; those parts remain coverage unknown.');
+            }
+          }
+        }
+        const audioStreams = streams.filter((stream) => stream.kind === 'audio');
+        let analysis: MediaReadSpeechAnalysis;
+        if (audioRequested) {
+          if (audioStreams.length === 0) {
+            addInspectMissing(missing, { modality: 'audio', code: 'no_stream', reason: 'media has no audio stream' });
+            notes.push('No audio stream is present; audio coverage for this range remains unknown.');
+            analysis = { status: 'failed', uncovered: [], estimate: null, jobs: [], diagnosticCode: 'MEDIA_UNAVAILABLE', note: 'media has no audio stream to analyze' };
+          } else {
+            try {
+              const outcome = await this.maybeAnalyzeSpeech({ mediaId, asset, streams, range, requestedModalities: ['speech'], confirm: true, options: effectiveOptions, gate });
+              analysis = outcome.analysis;
+            } catch (error) {
+              if (error instanceof MediaError && (error.code === 'MEDIA_CANCELLED' || error.code === 'MEDIA_TIMEOUT' || error.code === 'MEDIA_BUDGET_EXCEEDED')) throw error;
+              const audioError = error instanceof MediaError ? error : new MediaError('MEDIA_ANALYSIS_FAILED', 'local audio analysis failed');
+              analysis = { status: 'failed', uncovered: [], estimate: null, jobs: [], diagnosticCode: audioError.code as MediaErrorCode, note: 'Local audio analysis failed; the requested range remains coverage unknown. No raw audio is returned.' };
+            }
+            if (analysis.status === 'not_configured') {
+              addInspectMissing(missing, { modality: 'audio', startMs: range.startMs, endMs: range.endMs, code: 'audio_not_configured', reason: 'no local speech analyzer is configured; no raw audio was returned or uploaded' });
+              notes.push('No local speech analyzer is configured; audio coverage for this range remains unknown. No raw audio was returned or uploaded.');
+            } else if (analysis.status === 'confirmation_required') {
+              addInspectMissing(missing, { modality: 'audio', startMs: range.startMs, endMs: range.endMs, code: 'audio_confirmation_required', reason: 'local audio analysis was not started without confirmation' });
+            } else if (analysis.status === 'failed' || analysis.status === 'cancelled' || analysis.status === 'timeout' || analysis.status === 'partial') {
+              addInspectMissing(missing, { modality: 'audio', startMs: range.startMs, endMs: range.endMs, code: 'audio_' + analysis.status, reason: 'local audio analysis did not complete for the whole range' });
+            } else if (analysis.status === 'queued' || analysis.status === 'running') {
+              addInspectMissing(missing, { modality: 'audio', startMs: range.startMs, endMs: range.endMs, code: 'audio_' + analysis.status, reason: 'local audio analysis is still in progress; incomplete ranges are coverage unknown' });
+            }
+            if (analysis.status === 'partial' || analysis.status === 'queued' || analysis.status === 'running' || analysis.status === 'analyzed' || analysis.status === 'failed' || analysis.status === 'timeout' || analysis.status === 'cancelled') {
+              notes.push('Local audio analysis status: ' + analysis.status + '. ' + analysis.note);
+            }
+          }
+          for (const gap of analysis.uncovered) {
+            addInspectMissing(missing, { modality: 'audio', streamId: gap.streamId, startMs: gap.startMs, endMs: gap.endMs, code: 'audio_uncovered', reason: 'this audio range was not analyzed; coverage is unknown' });
+          }
+        } else {
+          analysis = { status: 'not_requested', uncovered: [], estimate: null, jobs: [], diagnosticCode: null, note: 'Audio modality was not requested; no transcription was scheduled.' };
+          notes.push('Audio modality was not requested; no audio was transcribed and no raw audio is returned.');
+        }
+        gate.check();
+        const audioEvidenceModalities = new Set<string>(['speech', 'audio_event', 'music']);
+        const evidenceAfterAudio = store.listEvidence(mediaId);
+        const coverageRowsAfterAudio = store.listCoverage(mediaId);
+        const audioItems: MediaInspectAudioItem[] = [];
+        let audioChars = 0;
+        let audioTruncated = false;
+        if (audioRequested) {
+          const candidates = evidenceAfterAudio.filter((row) => {
+            if (!audioEvidenceModalities.has(row.modality)) return false;
+            return row.timing_kind === 'interval'
+              ? ((row.start_ms ?? 0) < range.endMs && (row.end_ms ?? 0) > range.startMs)
+              : ((row.at_ms ?? 0) >= range.startMs && (row.at_ms ?? 0) < range.endMs);
+          });
+          candidates.sort((a, b) => (a.start_ms ?? a.at_ms ?? 0) - (b.start_ms ?? b.at_ms ?? 0) || (a.end_ms ?? 0) - (b.end_ms ?? 0) || a.evidence_id.localeCompare(b.evidence_id));
+          for (const row of candidates) {
+            if (audioItems.length >= MEDIA_INSPECT_MAX_AUDIO_ITEMS) { audioTruncated = true; break; }
+            const remainingChars = MEDIA_INSPECT_MAX_AUDIO_CHARS - audioChars;
+            if (remainingChars <= 0) { audioTruncated = true; break; }
+            const payload = this.parseJsonRecord(row.payload_json);
+            const fullText = readTextFromRow(row, payload);
+            const text = fullText.slice(0, remainingChars);
+            const textTruncated = text.length < fullText.length;
+            audioChars += text.length;
+            const stream = streamById.get(row.stream_id);
+            if (stream === undefined) continue;
+            const startMs = row.timing_kind === 'interval' ? row.start_ms ?? 0 : row.at_ms ?? 0;
+            const endMs = row.timing_kind === 'interval' ? row.end_ms ?? startMs : startMs;
+            const provenance = { id: row.analyzer_id, version: row.analyzer_version, model: row.analyzer_model, runId: row.run_id, paramsHash: row.params_hash };
+            const base = {
+              evidenceId: row.evidence_id, streamId: row.stream_id, streamIndex: stream.streamIndex, modality: row.modality as MediaModality,
+              kind: row.kind, textType: readTextType(row), text, textTruncated, basis: row.basis === 'inferred' ? 'inferred' as const : 'observed' as const,
+              confidence: row.confidence, startMs, endMs, provenance, createdAt: row.created_at, reused: beforeEvidenceIds.has(row.evidence_id),
+            };
+            audioItems.push(row.timing_kind === 'interval'
+              ? { ...base, timing: 'interval', interval: { startMs, endMs } }
+              : { ...base, timing: 'point', at: { ms: row.at_ms ?? 0, pts: row.at_pts, frameIndex: row.at_frame_index } });
+            if (textTruncated) { audioTruncated = true; break; }
+          }
+          if (audioTruncated) {
+            addInspectMissing(missing, { modality: 'audio', startMs: range.startMs, endMs: range.endMs, code: 'audio_truncated', reason: 'audio evidence rows exceeded the fixed item/character output limit; omitted parts are coverage unknown' });
+            notes.push('Audio text evidence exceeded the fixed item/character output limit; the returned audio text is truncated and remaining audio evidence is coverage unknown.');
+          }
+        }
+        const rawDeliveredCoverage: MediaInspectDeliveredInterval[] = [];
+        if (audioRequested) {
+          for (const row of coverageRowsAfterAudio) {
+            if (!audioEvidenceModalities.has(row.modality)) continue;
+            if (row.start_ms >= range.endMs || row.end_ms <= range.startMs) continue;
+            rawDeliveredCoverage.push({ modality: 'audio', streamId: row.stream_id, startMs: Math.max(row.start_ms, range.startMs), endMs: Math.min(row.end_ms, range.endMs) });
+          }
+        }
+        const audioDelivered = audioRequested && (audioItems.length > 0 || rawDeliveredCoverage.length > 0);
+        const deliveredModalities: MediaInspectModality[] = [];
+        if (frameDelivered.length > 0) deliveredModalities.push('frames');
+        if (audioDelivered) deliveredModalities.push('audio');
+        if (framesRequested && frameDelivered.length > 0) {
+          notes.push('Delivered frames are referenced by canonical time and media evidence id. The Host tool layer attaches them as host image content blocks; this domain result contains no image bytes.');
+        }
+        if (audioRequested && audioItems.length > 0) {
+          notes.push('Audio modality returned local text evidence only (transcripts and sound-activity labels); no raw audio or image content block was produced for audio.');
+        }
+        let audioPlanId: string | null = null;
+        if (audioRequested) {
+          audioPlanId = this.ids('plan');
+          const executed = ['analyzed', 'queued', 'running', 'partial', 'failed', 'cancelled', 'timeout'].includes(analysis.status);
+          const audioReason = analysis.status === 'covered'
+            ? 'explicit media_inspect audio request reused existing local transcript/label coverage; no new analysis'
+            : 'explicit media_inspect audio request; local speech analysis status=' + analysis.status;
+          const audioParamsHash = sha256Text(stableJson({ range, status: analysis.status, analyzerId: analysis.status === 'not_configured' ? null : this.speechAnalyzer?.id ?? null }));
+          plans.push({
+            plan_id: audioPlanId, media_id: mediaId, stream_id: audioStreams.length === 1 ? audioStreams[0]!.streamId : null, modality: 'audio',
+            window_start_ms: range.startMs, window_end_ms: range.endMs, fps: null, width: null, height: null, crop_json: null,
+            budget_json: JSON.stringify({ maxAudioDurationMs: this.config.inspectAudioMaxDurationMs, speechAutoConfirmMs: this.config.speechAutoConfirmMs, speechWindowMs: this.config.speechWindowMs }),
+            reason: audioReason, params_hash: audioParamsHash, plan_version: 1, executed: executed ? 1 : 0, request_id: requestId, created_at: this.nowIso(),
+          });
+        }
+        if (framesRequested && framePlanRow === null && framePlanIds.length === 0) {
+          const planId = this.ids('plan');
+          plans.push({
+            plan_id: planId, media_id: mediaId, stream_id: framePlanInfo?.videoStream.streamId ?? videoStream?.streamId ?? null, modality: 'frames',
+            window_start_ms: range.startMs, window_end_ms: range.endMs, fps, width: framePlanInfo?.targetWidth ?? null, height: framePlanInfo?.targetHeight ?? null,
+            crop_json: crop === null ? null : JSON.stringify(crop), budget_json: JSON.stringify(framePlanInfo?.budget ?? inspectBudgetInfo),
+            reason: 'not executed: ' + (frameDegradeReason ?? 'frames were not sampled'), params_hash: framePlanInfo?.paramsHash ?? null,
+            plan_version: 1, executed: 0, request_id: requestId, created_at: this.nowIso(),
+          });
+          framePlanIds.push(planId);
+        }
+        const allPlanIds = [...new Set([...framePlanIds, ...(audioPlanId === null ? [] : [audioPlanId])])];
+        const frameIntervals: MediaInspectDeliveredInterval[] = frameDelivered.map((frame) => ({ modality: 'frames', streamId: frame.streamId, startMs: frame.atMs, endMs: Math.min(durationMs, frame.atMs + 1) }));
+        const intervals = mergeInspectIntervals([...frameIntervals, ...rawDeliveredCoverage]);
+        let coverageUnknown = false;
+        if (framesRequested) {
+          if (frameDelivered.length === 0) coverageUnknown = true;
+          if (missing.some((item) => item.modality === 'frames')) coverageUnknown = true;
+          if (frameTruncated) coverageUnknown = true;
+        }
+        if (audioRequested) {
+          if (missing.some((item) => item.modality === 'audio')) coverageUnknown = true;
+          if (analysis.status !== 'analyzed' && analysis.status !== 'covered') coverageUnknown = true;
+          if (analysis.uncovered.some((gap) => gap.startMs < range.endMs && gap.endMs > range.startMs)) coverageUnknown = true;
+          if (audioTruncated) coverageUnknown = true;
+        }
+        const truncated = frameTruncated || audioTruncated || missing.length > 0;
+        const newObservation = newFrameEvidence.length > 0 || evidenceAfterAudio.some((row) => !beforeEvidenceIds.has(row.evidence_id)) || coverageRowsAfterAudio.length > beforeCoverageCount || newFrameRows.length > 0;
+        const priorValid = priorRow !== undefined && (priorRow.status === 'delivered' || priorRow.status === 'partial' || priorRow.status === 'gap');
+        const reused = priorValid && !newObservation;
+        const reusedFromRequestId = reused && priorRow !== undefined ? priorRow.request_id : null;
+        const delivered: MediaInspectDelivered = {
+          modalities: deliveredModalities, intervals,
+          fps: frameDelivered.length > 0 ? fps : null,
+          width: frameDelivered[0]?.width ?? null, height: frameDelivered[0]?.height ?? null,
+          crop: frameDelivered.length > 0 ? crop : null,
+          frames: frameDelivered, audio: audioItems, coverageUnknown, truncated, missing, planIds: allPlanIds,
+        };
+        const status: MediaInspectResult['status'] = coverageUnknown ? (deliveredModalities.length > 0 ? 'partial' : 'gap') : 'ok';
+        const recordStatus = coverageUnknown ? (deliveredModalities.length > 0 ? 'partial' : 'gap') : 'delivered';
+        const createdAt = this.nowIso();
+        const requestRow = {
+          requestId, mediaId, tool: 'media_inspect', status: recordStatus, requestedJson: JSON.stringify(requested),
+          deliveredJson: JSON.stringify(delivered), coverageUnknown, errorCode: analysis.diagnosticCode ?? null,
+          requestedHash, reused, createdAt,
+        };
+        const writtenFiles: string[] = [];
+        let framesDir: string | undefined;
+        try {
+          if (pendingFrameFiles.length > 0) {
+            framesDir = this.inspectFramesDir(mediaId);
+            mkdirSync(framesDir, { recursive: true });
+            for (const pending of pendingFrameFiles) {
+              const finalPath = join(framesDir, pending.fileName);
+              const tempPath = finalPath + '.tmp';
+              writeFileSync(tempPath, pending.data);
+              renameSync(tempPath, finalPath);
+              writtenFiles.push(finalPath);
+            }
+          }
+          store.commitInspect({ updatedAt: createdAt, plans, evidence: newFrameEvidence, coverage: newFrameCoverage, frames: newFrameRows, request: requestRow });
+        } catch (error) {
+          for (const written of writtenFiles) { try { unlinkSync(written); } catch { /* best effort rollback */ } }
+          if (framesDir !== undefined) {
+            for (const pending of pendingFrameFiles) { try { unlinkSync(join(framesDir, pending.fileName + '.tmp')); } catch { /* best effort rollback */ } }
+          }
+          if (error instanceof MediaError) throw error;
+          throw new MediaError('MEDIA_WRITE_FAILED', 'inspect results could not be persisted');
+        }
+        const finalNotes = [...notes];
+        if (reused) finalNotes.push('This identical inspection request reused an earlier request record and cached evidence; reused observations are not new observations.');
+        const coverageRowsFinal = store.listCoverage(mediaId);
+        const result: MediaInspectResult = {
+          contractVersion: MEDIA_CONTRACT_VERSION, ok: true, tool: 'media_inspect', status, mediaId, durationMs, range, requested, delivered,
+          frames: frameDelivered, audio: audioItems, analysis,
+          coverage: this.buildCoverageCatalog(streams, coverageRowsFinal, durationMs),
+          speechCoverage: this.buildCoverageCatalog(streams, coverageRowsFinal.filter((row) => row.modality === 'speech'), durationMs),
+          coverageUnknown, requestId, reused, reusedFromRequestId, planIds: allPlanIds, imageCapability,
+          imageDelivery: frameDelivered.length > 0 ? 'images' : (framesRequested ? 'text_degraded' : 'not_requested'),
+          notes: finalNotes, notice: MEDIA_INSPECT_NOTICE,
+        };
+        return freezeDeep(result);
+      } catch (error) {
+        const mediaError = error instanceof MediaError ? error : new MediaError('MEDIA_INTERNAL_ERROR', 'media_inspect failed');
+        const code = mediaError.code;
+        const recordStatus = code === 'MEDIA_CANCELLED' ? 'cancelled' : code === 'MEDIA_TIMEOUT' ? 'timeout' : code === 'MEDIA_BUDGET_EXCEEDED' ? 'budget_exceeded' : 'failed';
+        try {
+          store.insertRequest({ requestId, mediaId, tool: 'media_inspect', status: recordStatus, requestedJson: JSON.stringify(requested), deliveredJson: null, coverageUnknown: true, errorCode: code, requestedHash, reused: false, createdAt: this.nowIso() });
+        } catch { /* never mask the original stable error */ }
+        throw mediaError;
+      }
+    })();
+    this.inspectPromises.add(operation);
+    try {
+      return await operation;
+    } finally {
+      this.inspectPromises.delete(operation);
+      this.inspectControllers.delete(inspectController);
+      options.signal?.removeEventListener('abort', onCallerAbort);
+    }
   }
 
   async readMedia(input: MediaReadInput, options: MediaOperationOptions = {}): Promise<MediaReadResult> {
@@ -1379,6 +1994,45 @@ export class MediaService {
     };
   }
 
+  private inspectFramesDir(mediaId: string): string {
+    return join(this.dataDir, 'cache', 'inspect', 'frames', sha256Text(mediaId));
+  }
+
+  private requireAvailableSource(mediaId: string): string {
+    const source = this.requireStore().listSources(mediaId).find((entry) => entry.availability === 'available');
+    if (source === undefined) throw new MediaError('MEDIA_SOURCE_NOT_FILE', 'original media source is unavailable');
+    return source.locator;
+  }
+
+  private inspectFrameFromRow(row: MediaInspectFrameRow, evidence: MediaEvidenceRow, streamIndex: number, reused: boolean): MediaInspectDeliveredFrame {
+    const frameIndex = row.frame_index;
+    const mediaType: 'image/jpeg' | 'image/png' = row.media_type === 'image/png' ? 'image/png' : 'image/jpeg';
+    return {
+      evidenceId: row.evidence_id, streamId: row.stream_id, streamIndex, modality: 'visual', kind: 'frame', timing: 'point',
+      atMs: row.at_ms, pts: row.pts, frameIndex, at: { ms: row.at_ms, pts: row.pts, frameIndex }, width: row.width, height: row.height,
+      mediaType, bytes: row.byte_length, artifactId: row.artifact_id, samplingPlanId: row.plan_id,
+      analyzer: { id: evidence.analyzer_id, version: evidence.analyzer_version, model: evidence.analyzer_model, runId: evidence.run_id, paramsHash: evidence.params_hash },
+      reused,
+    };
+  }
+
+  private samplingPlanDto(row: MediaSamplingPlanRow): MediaSamplingPlan {
+    let crop: MediaInspectCrop | null = null;
+    if (row.crop_json !== null) {
+      const parsed = this.parseJsonRecord(row.crop_json);
+      if (isInt(parsed.x) && isInt(parsed.y) && isInt(parsed.width) && isInt(parsed.height)) {
+        crop = { x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height };
+      }
+    }
+    const budget = row.budget_json.length > 0 ? this.parseJsonRecord(row.budget_json) : {};
+    const modality: MediaInspectModality | null = row.modality === 'frames' || row.modality === 'audio' ? row.modality : null;
+    return {
+      planId: row.plan_id, mediaId: row.media_id, streamId: row.stream_id, modality,
+      window: { startMs: row.window_start_ms, endMs: row.window_end_ms }, fps: row.fps, width: row.width, height: row.height, crop,
+      budget, reason: row.reason, paramsHash: row.params_hash, planVersion: row.plan_version, executed: row.executed === 1, createdAt: row.created_at,
+    };
+  }
+
   private requireExistingAsset(mediaId: string): void {
     const asset = this.requireStore().getAsset(mediaId);
     if (asset === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
@@ -1414,16 +2068,17 @@ export class MediaService {
     requireString(input.mediaId, 'mediaId', 128);
     validateRangeArgs(input.startMs, input.endMs);
     if (input.modalities !== undefined) {
-      if (!Array.isArray(input.modalities) || input.modalities.length === 0 || input.modalities.some((m) => m !== 'frames' && m !== 'audio')) throw invalid('modalities must contain only frames and/or audio');
+      if (!Array.isArray(input.modalities) || input.modalities.length === 0 || input.modalities.length > 2 || input.modalities.some((m) => m !== 'frames' && m !== 'audio')) throw invalid('modalities must contain only frames and/or audio');
     }
-    if (input.fps !== undefined && (typeof input.fps !== 'number' || !Number.isFinite(input.fps) || input.fps <= 0 || input.fps > 30)) throw invalid('fps must be a number greater than 0 and at most 30');
-    for (const key of ['resolution', 'size'] as const) {
-      const value = input[key];
-      if (value !== undefined && (typeof value !== 'string' || !/^(\d{1,5}x\d{1,5}|\d{2,5}p)$/u.test(value))) throw invalid(`${key} must look like 640x360 or 360p`);
+    if (input.fps !== undefined && (typeof input.fps !== 'number' || !Number.isFinite(input.fps) || input.fps <= 0 || input.fps > MEDIA_INSPECT_MAX_FPS)) {
+      throw invalid(`fps must be a number greater than 0 and at most ${MEDIA_INSPECT_MAX_FPS}`);
     }
+    if (input.resolution !== undefined && (typeof input.resolution !== 'string' || parseInspectResolution(input.resolution) === null)) throw invalid('resolution must look like 640x360');
+    if (input.size !== undefined && (typeof input.size !== 'string' || parseInspectSizeHeight(input.size) === null)) throw invalid('size must look like 360p');
+    if (input.resolution !== undefined && input.size !== undefined) throw invalid('provide at most one of resolution or size');
     if (input.crop !== undefined) {
       const crop = input.crop;
-      if (!isRecord(crop) || !isInt(crop.x) || !isInt(crop.y) || !isInt(crop.width) || !isInt(crop.height) || crop.x < 0 || crop.y < 0 || crop.width < 1 || crop.height < 1 || crop.width > 16_384 || crop.height > 16_384) {
+      if (!isRecord(crop) || !isInt(crop.x) || !isInt(crop.y) || !isInt(crop.width) || !isInt(crop.height) || crop.x < 0 || crop.y < 0 || crop.width < 1 || crop.height < 1 || crop.width > 16_384 || crop.height > 16_384 || crop.x > 16_384 || crop.y > 16_384) {
         throw invalid('crop must contain non-negative integer x/y and positive integer width/height');
       }
     }
@@ -1437,7 +2092,7 @@ export class MediaService {
       ? { assets: 0, streams: 0, evidence: 0, coverage: 0, tasks: 0, requests: 0 }
       : store.getCounts();
     const features = {
-      toolsRegistered: this.toolsRegistered, open: true, overview: true, search: true, read: true, inspect: false,
+      toolsRegistered: this.toolsRegistered, open: true, overview: true, search: true, read: true, inspect: true,
       heavyAnalysis: this.speechConfigured(), runtimeManagement: true, speech: this.speechConfigured(),
     } as const;
     const status: MediaServiceStatus = {
@@ -2578,12 +3233,21 @@ export class MediaService {
 
   private requestRecord(row: MediaRequestRow): MediaRequestRecord {
     const parse = (raw: string | null): unknown => { try { return raw === null ? null : JSON.parse(raw); } catch { return null; } };
+    const allowed: readonly string[] = ['delivered', 'partial', 'gap', 'confirmation_required', 'failed', 'cancelled', 'timeout', 'budget_exceeded'];
+    const status = (allowed.includes(row.status) ? row.status : 'failed') as MediaRequestRecord['status'];
+    if (row.tool === 'media_inspect') {
+      const requested = parse(row.requested_ms_json);
+      const delivered = parse(row.delivered_json) as MediaInspectDelivered | null;
+      return {
+        requestId: row.request_id, mediaId: row.media_id, tool: 'media_inspect', status,
+        requested: requested as MediaInspectRequested, delivered: delivered ?? null,
+        coverageUnknown: row.coverage_unknown === 1, errorCode: row.error_code, reused: row.reused === 1, createdAt: row.created_at,
+      };
+    }
     const requested = parse(row.requested_ms_json) ?? { mediaId: row.media_id, range: { startMs: 0, endMs: 0 }, modalities: null, limit: 0, maxChars: 0, cursor: null, confirm: false };
     const delivered = parse(row.delivered_json) as MediaReadDelivered | null;
-    const allowed: readonly string[] = ['delivered', 'partial', 'gap', 'confirmation_required', 'failed', 'cancelled', 'timeout', 'budget_exceeded'];
     return {
-      requestId: row.request_id, mediaId: row.media_id, tool: 'media_read',
-      status: (allowed.includes(row.status) ? row.status : 'failed') as MediaRequestRecord['status'],
+      requestId: row.request_id, mediaId: row.media_id, tool: 'media_read', status,
       requested: requested as MediaReadRequested, delivered: delivered ?? null,
       coverageUnknown: row.coverage_unknown === 1, errorCode: row.error_code, reused: row.reused === 1, createdAt: row.created_at,
     };
