@@ -7,6 +7,7 @@ import {
   resolveMediaConfig,
   type MediaConfig,
   type MediaDependencies,
+  type MediaModelManifest,
   type MediaOpenResult,
   type MediaOverviewResult,
   type MediaRuntimeStatus,
@@ -41,6 +42,11 @@ export type { MediaToolExecContext, MediaToolHost, ToolDefinitionLike } from './
 export { createFfprobeProbe, normalizeFfprobeJson } from './probe.ts';
 export { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 export { createSystemHardwareProbe } from './hardware.ts';
+export { loadBuiltInMediaManifest, parseMediaManifest } from './manifest.ts';
+export { MediaModelManager } from './models.ts';
+export { MediaRuntimeSupervisor, createDefaultKillTree } from './runtime.ts';
+export type { MediaRuntimeLaunchSpec, MediaRuntimeLease, MediaRuntimeRunResult, MediaRuntimeSupervisorOptions, MediaRuntimeSupervisorSnapshot } from './runtime.ts';
+export { assertOwnedArtifactPath, defaultMediaFetch, downloadPinnedFile, findVerifiedExtractedEntry, hashFile, removeOwnedArtifactPath, safeExtractZip, safeExtractZipAsync } from './downloader.ts';
 export { authorizationFromExec, createImageCapabilityResolver, extractPathCandidates } from './host.ts';
 export { CURRENT_MEDIA_SCHEMA_VERSION, MEDIA_SCHEMA_MIGRATIONS } from './store.ts';
 
@@ -48,6 +54,8 @@ export { CURRENT_MEDIA_SCHEMA_VERSION, MEDIA_SCHEMA_MIGRATIONS } from './store.t
 export interface MediaRuntimeOptions {
   readonly dependencies?: MediaDependencies;
   readonly dataDir?: string;
+  /** Trusted test/evaluation injection; production always loads the pinned package manifest. */
+  readonly manifest?: MediaModelManifest;
 }
 
 function expandHome(path: string): string {
@@ -91,10 +99,10 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
   };
-  const service = new MediaService({ dataDir, config: resolvedConfig, dependencies });
+  const service = new MediaService({ dataDir, config: resolvedConfig, dependencies, ...(runtimeOptions.manifest === undefined ? {} : { manifest: runtimeOptions.manifest }) });
 
   // Close the SQLite handle after registrations/listeners unwind.
-  ctx.effect(() => () => { service.close(); }, 'dsh-copilot-media: store');
+  ctx.effect(() => () => service.close(), 'dsh-copilot-media: store');
 
   ctx.effect(() => ctx.provide('copilotMedia', service), 'dsh-copilot-media: service');
 

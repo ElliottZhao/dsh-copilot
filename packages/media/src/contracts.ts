@@ -26,6 +26,17 @@ export type MediaErrorCode =
   | 'MEDIA_CANCELLED'
   | 'MEDIA_TIMEOUT'
   | 'MEDIA_BUDGET_EXCEEDED'
+  | 'MEDIA_BUSY'
+  | 'MEDIA_CONFIRMATION_REQUIRED'
+  | 'MEDIA_INSUFFICIENT_VRAM'
+  | 'MEDIA_INSUFFICIENT_DISK'
+  | 'MEDIA_HASH_MISMATCH'
+  | 'MEDIA_DOWNLOAD_FAILED'
+  | 'MEDIA_EXTRACT_FAILED'
+  | 'MEDIA_NOT_INSTALLED'
+  | 'MEDIA_RUNTIME_FAILED'
+  | 'MEDIA_SMOKE_FAILED'
+  | 'MEDIA_CLEANUP_REFUSED'
   | 'MEDIA_NOT_IMPLEMENTED'
   | 'MEDIA_UNAVAILABLE'
   | 'MEDIA_INTERNAL_ERROR';
@@ -45,7 +56,18 @@ export function mediaErrorCategory(code: MediaErrorCode): MediaErrorCategory {
     case 'MEDIA_NOT_IMPLEMENTED':
     case 'MEDIA_UNAVAILABLE': return 'capability';
     case 'MEDIA_BUDGET_EXCEEDED':
+    case 'MEDIA_INSUFFICIENT_VRAM':
+    case 'MEDIA_INSUFFICIENT_DISK':
     case 'MEDIA_TIMEOUT': return 'budget';
+    case 'MEDIA_CONFIRMATION_REQUIRED': return 'authorization';
+    case 'MEDIA_BUSY':
+    case 'MEDIA_DOWNLOAD_FAILED':
+    case 'MEDIA_EXTRACT_FAILED':
+    case 'MEDIA_RUNTIME_FAILED':
+    case 'MEDIA_SMOKE_FAILED':
+    case 'MEDIA_HASH_MISMATCH': return 'runtime';
+    case 'MEDIA_NOT_INSTALLED':
+    case 'MEDIA_CLEANUP_REFUSED': return 'capability';
     case 'MEDIA_STORE_UNAVAILABLE':
     case 'MEDIA_MIGRATION_FAILED':
     case 'MEDIA_WRITE_FAILED': return 'storage';
@@ -65,6 +87,9 @@ export interface MediaErrorInfo {
 export class MediaError extends HarnessError {
   readonly category: MediaErrorCategory;
   readonly retryable: boolean;
+  /** Structural RemoteError marker so the Typert Gateway carries the stable code instead of gateway/internal. */
+  readonly isDSHRemoteError = true as const;
+  readonly details = Object.freeze({}) as Readonly<Record<string, never>>;
   constructor(code: MediaErrorCode, message: string, options?: { readonly retryable?: boolean; readonly cause?: unknown }) {
     super(message, code, options?.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'MediaError';
@@ -89,6 +114,11 @@ export interface MediaConfig {
   readonly probeTimeoutMs?: number | undefined;
   readonly structuralTimeoutMs?: number | undefined;
   readonly hardwareProbeTimeoutMs?: number | undefined;
+  readonly smokeTimeoutMs?: number | undefined;
+  readonly downloadTimeoutMs?: number | undefined;
+  readonly idleTtlMs?: number | undefined;
+  readonly vramSafetyMarginBytes?: number | undefined;
+  readonly minFreeDiskBytes?: number | undefined;
 }
 
 export interface ResolvedMediaConfig {
@@ -100,6 +130,11 @@ export interface ResolvedMediaConfig {
   readonly probeTimeoutMs: number;
   readonly structuralTimeoutMs: number;
   readonly hardwareProbeTimeoutMs: number;
+  readonly smokeTimeoutMs: number;
+  readonly downloadTimeoutMs: number;
+  readonly idleTtlMs: number;
+  readonly vramSafetyMarginBytes: number;
+  readonly minFreeDiskBytes: number;
 }
 
 export const DEFAULT_MEDIA_CONFIG: ResolvedMediaConfig = Object.freeze({
@@ -111,6 +146,11 @@ export const DEFAULT_MEDIA_CONFIG: ResolvedMediaConfig = Object.freeze({
   probeTimeoutMs: 15_000,
   structuralTimeoutMs: 60_000,
   hardwareProbeTimeoutMs: 2_000,
+  smokeTimeoutMs: 30_000,
+  downloadTimeoutMs: 30 * 60_000,
+  idleTtlMs: 5 * 60_000,
+  vramSafetyMarginBytes: 512 * 1024 * 1024,
+  minFreeDiskBytes: 1024 * 1024 * 1024,
 });
 
 export const MEDIA_OVERVIEW_ABSOLUTE_MAX_ITEMS = 50;
@@ -141,6 +181,11 @@ export function resolveMediaConfig(input: unknown = undefined): ResolvedMediaCon
     probeTimeoutMs: configInt(raw.probeTimeoutMs, DEFAULT_MEDIA_CONFIG.probeTimeoutMs, 10, 600_000),
     structuralTimeoutMs: configInt(raw.structuralTimeoutMs, DEFAULT_MEDIA_CONFIG.structuralTimeoutMs, 10, 3_600_000),
     hardwareProbeTimeoutMs: configInt(raw.hardwareProbeTimeoutMs, DEFAULT_MEDIA_CONFIG.hardwareProbeTimeoutMs, 10, 60_000),
+    smokeTimeoutMs: configInt(raw.smokeTimeoutMs, DEFAULT_MEDIA_CONFIG.smokeTimeoutMs, 100, 600_000),
+    downloadTimeoutMs: configInt(raw.downloadTimeoutMs, DEFAULT_MEDIA_CONFIG.downloadTimeoutMs, 1_000, 24 * 60 * 60_000),
+    idleTtlMs: configInt(raw.idleTtlMs, DEFAULT_MEDIA_CONFIG.idleTtlMs, 20, 24 * 60 * 60_000),
+    vramSafetyMarginBytes: configInt(raw.vramSafetyMarginBytes, DEFAULT_MEDIA_CONFIG.vramSafetyMarginBytes, 0, 32 * 1024 * 1024 * 1024),
+    minFreeDiskBytes: configInt(raw.minFreeDiskBytes, DEFAULT_MEDIA_CONFIG.minFreeDiskBytes, 0, 1024 * 1024 * 1024 * 1024),
   });
 }
 
@@ -617,7 +662,7 @@ export interface MediaServiceFeatures {
   readonly read: false;
   readonly inspect: false;
   readonly heavyAnalysis: false;
-  readonly runtimeManagement: false;
+  readonly runtimeManagement: true;
 }
 
 export interface MediaServiceCounts {
@@ -669,10 +714,190 @@ export interface MediaHardwareProbe {
   probe(request: { readonly dataDir: string; readonly timeoutMs: number; readonly signal?: AbortSignal | undefined }): Promise<MediaHardwareSnapshot>;
 }
 
+export interface MediaArtifactLicense {
+  readonly name: string;
+  readonly url: string | null;
+  readonly note?: string | undefined;
+}
+
+/** Install layout is fixed by the pinned manifest, never supplied by a Settings client. */
+export type MediaArtifactInstall =
+  | { readonly kind: 'file'; readonly fileName: string; readonly installedBytes: number }
+  | { readonly kind: 'zip'; readonly entryFileName: string; readonly entrySha256: string; readonly entrySizeBytes: number; readonly installedBytes: number };
+
+export interface MediaArtifactSpec {
+  readonly id: string;
+  readonly kind: 'model' | 'runtime' | 'component';
+  readonly component: string;
+  readonly version: string;
+  readonly sourceUrl: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly license: MediaArtifactLicense;
+  readonly verified: boolean;
+  readonly optional: boolean;
+  readonly install: MediaArtifactInstall;
+  readonly vramObservedPeakIncrementBytes?: number | undefined;
+  readonly vramBasis?: string | undefined;
+  readonly notes: string;
+}
+
+export interface MediaRuntimeSpec {
+  readonly id: string;
+  readonly title: string;
+  readonly artifactId: string;
+  readonly requiresGpu: boolean;
+  readonly verified: boolean;
+  readonly experimental: boolean;
+  readonly preferred: boolean;
+  readonly compatibleModelIds: readonly string[];
+  readonly runtimeArgs: readonly string[];
+  readonly notes: string;
+}
+
+export interface MediaTierSpec {
+  readonly id: 'light' | 'balanced' | 'high-quality';
+  readonly title: string;
+  readonly summary: string;
+  readonly rationale: string;
+  readonly capabilities: readonly string[];
+  readonly requires: readonly string[];
+  readonly modelId: string | null;
+  readonly runtimeIds: readonly string[];
+  readonly downloadBytes: number;
+  readonly diskEstimateBytes: number;
+  readonly vramEstimateBytes: number;
+  readonly vramBasis: string;
+  readonly licenseSummary: string;
+  readonly verified: boolean;
+  readonly recommended: boolean;
+  readonly optInQuality: boolean;
+}
+
+export interface MediaExcludedSpec {
+  readonly id: string;
+  readonly reason: string;
+  readonly evidence: string;
+}
+
+export interface MediaModelManifest {
+  readonly schemaVersion: 1;
+  readonly sourceDocuments: readonly string[];
+  readonly artifacts: readonly MediaArtifactSpec[];
+  readonly tiers: readonly MediaTierSpec[];
+  readonly runtimes: readonly MediaRuntimeSpec[];
+  readonly excluded: readonly MediaExcludedSpec[];
+  readonly notice: string;
+}
+
+export type MediaArtifactState = 'not_installed' | 'downloading' | 'verifying' | 'extracting' | 'cancelling' | 'installed' | 'failed' | 'cancelled';
+
+export interface MediaDownloadDto {
+  readonly artifactId: string;
+  readonly state: MediaArtifactState;
+  readonly receivedBytes: number;
+  readonly totalBytes: number;
+  readonly progress: number | null;
+  readonly errorCode: string | null;
+  readonly message: string | null;
+  readonly retryable: boolean;
+  readonly updatedAt: string;
+}
+
+export interface MediaArtifactStatusDto {
+  readonly id: string;
+  readonly kind: 'model' | 'runtime' | 'component';
+  readonly component: string;
+  readonly version: string;
+  readonly sizeBytes: number;
+  readonly installedBytes: number;
+  readonly sha256: string;
+  readonly license: MediaArtifactLicense;
+  readonly verified: boolean;
+  readonly optional: boolean;
+  readonly state: MediaArtifactState;
+  readonly installedAt: string | null;
+  readonly errorCode: string | null;
+  readonly message: string | null;
+  readonly notes: string;
+}
+
+export type MediaTierFit = 'fits' | 'low_vram' | 'low_disk' | 'insufficient_vram_and_disk' | 'unknown';
+
+export interface MediaTierStatusDto {
+  readonly id: MediaTierSpec['id'];
+  readonly title: string;
+  readonly summary: string;
+  readonly rationale: string;
+  readonly capabilities: readonly string[];
+  readonly requires: readonly string[];
+  readonly runtimeIds: readonly string[];
+  readonly modelId: string | null;
+  readonly downloadBytes: number;
+  readonly additionalDownloadBytes: number;
+  readonly diskEstimateBytes: number;
+  readonly additionalPeakDiskBytes: number;
+  readonly vramEstimateBytes: number;
+  readonly vramBasis: string;
+  readonly licenseSummary: string;
+  readonly verified: boolean;
+  readonly recommended: boolean;
+  readonly optInQuality: boolean;
+  readonly selected: boolean;
+  readonly state: 'ready' | 'not_installed' | 'partial' | 'installed' | 'downloading' | 'failed';
+  readonly missingArtifactIds: readonly string[];
+  readonly fit: MediaTierFit;
+  readonly degradeReason: 'low-vram' | 'low-disk' | 'low-vram-and-disk' | null;
+}
+
+export interface MediaSmokeStateDto {
+  readonly status: 'never' | 'running' | 'passed' | 'failed';
+  readonly at: string | null;
+  readonly tierId: string | null;
+  readonly runtimeId: string | null;
+  readonly diagnosticCode: string | null;
+  readonly outputSummary: string | null;
+  readonly durationMs: number | null;
+}
+
+export interface MediaRuntimeStateDto {
+  readonly state: 'idle' | 'loading' | 'running' | 'error' | 'unavailable';
+  readonly runtimeId: string | null;
+  readonly modelId: string | null;
+  readonly pid: number | null;
+  readonly idleTtlMs: number;
+  readonly lastErrorCode: string | null;
+  readonly message: string;
+  readonly lastSmoke: MediaSmokeStateDto;
+}
+
+export interface MediaRecommendationDto {
+  readonly tierId: MediaTierSpec['id'];
+  readonly rationaleCode: 'balanced-fits' | 'balanced-too-large' | 'no-tier-fits';
+  readonly reasons: readonly string[];
+}
+
+export interface MediaRuntimeOptionDto {
+  readonly id: string;
+  readonly title: string;
+  readonly artifactId: string;
+  readonly requiresGpu: boolean;
+  readonly verified: boolean;
+  readonly experimental: boolean;
+  readonly preferred: boolean;
+  readonly selected: boolean;
+  readonly installed: boolean;
+  readonly notes: string;
+}
+
 export interface MediaModelStateDto {
-  readonly state: 'not_ready';
-  readonly activeModel: null;
+  readonly state: 'not_ready' | 'ready' | 'error';
+  readonly activeModel: string | null;
   readonly installedModels: readonly string[];
+  readonly installedRuntimes: readonly string[];
+  readonly installedComponents: readonly string[];
+  readonly selectedTier: MediaTierSpec['id'];
+  readonly selectedRuntimeId: string;
   readonly message: string;
 }
 
@@ -684,16 +909,62 @@ export interface MediaRuntimeStatus {
   readonly degraded: readonly string[];
   readonly hardware: MediaHardwareSnapshot | null;
   readonly models: MediaModelStateDto;
+  readonly artifacts: readonly MediaArtifactStatusDto[];
+  readonly tiers: readonly MediaTierStatusDto[];
+  readonly downloads: readonly MediaDownloadDto[];
+  readonly runtimes: readonly MediaRuntimeOptionDto[];
+  readonly runtime: MediaRuntimeStateDto;
+  readonly recommendation: MediaRecommendationDto;
+  readonly policy: { readonly vramSafetyMarginBytes: number; readonly minFreeDiskBytes: number; readonly idleTtlMs: number };
+  readonly manifest: { readonly schemaVersion: 1; readonly artifactCount: number; readonly excludedCount: number; readonly notice: string };
   readonly capabilities: {
     readonly lightProbe: true;
     readonly lightStructural: true;
     readonly speechRecognition: false;
     readonly semanticSearch: false;
     readonly frameInspection: false;
-    readonly modelDownload: false;
+    readonly modelDownload: true;
+    readonly runtimeManagement: true;
+    readonly smokeTest: true;
   };
   readonly notice: string;
 }
+
+/** Host->network seams. Tests inject deterministic fetch responses; production uses global fetch (no proxy/daemon). */
+export interface MediaFetchResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly body?: unknown;
+  arrayBuffer?(): Promise<ArrayBuffer>;
+}
+
+export type MediaFetch = (url: string, init: { readonly signal: AbortSignal; readonly redirect: 'follow'; readonly headers: Readonly<Record<string, string>> }) => Promise<MediaFetchResponse>;
+
+export interface MediaTimerApi {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface MediaChildProcessLike {
+  readonly pid?: number | undefined;
+  readonly exitCode?: number | null | undefined;
+  readonly signalCode?: string | null | undefined;
+  readonly stdout?: { on(event: 'data', listener: (chunk: unknown) => void): unknown } | null | undefined;
+  readonly stderr?: { on(event: 'data', listener: (chunk: unknown) => void): unknown } | null | undefined;
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  kill?(signal?: string): boolean;
+}
+
+export interface MediaRuntimeSpawnOptions {
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly windowsHide: true;
+  readonly shell: false;
+  readonly stdio: readonly ['ignore', 'pipe', 'pipe'];
+}
+
+export type MediaRuntimeSpawn = (executablePath: string, args: readonly string[], options: MediaRuntimeSpawnOptions) => MediaChildProcessLike;
+export type MediaRuntimeKillTree = (pid: number, signal?: AbortSignal) => Promise<void>;
 
 /** Reserved seams for later tickets (#20+). They are injectable but never invoked by the #19 tracer. */
 export interface MediaDecoderSeam {
@@ -703,13 +974,17 @@ export interface MediaDecoderSeam {
 }
 
 export interface MediaRuntimeSeam {
-  readonly id: string;
+  readonly id?: string;
+  readonly version?: string;
   status(): Promise<{ readonly modelState: string }>;
+  readonly spawn?: MediaRuntimeSpawn | undefined;
+  readonly killTree?: MediaRuntimeKillTree | undefined;
 }
 
 export interface MediaDownloaderSeam {
-  readonly id: string;
-  status(): Promise<{ readonly active: boolean; readonly state: string }>;
+  readonly id?: string;
+  status?(): Promise<{ readonly active: boolean; readonly state: string }>;
+  readonly fetch?: MediaFetch | undefined;
 }
 
 export interface MediaDependencies {
@@ -722,6 +997,8 @@ export interface MediaDependencies {
   readonly decoder?: MediaDecoderSeam | undefined;
   readonly runtime?: MediaRuntimeSeam | undefined;
   readonly downloader?: MediaDownloaderSeam | undefined;
+  readonly fetch?: MediaFetch | undefined;
+  readonly timers?: MediaTimerApi | undefined;
   readonly budget?: Partial<MediaConfig> | undefined;
 }
 
@@ -730,6 +1007,7 @@ export interface MediaServiceOptions {
   readonly dataDir: string;
   readonly config?: MediaConfig | undefined;
   readonly dependencies?: MediaDependencies | undefined;
+  readonly manifest?: MediaModelManifest | undefined;
 }
 
 export const MEDIA_COVERAGE_NOTE = 'Coverage lists only the intervals an analyzer or sampler actually delivered. Time outside the listed intervals is unknown, not empty: absence of an evidence item there is never evidence that nothing occurred.';

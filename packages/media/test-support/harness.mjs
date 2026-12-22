@@ -182,9 +182,11 @@ export function makeFakeHardware(snapshot = null) {
     gpus: [{ index: 0, name: 'Fake RTX 4060 Laptop GPU', totalVramBytes: 8 * 1024 ** 3, freeVramBytes: 3 * 1024 ** 3, usedVramBytes: 5 * 1024 ** 3, driverVersion: '591.74' }],
     gpuStatus: 'available', gpuBackend: 'fake-hardware', gpuErrorCode: null,
   };
+  let current = snapshot ?? null;
   return {
     calls,
-    async probe(request) { calls.push({ dataDir: request.dataDir, timeoutMs: request.timeoutMs }); return structuredClone(snapshot ?? fallback); },
+    setSnapshot(next) { current = next; },
+    async probe(request) { calls.push({ dataDir: request.dataDir, timeoutMs: request.timeoutMs }); return structuredClone(current ?? fallback); },
   };
 }
 

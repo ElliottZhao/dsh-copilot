@@ -1,0 +1,445 @@
+{
+  "schemaVersion": 1,
+  "ticket": 26,
+  "spec": 16,
+  "kind": "dsh-copilot-media-model-settings-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-22T15:01:04.795Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/ticket-26-dsh.mjs"
+  },
+  "realVsSimulated": {
+    "real": [
+      "clean DSH profile install and boot",
+      "native web API copilotMedia Remote calls",
+      "real hardware probe via host",
+      "real HTTPS download of the smallest pinned artifact through the plugin fetch path",
+      "real SHA-256 verification and plugin-owned file",
+      "real in-flight download cancellation of the 670 MB runtime archive (stopped early)",
+      "real plugin service disposal cancelling an in-flight download",
+      "real plugin-owned cleanup and host stop"
+    ],
+    "simulatedOrSkipped": [
+      "No real model inference was run.",
+      "No full balanced/high-quality tier download was performed because of C: budget; runtime/model extraction and smoke were verified by deterministic tests with injected fetch/runtime.",
+      "Native Settings client is verified by its deterministic React-mock suite and by boot HTML module injection; this script does not click the page in a browser."
+    ]
+  },
+  "checks": {
+    "pinnedManifestMatchesIndependentLiterals": {
+      "passed": true,
+      "smallArtifactId": "diarization-segmentation-3.0",
+      "smallBytes": 5992913,
+      "smallSha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+      "cancelArtifactId": "whisper-cpp-cuda12.4-v1.9.2",
+      "cancelPinnedBytes": 670611449,
+      "tierIds": [
+        "light",
+        "balanced",
+        "high-quality"
+      ],
+      "artifactCount": 7,
+      "excludedCount": 5
+    },
+    "cleanProfileInitialized": {
+      "passed": true,
+      "exitStatus": 0
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "package": "dsh-copilot"
+    },
+    "validationProbePluginInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "kind": "validation-only"
+    },
+    "realHostBooted": {
+      "passed": true
+    },
+    "nativeSettingsRemoteReturnsLiveHardwareAndPinnedTiers": {
+      "passed": true,
+      "contractVersion": 1,
+      "schemaVersion": 1,
+      "ready": true,
+      "degraded": [],
+      "hardware": {
+        "probedAt": "2026-12-22T15:01:21.000Z",
+        "platform": "win32",
+        "arch": "x64",
+        "ram": {
+          "totalBytes": 34075090944,
+          "freeBytes": 4585361408
+        },
+        "disk": {
+          "scope": "plugin_data",
+          "totalBytes": 321106472960,
+          "freeBytes": 7476293632
+        },
+        "gpuName": "NVIDIA GeForce RTX 4060 Laptop GPU",
+        "gpuTotalVramBytes": 8585740288,
+        "gpuFreeVramBytes": 3204448256,
+        "driverVersion": "591.74",
+        "gpuBackend": "nvidia-smi",
+        "gpuStatus": "available"
+      },
+      "tiers": [
+        {
+          "id": "light",
+          "state": "ready",
+          "fit": "fits",
+          "recommended": false,
+          "downloadBytes": 0,
+          "diskEstimateBytes": 0,
+          "vramEstimateBytes": 0,
+          "vramBasis": "No model is loaded in this tier.",
+          "licenseSummary": "No downloaded artifacts. Built-in plugin code only.",
+          "rationalePresent": true
+        },
+        {
+          "id": "balanced",
+          "state": "not_installed",
+          "fit": "fits",
+          "recommended": true,
+          "downloadBytes": 1244652644,
+          "diskEstimateBytes": 2426795620,
+          "vramEstimateBytes": 1012924416,
+          "vramBasis": "Observed total-GPU used delta peak (966 MiB) in one phase0A run; include the configured safety margin before admitting a GPU launch.",
+          "licenseSummary": "MIT (whisper.cpp runtime and Whisper weights).",
+          "rationalePresent": true
+        },
+        {
+          "id": "high-quality",
+          "state": "not_installed",
+          "fit": "fits",
+          "recommended": false,
+          "downloadBytes": 1544799524,
+          "diskEstimateBytes": 2726942500,
+          "vramEstimateBytes": 1312817152,
+          "vramBasis": "Observed total-GPU used delta peak (1,252 MiB) in one phase0A run; include the configured safety margin before admitting a GPU launch. A different fixture may require more.",
+          "licenseSummary": "MIT (whisper.cpp runtime and Whisper weights).",
+          "rationalePresent": true
+        }
+      ],
+      "capabilities": {
+        "lightProbe": true,
+        "lightStructural": true,
+        "speechRecognition": false,
+        "semanticSearch": false,
+        "frameInspection": false,
+        "modelDownload": true,
+        "runtimeManagement": true,
+        "smokeTest": true
+      },
+      "manifest": {
+        "schemaVersion": 1,
+        "artifactCount": 7,
+        "excludedCount": 5,
+        "notice": "Model and runtime source URLs, versions, byte sizes, SHA-256 pins, licenses and observed phase-0 estimates are captured from the committed phase0A/phase0B decisions and evidence. Optional components are outside selectable tiers in this build and inference wiring is not yet delivered. No artifact is downloaded until the Settings client sends an explicit confirmation for a known artifact ID; the Remote API never accepts a URL or path parameter."
+      },
+      "policy": {
+        "vramSafetyMarginBytes": 536870912,
+        "minFreeDiskBytes": 1073741824,
+        "idleTtlMs": 300000
+      },
+      "noDownloadedArtifactsInitially": true
+    },
+    "nativeSettingsClientModuleInBootHtml": {
+      "passed": true,
+      "htmlBytes": 53052
+    },
+    "hostRejectsUnconfirmedArbitraryAndExtraParametersBeforeNetwork": {
+      "passed": true,
+      "errors": {
+        "unconfirmed": "MEDIA_CONFIRMATION_REQUIRED",
+        "arbitraryUrl": "MEDIA_INVALID_INPUT",
+        "unknownId": "MEDIA_INVALID_INPUT",
+        "extraParameter": "gateway/arguments-invalid"
+      },
+      "artifactsDirectoryExistsAfterRejections": false
+    },
+    "realInFlightDownloadObservedProgressAndCancelCleanedPartial": {
+      "passed": true,
+      "observedState": "downloading",
+      "observedReceivedBytes": 5512,
+      "pinnedTotalBytes": 670611449,
+      "observedProgress": 0.000008219364593639678,
+      "finalState": "cancelled",
+      "finalErrorCode": "MEDIA_CANCELLED",
+      "partialFileExists": false,
+      "artifactDirectoryExists": false
+    },
+    "realDownloadCompletedAndVerifiedPinnedSha256InPluginDirectory": {
+      "passed": true,
+      "artifactId": "diarization-segmentation-3.0",
+      "state": "installed",
+      "durationMs": 49714,
+      "observedProgressSamples": [
+        {
+          "state": "downloading",
+          "receivedBytes": 0,
+          "totalBytes": 5992913,
+          "progress": 0
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 14527,
+          "totalBytes": 5992913,
+          "progress": 0.0024240298499244024
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 75118,
+          "totalBytes": 5992913,
+          "progress": 0.012534471967138519
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 91502,
+          "totalBytes": 5992913,
+          "progress": 0.015268367820457263
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 151838,
+          "totalBytes": 5992913,
+          "progress": 0.02533625967872385
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 250142,
+          "totalBytes": 5992913,
+          "progress": 0.04173963479863632
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 282910,
+          "totalBytes": 5992913,
+          "progress": 0.04720742650527381
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 348446,
+          "totalBytes": 5992913,
+          "progress": 0.058143009918548795
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 381214,
+          "totalBytes": 5992913,
+          "progress": 0.06361080162518629
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 430366,
+          "totalBytes": 5992913,
+          "progress": 0.07181248918514252
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 446750,
+          "totalBytes": 5992913,
+          "progress": 0.07454638503846127
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 516206,
+          "totalBytes": 5992913,
+          "progress": 0.0861360743932041
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 565358,
+          "totalBytes": 5992913,
+          "progress": 0.09433776195316033
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 614510,
+          "totalBytes": 5992913,
+          "progress": 0.10253944951311658
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 647278,
+          "totalBytes": 5992913,
+          "progress": 0.10800724121975407
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 663662,
+          "totalBytes": 5992913,
+          "progress": 0.11074113707307282
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 696430,
+          "totalBytes": 5992913,
+          "progress": 0.1162089287797103
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 745582,
+          "totalBytes": 5992913,
+          "progress": 0.12441061633966653
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 778350,
+          "totalBytes": 5992913,
+          "progress": 0.12987840804630402
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 811118,
+          "totalBytes": 5992913,
+          "progress": 0.13534619975294152
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 843886,
+          "totalBytes": 5992913,
+          "progress": 0.140813991459579
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 876654,
+          "totalBytes": 5992913,
+          "progress": 0.14628178316621648
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 942190,
+          "totalBytes": 5992913,
+          "progress": 0.15721736657949148
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 991342,
+          "totalBytes": 5992913,
+          "progress": 0.1654190541394477
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 1056878,
+          "totalBytes": 5992913,
+          "progress": 0.17635463755272268
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 1089646,
+          "totalBytes": 5992913,
+          "progress": 0.18182242925936018
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 1171566,
+          "totalBytes": 5992913,
+          "progress": 0.1954919085259539
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 1204334,
+          "totalBytes": 5992913,
+          "progress": 0.2009597002325914
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 1253486,
+          "totalBytes": 5992913,
+          "progress": 0.20916138779254764
+        },
+        {
+          "state": "downloading",
+          "receivedBytes": 1269870,
+          "totalBytes": 5992913,
+          "progress": 0.21189528364586638
+        }
+      ],
+      "sampleCount": 80,
+      "actualSha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+      "expectedSha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+      "actualBytes": 5992913,
+      "expectedBytes": 5992913,
+      "installedComponents": [
+        "diarization-segmentation-3.0"
+      ],
+      "underPluginData": true
+    },
+    "tierAndRuntimeSwitchAreHostValidatedAndDoNotSilentlyDownload": {
+      "passed": true,
+      "selectedTier": "balanced",
+      "selectedRuntimeId": "whisper-cpp-cpu-unverified",
+      "installedArtifactCount": 1,
+      "beforeInstalledCount": 1,
+      "balancedTierState": "not_installed",
+      "runtimeOptionVerified": false
+    },
+    "hostRejectsUnknownTierOrRuntimeIds": {
+      "passed": true,
+      "tierError": "MEDIA_INVALID_INPUT",
+      "runtimeError": "MEDIA_INVALID_INPUT"
+    },
+    "smokeOnUninstalledBalancedTierIsClearlyNotInstalledNoProcess": {
+      "passed": true,
+      "errorCode": "MEDIA_NOT_INSTALLED"
+    },
+    "builtInLightSmokeTestRealRemotePasses": {
+      "passed": true,
+      "lastSmoke": {
+        "status": "passed",
+        "at": "2026-12-22T15:02:15.196Z",
+        "tierId": "light",
+        "runtimeId": null,
+        "diagnosticCode": null,
+        "outputSummary": "builtin-structure-tier",
+        "durationMs": 0
+      },
+      "runtimeState": "idle"
+    },
+    "realCleanupRemovesOnlyPluginOwnedArtifactAndPreservesMediaMemorySentinels": {
+      "passed": true,
+      "artifactStateAfterCleanup": "not_installed",
+      "artifactDirectoryExists": false,
+      "originalMediaExists": true,
+      "originalMediaUnchanged": true,
+      "memorySentinelExists": true,
+      "mediaDatabaseStillExists": true,
+      "memoryCountsBefore": {
+        "active": 0,
+        "candidate": 0,
+        "total": 0
+      },
+      "memoryCountsAfter": {
+        "active": 0,
+        "candidate": 0,
+        "total": 0
+      }
+    },
+    "realServiceDisposeCancelsInFlightDownloadAndRemovesPartial": {
+      "passed": true,
+      "observedState": "downloading",
+      "observedReceivedBytes": 135433,
+      "pinnedTotalBytes": 90592065,
+      "disposeProbeClosed": true,
+      "partialFileExists": false,
+      "artifactDirectoryExists": false
+    },
+    "hostStoppedCleanly": {
+      "passed": true
+    }
+  },
+  "failures": [],
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 3
+  },
+  "finishedAt": "2026-12-22T15:02:20.694Z",
+  "passed": true
+}

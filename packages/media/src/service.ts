@@ -43,6 +43,7 @@ import {
   type MediaProbeResult,
   type MediaReadInput,
   type MediaRuntimeStatus,
+  type MediaModelManifest,
   type MediaSearchInput,
   type MediaServiceCounts,
   type MediaServiceOptions,
@@ -65,6 +66,9 @@ import {
   type MediaStreamRow,
   type MediaTaskRow,
 } from './store.ts';
+import { MediaModelManager } from './models.ts';
+import { loadBuiltInMediaManifest } from './manifest.ts';
+import { defaultMediaFetch } from './downloader.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Small generic helpers
@@ -311,6 +315,7 @@ export class MediaService {
   private readonly clock: () => Date;
   private readonly ids: (prefix: string) => string;
   private readonly store: MediaStore | undefined;
+  private readonly modelManager: MediaModelManager;
   private readonly failureCode: MediaError['code'] | undefined;
   private readonly degraded = new Set<string>();
   private toolsRegistered = false;
@@ -342,6 +347,15 @@ export class MediaService {
     this.failureCode = failureCode;
     if (this.store === undefined) this.degraded.add(failureCode === 'MEDIA_MIGRATION_FAILED' ? 'store-migration-failed' : 'store-unavailable');
     this.typertRemote = Object.freeze({ service: this, serviceKey: 'copilotMedia', namespace: 'copilotMedia' });
+    const injected = this.dependencies;
+    const downloader = injected.downloader as unknown;
+    const fetchImpl = injected.fetch ?? (typeof downloader === 'function' ? downloader as MediaDependencies['fetch'] : (downloader as MediaDependencies['downloader'])?.fetch) ?? defaultMediaFetch;
+    const manifest = options.manifest ?? loadBuiltInMediaManifest();
+    this.modelManager = new MediaModelManager({
+      dataDir: this.dataDir, manifest, config: this.config,
+      hardware: injected.hardware, fetchImpl, clock: this.clock,
+      timers: injected.timers, runtimeSpawn: injected.runtime?.spawn, runtimeKillTree: injected.runtime?.killTree,
+    });
   }
 
   // ---- Host wiring coordination (not media domain rules) ----
@@ -350,11 +364,12 @@ export class MediaService {
   removeDegraded(reason: string): void { this.degraded.delete(reason); }
   setToolsRegistered(value: boolean): void { this.toolsRegistered = value; }
 
-  /** Close the SQLite handle and reject further work. Idempotent. */
-  close(): void {
-    if (this.closed) return;
+  /** Abort downloads, release runtime processes, clear timers and close the SQLite handle. Idempotent. */
+  close(): Promise<void> {
+    if (this.closed) return Promise.resolve();
     this.closed = true;
     try { this.store?.close(); } catch { /* already closed */ }
+    return this.modelManager.dispose();
   }
 
   private nowIso(): string {
@@ -686,7 +701,7 @@ export class MediaService {
       : store.getCounts();
     const features = {
       toolsRegistered: this.toolsRegistered, open: true, overview: true, search: false, read: false, inspect: false,
-      heavyAnalysis: false, runtimeManagement: false,
+      heavyAnalysis: false, runtimeManagement: true,
     } as const;
     const status: MediaServiceStatus = {
       contractVersion: MEDIA_CONTRACT_VERSION,
@@ -713,16 +728,17 @@ export class MediaService {
     }
     const degraded = new Set(this.degraded);
     if (hardware === null) degraded.add('hardware-probe-unavailable');
+    const modelStatus = this.modelManager.status(hardware);
+    const { modelStoreProblems, ...modelFields } = modelStatus;
+    for (const problem of modelStoreProblems) degraded.add(problem);
     const status: MediaRuntimeStatus = {
       contractVersion: MEDIA_CONTRACT_VERSION,
       generatedAt: this.nowIso(),
       schemaVersion: this.store?.schemaVersion ?? 0,
       ready: this.store !== undefined,
       degraded: [...degraded].sort(),
-      hardware,
-      models: { state: 'not_ready', activeModel: null, installedModels: [], message: MEDIA_MODEL_NOT_READY_MESSAGE },
-      capabilities: { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: false, modelDownload: false },
-      notice: 'Hardware facts are read-only runtime probes. No model was downloaded, loaded or run, and no credential or media content is shown here.',
+      ...modelFields,
+      notice: 'Hardware facts are read-only runtime probes. Models and runtimes are only stored under the plugin data directory after explicit confirmation, and are verified against pinned SHA-256 values before use. No media content or credential is shown here.',
     };
     return freezeDeep(status);
   }
@@ -731,6 +747,64 @@ export class MediaService {
   async status(): Promise<MediaRuntimeStatus> {
     // The gateway SRC signature requires a plain zero-parameter method; arguments still detect stray parameters.
     if (arguments.length > 0) throw invalid('media settings status does not accept parameters');
+    return this.getRuntimeStatus({});
+  }
+
+  // ---- Settings Remote intents. Every argument is validated by the Host; only pinned IDs are accepted. ----
+
+  async downloadArtifact(artifactId: string, confirmed: boolean): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 2) throw invalid('downloadArtifact requires exactly artifactId and confirmed');
+    if (typeof artifactId !== 'string' || artifactId.length === 0 || artifactId.length > 128) throw invalid('artifactId must be a bounded manifest id');
+    if (typeof confirmed !== 'boolean') throw invalid('confirmed must be boolean');
+    await this.modelManager.downloadArtifact(artifactId, confirmed);
+    return this.getRuntimeStatus({});
+  }
+
+  async retryDownload(artifactId: string, confirmed: boolean): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 2) throw invalid('retryDownload requires exactly artifactId and confirmed');
+    if (typeof artifactId !== 'string' || artifactId.length === 0 || artifactId.length > 128) throw invalid('artifactId must be a bounded manifest id');
+    if (typeof confirmed !== 'boolean') throw invalid('confirmed must be boolean');
+    await this.modelManager.retryDownload(artifactId, confirmed);
+    return this.getRuntimeStatus({});
+  }
+
+  async cancelDownload(artifactId: string): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 1) throw invalid('cancelDownload requires exactly artifactId');
+    if (typeof artifactId !== 'string' || artifactId.length === 0 || artifactId.length > 128) throw invalid('artifactId must be a bounded manifest id');
+    await this.modelManager.cancelDownload(artifactId);
+    return this.getRuntimeStatus({});
+  }
+
+  async selectTier(tierId: string): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 1) throw invalid('selectTier requires exactly tierId');
+    if (typeof tierId !== 'string' || tierId.length === 0 || tierId.length > 64) throw invalid('tierId must be a pinned tier id');
+    await this.modelManager.selectTier(tierId);
+    return this.getRuntimeStatus({});
+  }
+
+  async selectRuntime(runtimeId: string): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 1) throw invalid('selectRuntime requires exactly runtimeId');
+    if (typeof runtimeId !== 'string' || runtimeId.length === 0 || runtimeId.length > 128) throw invalid('runtimeId must be a pinned runtime id');
+    await this.modelManager.selectRuntime(runtimeId);
+    return this.getRuntimeStatus({});
+  }
+
+  async removeArtifact(artifactId: string): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 1) throw invalid('removeArtifact requires exactly artifactId');
+    if (typeof artifactId !== 'string' || artifactId.length === 0 || artifactId.length > 128) throw invalid('artifactId must be a bounded manifest id');
+    await this.modelManager.removeArtifact(artifactId);
+    return this.getRuntimeStatus({});
+  }
+
+  async removeAllArtifacts(): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 0) throw invalid('removeAllArtifacts does not accept parameters');
+    await this.modelManager.removeAllArtifacts();
+    return this.getRuntimeStatus({});
+  }
+
+  async runSmokeTest(): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 0) throw invalid('runSmokeTest does not accept parameters');
+    await this.modelManager.runSmokeTest();
     return this.getRuntimeStatus({});
   }
 
@@ -1154,13 +1228,22 @@ export class MediaService {
 }
 
 // The Typert Gateway reads these versioned markers from the service prototype in source mode.
-// Only the parameterless read-only status method is exposed to the Settings page.
+// Settings reads status and sends model-management intents through these direct endpoints. The Host validates
+// every argument before calling a domain operation; the client can never provide a URL, path or arbitrary command.
 Object.defineProperty(MediaService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
   configurable: true,
   value: Object.freeze({
     version: 1,
     methods: Object.freeze([
       Object.freeze({ method: 'status', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'downloadArtifact', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'retryDownload', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'cancelDownload', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'selectTier', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'selectRuntime', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'removeArtifact', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'removeAllArtifacts', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'runSmokeTest', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),
 });
