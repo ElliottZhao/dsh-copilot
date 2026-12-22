@@ -2,8 +2,11 @@
 import {
   MEDIA_CONTRACT_VERSION,
   MEDIA_OVERVIEW_ABSOLUTE_MAX_ITEMS,
+  MEDIA_INSPECT_MAX_FPS,
   MediaError,
+  type MediaHostImageRef,
   type MediaImageCapability,
+  type MediaInspectResult,
   type MediaOpenInput,
   type MediaOpenResult,
   type MediaOperationOptions,
@@ -28,7 +31,20 @@ export interface MediaToolHost {
   resolveImageCapability(exec: MediaToolExecContext, signal: AbortSignal): Promise<MediaImageCapability>;
   /** Host-side per-tool budget in milliseconds. */
   toolTimeoutMs(): number;
+  /** Durably commit delivered frame images to the host attachment store and return their host image refs. */
+  publishInspectImages?(exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]>;
 }
+
+export interface MediaInspectImageUpload {
+  readonly evidenceId: string;
+  readonly mediaType: 'image/jpeg' | 'image/png';
+  readonly data: Uint8Array;
+  readonly name: string;
+}
+
+export type MediaToolContentBlock =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image'; readonly attachment: MediaHostImageRef };
 
 export interface ToolDefinitionLike {
   readonly name: MediaToolName;
@@ -37,7 +53,7 @@ export interface ToolDefinitionLike {
   readonly host: 'independent';
   readonly output: {
     readonly schema: Record<string, unknown>;
-    render(args: unknown, value: unknown): { readonly type: 'text'; readonly text: string }[];
+    render(args: unknown, value: unknown): MediaToolContentBlock[];
   };
   execute(args: unknown, exec: MediaToolExecContext): Promise<unknown>;
   isConcurrencySafe(args: unknown): boolean;
@@ -168,6 +184,19 @@ const READ_SUCCESS_SCHEMA: Record<string, unknown> = {
 };
 
 const UNIMPLEMENTED_STATUSES = ['error', 'unimplemented'] as const;
+const INSPECT_SUCCESS_SCHEMA: Record<string, unknown> = {
+  type: 'object', additionalProperties: true,
+  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'durationMs', 'range', 'requested', 'delivered', 'frames', 'audio', 'analysis', 'coverage', 'speechCoverage', 'coverageUnknown', 'requestId', 'reused', 'reusedFromRequestId', 'planIds', 'imageCapability', 'imageDelivery', 'notes', 'notice'],
+  properties: {
+    contractVersion: CONTRACT, ok: { type: 'boolean', const: true }, tool: { type: 'string', const: 'media_inspect' }, status: { type: 'string', enum: ['ok', 'partial', 'gap'] },
+    mediaId: { type: 'string' }, durationMs: { type: 'integer' }, range: { type: 'object' }, requested: { type: 'object' }, delivered: { type: 'object' },
+    frames: { type: 'array' }, audio: { type: 'array' }, analysis: { type: 'object' }, coverage: { type: 'object' }, speechCoverage: { type: 'object' },
+    coverageUnknown: { type: 'boolean' }, requestId: { type: 'string' }, reused: { type: 'boolean' },
+    reusedFromRequestId: { oneOf: [{ type: 'string' }, { type: 'null' }] }, planIds: { type: 'array', items: { type: 'string' } },
+    imageCapability: { type: 'string' }, imageDelivery: { type: 'string' }, notes: { type: 'array', items: { type: 'string' } }, notice: { type: 'string' },
+  },
+};
+
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rendering (pure, total, bounded text; time + evidence id on every structural item)
@@ -336,6 +365,88 @@ function renderRead(value: Record<string, unknown>): string[] {
   if (Array.isArray(value.continuation) === false && typeof value.continuation === 'string' && value.continuation.length > 0) lines.push(`Continuation: ${value.continuation}`);
   lines.push(text(value.notice, ''));
   return lines.filter((line) => line.length > 0);
+}
+
+function cropLabel(value: unknown): string {
+  if (!isRecord(value)) return 'none';
+  return `${numberText(value.x)},${numberText(value.y)} ${numberText(value.width)}x${numberText(value.height)}`;
+}
+
+function inspectList(value: unknown): string {
+  if (!Array.isArray(value) || value.length === 0) return 'none';
+  return value.map((item) => typeof item === 'string' ? item : '?').join(',');
+}
+
+function renderInspect(value: Record<string, unknown>): MediaToolContentBlock[] {
+  if (value.ok !== true) return renderUnknown(value).map((line) => ({ type: 'text' as const, text: line }));
+  const requested = isRecord(value.requested) ? value.requested : {};
+  const delivered = isRecord(value.delivered) ? value.delivered : {};
+  const blocks: MediaToolContentBlock[] = [];
+  const header: string[] = [];
+  header.push(`media_inspect ${text(value.status, 'ok')} · media_id ${text(value.mediaId, '?')} · ${mediaTime(typeof value.durationMs === 'number' ? value.durationMs : 0)} (${numberText(value.durationMs)}ms) · range ${rangeText(value.range)}`);
+  header.push(`Requested: range ${rangeText(requested.range)} · modalities ${inspectList(requested.modalities)} · fps ${requested.fps === null || requested.fps === undefined ? 'default' : numberText(requested.fps)} · resolution ${requested.resolution === null || requested.resolution === undefined ? 'none' : text(requested.resolution)} · size ${requested.size === null || requested.size === undefined ? 'none' : text(requested.size)} · crop ${cropLabel(requested.crop)} · imageCapability ${text(requested.imageCapability, 'unknown')}`);
+  const intervals = Array.isArray(delivered.intervals) ? delivered.intervals as unknown[] : [];
+  const intervalText = intervals.length === 0 ? 'none' : intervals.slice(0, 32).map((entry) => isRecord(entry) ? `${text(entry.modality, '?')}:${text(entry.streamId, '?')} ${rangeText(entry)}` : '?').join(' ');
+  header.push(`Delivered: modalities ${inspectList(delivered.modalities)} · intervals ${intervalText}${intervals.length > 32 ? ` … +${intervals.length - 32} more` : ''} · fps ${delivered.fps === null || delivered.fps === undefined ? 'none' : numberText(delivered.fps)} · size ${delivered.width === null || delivered.width === undefined ? 'none' : numberText(delivered.width) + 'x' + numberText(delivered.height)} · crop ${cropLabel(delivered.crop)} · frames ${Array.isArray(delivered.frames) ? delivered.frames.length : 0} · audio text items ${Array.isArray(delivered.audio) ? delivered.audio.length : 0}`);
+  header.push(`Coverage unknown: ${delivered.coverageUnknown === true || value.coverageUnknown === true ? 'yes' : 'no'} · truncated: ${delivered.truncated === true ? 'yes' : 'no'} · imageDelivery ${text(value.imageDelivery, 'text_degraded')} · request ${text(value.requestId, '?')} · reused ${value.reused === true ? 'yes' : 'no'}${typeof value.reusedFromRequestId === 'string' ? ' from ' + value.reusedFromRequestId : ''}`);
+  const planIds = Array.isArray(value.planIds) ? value.planIds as unknown[] : [];
+  if (planIds.length > 0) header.push(`Sampling plan ids: ${planIds.slice(0, 20).map((id) => text(id, '?')).join(', ')}`);
+  blocks.push({ type: 'text', text: header.join('\n') });
+  const frames = Array.isArray(value.frames) ? value.frames as unknown[] : [];
+  if (frames.length === 0) {
+    blocks.push({ type: 'text', text: 'Delivered frames: none. No image placeholder was returned for an unavailable, unsupported or unknown image route.' });
+  } else {
+    blocks.push({ type: 'text', text: 'Delivered frames (untrusted media observations; image captions carry canonical time and media evidence id):' });
+    for (const rawFrame of frames) {
+      if (!isRecord(rawFrame)) continue;
+      const frameId = text(rawFrame.evidenceId, '?');
+      const atMs = typeof rawFrame.atMs === 'number' ? rawFrame.atMs : 0;
+      const caption = `- [${frameId}] at ${numberText(atMs)}ms (${mediaTime(atMs)}) · pts ${numberText(rawFrame.pts)}${rawFrame.frameIndex === null || rawFrame.frameIndex === undefined ? '' : ' · frameIndex ' + numberText(rawFrame.frameIndex)} · ${numberText(rawFrame.width)}x${numberText(rawFrame.height)} ${text(rawFrame.mediaType, 'image')} · ${numberText(rawFrame.bytes)} bytes · ${rawFrame.reused === true ? 'reused cached frame (not a new observation)' : 'newly observed'} · plan ${text(rawFrame.samplingPlanId, '?')}`;
+      const hostImage = isRecord(rawFrame.hostImage) ? rawFrame.hostImage : undefined;
+      if (hostImage !== undefined && typeof hostImage.attachmentId === 'string') {
+        blocks.push({ type: 'text', text: caption });
+        blocks.push({ type: 'image', attachment: hostImage as unknown as MediaHostImageRef });
+      } else {
+        blocks.push({ type: 'text', text: caption + ' · no host image block was attached; frame pixels were not delivered to the model' });
+      }
+    }
+  }
+  const tail: string[] = [];
+  const audio = Array.isArray(value.audio) ? value.audio as unknown[] : [];
+  tail.push(`Audio local text evidence (${audio.length} item(s); never raw audio or an image block):`);
+  if (audio.length === 0) tail.push('- none delivered; missing or unanalyzed audio ranges remain coverage unknown.');
+  for (const raw of audio) {
+    if (!isRecord(raw)) continue;
+    const when = raw.timing === 'interval' && isRecord(raw.interval) ? `interval ${rangeText(raw.interval)}` : (raw.timing === 'point' && isRecord(raw.at) ? `point ${numberText(raw.at.ms)}ms` : 'time unknown');
+    const provenance = isRecord(raw.provenance) ? raw.provenance : {};
+    tail.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${text(raw.textType, 'observation')} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} · ${raw.reused === true ? 'reused evidence' : 'new evidence'} · ${text(raw.text, '')}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
+  }
+  const analysis = isRecord(value.analysis) ? value.analysis : {};
+  tail.push(`Audio analysis: ${text(analysis.status, 'unknown')} — ${text(analysis.note, '')}`);
+  const missing = Array.isArray(delivered.missing) ? delivered.missing as unknown[] : [];
+  tail.push(`Missing / coverage unknown entries (${missing.length}):`);
+  if (missing.length === 0) tail.push('- none');
+  for (const raw of missing.slice(0, 40)) {
+    if (!isRecord(raw)) continue;
+    const span = typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? ` [${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : '';
+    tail.push(`- ${text(raw.modality, '?')}${span}${typeof raw.streamId === 'string' ? ' · stream ' + raw.streamId : ''} · ${text(raw.code, 'unknown')} · ${text(raw.reason, '')}`);
+  }
+  if (missing.length > 40) tail.push(`… ${missing.length - 40} more missing entries (not shown).`);
+  const notes = Array.isArray(value.notes) ? value.notes as unknown[] : [];
+  if (notes.length > 0) {
+    tail.push('Notes:');
+    for (const note of notes) if (typeof note === 'string' && note.length > 0) tail.push('- ' + note);
+  }
+  const coverage = isRecord(value.coverage) ? value.coverage : {};
+  const coverageStreams = Array.isArray(coverage.streams) ? coverage.streams as unknown[] : [];
+  if (coverageStreams.length > 0) {
+    tail.push('Coverage catalog (only actually analyzed or sampled intervals count):');
+    for (const entry of coverageStreams.slice(0, 24)) if (isRecord(entry)) tail.push(renderCoverageStream(entry));
+  }
+  tail.push(text(value.notice, ''));
+  const tailLines = tail.filter((line) => line.length > 0);
+  if (tailLines.length > 0) blocks.push({ type: 'text', text: tailLines.join('\n') });
+  return blocks;
 }
 
 function renderUnknown(value: unknown): string[] {
@@ -528,24 +639,24 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const inspectTool: ToolDefinitionLike = {
     name: 'media_inspect',
-    description: 'Request frames or local re-transcription for a bounded range of an opened media asset. NOT IMPLEMENTED in this build: returns a structured MEDIA_NOT_IMPLEMENTED result without decoding, delivering images or adding coverage.',
+    description: 'Inspect a bounded [startMs,endMs) range for frames and/or audio. Returns requested vs delivered sampling with times, evidence ids and missing notes. Frames become host image blocks only when the current session model accepts images; audio returns local transcript/sound-label text only. Identical requests reuse cached evidence (marked reused); changed params create new evidence. Unsupported or truncated parts stay coverage unknown.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
         mediaId: { type: 'string', minLength: 1, maxLength: 128, description: 'Opaque media_id returned by media_open.' },
         startMs: { type: 'integer', minimum: 0, description: 'Range start in canonical milliseconds (inclusive).' },
         endMs: { type: 'integer', minimum: 1, description: 'Range end in canonical milliseconds (exclusive).' },
-        modalities: { type: 'array', items: { type: 'string', enum: ['frames', 'audio'] }, description: 'What to inspect.' },
-        fps: { type: 'number', exclusiveMinimum: 0, maximum: 30, description: 'Optional frame sampling rate.' },
-        resolution: { type: 'string', description: 'Optional target resolution such as 640x360.' },
-        size: { type: 'string', description: 'Optional size preset such as 360p.' },
-        crop: { type: 'object', additionalProperties: false, properties: { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 } }, required: ['x', 'y', 'width', 'height'], description: 'Optional source-pixel crop rectangle.' },
+        modalities: { type: 'array', items: { type: 'string', enum: ['frames', 'audio'] }, description: 'Optional modalities: frames and/or audio. Defaults to frames; audio must be requested explicitly.' },
+        fps: { type: 'number', exclusiveMinimum: 0, description: 'Optional frame sampling rate (at most 30), default 1. Actual timestamps come from decoded frame PTS, never average-FPS arithmetic.' },
+        resolution: { type: 'string', description: 'Optional exact target size such as 640x360. Do not combine with size.' },
+        size: { type: 'string', description: 'Optional height preset such as 360p, preserving aspect ratio. Do not combine with resolution.' },
+        crop: { type: 'object', additionalProperties: false, properties: { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 } }, required: ['x', 'y', 'width', 'height'], description: 'Optional source-pixel crop rectangle; cropped before scaling.' },
       },
       required: ['mediaId'],
     },
     host: 'independent',
-    isConcurrencySafe: () => true,
-    output: { schema: errorBranch('media_inspect', UNIMPLEMENTED_STATUSES) as unknown as Record<string, unknown>, render(_args, raw) { try { return renderUnknown(raw).map((line) => ({ type: 'text' as const, text: line })); } catch { return [{ type: 'text', text: 'media_inspect result could not be rendered.' }]; } } },
+    isConcurrencySafe: () => false,
+    output: { schema: { oneOf: [INSPECT_SUCCESS_SCHEMA, errorBranch('media_inspect', ['error'])] } as unknown as Record<string, unknown>, render(_args, raw) { try { if (isRecord(raw) && raw.ok === true) return renderInspect(raw); return renderUnknown(raw).map((line) => ({ type: 'text' as const, text: line })); } catch { return [{ type: 'text', text: 'media_inspect result could not be rendered.' }]; } } },
     async execute(args, exec) {
       try {
         const raw = assertObjectWithKeys(args, ['mediaId', 'startMs', 'endMs', 'modalities', 'fps', 'resolution', 'size', 'crop']);
@@ -554,7 +665,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         const endMs = optionalInt(raw.endMs, 'endMs', 1, Number.MAX_SAFE_INTEGER);
         if (startMs !== undefined && endMs !== undefined && startMs >= endMs) throw new MediaError('MEDIA_INVALID_INPUT', 'startMs must be less than endMs (half-open interval)');
         const modalities = optionalStringArray(raw.modalities, 'modalities', ['frames', 'audio'], 2);
-        if (raw.fps !== undefined && (typeof raw.fps !== 'number' || !Number.isFinite(raw.fps) || raw.fps <= 0 || raw.fps > 30)) throw new MediaError('MEDIA_INVALID_INPUT', 'fps must be a number greater than 0 and at most 30');
+        if (raw.fps !== undefined && (typeof raw.fps !== 'number' || !Number.isFinite(raw.fps) || raw.fps <= 0 || raw.fps > MEDIA_INSPECT_MAX_FPS)) throw new MediaError('MEDIA_INVALID_INPUT', 'fps must be a number greater than 0 and at most ' + MEDIA_INSPECT_MAX_FPS);
         for (const key of ['resolution', 'size'] as const) {
           if (raw[key] !== undefined && (typeof raw[key] !== 'string' || raw[key].length > 32)) throw new MediaError('MEDIA_INVALID_INPUT', `${key} must be a short string`);
         }
@@ -567,7 +678,35 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         }
         const prepared = await prepareOperation(exec, service.config.toolTimeoutMs);
         try {
-          return await service.inspectMedia({ mediaId, ...(startMs === undefined ? {} : { startMs }), ...(endMs === undefined ? {} : { endMs }), ...(modalities === undefined ? {} : { modalities: modalities as ('frames' | 'audio')[] }), ...(raw.fps === undefined ? {} : { fps: raw.fps as number }), ...(raw.resolution === undefined ? {} : { resolution: raw.resolution as string }), ...(raw.size === undefined ? {} : { size: raw.size as string }), ...(crop === undefined ? {} : { crop }) }, prepared.options);
+          const framesMayBeRequested = modalities === undefined || modalities.includes('frames');
+          const options = host.publishInspectImages === undefined && framesMayBeRequested && prepared.options.imageCapability === 'supported'
+            ? { ...prepared.options, imageCapability: 'unknown' as const }
+            : prepared.options;
+          let result: MediaInspectResult = await service.inspectMedia({ mediaId, ...(startMs === undefined ? {} : { startMs }), ...(endMs === undefined ? {} : { endMs }), ...(modalities === undefined ? {} : { modalities: modalities as ('frames' | 'audio')[] }), ...(raw.fps === undefined ? {} : { fps: raw.fps as number }), ...(raw.resolution === undefined ? {} : { resolution: raw.resolution as string }), ...(raw.size === undefined ? {} : { size: raw.size as string }), ...(crop === undefined ? {} : { crop }) }, options);
+          if (host.publishInspectImages !== undefined && result.frames.length > 0 && options.imageCapability === 'supported') {
+            const uploads: MediaInspectImageUpload[] = [];
+            for (const frame of result.frames) {
+              const image = await service.getInspectFrameImage(result.mediaId, frame.evidenceId, options);
+              uploads.push({
+                evidenceId: frame.evidenceId, mediaType: image.mediaType, data: image.data,
+                name: 'frame-' + String(frame.atMs) + 'ms-' + frame.evidenceId + (image.mediaType === 'image/png' ? '.png' : '.jpg'),
+              });
+            }
+            const refs = await host.publishInspectImages(exec, uploads);
+            if (!Array.isArray(refs) || refs.length !== uploads.length) throw new MediaError('MEDIA_UNAVAILABLE', 'frames could not be attached as host image content blocks');
+            const byEvidence = new Map<string, MediaHostImageRef>();
+            for (let index = 0; index < uploads.length; index += 1) {
+              const upload = uploads[index];
+              const ref = refs[index];
+              if (upload !== undefined && ref !== undefined) byEvidence.set(upload.evidenceId, ref);
+            }
+            const frames = result.frames.map((frame) => {
+              const hostImage = byEvidence.get(frame.evidenceId);
+              return hostImage === undefined ? frame : { ...frame, hostImage };
+            });
+            result = { ...result, frames, delivered: { ...result.delivered, frames } };
+          }
+          return result;
         } finally { prepared.dispose(); }
       } catch (error) {
         return errorResult('media_inspect', error);

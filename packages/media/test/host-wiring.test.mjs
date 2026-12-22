@@ -52,9 +52,9 @@ test('plugin boots without optional host services: ctx.copilotMedia, one SQLite 
     const status = service.getStatus();
     assert.equal(status.contractVersion, 1);
     assert.equal(status.ready, true);
-    assert.equal(status.schemaVersion, 2);
+    assert.equal(status.schemaVersion, 3);
     assert.equal(status.features.toolsRegistered, false);
-    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: false, read: true, inspect: false, heavyAnalysis: false, runtimeManagement: true, speech: false });
+    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: false, read: true, inspect: true, heavyAnalysis: false, runtimeManagement: true, speech: false });
     for (const reason of ['missing-service:tools', 'missing-service:attachments', 'missing-service:llm']) assert.equal(status.degraded.includes(reason), true, `expected degraded ${reason}`);
     assert.equal(status.storage.singleFile, true);
     assert.equal(status.storage.journalMode, 'wal');
@@ -102,7 +102,7 @@ test('registers exactly the five media tools with supported schemas, writes only
     for (const tool of tools.getAll()) {
       assert.equal(tool.host, 'independent');
       assert.equal(typeof tool.description, 'string');
-      assert.ok(tool.description.length > 20 && tool.description.length < 400);
+      assert.ok(tool.description.length > 20 && tool.description.length < 600);
       assert.equal(tool.parameters.type, 'object');
       assert.equal(tool.parameters.additionalProperties, false);
       assert.equal(typeof tool.output.render, 'function');
@@ -112,9 +112,10 @@ test('registers exactly the five media tools with supported schemas, writes only
     assert.equal(tools.get('media_overview').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_search').isConcurrencySafe({}), true);
     assert.equal(tools.get('media_read').isConcurrencySafe({}), false);
-    assert.equal(tools.get('media_inspect').isConcurrencySafe({}), true);
-    for (const name of ['media_search', 'media_inspect']) assert.match(tools.get(name).description, /NOT IMPLEMENTED/);
+    assert.equal(tools.get('media_inspect').isConcurrencySafe({}), false);
+    assert.match(tools.get('media_search').description, /NOT IMPLEMENTED/);
     assert.doesNotMatch(tools.get('media_read').description, /NOT IMPLEMENTED/);
+    assert.doesNotMatch(tools.get('media_inspect').description, /NOT IMPLEMENTED/);
     const status = service.getStatus();
     assert.equal(status.features.toolsRegistered, true);
     assert.deepEqual(status.degraded, []);
@@ -220,19 +221,16 @@ test('host wiring authorizes current-turn user paths/attachments, maps tools to 
     assert.equal(ranged.structural.total, 1);
     assert.deepEqual(ranged.structural.items[0].interval, { startMs: 2000, endMs: 4000 }, 'range filtering selects overlapping evidence without rewriting its observed interval');
     assertToolOutputConforms(overviewTool, ranged);
-    // Search / inspect remain real registered tools with structured unimplemented results.
-    for (const [name, args] of [
-      ['media_search', { mediaId: opened.mediaId, query: 'hello' }],
-      ['media_inspect', { mediaId: opened.mediaId, startMs: 0, endMs: 1000, modalities: ['frames'], fps: 1 }],
-    ]) {
-      const tool = tools.get(name);
+    // Search remains a real registered tool with a structured unimplemented result.
+    {
+      const tool = tools.get('media_search');
       const before = mounted.service.getStatus().counts;
-      const result = await tool.execute(args, exec);
+      const result = await tool.execute({ mediaId: opened.mediaId, query: 'hello' }, exec);
       assert.equal(result.ok, false);
       assert.equal(result.status, 'unimplemented');
       assert.equal(result.error.code, 'MEDIA_NOT_IMPLEMENTED');
       assertToolOutputConforms(tool, result);
-      assert.match(renderText(tool, result, args), /not implemented in this build/i);
+      assert.match(renderText(tool, result, {}), /not implemented in this build/i);
       assert.deepEqual(mounted.service.getStatus().counts, before);
     }
     // media_read is implemented: it delivers time-sorted rows and records normalized requested/delivered.
@@ -362,13 +360,13 @@ test('Settings RPC is read-only: real hardware from the injected probe, model no
     const before = service.getStatus().counts;
     const status = await service.status();
     assert.equal(status.contractVersion, 1);
-    assert.equal(status.schemaVersion, 2);
+    assert.equal(status.schemaVersion, 3);
     assert.equal(status.ready, true);
     assert.equal(status.models.state, 'not_ready');
     assert.equal(status.models.activeModel, null);
     assert.deepEqual(status.models.installedModels, []);
-    assert.match(status.models.message, /No verified local speech or vision model/);
-    assert.deepEqual(status.capabilities, { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: false, modelDownload: true, runtimeManagement: true, smokeTest: true });
+    assert.match(status.models.message, /No verified local speech model/);
+    assert.deepEqual(status.capabilities, { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: true, modelDownload: true, runtimeManagement: true, smokeTest: true });
     assert.equal(status.speech.configured, false);
     assert.equal(status.speech.analyzerId, null);
     assert.ok(status.speech.routes.some((route) => route.status === 'not_shipped'));

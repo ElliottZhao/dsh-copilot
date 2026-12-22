@@ -586,18 +586,15 @@ test('media_overview enforces fixed item limits, range filtering, ordering and s
   }
 });
 
-test('search/inspect stay honest unimplemented results; read reports coverage gaps without a speech analyzer and validates inputs', async () => {
+test('search stays an honest unimplemented result; inspect validates inputs and read reports coverage gaps without a speech analyzer', async () => {
   const w = workspace();
   const probe = makeFakeProbe(audioProbeResult({ durationMs: 1200 }));
   const { service } = makeService({ dataDir: w.dataDir, probe, analyzers: [makeAudioAnalyzer()] });
   try {
     const opened = await service.openMedia({ path: w.wav }, auth([w.wav]));
     const before = service.getStatus().counts;
-    const results = [
-      await service.searchMedia({ mediaId: opened.mediaId, query: 'hello' }),
-      await service.inspectMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500, modalities: ['frames'], fps: 1 }),
-    ];
-    const expectedTools = ['media_search', 'media_inspect'];
+    const results = [await service.searchMedia({ mediaId: opened.mediaId, query: 'hello' })];
+    const expectedTools = ['media_search'];
     for (let i = 0; i < results.length; i += 1) {
       const result = results[i];
       assert.equal(result.contractVersion, 1);
@@ -709,7 +706,7 @@ test('schema migration failure and corrupted/unsupported versions degrade with s
     try {
       const freshStatus = fresh.getStatus();
       assert.equal(freshStatus.ready, true);
-      assert.equal(freshStatus.schemaVersion, 2);
+      assert.equal(freshStatus.schemaVersion, 3);
       assert.equal(freshStatus.storage.singleFile, true);
       assert.equal(freshStatus.storage.journalMode, 'wal');
       assert.equal(freshStatus.storage.backend, 'node:sqlite');

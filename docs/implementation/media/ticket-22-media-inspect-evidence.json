@@ -1,0 +1,669 @@
+{
+  "schemaVersion": 1,
+  "ticket": 22,
+  "spec": 16,
+  "kind": "dsh-copilot-media-inspect-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-22T15:58:32.791Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/ticket-22-media-inspect.mjs",
+    "modelInference": "none",
+    "networkUsed": false,
+    "ffmpeg": true
+  },
+  "checks": {
+    "cleanProfileInitialized": {
+      "passed": true,
+      "exitStatus": 0
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "package": "dsh-copilot"
+    },
+    "validationProbePluginInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "kind": "validation-only"
+    },
+    "composedProfileHasIndependentMediaRow": {
+      "passed": true
+    },
+    "realHostBooted": {
+      "passed": true
+    },
+    "exactlyFiveMediaToolsRegistered": {
+      "passed": true,
+      "mediaToolCount": 5,
+      "toolNames": [
+        "media_inspect",
+        "media_open",
+        "media_overview",
+        "media_read",
+        "media_search"
+      ],
+      "hostModes": {
+        "media_open": "independent",
+        "media_overview": "independent",
+        "media_search": "independent",
+        "media_read": "independent",
+        "media_inspect": "independent"
+      },
+      "concurrency": {
+        "media_open": false,
+        "media_overview": false,
+        "media_search": true,
+        "media_read": false,
+        "media_inspect": false
+      }
+    },
+    "toolConcurrencyDeclarationIsHonest": {
+      "passed": true,
+      "inspectConcurrency": false
+    },
+    "mediaServiceReadyWithInspectFeature": {
+      "passed": true,
+      "ready": true,
+      "schemaVersion": 3,
+      "features": {
+        "toolsRegistered": true,
+        "open": true,
+        "overview": true,
+        "search": false,
+        "read": true,
+        "inspect": true,
+        "heavyAnalysis": false,
+        "runtimeManagement": true,
+        "speech": false
+      },
+      "counts": {
+        "assets": 0,
+        "streams": 0,
+        "evidence": 0,
+        "coverage": 0,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "runtimeStatusShowsFrameInspectionCapability": {
+      "passed": true,
+      "capabilities": {
+        "lightProbe": true,
+        "lightStructural": true,
+        "speechRecognition": false,
+        "semanticSearch": false,
+        "frameInspection": true,
+        "modelDownload": true,
+        "runtimeManagement": true,
+        "smokeTest": true
+      },
+      "speechConfigured": false
+    },
+    "settingsClientModuleInBootHtml": {
+      "passed": true,
+      "htmlBytes": 53052
+    },
+    "liveSessionCreated": {
+      "passed": true
+    },
+    "sessionPromptAccepted": {
+      "passed": true,
+      "accepted": true
+    },
+    "liveAgentWithCurrentUserMessage": {
+      "passed": true,
+      "live": true
+    },
+    "realHostRouteResolvedThroughPublicLlmApi": {
+      "passed": true,
+      "route": {
+        "provider": "deepseek-official",
+        "model": "deepseek-flash"
+      },
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "infoError": null,
+      "expectedCapability": "supported"
+    },
+    "mediaOpenRealVideoFixture": {
+      "passed": true,
+      "durationMs": 1600,
+      "streamKinds": [
+        "video",
+        "audio"
+      ],
+      "video": [
+        {
+          "codec": "h264",
+          "width": 320,
+          "height": 180,
+          "timeBase": "1/10240",
+          "startPts": 0,
+          "originMs": 0,
+          "avgFrameRate": "10/1",
+          "rFrameRate": "10/1",
+          "vfr": false
+        }
+      ],
+      "analysisRuns": [
+        {
+          "id": "ffmpeg-silencedetect",
+          "status": "complete",
+          "evidenceCount": 1
+        },
+        {
+          "id": "ffmpeg-scene-detect",
+          "status": "complete",
+          "evidenceCount": 0
+        }
+      ],
+      "coverage": [
+        {
+          "kind": "video",
+          "status": "full",
+          "coveredMs": 1600
+        },
+        {
+          "kind": "audio",
+          "status": "full",
+          "coveredMs": 1600
+        }
+      ]
+    },
+    "mediaOpenLeaksNoPath": {
+      "passed": true
+    },
+    "mediaOpenLeavesNoInspectRequestOrSpeechJob": {
+      "passed": true,
+      "counts": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 1,
+        "coverage": 2,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "mediaInspectGatedByRealHostModelRoute": {
+      "passed": true,
+      "expectedCapability": "supported",
+      "resultImageCapability": "supported",
+      "status": "ok",
+      "imageDelivery": "images",
+      "imageCapabilityRequested": "supported",
+      "contentTypes": [
+        "text",
+        "text",
+        "text",
+        "image",
+        "text",
+        "image",
+        "text"
+      ]
+    },
+    "supportedRouteReturnsHostImageBlocksWithTimeAndEvidenceIds": {
+      "passed": true,
+      "frameCount": 2,
+      "imageBlockCount": 2,
+      "frameTimes": [
+        300,
+        800
+      ],
+      "framePts": [
+        3072,
+        8192
+      ],
+      "frameSize": [
+        [
+          80,
+          45
+        ],
+        [
+          80,
+          45
+        ]
+      ],
+      "evidenceIds": [
+        "evd_27de6f7e-67ad-4eb7-83eb-d318b40fd8cc",
+        "evd_3762c53f-d458-4331-b3e2-2933b02677e6"
+      ],
+      "captionHasTimeAndId": true,
+      "status": "ok",
+      "imageDelivery": "images",
+      "coverageUnknown": false,
+      "planIds": [
+        "plan_9dbe1aea-e74a-4dde-bf11-2bdf8185b5cb"
+      ],
+      "requested": {
+        "mediaId": "med_28b858ba-dc4b-4f17-8d11-3e2e09111a8a",
+        "range": {
+          "startMs": 300,
+          "endMs": 1300
+        },
+        "modalities": [
+          "frames"
+        ],
+        "fps": 2,
+        "resolution": "80x45",
+        "size": null,
+        "crop": {
+          "x": 40,
+          "y": 20,
+          "width": 160,
+          "height": 90
+        },
+        "imageCapability": "supported"
+      },
+      "delivered": {
+        "modalities": [
+          "frames"
+        ],
+        "intervals": [
+          {
+            "modality": "frames",
+            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "startMs": 300,
+            "endMs": 301
+          },
+          {
+            "modality": "frames",
+            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "startMs": 800,
+            "endMs": 801
+          }
+        ],
+        "fps": 2,
+        "width": 80,
+        "height": 45,
+        "crop": {
+          "x": 40,
+          "y": 20,
+          "width": 160,
+          "height": 90
+        },
+        "coverageUnknown": false,
+        "missingCount": 0
+      }
+    },
+    "identicalToolInspectIsMarkedReuseWithoutNewEvidenceOrCoverage": {
+      "passed": true,
+      "reused": true,
+      "reusedFromRequestIdPresent": true,
+      "frameCount": 2,
+      "imageBlockCount": 2,
+      "status": "ok"
+    },
+    "realHostFfmpegExtractionViaServiceSeamProducesFramesWithActualPtsAndEvidence": {
+      "passed": true,
+      "frameCount": 2,
+      "frameTimes": [
+        0,
+        1000
+      ],
+      "framePts": [
+        0,
+        10240
+      ],
+      "frameSizes": [
+        [
+          160,
+          90
+        ],
+        [
+          160,
+          90
+        ]
+      ],
+      "mediaTypes": [
+        "image/jpeg",
+        "image/jpeg"
+      ],
+      "evidenceIds": [
+        "evd_00399070-d029-4b5b-87e6-0877c95ac02f",
+        "evd_45dde3db-1407-46e6-9fe9-66695fa28116"
+      ],
+      "requested": {
+        "mediaId": "med_28b858ba-dc4b-4f17-8d11-3e2e09111a8a",
+        "range": {
+          "startMs": 0,
+          "endMs": 1200
+        },
+        "modalities": [
+          "frames"
+        ],
+        "fps": 1,
+        "resolution": "160x90",
+        "size": null,
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 180
+        },
+        "imageCapability": "supported"
+      },
+      "deliveredSummary": {
+        "modalities": [
+          "frames"
+        ],
+        "intervals": [
+          {
+            "modality": "frames",
+            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "startMs": 0,
+            "endMs": 1
+          },
+          {
+            "modality": "frames",
+            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "startMs": 1000,
+            "endMs": 1001
+          }
+        ],
+        "fps": 1,
+        "width": 160,
+        "height": 90,
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 180
+        },
+        "coverageUnknown": false,
+        "missing": []
+      },
+      "planIds": [
+        "plan_3a7754e5-2aea-4766-8bcf-a91ff6b4dae5"
+      ],
+      "countsBeforeDirect": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 3,
+        "coverage": 4,
+        "tasks": 0,
+        "requests": 2
+      }
+    },
+    "directInspectAddsFrameEvidenceAndSampledCoverageRecords": {
+      "passed": true,
+      "countsBeforeDirect": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 3,
+        "coverage": 4,
+        "tasks": 0,
+        "requests": 2
+      },
+      "countsAfterDirect1": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 5,
+        "coverage": 6,
+        "tasks": 0,
+        "requests": 3
+      }
+    },
+    "identicalDirectInspectReusesCacheAndEvidence": {
+      "passed": true,
+      "reused": true,
+      "reusedFromRequestIdPresent": true,
+      "evidenceIdsSame": true,
+      "countsAfterDirect1": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 5,
+        "coverage": 6,
+        "tasks": 0,
+        "requests": 3
+      },
+      "countsAfterDirect2": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 5,
+        "coverage": 6,
+        "tasks": 0,
+        "requests": 4
+      }
+    },
+    "changedInspectParamsReextractAndCreateNewEvidence": {
+      "passed": true,
+      "reused": false,
+      "deliveredFps": 2,
+      "frameCount": 2,
+      "newEvidenceIds": [
+        "evd_1d309436-15c5-46a5-bcb7-f936c2da70ce",
+        "evd_99bb4883-8f20-46e6-97d8-a37b228fbd8b"
+      ],
+      "countsAfterDirect2": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 5,
+        "coverage": 6,
+        "tasks": 0,
+        "requests": 4
+      },
+      "countsAfterChanged": {
+        "assets": 1,
+        "streams": 2,
+        "evidence": 7,
+        "coverage": 8,
+        "tasks": 0,
+        "requests": 5
+      }
+    },
+    "realSamplingPlansPersistedWithWindowFpsSizeCropBudgetAndReason": {
+      "passed": true,
+      "planCount": 3,
+      "framePlanCount": 3,
+      "executedFramePlan": {
+        "window": {
+          "startMs": 0,
+          "endMs": 1200
+        },
+        "fps": 1,
+        "width": 160,
+        "height": 90,
+        "crop": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 180
+        },
+        "budget": {
+          "maxFrames": 8,
+          "maxDurationMs": 30000,
+          "maxFramePixels": 2073600,
+          "maxTotalPixels": 16588800,
+          "maxFrameBytes": 2000000,
+          "maxAudioDurationMs": 15000,
+          "timeoutMs": 45000,
+          "plannedFrames": 2,
+          "targetPixels": 14400,
+          "plannedTotalPixels": 28800
+        },
+        "reason": "explicit media_inspect frames request",
+        "executed": true,
+        "paramsHash": "b18186fa63efd4b9dd0b280944877e23084627545d7162feeea2d905d36a2390"
+      },
+      "audioPlanPresent": false
+    },
+    "realInspectRequestRecordsNormalizeRequestedDeliveredAndReuse": {
+      "passed": true,
+      "requestRecordCount": 5,
+      "statuses": [
+        "delivered"
+      ],
+      "reusedCount": 2,
+      "deliveredRequest": {
+        "requested": {
+          "mediaId": "med_28b858ba-dc4b-4f17-8d11-3e2e09111a8a",
+          "range": {
+            "startMs": 0,
+            "endMs": 1200
+          },
+          "modalities": [
+            "frames"
+          ],
+          "fps": 1,
+          "resolution": "160x90",
+          "size": null,
+          "crop": {
+            "x": 0,
+            "y": 0,
+            "width": 320,
+            "height": 180
+          },
+          "imageCapability": "supported"
+        },
+        "deliveredModalities": [
+          "frames"
+        ],
+        "deliveredIntervals": [
+          {
+            "modality": "frames",
+            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "startMs": 0,
+            "endMs": 1
+          },
+          {
+            "modality": "frames",
+            "streamId": "str_e9cf44cc-f83d-4a88-bb07-dafa441f1d87",
+            "startMs": 1000,
+            "endMs": 1001
+          }
+        ],
+        "coverageUnknown": false,
+        "reused": false
+      }
+    },
+    "audioModalityReturnsOnlyLocalTextEvidenceAndNeverBinaryBlocks": {
+      "passed": true,
+      "status": "partial",
+      "analysisStatus": "not_configured",
+      "imageDelivery": "not_requested",
+      "frameCount": 0,
+      "contentTypes": [
+        "text",
+        "text",
+        "text"
+      ],
+      "audioItemCount": 1,
+      "audioModalities": [
+        "audio_event"
+      ],
+      "audioEvidenceIds": [
+        "evd_1ede8267-4fac-4153-916c-37068dd33031"
+      ],
+      "coverageUnknown": true,
+      "missingCodes": [
+        "audio_not_configured",
+        "audio_uncovered"
+      ],
+      "notesMentionLocalAnalyzer": true
+    },
+    "audioWithoutLocalAnalyzerIsSafeTextFallback": {
+      "passed": true,
+      "analysisStatus": "not_configured",
+      "coverageUnknown": true,
+      "missingCodes": [
+        "audio_not_configured",
+        "audio_uncovered"
+      ]
+    },
+    "repeatedAudioRequestReusesEvidenceAndStaysTextOnly": {
+      "passed": true,
+      "reused": true,
+      "audioItemCount": 1
+    },
+    "noInspectTempFilesRemainAfterHostStop": {
+      "passed": true,
+      "entries": 0
+    },
+    "noNewFfmpegOrFfprobeProcessesRemain": {
+      "passed": true,
+      "ffmpegBefore": 0,
+      "ffmpegAfter": 0,
+      "ffprobeBefore": 0,
+      "ffprobeAfter": 0
+    }
+  },
+  "failures": [],
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 3
+  },
+  "fixture": {
+    "bytes": 73675,
+    "sha256": "762a525c8a766fc17771e179c23bae69f39953bb65947929a1bfe0b9c05d327f",
+    "durationMs": 1600,
+    "container": "mov,mp4,m4a,3gp,3g2,mj2",
+    "streams": [
+      {
+        "kind": "video",
+        "codec": "h264",
+        "timeBase": "1/10240",
+        "startPts": 0,
+        "avgFrameRate": "10/1",
+        "rFrameRate": "10/1",
+        "width": 320,
+        "height": 180
+      },
+      {
+        "kind": "audio",
+        "codec": "aac",
+        "timeBase": "1/16000",
+        "startPts": 0,
+        "avgFrameRate": "0/0",
+        "rFrameRate": "0/0",
+        "width": null,
+        "height": null
+      }
+    ],
+    "kind": "generated deterministic 1.6s testsrc2 320x180@10fps + sine AAC fixture (ffmpeg 9.0.1)"
+  },
+  "realHostRouting": {
+    "route": {
+      "provider": "deepseek-official",
+      "model": "deepseek-flash"
+    },
+    "modelInfo": {
+      "inputModalities": [
+        "text",
+        "image"
+      ]
+    },
+    "infoError": null,
+    "expectedCapability": "supported",
+    "carriers": {
+      "requestHeader": {
+        "config": {
+          "provider": "deepseek-official",
+          "model": "deepseek-flash"
+        },
+        "provider": null,
+        "model": null
+      },
+      "requestContext": {
+        "provider": "deepseek-official",
+        "model": "deepseek-flash"
+      }
+    }
+  },
+  "finishedAt": "2026-12-22T15:58:49.670Z",
+  "passed": true,
+  "cleanup": {
+    "inspectTempEntriesAfterStop": 0,
+    "ffmpegProcessesBefore": 0,
+    "ffmpegProcessesAfter": 0,
+    "ffprobeProcessesBefore": 0,
+    "ffprobeProcessesAfter": 0,
+    "hostExited": true
+  }
+}

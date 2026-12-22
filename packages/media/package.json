@@ -42,7 +42,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm build && node --test",
     "verify:host": "node eval/real-dsh.mjs",
-    "verify:host:20": "node eval/ticket-20-asr-read.mjs"
+    "verify:host:20": "node eval/ticket-20-asr-read.mjs",
+    "verify:host:22": "node eval/ticket-22-media-inspect.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

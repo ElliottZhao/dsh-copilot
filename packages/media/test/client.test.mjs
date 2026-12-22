@@ -135,7 +135,7 @@ function statusFixture(overrides = {}) {
     recommendation: { tierId: 'balanced', rationaleCode: 'balanced-fits', reasons: [] },
     policy: { vramSafetyMarginBytes: 512 * MiB, minFreeDiskBytes: 1024 ** 3, idleTtlMs: 300000 },
     manifest: { schemaVersion: 1, artifactCount: 7, excludedCount: 5, notice: 'Pinned manifest.' },
-    capabilities: { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: false, modelDownload: true, runtimeManagement: true, smokeTest: true },
+    capabilities: { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: true, modelDownload: true, runtimeManagement: true, smokeTest: true },
     notice: 'Hardware facts are read-only.',
     ...overrides,
   };
