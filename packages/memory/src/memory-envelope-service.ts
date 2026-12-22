@@ -19,28 +19,41 @@ import {
   type MemoryEnvelopeStaleResult,
   type MemoryScope,
 } from './contracts.ts';
-import type { EnvelopeBlockRow, EnvelopeRow, MemoryLedger } from './ledger.ts';
+import type {
+  EnvelopeBlockRow,
+  EnvelopeRow,
+  EnvelopeSnapshotKey,
+  EnvelopeSourceKey,
+  MemoryLedger,
+} from './ledger.ts';
+import {
+  MAX_ENVELOPE_BLOCKS,
+  MAX_LOCATOR_CHARS,
+  MAX_MODEL_CHARS,
+  MAX_SOURCE_ID_CHARS,
+  MAX_SOURCE_LOCATOR_CHARS,
+  buildEnvelopeBlockRow,
+  buildEnvelopeRow,
+  computeSourceHash,
+  insertEnvelopeRecords,
+  type NormalizedEnvelopeBlock,
+} from './envelope-records.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { boundedText, containsSecretLikeText, hashText } from './safety.ts';
 import { purgeEnvelope } from './deletion.ts';
 import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
 import { nowIso } from './service-utils.ts';
 
-const MAX_ENVELOPE_BLOCKS = 32;
 const MAX_ENVELOPE_LIST_LIMIT = 100;
 const DEFAULT_ENVELOPE_LIST_LIMIT = 50;
-const MAX_SOURCE_ID_CHARS = 256;
-const MAX_SOURCE_LOCATOR_CHARS = 1024;
 const MAX_SOURCE_HASH_CHARS = 256;
 const MAX_SOURCE_TRUST_CHARS = 64;
-const MAX_LOCATOR_CHARS = 1024;
 const MAX_LANGUAGE_CHARS = 64;
 const MAX_ENVELOPE_FLAGS = 16;
 const MAX_FLAG_CHARS = 64;
 const MAX_DERIVATION_STEPS = 16;
 const MAX_STAGE_CHARS = 64;
 const MAX_TOOL_CHARS = 128;
-const MAX_MODEL_CHARS = 128;
 const MAX_VERSION_CHARS = 64;
 const MAX_PARAMS_HASH_CHARS = 128;
 const MAX_STALE_REASON_CHARS = 256;
@@ -184,30 +197,8 @@ function toEnvelope(ledger: MemoryLedger, row: EnvelopeRow): MemoryEnvelope {
   return deepFreeze(envelope);
 }
 
-export interface NormalizedEnvelopeBlock {
-  readonly content: string;
-  readonly locator: string;
-  readonly language?: string | undefined;
-  readonly occurredAt?: string | undefined;
-  readonly validFrom?: string | undefined;
-  readonly validTo?: string | undefined;
-  readonly sourceTrust: string;
-}
-
 function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();
-}
-
-export function computeSourceHash(blocks: readonly NormalizedEnvelopeBlock[]): string {
-  const canonical = blocks.map((block) => ({
-    content: block.content,
-    locator: block.locator,
-    ...(block.language === undefined ? {} : { language: block.language }),
-    ...(block.occurredAt === undefined ? {} : { occurredAt: block.occurredAt }),
-    ...(block.validFrom === undefined ? {} : { validFrom: block.validFrom }),
-    ...(block.validTo === undefined ? {} : { validTo: block.validTo }),
-  }));
-  return hashText(JSON.stringify(canonical));
 }
 
 function defaultTrustFor(sourceKind: MemoryEnvelopeSourceKind): string {
@@ -432,7 +423,7 @@ export async function ingestEnvelope(
   const sourceHash = input.sourceHash !== undefined ? input.sourceHash : computeSourceHash(normalizedBlocks);
   const completeness: MemoryEnvelopeCompleteness = input.completeness === 'partial' ? 'partial' : 'complete';
   const ledger = host.requireLedger();
-  const snapshotKey = {
+  const snapshotKey: EnvelopeSnapshotKey = {
     scopeType: scope.type,
     scopeId: scope.id,
     sourceKind: input.sourceKind,
@@ -447,7 +438,7 @@ export async function ingestEnvelope(
   const outcome: { readonly reused: boolean; readonly envelopeId: string } = ledger.transaction(() => {
     const raced = ledger.findActiveEnvelopeBySnapshot(snapshotKey);
     if (raced !== undefined) return { reused: true, envelopeId: raced.id };
-    const sourceKey = { scopeType: scope.type, scopeId: scope.id, sourceKind: input.sourceKind, sourceId };
+    const sourceKey: EnvelopeSourceKey = { scopeType: scope.type, scopeId: scope.id, sourceKind: input.sourceKind, sourceId };
     const previous = ledger.getLatestEnvelopeForSource(sourceKey);
     if (previous !== undefined) ledger.markSourceEnvelopesStale(sourceKey, 'newer_snapshot', createdAt);
     const envelopeId = host.newId('env');
@@ -464,51 +455,43 @@ export async function ingestEnvelope(
       if (wasTruncated) anyTruncated = true;
       remainingBudget -= content.length;
       const evidenceId = host.newId('ev');
-      blockRows.push({
+      blockRows.push(buildEnvelopeBlockRow({
         id: host.newId('blk'),
-        envelope_id: envelopeId,
+        envelopeId,
         ordinal,
         content,
-        content_hash: hashText(content),
+        contentHash: hashText(content),
         locator: block.locator,
         language: block.language ?? null,
-        occurred_at: block.occurredAt ?? null,
-        valid_from: block.validFrom ?? null,
-        valid_to: block.validTo ?? null,
-        source_trust: block.sourceTrust,
-        truncated: wasTruncated ? 1 : 0,
-        retention_status: 'active',
-        evidence_id: evidenceId,
-        created_at: createdAt,
-      });
+        occurredAt: block.occurredAt ?? null,
+        validFrom: block.validFrom ?? null,
+        validTo: block.validTo ?? null,
+        sourceTrust: block.sourceTrust,
+        truncated: wasTruncated,
+        evidenceId,
+        createdAt,
+      }));
     }
-    const envelopeRow: EnvelopeRow = {
+    const envelopeRow = buildEnvelopeRow({
       id: envelopeId,
-      schema_version: MEMORY_ENVELOPE_SCHEMA_VERSION,
-      source_kind: input.sourceKind,
-      source_id: sourceId,
-      source_locator: sourceLocator,
-      source_hash: sourceHash,
-      previous_envelope_id: previous?.id ?? null,
-      recorded_at: recordedAt,
-      occurred_at: occurredAt,
-      valid_from: validFrom,
-      valid_to: validTo,
-      source_trust: sourceTrust,
+      sourceKind: input.sourceKind,
+      sourceId,
+      sourceLocator,
+      sourceHash,
+      previousEnvelopeId: previous?.id ?? null,
+      recordedAt,
+      occurredAt,
+      validFrom,
+      validTo,
+      sourceTrust,
       sensitivity,
-      scope_type: scope.type,
-      scope_id: scope.id,
-      retention_status: 'active',
-      stale: 0,
-      stale_reason: null,
+      scope,
       completeness,
-      flags_json: JSON.stringify(flagsResult.value),
-      derivation_json: JSON.stringify(derivationResult.value),
-      truncated: anyTruncated ? 1 : 0,
-      created_at: createdAt,
-      updated_at: createdAt,
-    };
-    ledger.insertEnvelope(envelopeRow);
+      flags: flagsResult.value,
+      derivation: derivationResult.value,
+      truncated: anyTruncated,
+      createdAt,
+    });
     for (const block of blockRows) {
       ledger.insertEvidence({
         id: block.evidence_id,
@@ -528,8 +511,8 @@ export async function ingestEnvelope(
         retention_status: 'active',
         created_at: createdAt,
       });
-      ledger.insertEnvelopeBlock(block);
     }
+    insertEnvelopeRecords(ledger, envelopeRow, blockRows);
     return { reused: false, envelopeId };
   });
   const row = ledger.getEnvelope(outcome.envelopeId);

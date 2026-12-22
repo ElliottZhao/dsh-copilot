@@ -1,47 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
+import {
+  envelopeInput, makeEnvelopeService as makeService,
+} from '../test-support/envelope-fixtures.mjs';
 
 const DAY = 86_400_000;
-const T0 = '2026-05-01T12:00:00.000Z';
+
 const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' };
 const otherProject = { userId: 'owner', sessionId: 's3', projectId: 'proj-2', taskId: 's3:turn:1' };
 const otherUser = { userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 's-other:turn:1' };
-
-function makeService(config = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-envelope-retention-'));
-  const ledger = new MemoryLedger(join(dir, 'memory.sqlite'));
-  let now = Date.parse(T0);
-  let nextId = 0;
-  const service = new MemoryService(ledger, resolveMemoryConfig(config), {
-    clock: () => new Date(now),
-    idGenerator: (prefix = 'id') => `${prefix}-${++nextId}`,
-  });
-  return {
-    dir,
-    ledger,
-    service,
-    advance(ms) { now += ms; },
-    dispose() {
-      try { ledger.close(); } catch {}
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
-    },
-  };
-}
-
-function pageInput(overrides = {}) {
-  return {
-    schemaVersion: 1,
-    sourceKind: 'web_page',
-    sourceId: 'page-1',
-    sourceLocator: 'https://example.test/article',
-    chunks: [{ content: 'Alpha page content', locator: 'https://example.test/article#p1', language: 'en' }],
-    ...overrides,
-  };
-}
 
 async function rememberAndConfirm(h, content, evidenceRefs) {
   const remembered = await h.service.rememberCandidate({ kind: 'fact', content, scope: 'task', evidenceRefs }, caller);
@@ -56,7 +25,7 @@ test('runRetention expires envelope blocks and evidence after evidenceRetentionD
   try {
     const sourceFile = join(h.dir, 'source.txt');
     writeFileSync(sourceFile, 'original source untouched\n');
-    const ingested = await h.service.ingestEnvelope(pageInput({
+    const ingested = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'local_file', sourceId: 'file-1', sourceLocator: sourceFile,
       chunks: [
         { content: 'Local file block alpha', locator: `${sourceFile}#lines-1-2`, language: 'en' },
@@ -134,7 +103,7 @@ test('runRetention expires envelope blocks and evidence after evidenceRetentionD
 test('envelope retention is configurable, 0 disables it, zero-block envelopes expire metadata-only, and re-ingest after expiry creates a new version', async () => {
   const h = makeService({ evidenceRetentionDays: 5 });
   try {
-    const input = pageInput({
+    const input = envelopeInput({
       sourceId: 'same-page', sourceLocator: 'https://example.test/ephemeral',
       chunks: [{ content: 'Ephemeral page block', locator: 'https://example.test/ephemeral#p1' }],
     });
@@ -165,7 +134,7 @@ test('envelope retention is configurable, 0 disables it, zero-block envelopes ex
 
   const disabled = makeService({ evidenceRetentionDays: 0 });
   try {
-    const kept = await disabled.service.ingestEnvelope(pageInput({ sourceId: 'retained-page' }), caller);
+    const kept = await disabled.service.ingestEnvelope(envelopeInput({ sourceId: 'retained-page' }), caller);
     assert.equal(kept.ok, true, JSON.stringify(kept));
     disabled.advance(400 * DAY);
     const report = await disabled.service.runRetention();
@@ -181,7 +150,7 @@ test('envelope retention is configurable, 0 disables it, zero-block envelopes ex
 
   const empty = makeService();
   try {
-    const ingested = await empty.service.ingestEnvelope(pageInput({ sourceId: 'empty-page', chunks: [] }), caller);
+    const ingested = await empty.service.ingestEnvelope(envelopeInput({ sourceId: 'empty-page', chunks: [] }), caller);
     assert.equal(ingested.ok, true, JSON.stringify(ingested));
     assert.equal(ingested.envelope.blocks.length, 0);
     assert.deepEqual(ingested.envelope.evidenceIds, []);
@@ -200,7 +169,7 @@ test('forgetting commitments cascades unreferenced envelope blocks and orphan en
   try {
     const sourceFile = join(h.dir, 'shared-source.txt');
     writeFileSync(sourceFile, 'local source for shared envelope\n');
-    const shared = await h.service.ingestEnvelope(pageInput({
+    const shared = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'local_file', sourceId: 'shared-file', sourceLocator: sourceFile,
       chunks: [
         { content: 'Shared envelope block one', locator: `${sourceFile}#one` },
@@ -259,7 +228,7 @@ test('forgetting commitments cascades unreferenced envelope blocks and orphan en
 
     const orphanFile = join(h.dir, 'orphan-source.txt');
     writeFileSync(orphanFile, 'orphan source content\n');
-    const orphan = await h.service.ingestEnvelope(pageInput({
+    const orphan = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'local_file', sourceId: 'orphan-file', sourceLocator: orphanFile,
       chunks: [{ content: 'Orphan envelope block', locator: `${orphanFile}#one` }],
     }), caller);
@@ -281,7 +250,7 @@ test('forgetEnvelope removes an unreferenced envelope, its blocks, evidence and 
   try {
     const sourceFile = join(h.dir, 'forget-source.txt');
     writeFileSync(sourceFile, 'forgotten source stays\n');
-    const created = await h.service.ingestEnvelope(pageInput({
+    const created = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'local_file', sourceId: 'forget-file', sourceLocator: sourceFile,
       chunks: [
         { content: 'Forget envelope first block', locator: `${sourceFile}#one`, language: 'en' },
@@ -338,7 +307,7 @@ test('forgetEnvelope removes an unreferenced envelope, its blocks, evidence and 
     assert.equal(repeated.deleted, false);
     assert.equal((await h.service.listExportCopies()).length, 2);
 
-    const empty = await h.service.ingestEnvelope(pageInput({ sourceId: 'empty-forget', chunks: [] }), caller);
+    const empty = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'empty-forget', chunks: [] }), caller);
     assert.equal(empty.ok, true, JSON.stringify(empty));
     const emptyForgotten = await h.service.forgetEnvelope(empty.envelope.id, caller);
     assert.equal(emptyForgotten.ok, true, JSON.stringify(emptyForgotten));
@@ -353,7 +322,7 @@ test('forgetEnvelope removes an unreferenced envelope, its blocks, evidence and 
 test('forgetEnvelope refuses while any envelope evidence is referenced by a commitment and makes zero partial deletions', async () => {
   const h = makeService();
   try {
-    const created = await h.service.ingestEnvelope(pageInput({
+    const created = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'web_page', sourceId: 'referenced-env', sourceLocator: 'https://example.test/referenced',
       chunks: [
         { content: 'Referenced envelope first block', locator: 'https://example.test/referenced#1' },
@@ -404,5 +373,68 @@ test('forgetEnvelope refuses while any envelope evidence is referenced by a comm
       assert.equal(serialized.includes('Referenced envelope second block'), false);
       for (const evidenceId of env.evidenceIds) assert.equal(serialized.includes(evidenceId), false);
     }
+  } finally { h.dispose(); }
+});
+test('re-ingesting a full snapshot after forget cascade-removed one block creates a new complete version', async () => {
+  const h = makeService();
+  try {
+    const snapshot = envelopeInput({
+      sourceKind: 'web_page',
+      sourceId: 'partially-forgotten-page',
+      sourceLocator: 'https://example.test/partially-forgotten',
+      chunks: [
+        { content: 'Snapshot block A cited by a commitment', locator: 'https://example.test/partially-forgotten#a' },
+        { content: 'Snapshot block B stays in the shared envelope', locator: 'https://example.test/partially-forgotten#b' },
+      ],
+    });
+    const first = await h.service.ingestEnvelope(snapshot, caller);
+    assert.equal(first.ok, true, JSON.stringify(first));
+    const original = first.envelope;
+    const [evidenceA, evidenceB] = original.evidenceIds;
+    const commitment = await h.service.rememberCandidate({
+      kind: 'fact', content: 'Commitment citing snapshot block A', scope: 'task', evidenceRefs: [evidenceA],
+    }, caller);
+    assert.equal(commitment.accepted, true, JSON.stringify(commitment));
+    const forgotten = await h.service.forget(commitment.record.id, 'forget the block A commitment', caller, 'task');
+    assert.equal(forgotten.ok, true, JSON.stringify(forgotten));
+    assert.equal(forgotten.counts.envelopeBlocks, 1);
+    assert.equal(forgotten.counts.envelopes, 0, 'the shared envelope survives with block B');
+    const partial = await h.service.getEnvelope(original.id, caller);
+    assert.ok(partial);
+    assert.equal(partial.blocks.length, 1);
+    assert.deepEqual(partial.evidenceIds, [evidenceB]);
+    assert.equal(await h.service.getEvidence(evidenceA, caller, { scope: 'task' }), undefined);
+
+    h.advance(DAY);
+    const reingested = await h.service.ingestEnvelope(snapshot, caller);
+    assert.equal(reingested.ok, true, JSON.stringify(reingested));
+    assert.equal(reingested.reused, false, 'a partially cascade-deleted envelope cannot satisfy the full snapshot');
+    assert.notEqual(reingested.envelope.id, original.id);
+    assert.equal(reingested.envelope.previousEnvelopeId, original.id);
+    assert.equal(reingested.envelope.stale, false);
+    assert.equal(reingested.envelope.sourceHash, original.sourceHash, 'the same full snapshot keeps the same source hash');
+    assert.deepEqual(reingested.envelope.blocks.map((block) => block.content), [
+      'Snapshot block A cited by a commitment', 'Snapshot block B stays in the shared envelope',
+    ]);
+    assert.equal(reingested.envelope.blocks.length, 2);
+    assert.equal(reingested.envelope.blocks.some((block) => block.evidenceId === evidenceB), false,
+      'the new version receives fresh evidence ids for every block');
+    assert.equal(new Set(reingested.envelope.evidenceIds).size, 2);
+    assert.equal(reingested.envelope.evidenceIds.includes(evidenceA), false);
+    for (const block of reingested.envelope.blocks) {
+      const evidence = await h.service.getEvidence(block.evidenceId, caller, { scope: 'task' });
+      assert.ok(evidence, 'each block of the new version has readable evidence');
+      assert.equal(evidence.excerpt, block.content);
+    }
+    const old = await h.service.getEnvelope(original.id, caller);
+    assert.equal(old.stale, true, 'the surviving envelope with a missing block is no longer a reusable current snapshot');
+    assert.equal(old.staleReason, 'evidence_forgotten');
+    assert.equal(old.blocks.length, 1);
+    assert.deepEqual(old.evidenceIds, [evidenceB]);
+
+    const duplicate = await h.service.ingestEnvelope(snapshot, caller);
+    assert.equal(duplicate.ok, true, JSON.stringify(duplicate));
+    assert.equal(duplicate.reused, true);
+    assert.equal(duplicate.envelope.id, reingested.envelope.id);
   } finally { h.dispose(); }
 });

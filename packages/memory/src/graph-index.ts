@@ -268,24 +268,39 @@ export class GraphIndex {
     });
   }
 
-  /** Hard-delete helper: remove incident derived edges, explicit relations and evidence edges. */
-  purgeCommitment(commitmentId: string, evidenceIds: readonly string[] = []): { edges: number; relations: number; warnings: string[] } {
+  private deleteIncidentNodeReferences(nodeIds: readonly string[]): { edges: number; relations: number } {
+    let edges = 0;
+    let relations = 0;
+    for (const node of nodeIds) {
+      edges += Number(this.db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(node, node).changes);
+      relations += Number(this.db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(node, node).changes);
+    }
+    return { edges, relations };
+  }
+
+  private invalidatePurgedGraph(nodeIds: readonly string[]): { edges: number; relations: number; warnings: string[] } {
     const warnings: string[] = [];
     let edges = 0;
     let relations = 0;
     try {
-      edges += Number(this.db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(commitmentId, commitmentId).changes);
-      relations += Number(this.db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(commitmentId, commitmentId).changes);
-      for (const evidenceId of evidenceIds) {
-        const node = 'evidence:' + evidenceId;
-        edges += Number(this.db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(node, node).changes);
-        relations += Number(this.db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(node, node).changes);
-      }
+      const deleted = this.deleteIncidentNodeReferences(nodeIds);
+      edges += deleted.edges;
+      relations += deleted.relations;
       this.db.prepare("DELETE FROM graph_meta WHERE key = 'signature'").run();
     } catch {
       warnings.push('graph-purge-failed');
     }
     return { edges, relations, warnings };
+  }
+
+  /** Hard-delete helper: remove incident derived edges, explicit relations and evidence edges. */
+  purgeCommitment(commitmentId: string, evidenceIds: readonly string[] = []): { edges: number; relations: number; warnings: string[] } {
+    return this.invalidatePurgedGraph([commitmentId, ...evidenceIds.map((id) => 'evidence:' + id)]);
+  }
+
+  /** Hard-delete helper for evidence removed without a commitment: remove its graph nodes only. */
+  purgeEvidence(evidenceIds: readonly string[]): { edges: number; relations: number; warnings: string[] } {
+    return this.invalidatePurgedGraph(evidenceIds.map((id) => 'evidence:' + id));
   }
 
   /** Bounded breadth-first expansion with relation filter, depth budget and visited-set cycle detection. */

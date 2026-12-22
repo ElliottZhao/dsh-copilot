@@ -1,50 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
 import { openRawDb } from '../test-support/db-faults.mjs';
 import {
   cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
 } from '../test-support/harness.mjs';
-
-const T0 = '2026-05-01T12:00:00.000Z';
-
-function makeService(config = {}, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-envelope-'));
-  const ledger = new MemoryLedger(join(dir, 'memory.sqlite'));
-  let now = new Date(T0);
-  let nextId = 0;
-  const idGenerator = options.idGenerator ?? ((prefix = 'id') => `${prefix}-${++nextId}`);
-  const clock = options.clock ?? (() => now);
-  const service = new MemoryService(ledger, resolveMemoryConfig(config), { clock, idGenerator });
-  return {
-    dir,
-    file: join(dir, 'memory.sqlite'),
-    ledger,
-    service,
-    setNow(value) { now = new Date(value); },
-    dispose() {
-      try { ledger.close(); } catch {}
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
-    },
-  };
-}
+import {
+  ENVELOPE_T0 as T0, envelopeInput, makeEnvelopeService as makeService,
+} from '../test-support/envelope-fixtures.mjs';
 
 const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' };
-
-function pageInput(overrides = {}) {
-  return {
-    schemaVersion: 1,
-    sourceKind: 'web_page',
-    sourceId: 'page-1',
-    sourceLocator: 'https://example.test/article',
-    chunks: [{ content: 'Alpha page content', locator: 'https://example.test/article#p1', language: 'en' }],
-    ...overrides,
-  };
-}
 
 test('ingestEnvelope persists an immutable envelope DTO readable by getEnvelope and listEnvelopes', async () => {
   const h = makeService();
@@ -52,7 +18,7 @@ test('ingestEnvelope persists an immutable envelope DTO readable by getEnvelope 
     assert.equal(typeof h.service.ingestEnvelope, 'function');
     assert.equal(typeof h.service.getEnvelope, 'function');
     assert.equal(typeof h.service.listEnvelopes, 'function');
-    const result = await h.service.ingestEnvelope(pageInput({
+    const result = await h.service.ingestEnvelope(envelopeInput({
       chunks: [{ content: '  Alpha   page\ncontent  ', locator: 'https://example.test/article#p1', language: 'en' }],
     }), caller);
     assert.equal(result.ok, true, JSON.stringify(result));
@@ -103,29 +69,29 @@ test('ingestEnvelope persists an immutable envelope DTO readable by getEnvelope 
 test('default envelope scope prefers task then session, explicit task/session bind to host ids, and unconfirmed project/user scopes fail closed', async () => {
   const h = makeService();
   try {
-    const noScope = await h.service.ingestEnvelope(pageInput(), caller);
+    const noScope = await h.service.ingestEnvelope(envelopeInput(), caller);
     assert.equal(noScope.ok, true, JSON.stringify(noScope));
     assert.deepEqual(noScope.envelope.scope, { type: 'task', id: caller.taskId });
     const sessionOnlyCaller = { userId: 'owner', sessionId: 'session-only' };
-    const sessionOnly = await h.service.ingestEnvelope(pageInput({ sourceId: 'session-default' }), sessionOnlyCaller);
+    const sessionOnly = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'session-default' }), sessionOnlyCaller);
     assert.equal(sessionOnly.ok, true, JSON.stringify(sessionOnly));
     assert.deepEqual(sessionOnly.envelope.scope, { type: 'session', id: 'session-only' });
-    await expectRejected(h, pageInput({ sourceId: 'unscoped-default' }), 'MEMORY_SCOPE_UNAVAILABLE', { userId: 'owner', projectId: 'proj-1' });
-    const sessionExplicit = await h.service.ingestEnvelope(pageInput({ sourceId: 'session-explicit', scope: 'session' }), sessionOnlyCaller);
+    await expectRejected(h, envelopeInput({ sourceId: 'unscoped-default' }), 'MEMORY_SCOPE_UNAVAILABLE', { userId: 'owner', projectId: 'proj-1' });
+    const sessionExplicit = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'session-explicit', scope: 'session' }), sessionOnlyCaller);
     assert.equal(sessionExplicit.ok, true, JSON.stringify(sessionExplicit));
     assert.deepEqual(sessionExplicit.envelope.scope, { type: 'session', id: 'session-only' });
-    const taskExplicit = await h.service.ingestEnvelope(pageInput({ sourceId: 'task-explicit', scope: { type: 'task', id: caller.taskId } }), caller);
+    const taskExplicit = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'task-explicit', scope: { type: 'task', id: caller.taskId } }), caller);
     assert.equal(taskExplicit.ok, true, JSON.stringify(taskExplicit));
-    await expectRejected(h, pageInput({ sourceId: 'bad-id', scope: { type: 'task', id: 'someone-else-task' } }), 'MEMORY_SCOPE_INVALID');
-    await expectRejected(h, pageInput({ sourceId: 'bad-session', scope: { type: 'session', id: 'not-my-session' } }), 'MEMORY_SCOPE_INVALID');
-    await expectRejected(h, pageInput({ sourceId: 'bad-scope-shape', scope: { type: 'task', extra: true } }), 'MEMORY_INVALID_INPUT');
-    await expectRejected(h, pageInput({ sourceId: 'bad-confirm-type', scopeConfirmed: 'yes' }), 'MEMORY_INVALID_INPUT');
-    await expectRejected(h, pageInput({ sourceId: 'project-unconfirmed', scope: 'project' }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
-    await expectRejected(h, pageInput({ sourceId: 'project-false', scope: 'project', scopeConfirmed: false }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
-    await expectRejected(h, pageInput({ sourceId: 'user-unconfirmed', scope: 'user' }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
-    await expectRejected(h, pageInput({ sourceId: 'user-false', scope: { type: 'user', id: 'owner' }, scopeConfirmed: false }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
-    await expectRejected(h, pageInput({ sourceId: 'project-wrong-id', scope: { type: 'project', id: 'other-project' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
-    await expectRejected(h, pageInput({ sourceId: 'user-wrong-id', scope: { type: 'user', id: 'other-user' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
+    await expectRejected(h, envelopeInput({ sourceId: 'bad-id', scope: { type: 'task', id: 'someone-else-task' } }), 'MEMORY_SCOPE_INVALID');
+    await expectRejected(h, envelopeInput({ sourceId: 'bad-session', scope: { type: 'session', id: 'not-my-session' } }), 'MEMORY_SCOPE_INVALID');
+    await expectRejected(h, envelopeInput({ sourceId: 'bad-scope-shape', scope: { type: 'task', extra: true } }), 'MEMORY_INVALID_INPUT');
+    await expectRejected(h, envelopeInput({ sourceId: 'bad-confirm-type', scopeConfirmed: 'yes' }), 'MEMORY_INVALID_INPUT');
+    await expectRejected(h, envelopeInput({ sourceId: 'project-unconfirmed', scope: 'project' }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
+    await expectRejected(h, envelopeInput({ sourceId: 'project-false', scope: 'project', scopeConfirmed: false }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
+    await expectRejected(h, envelopeInput({ sourceId: 'user-unconfirmed', scope: 'user' }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
+    await expectRejected(h, envelopeInput({ sourceId: 'user-false', scope: { type: 'user', id: 'owner' }, scopeConfirmed: false }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
+    await expectRejected(h, envelopeInput({ sourceId: 'project-wrong-id', scope: { type: 'project', id: 'other-project' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
+    await expectRejected(h, envelopeInput({ sourceId: 'user-wrong-id', scope: { type: 'user', id: 'other-user' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
    assert.equal(await h.service.getEnvelope(noScope.envelope.id, sessionOnlyCaller), undefined, 'task-scoped envelope is not visible from a session-only caller');
     assert.equal((await h.service.getEnvelope(sessionOnly.envelope.id, sessionOnlyCaller))?.id, sessionOnly.envelope.id);
     assert.equal((await h.service.getEnvelope(sessionOnly.envelope.id, { userId: 'other', sessionId: 'session-only' }))?.id, sessionOnly.envelope.id, 'session scope follows host-resolved session visibility');
@@ -136,13 +102,13 @@ test('default envelope scope prefers task then session, explicit task/session bi
 test('listEnvelopes is scoped, filterable, newest-first and bounded by limit', async () => {
   const h = makeService();
   try {
-    const pageA = await h.service.ingestEnvelope(pageInput({ sourceId: 'page-a', sourceLocator: 'https://example.test/a', chunks: [] }), caller);
+    const pageA = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'page-a', sourceLocator: 'https://example.test/a', chunks: [] }), caller);
     h.setNow('2026-05-01T12:00:01.000Z');
-    const pageB = await h.service.ingestEnvelope(pageInput({ sourceId: 'page-b', sourceLocator: 'https://example.test/b', chunks: [] }), caller);
+    const pageB = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'page-b', sourceLocator: 'https://example.test/b', chunks: [] }), caller);
     h.setNow('2026-05-01T12:00:02.000Z');
-    const audio = await h.service.ingestEnvelope(pageInput({ sourceKind: 'audio', sourceId: 'audio-a', sourceLocator: 'source://audio/a', chunks: [] }), caller);
+    const audio = await h.service.ingestEnvelope(envelopeInput({ sourceKind: 'audio', sourceId: 'audio-a', sourceLocator: 'source://audio/a', chunks: [] }), caller);
     h.setNow('2026-05-01T12:00:03.000Z');
-    const session = await h.service.ingestEnvelope(pageInput({ sourceId: 'session-page', scope: 'session', chunks: [] }), caller);
+    const session = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'session-page', scope: 'session', chunks: [] }), caller);
     assert.equal(pageA.ok && pageB.ok && audio.ok && session.ok, true);
     const taskCaller = { userId: 'owner', taskId: caller.taskId };
     const allForTask = await h.service.listEnvelopes(taskCaller);
@@ -162,7 +128,7 @@ test('listEnvelopes is scoped, filterable, newest-first and bounded by limit', a
     try {
       const ids = [];
       for (let index = 0; index < 105; index += 1) {
-        const added = await fresh.service.ingestEnvelope(pageInput({ sourceId: `bulk-${index}`, sourceLocator: `https://example.test/${index}`, chunks: [] }), caller);
+        const added = await fresh.service.ingestEnvelope(envelopeInput({ sourceId: `bulk-${index}`, sourceLocator: `https://example.test/${index}`, chunks: [] }), caller);
         assert.equal(added.ok, true);
         ids.push(added.envelope.id);
       }
@@ -191,7 +157,7 @@ test('envelope, block and evidence writes roll back together when a mid-transact
   const idGenerator = (prefix = 'id') => prefix === 'ev' ? 'duplicate' : `${prefix}-${++counter}`;
   const h = makeService({}, { idGenerator });
   try {
-    const outcome = await h.service.ingestEnvelope(pageInput({
+    const outcome = await h.service.ingestEnvelope(envelopeInput({
       chunks: [{ content: 'first block' }, { content: 'second block' }],
     }), caller).then(() => ({ ok: true }), (error) => ({ ok: false, error }));
     assert.equal(outcome.ok, false);
@@ -240,7 +206,7 @@ test('a v8 ledger migrates to v9, keeps old evidence and commitments readable an
       assert.equal(oldEvidence.excerpt, 'pre-v9 preference marker');
       assert.equal(oldEvidence.envelopeId, undefined);
       assert.deepEqual(await service.listEnvelopes(caller), [], 'old evidence is not fabricated into envelopes');
-      const ingested = await service.ingestEnvelope(pageInput({ chunks: [{ content: 'post migration envelope' }] }), caller);
+      const ingested = await service.ingestEnvelope(envelopeInput({ chunks: [{ content: 'post migration envelope' }] }), caller);
       assert.equal(ingested.ok, true, JSON.stringify(ingested));
       envelopeId = ingested.envelope.id;
     } finally { migrated.close(); }
@@ -292,7 +258,7 @@ test('a failed v9 migration rolls back to v8 and makes envelope writes fail with
       assert.equal(after.prepare("SELECT name FROM sqlite_master WHERE name = 'idx_memory_envelopes_scope'").get(), undefined, 'partially created v9 indexes roll back');
     } finally { after.close(); }
     const unavailable = new MemoryService(undefined, resolveMemoryConfig({}), { ledgerFailureCode: 'MEMORY_MIGRATION_FAILED' });
-    await assert.rejects(() => unavailable.ingestEnvelope(pageInput(), caller), (caught) => caught.code === 'MEMORY_MIGRATION_FAILED');
+    await assert.rejects(() => unavailable.ingestEnvelope(envelopeInput(), caller), (caught) => caught.code === 'MEMORY_MIGRATION_FAILED');
     assert.equal(unavailable.getStatus().storage.failureCode, 'MEMORY_MIGRATION_FAILED');
   } finally { h.dispose(); }
 });
@@ -309,7 +275,7 @@ test('the host ctx.copilotMemory service exposes explicit envelopes without addi
       assert.equal(typeof service.ingestEnvelope, 'function');
       assert.equal(typeof service.getEnvelope, 'function');
       assert.equal(typeof service.listEnvelopes, 'function');
-      const result = await service.ingestEnvelope(pageInput({
+      const result = await service.ingestEnvelope(envelopeInput({
         sourceKind: 'local_file', sourceId: 'host-file', sourceLocator: 'file:///tmp/host.txt',
         chunks: [{ content: 'host seam envelope block', locator: 'file:///tmp/host.txt#1' }],
       }), caller);
@@ -332,7 +298,7 @@ test('all five source kinds ingest with trust defaults, block-level overrides an
   const h = makeService();
   try {
     for (const kind of ['session_log', 'web_page', 'local_file', 'audio', 'video']) {
-      const result = await h.service.ingestEnvelope(pageInput({
+      const result = await h.service.ingestEnvelope(envelopeInput({
         sourceKind: kind,
         sourceId: `source-${kind}`,
         sourceLocator: `source://${kind}/one`,
@@ -343,7 +309,7 @@ test('all five source kinds ingest with trust defaults, block-level overrides an
       assert.equal(result.envelope.sourceTrust, kind === 'session_log' ? 'session_log' : 'external_untrusted');
       assert.equal(result.envelope.recordedAt, T0, 'recordedAt defaults to the injected clock');
     }
-    const session = await h.service.ingestEnvelope(pageInput({
+    const session = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'session_log',
       sourceId: 'session-one',
       sourceLocator: 'session://s1/turn/1',
@@ -356,7 +322,7 @@ test('all five source kinds ingest with trust defaults, block-level overrides an
     assert.deepEqual(session.envelope.blocks.map((block) => block.sourceTrust), ['user_direct', 'assistant_final_reply']);
     const userEvidence = await h.service.getEvidence(session.envelope.evidenceIds[0], caller, { scope: 'task' });
     assert.equal(userEvidence.sourceTrust, 'user_direct');
-    const external = await h.service.ingestEnvelope(pageInput({
+    const external = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'audio',
       sourceId: 'audio-one',
       sourceLocator: 'file:///recording.wav',
@@ -367,7 +333,7 @@ test('all five source kinds ingest with trust defaults, block-level overrides an
     const audioEvidence = await h.service.getEvidence(external.envelope.evidenceIds[0], caller, { scope: 'task' });
     assert.equal(audioEvidence.sourceTrust, 'authoritative_tool');
 
-    const hashInput = (overrides = {}) => pageInput({
+    const hashInput = (overrides = {}) => envelopeInput({
       sourceId: 'hash-source',
       sourceLocator: 'https://example.test/hash',
       chunks: [{ content: '  Hash   me\tnow ', locator: 'https://example.test/hash#0', language: 'en', occurredAt: '2026-06-01T00:00:00.000Z' }],
@@ -397,7 +363,7 @@ test('each non-empty block creates one immutable linked evidence row usable thro
     const recordedAt = '2026-05-02T01:02:03.000Z';
     const envelopeOccurredAt = '2026-05-01T08:00:00.000Z';
     const blockOccurredAt = '2026-05-01T09:00:00.000Z';
-    const result = await h.service.ingestEnvelope(pageInput({
+    const result = await h.service.ingestEnvelope(envelopeInput({
       recordedAt,
       occurredAt: envelopeOccurredAt,
       sensitivity: 'private',
@@ -467,27 +433,27 @@ test('each non-empty block creates one immutable linked evidence row usable thro
 test('envelope timestamps are validated and normalized separately, and secret-like input is blocked with zero writes', async () => {
   const h = makeService();
   try {
-    await expectRejected(h, pageInput({ recordedAt: 'not-a-date' }));
-    await expectRejected(h, pageInput({ recordedAt: 42 }));
-    await expectRejected(h, pageInput({ occurredAt: 'not-a-date' }));
-    await expectRejected(h, pageInput({ validFrom: 'not-a-date' }));
-    await expectRejected(h, pageInput({ validTo: 'not-a-date' }));
-    await expectRejected(h, pageInput({ validFrom: '2026-06-02T00:00:00.000Z', validTo: '2026-06-01T00:00:00.000Z' }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', occurredAt: 'not-a-date' }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', validFrom: 'not-a-date' }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', validTo: 'not-a-date' }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', validFrom: '2026-06-02T00:00:00.000Z', validTo: '2026-06-01T00:00:00.000Z' }] }));
+    await expectRejected(h, envelopeInput({ recordedAt: 'not-a-date' }));
+    await expectRejected(h, envelopeInput({ recordedAt: 42 }));
+    await expectRejected(h, envelopeInput({ occurredAt: 'not-a-date' }));
+    await expectRejected(h, envelopeInput({ validFrom: 'not-a-date' }));
+    await expectRejected(h, envelopeInput({ validTo: 'not-a-date' }));
+    await expectRejected(h, envelopeInput({ validFrom: '2026-06-02T00:00:00.000Z', validTo: '2026-06-01T00:00:00.000Z' }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', occurredAt: 'not-a-date' }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', validFrom: 'not-a-date' }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', validTo: 'not-a-date' }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', validFrom: '2026-06-02T00:00:00.000Z', validTo: '2026-06-01T00:00:00.000Z' }] }));
     const secret = 'sk-' + 'a'.repeat(24);
-    await expectRejected(h, pageInput({ chunks: [{ content: `prefix ${secret} suffix` }] }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ sourceId: `id-${secret}` }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ sourceLocator: `loc-${secret}` }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ sourceHash: secret }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ sourceTrust: secret }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', locator: `loc-${secret}` }] }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ sensitivity: 'secret' }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ flags: [secret] }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ flags: ['secret'] }), 'MEMORY_CONTENT_BLOCKED');
-    await expectRejected(h, pageInput({ derivation: [{ stage: 'ocr', model: `model-${secret}` }] }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ chunks: [{ content: `prefix ${secret} suffix` }] }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ sourceId: `id-${secret}` }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ sourceLocator: `loc-${secret}` }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ sourceHash: secret }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ sourceTrust: secret }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', locator: `loc-${secret}` }] }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ sensitivity: 'secret' }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ flags: [secret] }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ flags: ['secret'] }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ derivation: [{ stage: 'ocr', model: `model-${secret}` }] }), 'MEMORY_CONTENT_BLOCKED');
   } finally { h.dispose(); }
 });
 
@@ -505,17 +471,17 @@ async function expectRejected(h, input, code = 'MEMORY_INVALID_INPUT', who = cal
 test('empty and blank chunks persist no evidence, while partial completeness, flags and block times remain visible', async () => {
   const h = makeService();
   try {
-    const empty = await h.service.ingestEnvelope(pageInput({ chunks: [] }), caller);
+    const empty = await h.service.ingestEnvelope(envelopeInput({ chunks: [] }), caller);
     assert.equal(empty.ok, true, JSON.stringify(empty));
     assert.deepEqual(empty.envelope.blocks, []);
     assert.deepEqual(empty.envelope.evidenceIds, []);
     assert.equal(empty.envelope.truncated, false);
     assert.match(empty.envelope.sourceHash, /^[0-9a-f]{64}$/);
-    const blank = await h.service.ingestEnvelope(pageInput({ chunks: [{ content: ' \n\t ' }, { content: '' }] }), caller);
+    const blank = await h.service.ingestEnvelope(envelopeInput({ chunks: [{ content: ' \n\t ' }, { content: '' }] }), caller);
     assert.equal(blank.ok, true, JSON.stringify(blank));
     assert.deepEqual(blank.envelope.blocks, []);
     assert.deepEqual(blank.envelope.evidenceIds, []);
-    const partial = await h.service.ingestEnvelope(pageInput({
+    const partial = await h.service.ingestEnvelope(envelopeInput({
       completeness: 'partial',
       flags: ['paywall', 'partial_access'],
       chunks: [
@@ -546,7 +512,7 @@ test('envelope budgets truncate large blocks and excess chunks but keep locators
   const h = makeService({ maxExcerptChars: 40 });
   try {
     const long = 'a'.repeat(1000);
-    const big = await h.service.ingestEnvelope(pageInput({
+    const big = await h.service.ingestEnvelope(envelopeInput({
       sourceHash: 'provided-source-hash',
       chunks: [{ content: long, locator: 'https://example.test/big#part-1' }],
     }), caller);
@@ -562,12 +528,12 @@ test('envelope budgets truncate large blocks and excess chunks but keep locators
     assert.equal(storedBig.blocks[0].content.length, 40);
     assert.equal(storedBig.blocks[0].truncated, true);
     assert.equal(storedBig.truncated, true);
-    const shortProvided = await h.service.ingestEnvelope(pageInput({ sourceHash: 'short-hash', chunks: [{ content: 'short' }] }), caller);
+    const shortProvided = await h.service.ingestEnvelope(envelopeInput({ sourceHash: 'short-hash', chunks: [{ content: 'short' }] }), caller);
     assert.equal(shortProvided.envelope.sourceHash, 'short-hash');
     assert.equal(shortProvided.envelope.truncated, false);
 
     const many = Array.from({ length: 40 }, (_, index) => ({ content: `block ${index} ` + 'b'.repeat(80), locator: `https://example.test/many#${index}` }));
-    const capped = await h.service.ingestEnvelope(pageInput({ chunks: many }), caller);
+    const capped = await h.service.ingestEnvelope(envelopeInput({ chunks: many }), caller);
     assert.equal(capped.ok, true, JSON.stringify(capped).slice(0, 300));
     const env = capped.envelope;
     assert.equal(env.blocks.length, 32);
@@ -582,47 +548,47 @@ test('envelope budgets truncate large blocks and excess chunks but keep locators
     assert.equal(env.sourceHash === big.envelope.sourceHash, false);
 
     const lateSecret = Array.from({ length: 33 }, (_, index) => ({ content: index === 32 ? 'late sk-' + 'c'.repeat(24) : `safe ${index}` }));
-    await expectRejected(h, pageInput({ chunks: lateSecret }), 'MEMORY_CONTENT_BLOCKED');
+    await expectRejected(h, envelopeInput({ chunks: lateSecret }), 'MEMORY_CONTENT_BLOCKED');
   } finally { h.dispose(); }
 });
 
 test('envelope validation rejects bad schema versions, shapes, enums, fields and lengths with zero writes', async () => {
   const h = makeService();
   try {
-    await expectRejected(h, pageInput({ schemaVersion: 2 }));
-    await expectRejected(h, pageInput({ schemaVersion: '1' }));
-    await expectRejected(h, pageInput({ sourceKind: 'unknown' }));
-    await expectRejected(h, pageInput({ sourceKind: undefined }));
-    await expectRejected(h, pageInput({ sourceId: '' }));
-    await expectRejected(h, pageInput({ sourceId: '   ' }));
-    await expectRejected(h, pageInput({ sourceId: 'x'.repeat(257) }));
-    await expectRejected(h, pageInput({ sourceLocator: '' }));
-    await expectRejected(h, pageInput({ sourceLocator: 'x'.repeat(1025) }));
-    await expectRejected(h, pageInput({ chunks: undefined }));
-    await expectRejected(h, pageInput({ chunks: 'not-an-array' }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 42 }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', locator: '' }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', locator: 'x'.repeat(1025) }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', language: 'x'.repeat(65) }] }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', sourceTrust: 'x'.repeat(65) }] }));
-    await expectRejected(h, pageInput({ sourceHash: '' }));
-    await expectRejected(h, pageInput({ sourceHash: 'x'.repeat(257) }));
-    await expectRejected(h, pageInput({ sourceTrust: 'x'.repeat(65) }));
-    await expectRejected(h, pageInput({ sourceTrust: 'has space' }));
-    await expectRejected(h, pageInput({ completeness: 'almost' }));
-    await expectRejected(h, pageInput({ sensitivity: 'public' }));
-    await expectRejected(h, pageInput({ unknownField: true }));
-    await expectRejected(h, pageInput({ chunks: [{ content: 'ok', extra: true }] }));
-    await expectRejected(h, pageInput({ flags: 'not-an-array' }));
-    await expectRejected(h, pageInput({ flags: Array.from({ length: 17 }, (_, i) => `flag_${i}`) }));
-    await expectRejected(h, pageInput({ flags: ['not safe'] }));
-    await expectRejected(h, pageInput({ flags: ['ok', 'ok'] }));
-    await expectRejected(h, pageInput({ derivation: 'not-an-array' }));
-    await expectRejected(h, pageInput({ derivation: [{ tool: 'no-stage' }] }));
-    await expectRejected(h, pageInput({ derivation: [{ stage: 'ocr', extra: true }] }));
-    await expectRejected(h, pageInput({ derivation: Array.from({ length: 17 }, () => ({ stage: 'ocr' })) }));
-    await expectRejected(h, pageInput({ derivation: [{ stage: 'x'.repeat(65) }] }));
-    await expectRejected(h, pageInput({ derivation: [{ stage: 'ocr', model: 'x'.repeat(129) }] }));
+    await expectRejected(h, envelopeInput({ schemaVersion: 2 }));
+    await expectRejected(h, envelopeInput({ schemaVersion: '1' }));
+    await expectRejected(h, envelopeInput({ sourceKind: 'unknown' }));
+    await expectRejected(h, envelopeInput({ sourceKind: undefined }));
+    await expectRejected(h, envelopeInput({ sourceId: '' }));
+    await expectRejected(h, envelopeInput({ sourceId: '   ' }));
+    await expectRejected(h, envelopeInput({ sourceId: 'x'.repeat(257) }));
+    await expectRejected(h, envelopeInput({ sourceLocator: '' }));
+    await expectRejected(h, envelopeInput({ sourceLocator: 'x'.repeat(1025) }));
+    await expectRejected(h, envelopeInput({ chunks: undefined }));
+    await expectRejected(h, envelopeInput({ chunks: 'not-an-array' }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 42 }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', locator: '' }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', locator: 'x'.repeat(1025) }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', language: 'x'.repeat(65) }] }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', sourceTrust: 'x'.repeat(65) }] }));
+    await expectRejected(h, envelopeInput({ sourceHash: '' }));
+    await expectRejected(h, envelopeInput({ sourceHash: 'x'.repeat(257) }));
+    await expectRejected(h, envelopeInput({ sourceTrust: 'x'.repeat(65) }));
+    await expectRejected(h, envelopeInput({ sourceTrust: 'has space' }));
+    await expectRejected(h, envelopeInput({ completeness: 'almost' }));
+    await expectRejected(h, envelopeInput({ sensitivity: 'public' }));
+    await expectRejected(h, envelopeInput({ unknownField: true }));
+    await expectRejected(h, envelopeInput({ chunks: [{ content: 'ok', extra: true }] }));
+    await expectRejected(h, envelopeInput({ flags: 'not-an-array' }));
+    await expectRejected(h, envelopeInput({ flags: Array.from({ length: 17 }, (_, i) => `flag_${i}`) }));
+    await expectRejected(h, envelopeInput({ flags: ['not safe'] }));
+    await expectRejected(h, envelopeInput({ flags: ['ok', 'ok'] }));
+    await expectRejected(h, envelopeInput({ derivation: 'not-an-array' }));
+    await expectRejected(h, envelopeInput({ derivation: [{ tool: 'no-stage' }] }));
+    await expectRejected(h, envelopeInput({ derivation: [{ stage: 'ocr', extra: true }] }));
+    await expectRejected(h, envelopeInput({ derivation: Array.from({ length: 17 }, () => ({ stage: 'ocr' })) }));
+    await expectRejected(h, envelopeInput({ derivation: [{ stage: 'x'.repeat(65) }] }));
+    await expectRejected(h, envelopeInput({ derivation: [{ stage: 'ocr', model: 'x'.repeat(129) }] }));
     assert.equal((await h.service.getStatus()).counts.total, 0);
   } finally { h.dispose(); }
 });

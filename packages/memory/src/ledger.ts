@@ -436,6 +436,20 @@ export interface EvidenceRow {
   readonly created_at: string;
 }
 
+/** Scope-local source identity shared by snapshot dedupe, versioning and stale updates. */
+export interface EnvelopeSourceKey {
+  readonly scopeType: string;
+  readonly scopeId: string;
+  readonly sourceKind: string;
+  readonly sourceId: string;
+}
+
+/** Full snapshot identity used to find a reusable active envelope within one scope. */
+export interface EnvelopeSnapshotKey extends EnvelopeSourceKey {
+  readonly sourceLocator: string;
+  readonly sourceHash: string;
+}
+
 export interface EnvelopeRow {
   readonly id: string;
   readonly schema_version: number;
@@ -1017,14 +1031,7 @@ export class MemoryLedger {
     return this.db.prepare('SELECT * FROM memory_envelopes WHERE id = ?').get(id) as EnvelopeRow | undefined;
   }
 
-  findActiveEnvelopeBySnapshot(filter: {
-    readonly scopeType: string;
-    readonly scopeId: string;
-    readonly sourceKind: string;
-    readonly sourceId: string;
-    readonly sourceLocator: string;
-    readonly sourceHash: string;
-  }): EnvelopeRow | undefined {
+  findActiveEnvelopeBySnapshot(filter: EnvelopeSnapshotKey): EnvelopeRow | undefined {
     return this.db.prepare(`
       SELECT * FROM memory_envelopes
       WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ? AND source_locator = ? AND source_hash = ?
@@ -1035,12 +1042,7 @@ export class MemoryLedger {
     ) as EnvelopeRow | undefined;
   }
 
-  getLatestEnvelopeForSource(filter: {
-    readonly scopeType: string;
-    readonly scopeId: string;
-    readonly sourceKind: string;
-    readonly sourceId: string;
-  }): EnvelopeRow | undefined {
+  getLatestEnvelopeForSource(filter: EnvelopeSourceKey): EnvelopeRow | undefined {
     return this.db.prepare(`
       SELECT * FROM memory_envelopes
       WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ?
@@ -1048,12 +1050,7 @@ export class MemoryLedger {
     `).get(filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId) as EnvelopeRow | undefined;
   }
 
-  markSourceEnvelopesStale(filter: {
-    readonly scopeType: string;
-    readonly scopeId: string;
-    readonly sourceKind: string;
-    readonly sourceId: string;
-  }, reason: string, updatedAt: string): number {
+  markSourceEnvelopesStale(filter: EnvelopeSourceKey, reason: string, updatedAt: string): number {
     const result = this.db.prepare(`
       UPDATE memory_envelopes SET stale = 1, stale_reason = ?, updated_at = ?
       WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ? AND stale = 0

@@ -1,53 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
 import {
   cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
 } from '../test-support/harness.mjs';
-
-const T0 = '2026-05-01T12:00:00.000Z';
-
-function makeService(config = {}, options = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-envelope-history-'));
-  const ledger = new MemoryLedger(join(dir, 'memory.sqlite'));
-  let now = new Date(T0);
-  let nextId = 0;
-  const idGenerator = options.idGenerator ?? ((prefix = 'id') => `${prefix}-${++nextId}`);
-  const clock = options.clock ?? (() => now);
-  const service = new MemoryService(ledger, resolveMemoryConfig(config), { clock, idGenerator });
-  return {
-    dir,
-    file: join(dir, 'memory.sqlite'),
-    ledger,
-    service,
-    setNow(value) { now = new Date(value); },
-    dispose() {
-      try { ledger.close(); } catch {}
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
-    },
-  };
-}
+import {
+  ENVELOPE_T0 as T0, envelopeInput, makeEnvelopeService as makeService,
+} from '../test-support/envelope-fixtures.mjs';
 
 const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' };
-
-function pageInput(overrides = {}) {
-  return {
-    schemaVersion: 1,
-    sourceKind: 'web_page',
-    sourceId: 'page-1',
-    sourceLocator: 'https://example.test/article',
-    chunks: [{ content: 'Alpha page content', locator: 'https://example.test/article#p1', language: 'en' }],
-    ...overrides,
-  };
-}
 
 test('duplicate active snapshot ingest reuses the envelope and evidence without new writes', async () => {
   const h = makeService();
   try {
-    const input = pageInput();
+    const input = envelopeInput();
     const first = await h.service.ingestEnvelope(input, caller);
     assert.equal(first.ok, true, JSON.stringify(first));
     assert.equal(first.reused, false);
@@ -88,7 +53,7 @@ test('duplicate active snapshot ingest reuses the envelope and evidence without 
 test('new snapshots for one source chain previousEnvelopeId and stale older versions without rewriting them', async () => {
   const h = makeService();
   try {
-    const v1Input = pageInput({
+    const v1Input = envelopeInput({
       sourceId: 'page-chain',
       sourceLocator: 'https://example.test/chain/v1',
       sourceHash: 'hash-v1',
@@ -109,7 +74,7 @@ test('new snapshots for one source chain previousEnvelopeId and stale older vers
     assert.ok(beforeCommitment);
 
     h.setNow('2026-05-02T00:00:00.000Z');
-    const v2 = await h.service.ingestEnvelope(pageInput({
+    const v2 = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'page-chain',
       sourceLocator: 'https://example.test/chain/v2',
       sourceHash: 'hash-v1',
@@ -131,7 +96,7 @@ test('new snapshots for one source chain previousEnvelopeId and stale older vers
     assert.deepEqual(await h.service.getEvidence(v1Block.evidenceId, caller, { scope: 'task' }), v1Evidence, 'old evidence is untouched');
 
     h.setNow('2026-05-03T00:00:00.000Z');
-    const v3 = await h.service.ingestEnvelope(pageInput({
+    const v3 = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'page-chain',
       sourceLocator: 'https://example.test/chain/v2',
       sourceHash: 'hash-v2',
@@ -147,7 +112,7 @@ test('new snapshots for one source chain previousEnvelopeId and stale older vers
     assert.deepEqual((await h.service.getEnvelope(v1.envelope.id, caller)).blocks, v1.envelope.blocks);
 
     h.setNow('2026-05-04T00:00:00.000Z');
-    const v4 = await h.service.ingestEnvelope(pageInput({
+    const v4 = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'page-chain',
       sourceLocator: 'https://example.test/chain/v2',
       chunks: [{ content: 'Version four content', locator: 'https://example.test/chain/v2#0' }],
@@ -171,7 +136,7 @@ test('new snapshots for one source chain previousEnvelopeId and stale older vers
     assert.equal(afterCommitment.userConfirmed, beforeCommitment.userConfirmed);
     assert.deepEqual(afterCommitment.evidenceRefs.map((ref) => ref.id), beforeCommitment.evidenceRefs.map((ref) => ref.id));
 
-    const otherKind = await h.service.ingestEnvelope(pageInput({
+    const otherKind = await h.service.ingestEnvelope(envelopeInput({
       sourceKind: 'audio', sourceId: 'page-chain', sourceLocator: 'source://audio/page-chain', chunks: [{ content: 'Independent audio source' }],
     }), caller);
     assert.equal(otherKind.ok, true, JSON.stringify(otherKind));
@@ -182,7 +147,7 @@ test('new snapshots for one source chain previousEnvelopeId and stale older vers
 test('markEnvelopeStale is idempotent, preserves the first reason and content, and fails safely for invalid reasons or invisible ids', async () => {
   const h = makeService();
   try {
-    const envResult = await h.service.ingestEnvelope(pageInput(), caller);
+    const envResult = await h.service.ingestEnvelope(envelopeInput(), caller);
     assert.equal(envResult.ok, true, JSON.stringify(envResult));
     const env = envResult.envelope;
     assert.equal(typeof h.service.markEnvelopeStale, 'function');
@@ -224,7 +189,7 @@ test('markEnvelopeStale is idempotent, preserves the first reason and content, a
     assert.equal(commitmentAfter.userConfirmed, commitmentBefore.userConfirmed);
     assert.deepEqual(commitmentAfter.evidenceRefs.map((ref) => ref.id), commitmentBefore.evidenceRefs.map((ref) => ref.id));
 
-    const other = await h.service.ingestEnvelope(pageInput({ sourceId: 'page-2', sourceLocator: 'https://example.test/other' }), caller);
+    const other = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'page-2', sourceLocator: 'https://example.test/other' }), caller);
     assert.equal(other.ok, true, JSON.stringify(other));
     const invalidReasons = [undefined, null, 42, '', '   ', 'x'.repeat(257), 'line\nbreak'];
     for (const reason of invalidReasons) {
@@ -264,10 +229,10 @@ test('same content from different source ids, locators or scopes stays independe
       sourceHash: 'shared-content-hash',
       chunks: [{ content: 'Shared claim', locator: 'shared://claim#0', language: 'en' }],
     };
-    const a = await h.service.ingestEnvelope(pageInput({ ...shared, sourceId: 'page-a', sourceLocator: 'https://example.test/a' }), caller);
-    const b = await h.service.ingestEnvelope(pageInput({ ...shared, sourceId: 'page-b', sourceLocator: 'https://example.test/a' }), caller);
-    const c = await h.service.ingestEnvelope(pageInput({ ...shared, sourceId: 'page-c', sourceLocator: 'https://example.test/c' }), caller);
-    const d = await h.service.ingestEnvelope(pageInput({ ...shared, sourceId: 'page-a', sourceLocator: 'https://example.test/a', scope: 'session' }), caller);
+    const a = await h.service.ingestEnvelope(envelopeInput({ ...shared, sourceId: 'page-a', sourceLocator: 'https://example.test/a' }), caller);
+    const b = await h.service.ingestEnvelope(envelopeInput({ ...shared, sourceId: 'page-b', sourceLocator: 'https://example.test/a' }), caller);
+    const c = await h.service.ingestEnvelope(envelopeInput({ ...shared, sourceId: 'page-c', sourceLocator: 'https://example.test/c' }), caller);
+    const d = await h.service.ingestEnvelope(envelopeInput({ ...shared, sourceId: 'page-a', sourceLocator: 'https://example.test/a', scope: 'session' }), caller);
     for (const result of [a, b, c, d]) {
       assert.equal(result.ok, true, JSON.stringify(result));
       assert.equal(result.reused, false);
@@ -298,7 +263,7 @@ test('same content from different source ids, locators or scopes stays independe
     assert.equal((await h.service.getEnvelope(d.envelope.id, caller)).id, d.envelope.id);
     assert.equal((await h.service.getEnvelope(a.envelope.id, caller)).stale, false, 'a same-id snapshot in another scope is not a new version');
 
-    const moved = await h.service.ingestEnvelope(pageInput({ ...shared, sourceId: 'page-a', sourceLocator: 'https://example.test/a-moved' }), caller);
+    const moved = await h.service.ingestEnvelope(envelopeInput({ ...shared, sourceId: 'page-a', sourceLocator: 'https://example.test/a-moved' }), caller);
     assert.equal(moved.ok, true, JSON.stringify(moved));
     assert.equal(moved.reused, false);
     assert.notEqual(moved.envelope.id, a.envelope.id);
@@ -315,12 +280,12 @@ test('same content from different source ids, locators or scopes stays independe
 test('stale snapshots are never revived: re-ingesting same content creates a new version and restored old content also gets a new envelope', async () => {
   const h = makeService();
   try {
-    const xInput = pageInput({
+    const xInput = envelopeInput({
       sourceId: 'page-stale',
       sourceLocator: 'https://example.test/stale',
       chunks: [{ content: 'Old claim X', locator: 'https://example.test/stale#x' }],
     });
-    const yInput = pageInput({
+    const yInput = envelopeInput({
       sourceId: 'page-stale',
       sourceLocator: 'https://example.test/stale',
       chunks: [{ content: 'New claim Y', locator: 'https://example.test/stale#y' }],
@@ -388,7 +353,7 @@ test('stale snapshots are never revived: re-ingesting same content creates a new
 test('concurrent duplicate ingest of one active snapshot yields one envelope and one evidence set', async () => {
   const h = makeService();
   try {
-    const input = pageInput();
+    const input = envelopeInput();
     const [first, second] = await Promise.all([
       h.service.ingestEnvelope(input, caller),
       h.service.ingestEnvelope(input, caller),
@@ -412,7 +377,7 @@ test('ctx.copilotMemory exposes markEnvelopeStale through the host service seam 
       const service = mounted.ctx.get('copilotMemory');
       assert.ok(service, 'ctx.copilotMemory is provided by the plugin');
       assert.equal(typeof service.markEnvelopeStale, 'function');
-      const result = await service.ingestEnvelope(pageInput(), caller);
+      const result = await service.ingestEnvelope(envelopeInput(), caller);
       assert.equal(result.ok, true, JSON.stringify(result));
       const marked = await service.markEnvelopeStale(result.envelope.id, 'source_removed', caller);
       assert.equal(marked.ok, true, JSON.stringify(marked));
