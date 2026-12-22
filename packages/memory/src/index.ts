@@ -69,6 +69,7 @@ export * from './decision-contracts.ts';
 export * from './decision-model.ts';
 export * from './recall-credit-contracts.ts';
 export * from './reflection-contracts.ts';
+export * from './observations-pages-contracts.ts';
 export * from './promotion-policy-contracts.ts';
 export * from './verification-contracts.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';

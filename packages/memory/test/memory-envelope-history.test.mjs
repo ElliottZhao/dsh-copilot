@@ -384,7 +384,7 @@ test('ctx.copilotMemory exposes markEnvelopeStale through the host service seam 
       assert.equal(marked.changed, true);
       assert.equal(marked.envelope.stale, true);
       assert.equal((await service.getEnvelope(result.envelope.id, caller)).staleReason, 'source_removed');
-      assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_reflect', 'memory_remember', 'memory_search']);
+      assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_get_observation', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_search']);
       assert.equal(tools.get('memory_ingest'), undefined, 'no new model tool is exposed');
     } finally {
       await mounted.dispose();

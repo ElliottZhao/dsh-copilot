@@ -47,6 +47,7 @@ import {
   type MemoryRetrievalStatus,
   type MemoryRetentionReport,
   type MemorySensitivity,
+  type MemoryScope,
   type MemoryScopeFilter,
   type MemoryScopeInput,
   type MemorySearchQuery,
@@ -234,6 +235,18 @@ import {
   onTaskOutcomeCreated as scheduleOutcomeReflection, recoverPendingReflections as recoverReflections,
   recoverReflectionsOnStartup as recoverStartupReflections, reflectMemory, requestReflection as enqueueRequestedReflection,
 } from './reflection-service.ts';
+import type {
+  ConsolidationJobInput, ConsolidationJobKind, ConsolidationRunReport, MemoryPage, Observation, ObservationInput, ObservationListOptions,
+  ObservationRebuildReport, PageCreateInput, PageEditInput, PageListOptions, PageQueryInput, PageQueryResult,
+  PageRefreshRequest, PageReflectHit, PredictionSettledEvent,
+} from './observations-pages-contracts.ts';
+import {
+  claimNextConsolidationJob, createPage, editPage, enqueueConsolidationJob, executeConsolidationJob,
+  exportPageMarkdown, exportPagesMarkdown, getConsolidationJob, getObservation, getPage, listConsolidationJobs,
+  listObservations, listPages, onConsolidationJobUpdated as syncConsolidationJob, onPredictionSettled,
+  pageReflectHits, queryPages, rebuildObservations, recordObservation, recoverConsolidationOnStartup,
+  requestPageRefresh, runConsolidationJobs,
+} from './observations-pages-service.ts';
 import {
   DEFAULT_DECISION_CALIBRATION_POLICY,
   type CalibrationState,
@@ -703,6 +716,33 @@ export class MemoryService {
   recoverPendingReflections(): void { recoverReflections(this); }
   /** @internal Startup recovery trigger for interrupted/unreflected outcomes. */
   recoverReflectionsOnStartup(): void { recoverStartupReflections(this); }
+
+  // ---- derived observations, pages and background consolidation (Spec #37 T10) ----
+  listObservations(caller: MemoryCaller, options: ObservationListOptions = {}): readonly Observation[] { return listObservations(this, caller, options); }
+  getObservation(id: string, caller: MemoryCaller): Observation | undefined { return getObservation(this, id, caller); }
+  recordObservation(input: ObservationInput, caller: MemoryCaller): Observation { return recordObservation(this, input, caller); }
+  rebuildObservations(caller: MemoryCaller, options: ObservationListOptions & { readonly derive?: boolean } = {}): ObservationRebuildReport { return rebuildObservations(this, caller, options); }
+  listPages(caller: MemoryCaller, options: PageListOptions = {}): readonly MemoryPage[] { return listPages(this, caller, options); }
+  getPage(ref: string, caller: MemoryCaller): MemoryPage | undefined { return getPage(this, ref, caller); }
+  createPage(input: PageCreateInput, caller: MemoryCaller): MemoryPage { return createPage(this, input, caller); }
+  editPage(ref: string, input: PageEditInput, caller: MemoryCaller): MemoryPage { return editPage(this, ref, input, caller); }
+  queryPages(caller: MemoryCaller, input: PageQueryInput): PageQueryResult { return queryPages(this, caller, input); }
+  exportPagesMarkdown(caller: MemoryCaller, options: PageListOptions = {}): string { return exportPagesMarkdown(this, caller, options); }
+  exportPageMarkdown(ref: string, caller: MemoryCaller): string | undefined { return exportPageMarkdown(this, ref, caller); }
+  requestPageRefresh(input: PageRefreshRequest): Promise<EvalJob> { return requestPageRefresh(this, input); }
+  enqueueConsolidationJob(input: ConsolidationJobInput): Promise<EvalJob> { return enqueueConsolidationJob(this, input); }
+  listConsolidationJobs(filter: { readonly kind?: ConsolidationJobKind | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly EvalJob[] { return listConsolidationJobs(this, filter); }
+  getConsolidationJob(idOrKey: string): EvalJob | undefined { return getConsolidationJob(this, idOrKey); }
+  async claimNextConsolidationJob(options: { readonly now?: Date | undefined; readonly leaseMs?: number | undefined; readonly kind?: ConsolidationJobKind | undefined; readonly workerId?: string | undefined } = {}): Promise<EvalJob | undefined> { return claimNextConsolidationJob(this, options); }
+  async runConsolidationJobs(options: { readonly now?: Date | undefined; readonly maxJobs?: number | undefined; readonly leaseMs?: number | undefined; readonly timeoutMs?: number | undefined; readonly kind?: ConsolidationJobKind | undefined } = {}): Promise<ConsolidationRunReport> { return runConsolidationJobs(this, options); }
+  onPredictionSettled(event: PredictionSettledEvent): Promise<EvalJob> { return onPredictionSettled(this, event); }
+  recoverConsolidationOnStartup(): void { recoverConsolidationOnStartup(this); }
+  /** @internal Consolidation eval_jobs bridge: execute one derived-view job. */
+  async runConsolidationJob(job: EvalJob, nowDate: Date): Promise<unknown> { return executeConsolidationJob(this, job, nowDate); }
+  /** @internal Consolidation eval_jobs bridge: mirror terminal/retry job state into derived views. */
+  onConsolidationJobUpdated(job: EvalJob): void { syncConsolidationJob(this, job); }
+  /** @internal T05 reflection pages provider (T10 pages). */
+  searchPagesForReflect(query: string, scopes: readonly MemoryScope[]): readonly PageReflectHit[] { return pageReflectHits(this, query, scopes); }
 
   /** @internal Host wiring and lifecycle coordination. */
   detachLedger(): void {
@@ -1345,7 +1385,15 @@ export class MemoryService {
 
   /** Validate and atomically persist a version-1 envelope, its non-empty blocks and their evidence. */
   async ingestEnvelope(input: MemoryEnvelopeInput, caller: MemoryCaller): Promise<MemoryEnvelopeIngestResult> {
-    return ingestEnvelope(this, input, caller);
+    const result = await ingestEnvelope(this, input, caller);
+    if (result.ok && result.envelope !== undefined) {
+      try {
+        const scope = result.envelope.scope;
+        void this.enqueueConsolidationJob({ kind: 'observation_refresh', jobKey: 'observation_refresh:evidence_changed:' + result.envelope.id, scope }).catch(() => undefined);
+        void this.requestPageRefresh({ trigger: 'evidence_changed', scope, sourceRef: 'envelope:' + result.envelope.id, jobKey: 'page_refresh:evidence_changed:' + result.envelope.id }).catch(() => undefined);
+      } catch { /* evidence-change scheduling is fail-open */ }
+    }
+    return result;
   }
 
   /** Read one envelope (blocks and evidence ids) inside the caller's host-visible scope. */

@@ -40,7 +40,14 @@ export interface EvaluationHost {
   runReflectionJob?(job: EvalJob, nowDate: Date): Promise<unknown>;
   /** Host bridge: synchronize reflection_episodes lifecycle from the shared eval job row. */
   onReflectionJobUpdated?(job: EvalJob): void;
+  /** Host bridge: execute one consolidation eval job (observations/pages) without duplicating the eval_jobs contract. */
+  runConsolidationJob?(job: EvalJob, nowDate: Date): Promise<unknown>;
+  /** Host bridge: synchronize derived-view lifecycle from the shared eval job row. */
+  onConsolidationJobUpdated?(job: EvalJob): void;
 }
+
+const CONSOLIDATION_EVAL_JOB_KINDS = new Set<string>(['observation_refresh', 'page_refresh', 'derived_maintenance']);
+function isConsolidationEvalJob(kind: string): boolean { return CONSOLIDATION_EVAL_JOB_KINDS.has(kind); }
 
 const DEFAULT_ASSESSOR_VERSION = 'eval-shadow-assessor-1';
 const DEFAULT_RUBRIC_VERSION = 'eval-shadow-rubric-1';
@@ -564,7 +571,7 @@ export function getTaskEvaluation(host: EvaluationHost, taskId: string): TaskEva
     stepAssessments: primary?.stepAssessments ?? [], trajectoryAssessment: latest,
     trajectoryAssessments: trajectories, strategyAssessments: primary?.strategyAssessments ?? [],
     evaluationRuns: store.listEvaluationRunRows({ taskId }).map(evaluationRunRowToRecord),
-    evalJobs: store.listEvalJobRows({ taskId }).filter((row) => row.kind !== 'reflection').map(evalJobRowToRecord), batches,
+    evalJobs: store.listEvalJobRows({ taskId }).filter((row) => row.kind !== 'reflection' && !isConsolidationEvalJob(row.kind)).map(evalJobRowToRecord), batches,
   };
 }
 
@@ -644,7 +651,7 @@ export function listEvalJobs(host: EvaluationHost, filter: EvalJobFilter = {}): 
   // Reflection jobs reuse the eval_jobs table but are exposed through reflection episodes; the
   // evaluation listing keeps its historical meaning unless a caller explicitly asks for a kind.
   return store.listEvalJobRows({ ...filter, ...(filter.limit === undefined ? {} : { limit: clampInt(filter.limit, 1, 1000, 100) }) })
-    .filter((row) => filter.kind !== undefined || row.kind !== 'reflection')
+    .filter((row) => filter.kind !== undefined || (row.kind !== 'reflection' && !isConsolidationEvalJob(row.kind)))
     .map(evalJobRowToRecord);
 }
 
@@ -731,6 +738,7 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
     const started = Date.now();
     const exhausted = job.attempts >= job.maxAttempts;
     const isReflection = job.kind === 'reflection';
+    const isConsolidation = isConsolidationEvalJob(job.kind);
     const budgetExhausted = job.budgetTokens !== null && (
       job.budgetTokens <= 0 || job.usedTokens >= job.budgetTokens
       || (job.estimatedTokens !== null && job.usedTokens + job.estimatedTokens > job.budgetTokens)
@@ -743,6 +751,8 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
       store.updateEvalJobRow(evalJobToRow(updated));
       if (isReflection) {
         try { host.onReflectionJobUpdated?.(updated); } catch { /* episode sync is fail-open */ }
+      } else if (isConsolidation) {
+        try { host.onConsolidationJobUpdated?.(updated); } catch { /* derived view sync is fail-open */ }
       } else {
         insertEvaluationRun(host, {
           jobId: job.id, taskId: job.taskId, sessionId: job.sessionId, turn: job.turn, kind: job.kind,
@@ -755,7 +765,7 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
       continue;
     }
     let result: CoreEvaluationResult | undefined;
-    let reflectionCompleted = false;
+    let bridgedCompleted = false;
     let outcome: 'completed' | 'failed' | 'timeout' = 'completed';
     let errorCode: string | null = null;
     try {
@@ -763,7 +773,11 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
         ? (host.runReflectionJob === undefined
           ? Promise.reject(Object.assign(new Error('reflection job runner unavailable'), { code: 'REFLECTION_RUNNER_UNAVAILABLE' }))
           : host.runReflectionJob(job, nowDate))
-        : executeEvalJob(host, job, nowDate);
+        : isConsolidation
+          ? (host.runConsolidationJob === undefined
+            ? Promise.reject(Object.assign(new Error('consolidation job runner unavailable'), { code: 'CONSOLIDATION_RUNNER_UNAVAILABLE' }))
+            : host.runConsolidationJob(job, nowDate))
+          : executeEvalJob(host, job, nowDate);
       if (options.timeoutMs !== undefined && finite(options.timeoutMs) && options.timeoutMs > 0) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
@@ -775,13 +789,13 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
         });
         try {
         const raced = await Promise.race([execution, timeoutPromise]);
-        if (isReflection) reflectionCompleted = true; else result = raced as CoreEvaluationResult;
+        if (isReflection || isConsolidation) bridgedCompleted = true; else result = raced as CoreEvaluationResult;
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
       } else {
         const executed = await execution;
-        if (isReflection) reflectionCompleted = true; else result = executed as CoreEvaluationResult;
+        if (isReflection || isConsolidation) bridgedCompleted = true; else result = executed as CoreEvaluationResult;
       }
     } catch (error) {
       const code = errorCodeOf(error, 'EVAL_FAILED');
@@ -793,12 +807,14 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
     const latencyMs = Math.max(0, Date.now() - started);
     const currentRow = store.getEvalJobRow(job.id) ?? evalJobToRow(job);
     const base = evalJobRowToRecord(currentRow);
-    if (outcome === 'completed' && (result !== undefined || reflectionCompleted)) {
+    if (outcome === 'completed' && (result !== undefined || bridgedCompleted)) {
       completed += 1;
       const done: EvalJob = { ...base, status: 'completed', leaseUntil: null, nextAttemptAt: null, errorCode: null, updatedAt: nowIsoString };
       store.updateEvalJobRow(evalJobToRow(done));
       if (isReflection) {
         try { host.onReflectionJobUpdated?.(done); } catch { /* episode sync is fail-open */ }
+      } else if (isConsolidation) {
+        try { host.onConsolidationJobUpdated?.(done); } catch { /* derived view sync is fail-open */ }
       } else if (result !== undefined) {
         insertEvaluationRun(host, {
           jobId: job.id, batchId: result.batchId, taskId: result.taskId, sessionId: result.sessionId, turn: result.turn,
@@ -819,6 +835,8 @@ export async function runEvalJobs(host: EvaluationHost, options: { readonly now?
       store.updateEvalJobRow(evalJobToRow(updated));
       if (isReflection) {
         try { host.onReflectionJobUpdated?.(updated); } catch { /* episode sync is fail-open */ }
+      } else if (isConsolidation) {
+        try { host.onConsolidationJobUpdated?.(updated); } catch { /* derived view sync is fail-open */ }
       } else {
         insertEvaluationRun(host, {
           jobId: job.id, taskId: job.taskId, sessionId: job.sessionId, turn: job.turn, kind: job.kind,

@@ -1583,6 +1583,26 @@ export interface MemoryConfig {
   readonly reflectionAutoInject?: boolean | undefined;
   /** Minimum turn interval between automatic low-budget reflect injections when reflectionAutoInject=true. Default 4. */
   readonly reflectionAutoInjectEveryTurns?: number | undefined;
+  /** Enable the derived observations/pages background consolidation scheduler. Default true. */
+  readonly consolidationEnabled?: boolean | undefined;
+  /** Token budget for one consolidation (page refresh) job. Default 512. */
+  readonly consolidationBudgetTokens?: number | undefined;
+  /** Maximum attempts for a consolidation job before it becomes terminal failed. Default 3. */
+  readonly consolidationMaxAttempts?: number | undefined;
+  /** Wall-clock timeout for one page-refresh model call in milliseconds. Default 15000. */
+  readonly consolidationTimeoutMs?: number | undefined;
+  /** Cumulative trigger: schedule a derived maintenance job every N observed turns. 0 disables. Default 20. */
+  readonly consolidationCumulativeEvery?: number | undefined;
+  /** Periodic maintenance sweep interval in milliseconds (timer approximation when the host has no idle event). 0 disables. Default 300000. */
+  readonly consolidationMaintenanceMs?: number | undefined;
+  /** No-host-idle approximation: quiet period before an idle consolidation trigger, ms. 0 disables. Default 900000. */
+  readonly consolidationIdleMs?: number | undefined;
+  /** Derived page staleness horizon from its asOf timestamp in milliseconds. 0 disables expiry. Default 604800000 (7 days). */
+  readonly pageStaleAfterMs?: number | undefined;
+  /** Maximum content characters kept on one page. Default 4000. */
+  readonly pageMaxContentChars?: number | undefined;
+  /** Maximum candidate citations selected for one page refresh. Default 8. */
+  readonly pageMaxCitations?: number | undefined;
   /** Enable the pluggable decision-model layer. Default true (closed questions only; never a hard gate uncalibrated). */
   readonly decisionModelEnabled?: boolean | undefined;
   /** Decision adapter/provider id. Default siliconflow-systemone; custom providers register through MemoryService. */
@@ -1654,6 +1674,16 @@ export interface ResolvedMemoryConfig {
   readonly neverAsk: boolean;
   readonly reflectionAutoInject: boolean;
   readonly reflectionAutoInjectEveryTurns: number;
+  readonly consolidationEnabled: boolean;
+  readonly consolidationBudgetTokens: number;
+  readonly consolidationMaxAttempts: number;
+  readonly consolidationTimeoutMs: number;
+  readonly consolidationCumulativeEvery: number;
+  readonly consolidationMaintenanceMs: number;
+  readonly consolidationIdleMs: number;
+  readonly pageStaleAfterMs: number;
+  readonly pageMaxContentChars: number;
+  readonly pageMaxCitations: number;
   readonly decisionModelEnabled: boolean;
   readonly decisionModelProvider: string;
   readonly decisionModelModel: string;
@@ -1714,6 +1744,16 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   neverAsk: true,
   reflectionAutoInject: false,
   reflectionAutoInjectEveryTurns: 4,
+  consolidationEnabled: true,
+  consolidationBudgetTokens: 512,
+  consolidationMaxAttempts: 3,
+  consolidationTimeoutMs: 15_000,
+  consolidationCumulativeEvery: 20,
+  consolidationMaintenanceMs: 300_000,
+  consolidationIdleMs: 900_000,
+  pageStaleAfterMs: 604_800_000,
+  pageMaxContentChars: 4_000,
+  pageMaxCitations: 8,
   decisionModelEnabled: true,
   decisionModelProvider: DEFAULT_DECISION_MODEL_PROVIDER,
   decisionModelModel: DEFAULT_DECISION_MODEL,
@@ -1837,6 +1877,16 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     neverAsk: bool(raw.neverAsk, DEFAULT_MEMORY_CONFIG.neverAsk),
     reflectionAutoInject: bool(raw.reflectionAutoInject, DEFAULT_MEMORY_CONFIG.reflectionAutoInject),
     reflectionAutoInjectEveryTurns: int(raw.reflectionAutoInjectEveryTurns, DEFAULT_MEMORY_CONFIG.reflectionAutoInjectEveryTurns, 1, 100),
+    consolidationEnabled: bool(raw.consolidationEnabled, DEFAULT_MEMORY_CONFIG.consolidationEnabled),
+    consolidationBudgetTokens: int(raw.consolidationBudgetTokens, DEFAULT_MEMORY_CONFIG.consolidationBudgetTokens, 0, 100_000),
+    consolidationMaxAttempts: int(raw.consolidationMaxAttempts, DEFAULT_MEMORY_CONFIG.consolidationMaxAttempts, 1, 10),
+    consolidationTimeoutMs: int(raw.consolidationTimeoutMs, DEFAULT_MEMORY_CONFIG.consolidationTimeoutMs, 10, 120_000),
+    consolidationCumulativeEvery: int(raw.consolidationCumulativeEvery, DEFAULT_MEMORY_CONFIG.consolidationCumulativeEvery, 0, 10_000),
+    consolidationMaintenanceMs: int(raw.consolidationMaintenanceMs, DEFAULT_MEMORY_CONFIG.consolidationMaintenanceMs, 0, 86_400_000),
+    consolidationIdleMs: int(raw.consolidationIdleMs, DEFAULT_MEMORY_CONFIG.consolidationIdleMs, 0, 86_400_000),
+    pageStaleAfterMs: int(raw.pageStaleAfterMs, DEFAULT_MEMORY_CONFIG.pageStaleAfterMs, 0, 365 * 86_400_000),
+    pageMaxContentChars: int(raw.pageMaxContentChars, DEFAULT_MEMORY_CONFIG.pageMaxContentChars, 80, 40_000),
+    pageMaxCitations: int(raw.pageMaxCitations, DEFAULT_MEMORY_CONFIG.pageMaxCitations, 1, 64),
     decisionModelEnabled: bool(raw.decisionModelEnabled, DEFAULT_MEMORY_CONFIG.decisionModelEnabled),
     decisionModelProvider: nonEmptyTrimmed(raw.decisionModelProvider)?.slice(0, 200) ?? DEFAULT_DECISION_MODEL_PROVIDER,
     decisionModelModel: normalizeExternalModel(unwrap(raw.decisionModelModel), DEFAULT_DECISION_MODEL),
@@ -1906,6 +1956,16 @@ export const Config: Schema<MemoryConfig> = Schema.object({
   neverAsk: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.neverAsk).volatile(),
   reflectionAutoInject: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.reflectionAutoInject).volatile(),
   reflectionAutoInjectEveryTurns: Schema.number().default(DEFAULT_MEMORY_CONFIG.reflectionAutoInjectEveryTurns).volatile(),
+  consolidationEnabled: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.consolidationEnabled).volatile(),
+  consolidationBudgetTokens: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationBudgetTokens).volatile(),
+  consolidationMaxAttempts: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationMaxAttempts).volatile(),
+  consolidationTimeoutMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationTimeoutMs).volatile(),
+  consolidationCumulativeEvery: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationCumulativeEvery).volatile(),
+  consolidationMaintenanceMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationMaintenanceMs).volatile(),
+  consolidationIdleMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.consolidationIdleMs).volatile(),
+  pageStaleAfterMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.pageStaleAfterMs).volatile(),
+  pageMaxContentChars: Schema.number().default(DEFAULT_MEMORY_CONFIG.pageMaxContentChars).volatile(),
+  pageMaxCitations: Schema.number().default(DEFAULT_MEMORY_CONFIG.pageMaxCitations).volatile(),
   decisionModelEnabled: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.decisionModelEnabled).volatile(),
   decisionModelProvider: Schema.string().default(DEFAULT_MEMORY_CONFIG.decisionModelProvider).volatile(),
   decisionModelModel: Schema.string().default(DEFAULT_MEMORY_CONFIG.decisionModelModel).volatile(),
