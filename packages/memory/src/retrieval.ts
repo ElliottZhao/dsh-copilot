@@ -1,7 +1,31 @@
-/** Local retrieval: hard-filtered SQLite FTS5 search with a documented Chinese n-gram strategy. */
+/** Local hybrid retrieval: hard-filtered FTS5 + optional vec0 KNN + bounded typed-edge graph expansion + local fusion. */
 import type { DatabaseSync } from 'node:sqlite';
-import type { MemoryKind, MemorySensitivity, MemoryStatus } from './contracts.ts';
+import {
+  MemoryError,
+  type MemoryEmbeddingProvider,
+  type MemoryEmbeddingSpace,
+  type MemoryKind,
+  type MemoryRetrievalStatus,
+  type MemorySensitivity,
+  type MemoryStatus,
+  type MemoryVectorEntry,
+  type MemoryRelation,
+  type RetrievalRebuildReport,
+} from './contracts.ts';
+import { buildHardFilterSql, type HardFilterInput } from './filters.ts';
+import { fuseCandidates, type FusionCandidateInput, type RetrievalSource } from './fusion.ts';
+import { DEFAULT_GRAPH_DEPTH, GraphIndex, type GraphExpansionHit } from './graph-index.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
+import {
+  EMBEDDING_BATCH_SIZE,
+  VectorIndex,
+  embeddingText,
+  newVectorGeneration,
+  normalizeEmbeddingSpace,
+  validateVector,
+  type VectorBatchItem,
+  type VectorSpaceInput,
+} from './vector-index.ts';
 
 export const FTS_TABLE_NAME = 'commitment_fts';
 
@@ -113,137 +137,509 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(units));
 }
 
-export interface RetrievalSearchInput {
+function fallbackTerms(query: string): string[] {
+  const lower = query.toLowerCase();
+  const words = lower.split(/[^\p{L}\p{N}_-]+/u).filter((part) => part.length > 0);
+  const terms = new Set<string>(words);
+  for (const word of words) {
+    if (/^[\p{Script=Han}]+$/u.test(word) && word.length > 2) {
+      for (let index = 0; index < word.length - 1; index += 1) terms.add(word.slice(index, index + 2));
+    }
+  }
+  return [...terms];
+}
+
+function errorMessage(error: unknown): string {
+  return (error instanceof Error ? error.message : 'retrieval failure').slice(0, 200);
+}
+
+export interface RetrievalSearchInput extends HardFilterInput {
   readonly query: string;
-  /** Undefined means the trusted local owner console may see every scope. */
-  readonly scopeKeys?: ReadonlySet<string> | undefined;
-  readonly scopeType?: string | undefined;
-  readonly kinds?: ReadonlySet<MemoryKind> | undefined;
-  readonly statuses?: ReadonlySet<MemoryStatus> | undefined;
-  readonly includeHistory: boolean;
-  readonly sensitivities?: ReadonlySet<MemorySensitivity> | undefined;
-  readonly now: string;
   readonly limit: number;
   readonly candidatePool?: number | undefined;
+  readonly graphDepth?: number | undefined;
+  readonly relations?: readonly string[] | undefined;
 }
 
 export interface RetrievalHit {
   readonly row: CommitmentRow;
   readonly score: number;
-  readonly ftsRank: number;
+  readonly ftsRank?: number | undefined;
+  readonly vectorRank?: number | undefined;
+  readonly graphDepth?: number | undefined;
+  readonly sources: readonly RetrievalSource[];
 }
 
 export interface RetrievalOutcome {
   readonly hits: readonly RetrievalHit[];
   readonly total: number;
+  readonly staleIds: ReadonlySet<string>;
+  readonly degraded: readonly string[];
+}
+
+interface LexicalCandidate {
+  readonly row: CommitmentRow;
+  readonly score: number;
+  readonly bm25: number;
+}
+
+export interface RetrievalIndexOptions {
+  readonly clock?: (() => Date) | undefined;
+  readonly claimKey?: ((content: string) => { key: string; value: string } | undefined) | undefined;
 }
 
 export class RetrievalIndex {
   private readonly ledger: MemoryLedger;
   private readonly db: DatabaseSync;
+  private readonly clock: () => Date;
+  private ftsAvailable = false;
+  private readonly vectorIndex: VectorIndex;
+  private readonly graphIndex: GraphIndex;
+  private provider: MemoryEmbeddingProvider | undefined;
+  private vectorError: string | undefined;
 
-  constructor(ledger: MemoryLedger) {
+  constructor(ledger: MemoryLedger, options: RetrievalIndexOptions = {}) {
     this.ledger = ledger;
     this.db = ledger.database();
-    this.db.exec(FTS_SCHEMA_SQL);
+    this.clock = options.clock ?? (() => new Date());
+    try {
+      this.db.exec(FTS_SCHEMA_SQL);
+      this.ftsAvailable = true;
+    } catch {
+      this.ftsAvailable = false;
+    }
+    this.vectorIndex = new VectorIndex(ledger);
+    this.graphIndex = new GraphIndex(ledger, { claimKey: options.claimKey });
   }
+
+  get vectorAvailable(): boolean { return this.vectorIndex.available; }
+  get vectorLoadError(): string | undefined { return this.vectorIndex.error; }
+  get graphAvailable(): boolean { return this.graphIndex.available; }
 
   private count(sql: string): number {
     const row = this.db.prepare(sql).get() as { n?: number | bigint } | undefined;
     return Number(row?.n ?? 0);
   }
 
-  /** Derived index can be rebuilt from the ledger at any time; resync when row counts drift. */
-  syncIfNeeded(): void {
-    const commitments = this.count('SELECT COUNT(*) AS n FROM commitments');
-    const indexed = this.count('SELECT COUNT(*) AS n FROM commitment_fts');
-    if (commitments !== indexed) this.rebuild();
+  private ensureFtsReady(): void {
+    if (this.ftsAvailable) return;
+    try {
+      this.db.exec(FTS_SCHEMA_SQL);
+      this.ftsAvailable = true;
+    } catch {
+      this.ftsAvailable = false;
+    }
   }
 
-  rebuild(): void {
+  private syncFtsIfNeeded(): void {
+    const commitments = this.count('SELECT COUNT(*) AS n FROM commitments');
+    const indexed = this.count('SELECT COUNT(*) AS n FROM commitment_fts');
+    if (commitments !== indexed) this.rebuildFts();
+  }
+
+  /** Derived indexes can be rebuilt from the ledger at any time; resync when row counts drift. */
+  syncIfNeeded(): void {
+    try {
+      this.ensureFtsReady();
+      if (this.ftsAvailable) this.syncFtsIfNeeded();
+    } catch {
+      this.ftsAvailable = false;
+      try { this.ensureFtsReady(); if (this.ftsAvailable) this.rebuildFts(); } catch { this.ftsAvailable = false; }
+    }
+    try { this.graphIndex.syncIfNeeded(); } catch { /* graph degraded; FTS still usable */ }
+  }
+
+  private rebuildFts(): void {
     this.ledger.transaction(() => {
       this.db.exec('DELETE FROM commitment_fts');
       const rows = this.db.prepare('SELECT id, content, excerpt FROM commitments ORDER BY id ASC').all() as unknown as { id: string; content: string; excerpt: string }[];
       const insert = this.db.prepare('INSERT INTO commitment_fts(commitment_id, tokens) VALUES (?, ?)');
       for (const row of rows) insert.run(row.id, indexTokens(`${row.content}\n${row.excerpt}`));
     });
+    this.ftsAvailable = true;
   }
 
   indexCommitment(row: Pick<CommitmentRow, 'id' | 'content' | 'excerpt'>): void {
-    this.db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(row.id);
-    this.db.prepare('INSERT INTO commitment_fts(commitment_id, tokens) VALUES (?, ?)').run(row.id, indexTokens(`${row.content}\n${row.excerpt}`));
+    if (!this.ftsAvailable) return;
+    try {
+      this.db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(row.id);
+      this.db.prepare('INSERT INTO commitment_fts(commitment_id, tokens) VALUES (?, ?)').run(row.id, indexTokens(`${row.content}\n${row.excerpt}`));
+    } catch {
+      this.ftsAvailable = false;
+    }
   }
 
   removeCommitment(id: string): void {
-    this.db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(id);
+    if (this.ftsAvailable) {
+      try { this.db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(id); } catch { this.ftsAvailable = false; }
+    }
+    try { this.vectorIndex.removeCommitment(id); } catch { /* derived vector cleanup is best effort */ }
+    try { this.graphIndex.removeCommitment(id); } catch { /* rebuilt later */ }
   }
 
-  search(input: RetrievalSearchInput): RetrievalOutcome {
-    this.syncIfNeeded();
+  private hardFilter(input: HardFilterInput): { clauses: readonly string[]; params: readonly (string | number)[]; empty: boolean } {
+    return buildHardFilterSql(input);
+  }
+
+  private allowedCommitmentIds(input: HardFilterInput): Set<string> {
+    const filter = this.hardFilter(input);
+    if (filter.empty) return new Set();
+    const rows = this.db.prepare(`
+      SELECT c.id AS id FROM commitments c
+      LEFT JOIN evidence e ON e.id = c.evidence_id
+      WHERE ${filter.clauses.join(' AND ')}
+    `).all(...filter.params) as unknown as { id: string }[];
+    return new Set(rows.map((row) => row.id));
+  }
+
+  private ftsSearch(input: RetrievalSearchInput, pool: number): LexicalCandidate[] {
     const tokens = queryTokens(input.query);
-    if (tokens.length === 0) return { hits: [], total: 0 };
-    const expression = ftsMatchExpression(tokens);
-    const clauses: string[] = ['commitment_fts MATCH ?'];
-    const params: (string | number)[] = [expression];
-    if (input.scopeKeys !== undefined) {
-      if (input.scopeKeys.size === 0) return { hits: [], total: 0 };
-      const keys = [...input.scopeKeys];
-      clauses.push(`(c.scope_type || ':' || c.scope_id) IN (${keys.map(() => '?').join(', ')})`);
-      params.push(...keys);
-    }
-    if (input.scopeType !== undefined) {
-      clauses.push('c.scope_type = ?');
-      params.push(input.scopeType);
-    }
-    if (input.kinds !== undefined) {
-      if (input.kinds.size === 0) return { hits: [], total: 0 };
-      const kinds = [...input.kinds];
-      clauses.push(`c.kind IN (${kinds.map(() => '?').join(', ')})`);
-      params.push(...kinds);
-    }
-    if (input.statuses !== undefined) {
-      if (input.statuses.size === 0) return { hits: [], total: 0 };
-      const statuses = [...input.statuses];
-      clauses.push(`c.status IN (${statuses.map(() => '?').join(', ')})`);
-      params.push(...statuses);
-    }
-    if (!input.includeHistory) {
-      clauses.push("c.status NOT IN ('superseded', 'retracted', 'archived', 'rejected')");
-      clauses.push('(c.valid_to IS NULL OR c.valid_to > ?)');
-      params.push(input.now);
-      clauses.push('(c.valid_from IS NULL OR c.valid_from <= ?)');
-      params.push(input.now);
-    }
-    clauses.push('c.recorded_at <= ?');
-    params.push(input.now);
-    clauses.push('c.asserted_at <= ?');
-    params.push(input.now);
-    clauses.push("COALESCE(e.sensitivity, 'normal') <> 'secret'");
-    if (input.sensitivities !== undefined) {
-      const sensitivities = [...input.sensitivities].filter((sensitivity) => sensitivity !== 'secret');
-      if (sensitivities.length === 0) return { hits: [], total: 0 };
-      clauses.push(`COALESCE(e.sensitivity, 'normal') IN (${sensitivities.map(() => '?').join(', ')})`);
-      params.push(...sensitivities);
-    }
-    const where = clauses.join(' AND ');
-    const totalRow = this.db.prepare(`SELECT COUNT(*) AS n FROM commitment_fts JOIN commitments c ON c.id = commitment_fts.commitment_id LEFT JOIN evidence e ON e.id = c.evidence_id WHERE ${where}`).get(...params) as { n?: number | bigint } | undefined;
-    const total = Number(totalRow?.n ?? 0);
-    const pool = Math.min(200, Math.max(input.limit * 8, 50));
-    const rows = this.db.prepare(`SELECT c.*, bm25(commitment_fts) AS fts_rank FROM commitment_fts JOIN commitments c ON c.id = commitment_fts.commitment_id LEFT JOIN evidence e ON e.id = c.evidence_id WHERE ${where} ORDER BY fts_rank ASC, c.updated_at DESC, c.id ASC LIMIT ?`).all(...params, pool) as unknown as (CommitmentRow & { fts_rank?: number })[];
+    if (tokens.length === 0) return [];
+    const filter = this.hardFilter(input);
+    if (filter.empty) return [];
+    const where = ['commitment_fts MATCH ?', ...filter.clauses].join(' AND ');
+    const params: (string | number)[] = [ftsMatchExpression(tokens), ...filter.params];
+    const rows = this.db.prepare(`
+      SELECT c.*, bm25(commitment_fts) AS fts_rank FROM commitment_fts
+      JOIN commitments c ON c.id = commitment_fts.commitment_id
+      LEFT JOIN evidence e ON e.id = c.evidence_id
+      WHERE ${where}
+      ORDER BY fts_rank ASC, c.updated_at DESC, c.id ASC LIMIT ?
+    `).all(...params, pool) as unknown as (CommitmentRow & { fts_rank?: number })[];
     const lowerQuery = input.query.trim().toLowerCase();
-    const hits: RetrievalHit[] = rows.map((row) => {
+    const candidates: LexicalCandidate[] = rows.map((row) => {
       const haystack = `${row.content}\n${row.excerpt}`.toLowerCase();
       let score = haystack.includes(lowerQuery) ? 100 : 0;
       for (const token of tokens) if (tokenMatchesHaystack(token, haystack)) score += 2;
       if (row.status === 'active') score += 1;
-      const ftsRank = typeof row.fts_rank === 'number' ? row.fts_rank : 0;
-      const commitment: CommitmentRow = row;
-      return { row: commitment, score, ftsRank };
+      const bm25 = typeof row.fts_rank === 'number' ? row.fts_rank : 0;
+      return { row, score, bm25 };
     });
-    hits.sort((left, right) => right.score - left.score
-      || left.ftsRank - right.ftsRank
+    candidates.sort((left, right) => right.score - left.score
+      || left.bm25 - right.bm25
       || right.row.updated_at.localeCompare(left.row.updated_at)
       || left.row.id.localeCompare(right.row.id));
-    return { hits, total };
+    return candidates;
+  }
+
+  private fallbackLexicalCandidates(input: RetrievalSearchInput, pool: number, allowedIds: ReadonlySet<string>): LexicalCandidate[] {
+    const terms = fallbackTerms(input.query);
+    const lowerQuery = input.query.trim().toLowerCase();
+    const candidates: LexicalCandidate[] = [];
+    for (const row of this.ledger.listCommitments()) {
+      if (!allowedIds.has(row.id)) continue;
+      const haystack = `${row.content}\n${row.excerpt}`.toLowerCase();
+      let score = haystack.includes(lowerQuery) ? 100 : 0;
+      for (const term of terms) if (haystack.includes(term)) score += 2;
+      if (score <= 0) continue;
+      if (row.status === 'active') score += 1;
+      candidates.push({ row, score, bm25: 0 });
+    }
+    candidates.sort((left, right) => right.score - left.score
+      || right.row.updated_at.localeCompare(left.row.updated_at)
+      || left.row.id.localeCompare(right.row.id));
+    return candidates.slice(0, pool);
+  }
+
+  async setEmbeddingProvider(provider: MemoryEmbeddingProvider | undefined): Promise<void> {
+    if (provider === undefined) {
+      this.provider = undefined;
+      return;
+    }
+    const space = normalizeEmbeddingSpace(provider);
+    this.provider = provider;
+    if (!this.vectorIndex.available) return;
+    const now = this.clock().toISOString();
+    const current = this.vectorIndex.activeSpace();
+    const sameSpace = current !== null && current.model === space.model && current.dimension === space.dimension && current.textVersion === space.textVersion;
+    try {
+      if (!sameSpace) {
+        this.ledger.transaction(() => {
+          this.vectorIndex.markAllStale(now);
+          this.vectorIndex.activateSpace(space, newVectorGeneration(), now);
+        });
+        await this.recomputeVectorsInternal(provider, space);
+      } else {
+        await this.syncPendingVectorsInternal(provider, current);
+      }
+      this.vectorError = undefined;
+    } catch (error) {
+      this.vectorError = errorMessage(error);
+    }
+  }
+
+  private async syncPendingVectorsInternal(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): Promise<void> {
+    const pending = this.vectorIndex.pendingCommitments(space);
+    if (pending.length === 0) return;
+    for (let start = 0; start < pending.length; start += EMBEDDING_BATCH_SIZE) {
+      const batch = pending.slice(start, start + EMBEDDING_BATCH_SIZE);
+      const raw = await provider.embed(batch.map((row) => embeddingText(row)));
+      if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
+      const items: VectorBatchItem[] = batch.map((row, index) => ({
+        commitmentId: row.id,
+        contentHash: row.content_hash,
+        vector: validateVector(raw[index], space.dimension),
+      }));
+      const now = this.clock().toISOString();
+      this.vectorIndex.writeVectors(items, space, newVectorGeneration(), now);
+    }
+  }
+
+  private async recomputeVectorsInternal(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): Promise<number> {
+    const rows = this.vectorIndex.allCommitments();
+    const items: VectorBatchItem[] = [];
+    for (let start = 0; start < rows.length; start += EMBEDDING_BATCH_SIZE) {
+      const batch = rows.slice(start, start + EMBEDDING_BATCH_SIZE);
+      const raw = await provider.embed(batch.map((row) => embeddingText(row)));
+      if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
+      batch.forEach((row, index) => {
+        items.push({ commitmentId: row.id, contentHash: row.content_hash, vector: validateVector(raw[index], space.dimension) });
+      });
+    }
+    const now = this.clock().toISOString();
+    this.vectorIndex.replaceSpaceVectors(items, space, newVectorGeneration(), now);
+    return items.length;
+  }
+
+  /** Embed commitments that have no fresh vector for the active space (write-side pending sync). */
+  async syncEmbeddings(): Promise<void> {
+    const provider = this.provider;
+    if (provider === undefined || !this.vectorIndex.available) return;
+    const active = this.vectorIndex.activeSpace();
+    if (active === null) return;
+    try {
+      await this.syncPendingVectorsInternal(provider, active);
+      this.vectorError = undefined;
+    } catch (error) {
+      this.vectorError = errorMessage(error);
+    }
+  }
+
+  /** Full recompute for the current embedding provider (marks old spaces stale on model switch). */
+  async recomputeVectors(): Promise<void> {
+    const provider = this.provider;
+    if (provider === undefined || !this.vectorIndex.available) return;
+    const space = normalizeEmbeddingSpace(provider);
+    const now = this.clock().toISOString();
+    const current = this.vectorIndex.activeSpace();
+    const sameSpace = current !== null && current.model === space.model && current.dimension === space.dimension && current.textVersion === space.textVersion;
+    try {
+      if (!sameSpace) {
+        this.ledger.transaction(() => {
+          this.vectorIndex.markAllStale(now);
+          this.vectorIndex.activateSpace(space, newVectorGeneration(), now);
+        });
+      }
+      await this.recomputeVectorsInternal(provider, space);
+      this.vectorError = undefined;
+    } catch (error) {
+      this.vectorError = errorMessage(error);
+    }
+  }
+
+  private async queryVectorFor(provider: MemoryEmbeddingProvider, query: string, space: MemoryEmbeddingSpace): Promise<readonly number[] | undefined> {
+    const vectors = await provider.embed([query]);
+    if (!Array.isArray(vectors) || vectors.length !== 1) return undefined;
+    return validateVector(vectors[0], space.dimension);
+  }
+
+  async search(input: RetrievalSearchInput): Promise<RetrievalOutcome> {
+    const degraded: string[] = [];
+    const filter = this.hardFilter(input);
+    if (filter.empty) return { hits: [], total: 0, staleIds: new Set(), degraded };
+    const allowedIds = this.allowedCommitmentIds(input);
+    if (allowedIds.size === 0) return { hits: [], total: 0, staleIds: new Set(), degraded };
+    const limit = input.limit;
+    const pool = Math.min(200, Math.max(input.candidatePool ?? 0, limit * 8, 50));
+
+    let lexical: LexicalCandidate[] = [];
+    let ftsWorked = false;
+    try {
+      this.ensureFtsReady();
+      if (this.ftsAvailable) {
+        this.syncFtsIfNeeded();
+        lexical = this.ftsSearch(input, pool);
+        ftsWorked = true;
+      }
+    } catch {
+      this.ftsAvailable = false;
+    }
+    if (!ftsWorked) {
+      try { lexical = this.fallbackLexicalCandidates(input, pool, allowedIds); } catch { lexical = []; }
+      if (lexical.length > 0) degraded.push('fts-fallback');
+    }
+    lexical = lexical.filter((hit) => allowedIds.has(hit.row.id));
+
+    let vectorHits: { commitmentId: string; distance: number }[] = [];
+    const provider = this.provider;
+    let activeSpace: MemoryEmbeddingSpace | null = null;
+    if (provider !== undefined && this.vectorIndex.available) {
+      try {
+        await this.syncEmbeddings();
+        activeSpace = this.vectorIndex.activeSpace();
+        if (activeSpace !== null) {
+          const queryVector = await this.queryVectorFor(provider, input.query, activeSpace);
+          if (queryVector !== undefined) {
+            vectorHits = this.vectorIndex.search(queryVector, activeSpace, input, pool);
+          }
+        }
+      } catch {
+        degraded.push('vector-failed');
+      }
+      vectorHits = vectorHits.filter((hit) => allowedIds.has(hit.commitmentId));
+    }
+
+    const graphDepth = input.graphDepth ?? DEFAULT_GRAPH_DEPTH;
+    let graphHits: GraphExpansionHit[] = [];
+    if (graphDepth > 0 && this.graphIndex.available && (input.relations === undefined || input.relations.length > 0)) {
+      try {
+        this.graphIndex.syncIfNeeded();
+        const seedIds = [...new Set([
+          ...lexical.slice(0, 50).map((hit) => hit.row.id),
+          ...vectorHits.slice(0, 50).map((hit) => hit.commitmentId),
+        ])];
+        if (seedIds.length > 0) {
+          graphHits = this.graphIndex.expand(seedIds, { maxDepth: graphDepth, relations: input.relations, allowedIds });
+        }
+      } catch {
+        degraded.push('graph-failed');
+      }
+    }
+
+    const candidates = new Map<string, FusionCandidateInput>();
+    const rowById = new Map<string, CommitmentRow>();
+    lexical.forEach((hit, index) => {
+      rowById.set(hit.row.id, hit.row);
+      candidates.set(hit.row.id, { id: hit.row.id, row: hit.row, fts: { rank: index + 1, score: hit.score } });
+    });
+    vectorHits.forEach((hit, index) => {
+      const existing = candidates.get(hit.commitmentId);
+      if (existing !== undefined) {
+        candidates.set(hit.commitmentId, { ...existing, vector: { rank: index + 1, distance: hit.distance } });
+      } else {
+        const row = rowById.get(hit.commitmentId) ?? this.ledger.getCommitment(hit.commitmentId);
+        if (row === undefined || !allowedIds.has(row.id)) return;
+        rowById.set(row.id, row);
+        candidates.set(row.id, { id: row.id, row, vector: { rank: index + 1, distance: hit.distance } });
+      }
+    });
+    graphHits.forEach((hit) => {
+      if (!allowedIds.has(hit.commitmentId)) return;
+      const existing = candidates.get(hit.commitmentId);
+      if (existing !== undefined) {
+        if (existing.graph === undefined) candidates.set(hit.commitmentId, { ...existing, graph: { rank: hit.rank, depth: hit.depth } });
+      } else {
+        const row = rowById.get(hit.commitmentId) ?? this.ledger.getCommitment(hit.commitmentId);
+        if (row === undefined) return;
+        rowById.set(row.id, row);
+        candidates.set(row.id, { id: row.id, row, graph: { rank: hit.rank, depth: hit.depth } });
+      }
+    });
+
+    const fused = fuseCandidates([...candidates.values()], input.now);
+    let staleIds: Set<string> = new Set();
+    if (provider !== undefined && activeSpace !== null) {
+      try { staleIds = this.vectorIndex.staleOnlyCommitmentIds(activeSpace); } catch { /* ignore */ }
+    }
+    const hits: RetrievalHit[] = fused.map((result) => ({
+      row: result.row,
+      score: result.score,
+      ftsRank: result.ftsRank,
+      vectorRank: result.vectorRank,
+      graphDepth: result.graphDepth,
+      sources: result.sources,
+    }));
+    return { hits, total: candidates.size, staleIds, degraded };
+  }
+
+  addRelation(input: { fromId: string; relation: string; toId: string; weight: number }, now: string): MemoryRelation {
+    return this.graphIndex.addRelation(input, now);
+  }
+
+  listRelations(): MemoryRelation[] {
+    return this.graphIndex.listRelations();
+  }
+
+  listVectorMetadata(): MemoryVectorEntry[] {
+    return this.vectorIndex.listEntries();
+  }
+
+  status(): MemoryRetrievalStatus {
+    const activeSpace = this.provider === undefined ? null : this.vectorIndex.activeSpace();
+    const counts = this.vectorIndex.counts(activeSpace);
+    let indexed = 0;
+    try { if (this.ftsAvailable) indexed = this.count('SELECT COUNT(*) AS n FROM commitment_fts'); } catch { /* unavailable */ }
+    return {
+      fts: { available: this.ftsAvailable, indexed },
+      vectors: {
+        available: this.vectorIndex.available,
+        active: activeSpace,
+        fresh: counts.fresh,
+        stale: counts.stale,
+        pending: counts.pending,
+        error: this.vectorError ?? this.vectorIndex.error,
+      },
+      graph: { available: this.graphIndex.available, edges: this.graphIndex.edgeCount() },
+    };
+  }
+
+  private ledgerSnapshot(): string {
+    const row = this.db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM commitments) AS commitments,
+        (SELECT COALESCE(SUM(LENGTH(content)), 0) FROM commitments) AS content_length,
+        (SELECT COALESCE(MAX(updated_at), '') FROM commitments) AS updated_at,
+        (SELECT COUNT(*) FROM evidence) AS evidence,
+        (SELECT COUNT(*) FROM commitment_revisions) AS revisions,
+        (SELECT COUNT(*) FROM memory_relations) AS relations
+    `).get() as Record<string, unknown>;
+    return JSON.stringify(row);
+  }
+
+  /** Rebuild FTS, graph and (with an embedding provider) vectors from the authoritative ledger. */
+  async rebuild(): Promise<RetrievalRebuildReport> {
+    const before = this.ledgerSnapshot();
+    let fts: RetrievalRebuildReport['fts'] = { ok: false, indexed: 0 };
+    try {
+      // A rebuild recreates the derived FTS5 table even if it was dropped or corrupted.
+      this.db.exec(FTS_SCHEMA_SQL);
+      this.ftsAvailable = true;
+      this.rebuildFts();
+      fts = { ok: true, indexed: this.count('SELECT COUNT(*) AS n FROM commitment_fts') };
+    } catch (error) {
+      this.ftsAvailable = false;
+      fts = { ok: false, indexed: 0, error: errorMessage(error) };
+    }
+    let graph: RetrievalRebuildReport['graph'] = { ok: false, edges: 0 };
+    try {
+      this.graphIndex.rebuild();
+      graph = { ok: true, edges: this.graphIndex.edgeCount() };
+    } catch (error) {
+      graph = { ok: false, edges: this.graphIndex.edgeCount(), error: errorMessage(error) };
+    }
+    let vectors: RetrievalRebuildReport['vectors'] = { ok: true, indexed: 0, skipped: true };
+    if (this.provider !== undefined && this.vectorIndex.available) {
+      try {
+        const space = normalizeEmbeddingSpace(this.provider);
+        const active = this.vectorIndex.activeSpace();
+        const sameSpace = active !== null && active.model === space.model && active.dimension === space.dimension && active.textVersion === space.textVersion;
+        if (!sameSpace) {
+          const now = this.clock().toISOString();
+          this.ledger.transaction(() => {
+            this.vectorIndex.markAllStale(now);
+            this.vectorIndex.activateSpace(space, newVectorGeneration(), now);
+          });
+        }
+        const indexed = await this.recomputeVectorsInternal(this.provider, space);
+        vectors = { ok: true, indexed, skipped: false };
+        this.vectorError = undefined;
+      } catch (error) {
+        this.vectorError = errorMessage(error);
+        vectors = { ok: false, indexed: 0, skipped: false, error: this.vectorError };
+      }
+    }
+    let ledgerIntact = true;
+    try { ledgerIntact = this.ledgerSnapshot() === before; } catch { ledgerIntact = false; }
+    return { fts, graph, vectors, ledgerIntact };
   }
 }

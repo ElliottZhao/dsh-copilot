@@ -181,6 +181,10 @@ export interface MemorySearchQuery {
   /** Optional evaluation instant (ISO) for validity/recorded-time filtering; defaults to the injected clock. */
   readonly asOf?: string | undefined;
   readonly limit?: number | undefined;
+  /** Relation types the bounded graph expansion may traverse. Omit to allow every typed edge. */
+  readonly relations?: readonly string[] | undefined;
+  /** Graph expansion depth budget (0 disables graph expansion; default 2, maximum 3). */
+  readonly graphDepth?: number | undefined;
 }
 
 export interface MemorySearchBudget {
@@ -204,6 +208,83 @@ export interface MemoryOwnerSearchQuery {
   readonly scope?: MemoryScopeType | undefined;
   readonly includeHistory?: boolean | undefined;
   readonly limit?: number | undefined;
+  /** Relation types the bounded graph expansion may traverse. Omit to allow every typed edge. */
+  readonly relations?: readonly string[] | undefined;
+  /** Graph expansion depth budget (0 disables graph expansion; default 2, maximum 3). */
+  readonly graphDepth?: number | undefined;
+}
+
+/**
+ * Deterministic embedding provider seam. Ticket #8 keeps the hybrid retrieval local and optional:
+ * without a provider (or when its call fails) lexical FTS5 and graph expansion still work. Ticket #9
+ * supplies the SiliconFlow adapter behind this interface.
+ */
+export interface MemoryEmbeddingProvider {
+  readonly model: string;
+  readonly dimension: number;
+  /** Version label for the text construction/chunking used to build embeddings. */
+  readonly textVersion?: string | undefined;
+  embed(texts: readonly string[]): Promise<readonly (readonly number[])[]> | readonly (readonly number[])[];
+}
+
+/** One active vector space: vectors from other models/dimensions/text versions never mix with it. */
+export interface MemoryEmbeddingSpace {
+  readonly model: string;
+  readonly dimension: number;
+  readonly textVersion: string;
+  readonly generation: string;
+}
+
+export interface MemoryVectorEntry {
+  readonly commitmentId: string;
+  readonly model: string;
+  readonly dimension: number;
+  readonly textVersion: string;
+  readonly generation: string;
+  readonly stale: boolean;
+  readonly contentHash: string;
+}
+
+export interface MemoryRetrievalStatus {
+  readonly fts: { readonly available: boolean; readonly indexed: number };
+  readonly vectors: {
+    readonly available: boolean;
+    readonly active: MemoryEmbeddingSpace | null;
+    readonly fresh: number;
+    readonly stale: number;
+    readonly pending: number;
+    readonly error?: string | undefined;
+  };
+  readonly graph: { readonly available: boolean; readonly edges: number };
+}
+
+/** A typed relation between two commitment ids or entity node ids (`entity:...`). */
+export interface MemoryRelationInput {
+  readonly fromId: string;
+  readonly relation: string;
+  readonly toId: string;
+  readonly weight?: number | undefined;
+}
+
+export interface MemoryRelation {
+  readonly id: string;
+  readonly fromId: string;
+  readonly relation: string;
+  readonly toId: string;
+  readonly weight: number;
+  readonly createdAt: string;
+}
+
+export interface RetrievalRebuildReport {
+  readonly fts: { readonly ok: boolean; readonly indexed: number; readonly error?: string | undefined };
+  readonly graph: { readonly ok: boolean; readonly edges: number; readonly error?: string | undefined };
+  readonly vectors: {
+    readonly ok: boolean;
+    readonly indexed: number;
+    readonly skipped: boolean;
+    readonly error?: string | undefined;
+  };
+  readonly ledgerIntact: boolean;
 }
 
 export interface RememberInput {
@@ -424,6 +505,7 @@ export interface MemoryStatusInfo {
     readonly lastAt: string | null;
     readonly expiredObserved: number;
   };
+  readonly retrieval: MemoryRetrievalStatus;
 }
 
 export interface MemoryConfig {

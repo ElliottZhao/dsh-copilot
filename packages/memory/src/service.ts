@@ -15,6 +15,7 @@ import {
   type ConflictAdjudicationDecision,
   type ConflictSourceClass,
   type MemoryCaller,
+  type MemoryEmbeddingProvider,
   type MemoryAuditEntry,
   type MemoryCorrectionInput,
   type MemoryDerivation,
@@ -27,6 +28,9 @@ import {
   type MemoryOwnerSearchQuery,
   type MemoryRecord,
   type MemoryReviewQuery,
+  type MemoryRelation,
+  type MemoryRelationInput,
+  type MemoryRetrievalStatus,
   type MemoryRevision,
   type MemorySensitivity,
   type MemoryScope,
@@ -42,9 +46,11 @@ import {
   type MemoryStatus,
   type MemoryStatusInfo,
   type MemorySubagentRun,
+  type MemoryVectorEntry,
   type RememberInput,
   type RememberResult,
   type ResolvedMemoryConfig,
+  type RetrievalRebuildReport,
 } from './contracts.ts';
 import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow } from './ledger.ts';
 import {
@@ -60,6 +66,7 @@ import {
 import type { PredicatePolicy } from './contracts.ts';
 import { RetrievalIndex, estimateTokens } from './retrieval.ts';
 import {
+  claimKeyForContent,
   classifySourceClass,
   commitmentsConflict,
   isAuthoritativeToolSource,
@@ -69,6 +76,7 @@ import {
 
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
+import { MAX_GRAPH_DEPTH, RELATION_PATTERN, isEntityNodeId } from './graph-index.ts';
 
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 const GENERATOR_VERSION = 'dsh-copilot-memory/governance-1';
@@ -287,6 +295,28 @@ function queryTerms(query: string): string[] {
   return [...terms];
 }
 
+function validateGraphSearchOptions(
+  relations: unknown,
+  graphDepth: unknown,
+): { readonly relations: readonly string[] | undefined; readonly graphDepth: number | undefined } {
+  let normalizedRelations: readonly string[] | undefined;
+  if (relations !== undefined) {
+    if (!Array.isArray(relations) || relations.length > 32
+      || relations.some((value) => typeof value !== 'string' || !RELATION_PATTERN.test(value))) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'relations must contain up to 32 lowercase typed relation labels');
+    }
+    normalizedRelations = [...new Set(relations as string[])];
+  }
+  let normalizedDepth: number | undefined;
+  if (graphDepth !== undefined) {
+    if (!Number.isInteger(graphDepth) || (graphDepth as number) < 0 || (graphDepth as number) > MAX_GRAPH_DEPTH) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', `graphDepth must be an integer from 0 to ${MAX_GRAPH_DEPTH}`);
+    }
+    normalizedDepth = graphDepth as number;
+  }
+  return { relations: normalizedRelations, graphDepth: normalizedDepth };
+}
+
 /** Options injected by the plugin coordinator. */
 export interface MemoryServiceOptions {
   readonly degraded?: readonly string[];
@@ -406,8 +436,9 @@ export class MemoryService {
     let retrieval: RetrievalIndex | undefined;
     if (ledger !== undefined) {
       try {
-        retrieval = new RetrievalIndex(ledger);
+        retrieval = new RetrievalIndex(ledger, { clock: this.clock, claimKey: claimKeyForContent });
         retrieval.syncIfNeeded();
+        if (!retrieval.vectorAvailable) this.degraded.add('vec-unavailable');
       } catch {
         retrieval = undefined;
         this.degraded.add('fts-unavailable');
@@ -485,6 +516,17 @@ export class MemoryService {
   getLedger(): MemoryLedger | undefined { return this.ledger; }
   detachLedger(): void { this.ledger = undefined; this.degraded.add('ledger-unavailable'); }
 
+  /** Derived vector embedding must never make a committed ledger write fail. */
+  private async syncRetrievalAfterWrite(): Promise<void> {
+    const retrieval = this.retrieval;
+    if (retrieval === undefined) return;
+    try {
+      await retrieval.syncEmbeddings();
+    } catch {
+      /* pending vectors are retried on the next search or explicit recompute */
+    }
+  }
+
   getStatus(): MemoryStatusInfo {
     const ledger = this.ledger;
     const counts = ledger === undefined
@@ -511,6 +553,7 @@ export class MemoryService {
         lastAt: this.consolidationLastAt,
         expiredObserved: this.expiredObserved,
       },
+      retrieval: this.getRetrievalStatus(),
     };
   }
 
@@ -584,7 +627,7 @@ export class MemoryService {
     };
   }
 
-  private toRecord(ledger: MemoryLedger, row: CommitmentRow, revisions?: readonly RevisionRow[]): MemoryRecord {
+  private toRecord(ledger: MemoryLedger, row: CommitmentRow, revisions?: readonly RevisionRow[], extraStale = false): MemoryRecord {
     const now = this.clock();
     const status = normalizeStatus(row.status);
     const validTo = row.valid_to;
@@ -593,7 +636,7 @@ export class MemoryService {
     const notYetValid = validFrom !== null && Date.parse(validFrom) > now.getTime();
     const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected' || expired || notYetValid;
     const evidenceRow = row.evidence_id === null ? undefined : ledger.getEvidence(row.evidence_id);
-    const stale = evidenceRow !== undefined && evidenceRow.retention_status !== 'active';
+    const stale = extraStale || (evidenceRow !== undefined && evidenceRow.retention_status !== 'active');
     const sensitivity = evidenceRow === undefined ? undefined : evidenceRow.sensitivity as MemorySensitivity;
     const flags: MemoryFlags = {
       candidate: status === 'candidate',
@@ -1534,6 +1577,7 @@ export class MemoryService {
     if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory candidate was not persisted');
     const record = this.toRecord(ledger, row, ledger.listRevisions(row.id));
     const adjudication = resolution.adjudication;
+    await this.syncRetrievalAfterWrite();
     if (resolution.conflict !== undefined) {
       return {
         accepted: true,
@@ -1552,6 +1596,7 @@ export class MemoryService {
     ordered: readonly CommitmentRow[],
     total: number,
     limit: number,
+    staleIds?: ReadonlySet<string>,
   ): MemorySearchResult {
     const maxChars = this.config.searchCharBudget;
     const maxTokens = this.config.searchTokenBudget;
@@ -1561,7 +1606,7 @@ export class MemoryService {
     let budgetTruncated = false;
     for (const row of ordered) {
       if (items.length >= limit) break;
-      const record = this.toRecord(ledger, row);
+      const record = this.toRecord(ledger, row, undefined, staleIds?.has(row.id) === true);
       const excerptChars = record.excerpt.length;
       const excerptTokens = estimateTokens(record.excerpt);
       if (usedChars + excerptChars <= maxChars && usedTokens + excerptTokens <= maxTokens) {
@@ -1628,6 +1673,7 @@ export class MemoryService {
     if (query.asOf !== undefined && (typeof query.asOf !== 'string' || Number.isNaN(Date.parse(query.asOf)))) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'asOf must be an ISO timestamp');
     }
+    const graphOptions = validateGraphSearchOptions(query.relations, query.graphDepth);
     const ledger = this.requireLedger();
     const includeHistory = query.includeHistory === true;
     const kinds = query.kinds === undefined ? undefined : new Set(query.kinds);
@@ -1639,7 +1685,7 @@ export class MemoryService {
     const retrieval = this.retrieval;
     const nowIso = query.asOf ?? this.clock().toISOString();
     if (retrieval !== undefined) {
-      const outcome = retrieval.search({
+      const outcome = await retrieval.search({
         query: query.query,
         scopeKeys: visibleScopeKeysSet,
         kinds,
@@ -1648,8 +1694,10 @@ export class MemoryService {
         includeHistory,
         now: nowIso,
         limit,
+        relations: graphOptions.relations,
+        graphDepth: graphOptions.graphDepth,
       });
-      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit);
+      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds);
     }
     // FTS5 unavailable: deterministic local substring fallback keeps search usable in degraded mode.
     const terms = queryTerms(query.query);
@@ -2382,9 +2430,115 @@ export class MemoryService {
     };
   }
 
-  /** Rebuild the derived FTS5 index from the authoritative ledger. */
-  async rebuildRetrievalIndex(): Promise<void> {
-    this.retrieval?.rebuild();
+  /** Rebuild the derived FTS5, vector and graph indexes from the authoritative ledger. */
+  async rebuildRetrievalIndex(): Promise<RetrievalRebuildReport> {
+    const retrieval = this.retrieval;
+    if (retrieval === undefined) {
+      const error = 'retrieval unavailable';
+      return {
+        fts: { ok: false, indexed: 0, error },
+        graph: { ok: false, edges: 0, error },
+        vectors: { ok: false, indexed: 0, skipped: true, error },
+        ledgerIntact: this.ledger !== undefined,
+      };
+    }
+    return retrieval.rebuild();
+  }
+
+  /** Configure (or clear) the optional query-embedding provider; switching spaces marks old vectors stale. */
+  async setEmbeddingProvider(provider: MemoryEmbeddingProvider | undefined): Promise<MemoryRetrievalStatus> {
+    const retrieval = this.retrieval;
+    if (retrieval !== undefined) await retrieval.setEmbeddingProvider(provider);
+    return this.getRetrievalStatus();
+  }
+
+  /** Full vector recompute for the current embedding provider; old spaces stay marked stale. */
+  async recomputeVectors(): Promise<MemoryRetrievalStatus> {
+    const retrieval = this.retrieval;
+    if (retrieval !== undefined) await retrieval.recomputeVectors();
+    return this.getRetrievalStatus();
+  }
+
+  getRetrievalStatus(): MemoryRetrievalStatus {
+    const retrieval = this.retrieval;
+    if (retrieval === undefined) {
+      return {
+        fts: { available: false, indexed: 0 },
+        vectors: { available: false, active: null, fresh: 0, stale: 0, pending: 0 },
+        graph: { available: false, edges: 0 },
+      };
+    }
+    try {
+      return retrieval.status();
+    } catch {
+      return {
+        fts: { available: false, indexed: 0 },
+        vectors: { available: false, active: null, fresh: 0, stale: 0, pending: 0 },
+        graph: { available: false, edges: 0 },
+      };
+    }
+  }
+
+  listVectorMetadata(): readonly MemoryVectorEntry[] {
+    try {
+      return this.retrieval?.listVectorMetadata() ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Add an explicit typed relation between commitments or entity node ids. */
+  async relate(input: MemoryRelationInput, caller: MemoryCaller): Promise<MemoryRelation> {
+    const resolvedCaller = requireCaller(caller);
+    if (input === null || typeof input !== 'object') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'relation input is required');
+    }
+    const fromId = typeof input.fromId === 'string' ? input.fromId.trim() : '';
+    const toId = typeof input.toId === 'string' ? input.toId.trim() : '';
+    const relation = typeof input.relation === 'string' ? input.relation.trim() : '';
+    if (fromId.length === 0 || toId.length === 0 || fromId.length > 200 || toId.length > 200) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'relation endpoints must be bounded non-empty ids');
+    }
+    if (!RELATION_PATTERN.test(relation)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'relation must be a lowercase typed relation label');
+    }
+    const weight = input.weight === undefined ? 1 : input.weight;
+    if (typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0 || weight > 10) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'relation weight must be between 0 and 10');
+    }
+    const ledger = this.requireLedger();
+    const retrieval = this.retrieval;
+    if (retrieval === undefined || !retrieval.graphAvailable) {
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'graph index is unavailable');
+    }
+    const visible = visibleScopeKeys(resolvedCaller);
+    for (const endpoint of [fromId, toId]) {
+      if (isEntityNodeId(endpoint)) continue;
+      const row = ledger.getCommitment(endpoint);
+      if (row === undefined || !visible.has(`${row.scope_type}:${row.scope_id}`)) {
+        throw new MemoryError('MEMORY_NOT_FOUND', 'relation endpoint not found');
+      }
+    }
+    return retrieval.addRelation({ fromId, relation, toId, weight }, nowIso(this.clock));
+  }
+
+  /** Explicit relations visible to this caller (commitment endpoints must be in visible scopes). */
+  listRelations(caller: MemoryCaller): readonly MemoryRelation[] {
+    const resolvedCaller = requireCaller(caller);
+    const retrieval = this.retrieval;
+    const ledger = this.ledger;
+    if (retrieval === undefined || ledger === undefined) return [];
+    const visible = visibleScopeKeys(resolvedCaller);
+    const canSee = (id: string): boolean => {
+      if (isEntityNodeId(id)) return true;
+      const row = ledger.getCommitment(id);
+      return row !== undefined && visible.has(`${row.scope_type}:${row.scope_id}`);
+    };
+    try {
+      return retrieval.listRelations().filter((relation) => canSee(relation.fromId) && canSee(relation.toId));
+    } catch {
+      return [];
+    }
   }
 
   /** Trusted local owner console search (Settings page): same filtered FTS5 retrieval across every scope. */
@@ -2407,21 +2561,24 @@ export class MemoryService {
     if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 20)) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
     }
+    const graphOptions = validateGraphSearchOptions(input.relations, input.graphDepth);
     const limit = input.limit ?? this.config.searchLimit;
     const includeHistory = input.includeHistory === true;
     const ledger = this.requireLedger();
     const kinds = input.kind === undefined ? undefined : new Set<MemoryKind>([input.kind]);
     const retrieval = this.retrieval;
     if (retrieval !== undefined) {
-      const outcome = retrieval.search({
+      const outcome = await retrieval.search({
         query: input.query,
         scopeType: input.scope,
         kinds,
         includeHistory,
         now: this.clock().toISOString(),
         limit,
+        relations: graphOptions.relations,
+        graphDepth: graphOptions.graphDepth,
       });
-      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit);
+      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds);
     }
     const terms = queryTerms(input.query);
     const lowerQuery = input.query.trim().toLowerCase();
@@ -2817,6 +2974,7 @@ export class MemoryService {
       }
       ledger.insertExtractionRun(input.runKey, input.sessionId, input.turn, now, evidenceCount, candidateCount);
     });
+    await this.syncRetrievalAfterWrite();
     return { evidence: skippedRun ? 0 : evidenceCount, candidates: skippedRun ? 0 : candidateCount };
   }
 
