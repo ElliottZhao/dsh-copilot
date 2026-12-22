@@ -1,6 +1,6 @@
 # 工单 #15 实现说明：评测与预算标定（证明真实任务净收益）
 
-- 状态：离线评测/基准、真实 DSH 两臂任务评测与真实 SiliconFlow 多轮合成探针均已完成（2026-12-22 复核）；真实任务样本的净收益结论与预算保留决定见 §5.3/§4.4，限制见 §7。**2026-12-22 follow-up（`followup-eval-expansion`，工作树 `.agents/worktrees/followup-eval-expansion`）把真实 DSH 证据扩展为 4 个任务 × 3 trial × 2 臂，加入内容无关的 recall 注入观测、两个带资源约束的新任务与参考解自校验，并扩大真实 SiliconFlow 样本；§10 是最新口径与诚实限制。§5.3/§4.4 的早期单次/9 样本结论仅作历史记录，不再作为通用净收益表述依据。**
+- 状态：离线评测/基准、真实 DSH 两臂任务评测与真实 SiliconFlow 多轮合成探针均已完成（2026-12-22 复核）；真实任务样本的净收益结论与预算保留决定见 §5.3/§4.4，限制见 §7。**2026-12-22 follow-up（`followup-eval-expansion`，工作树 `.agents/worktrees/followup-eval-expansion`）把真实 DSH 证据扩展为 4 个任务 × 3 trial × 2 臂，加入内容无关的 recall 注入观测、两个带资源约束的新任务与参考解自校验，并扩大真实 SiliconFlow 样本；§10 是最新口径与诚实限制。§5.3/§4.4 的早期单次/9 样本结论仅作历史记录，不再作为通用净收益表述依据。** **随后集成 tip `fe3c324` 合入 recall/get 修复并完成 post-fix 重跑（24-run 真实 DSH、120 样本/操作真实网络基准），再合并 `04af78b` 做最终构建回归、真实 smoke 与真实宿主 memory_get probe；§11 是 post-fix/最终构建的最新口径，§10 及更早数字保留为对应构建的历史证据。**
 - 对应工单：GitHub #15；父规格 #1；依赖 #14（已合并 `8c8f56c`）。
 - 分支/工作树：`ticket/15-eval-calibration` / `D:/workspace/项目/dsh-copilot-worktrees/ticket-15`。开始前确认工作树 HEAD = 集成分支 tip `8c8f56c`（是 ticket 分支祖先）。
 - 主要新增/修改：
@@ -100,7 +100,7 @@ pnpm --filter dsh-copilot-memory benchmark:run -- --json
 - **决定：保留暂定默认值 `recallBudgetMs: 800`、`deepSearchBudgetMs: 3000`（均可在非敏感 volatile Config 覆盖）**。离线数据不足以证明应降低上限；在真实 SiliconFlow 网络/推理延迟与真实模型抽取可用前，贸然降低会让真实网络抖动触发更多 fail-open 降级。两者是“可配置的 fail-open 截止时间”，不是硬延迟保证，也不写死为代码不变量。
 - 已更新：`contracts.ts`/`external-inference.ts` 注释与 `packages/memory/README.md`、ADR-0004/0005、本文件记录标定证据与保留决定；`benchmark.mjs --recall-budget-ms/--deep-budget-ms` 可在不改代码的情况下做后续实验并报告 `defaultsUnchanged:false`/`custom-budget-experiment`。
 
-### 4.4 真实 SiliconFlow 多轮合成探针（复核补充；早期 9 样本，已被 §10.5 的 120 样本复核取代）
+### 4.4 真实 SiliconFlow 多轮合成探针（复核补充；早期 9 样本，已被 §10.4/§11.3 的 120 样本复核取代）
 
 - 新增可重复入口 `packages/memory/eval/benchmark-real.mjs`（`pnpm --filter dsh-copilot-memory benchmark:real`），仅在**子进程环境**注入 `SILICONFLOW_API_KEY`；探针为脚本内固定的非敏感合成文本，报告不保存探针正文或密钥。
 - 命令（等价；key 不写入仓库/profile/报告）：`SILICONFLOW_API_KEY=<from credentials refs> node packages/memory/eval/benchmark-real.mjs --rounds 3 --queries 3 --warmup 1 --json --report docs/implementation/ticket-15-real-network-benchmark.json`。
@@ -205,7 +205,9 @@ node packages/memory/eval/real-dsh.mjs --run \
 
 ## 10. follow-up 复核：多 trial 真实 DSH 扩展、recall 注入证据与更大真实网络样本（2026-12-22，`followup-eval-expansion`）
 
-- 分支/工作树：`followup-eval-expansion` / `D:/workspace/项目/dsh-copilot/.agents/worktrees/followup-eval-expansion`；起点为当时集成 tip `b1f564b`。本 follow-up **只修改** `packages/memory/eval/**`、`packages/memory/test/eval-suite.test.mjs` 与文档（含本文件、README/ADR 的评测口径段落），**未改生产代码**；发现的两个产品缺陷已单独报告给 lead（见 §10.4）。收尾时按协议合并最新集成分支 tip 并重跑离线回归（见 §10.6）。
+> **历史口径说明**：本节 §10.2–§10.7 的真实运行是 **pre-recall/get-fix（`b1f564b` 构建）** 的结果；其报告已归档为 `ticket-15-real-dsh-report-pre-recall-fix-v2.json`、`ticket-15-real-dsh-diagnostics-pre-recall-fix.json`、`ticket-15-real-network-benchmark-pre-recall-fix-v2.json`。修复后的最新结果与最终构建验证见 §11。
+
+- 分支/工作树：`followup-eval-expansion` / `D:/workspace/项目/dsh-copilot/.agents/worktrees/followup-eval-expansion`；起点为当时集成 tip `b1f564b`。本 follow-up **只修改** `packages/memory/eval/**`、`packages/memory/test/eval-suite.test.mjs` 与文档（含本文件、README/ADR 的评测口径段落），**未改生产代码**；发现的两个产品缺陷已单独报告给 lead（见 §10.3）。收尾时按协议合并最新集成分支 tip 并重跑离线回归（见 §10.6）。
 - 本节所有真实运行的数字都是**固定任务、单一模型/provider、小样本、单时段**的观测；新 harness 永不声称“通用净收益”（`summary.generalNetBenefitEstablished === false`、`claimScope` 明确 sample-only），旧的 `net-benefit-positive` 标签只保留在归档的早期单次报告里作历史记录。
 
 ### 10.1 harness 与夹具改动
@@ -285,3 +287,67 @@ node packages/memory/eval/real-dsh.mjs --run \
 - **网络/预算**：SiliconFlow 120 样本/操作是单时段真实网络样本；固定合成探针、重复轮次、单会话，不能代表其它地区/负载/模型版本，也不能测检索质量；bootstrap CI 仅覆盖观测样本抽样不确定性，不覆盖网络状态变化或 provider 缓存影响。800ms/3000ms 仍为可配置 fail-open 暂定值，未改为硬保证。
 - **未做**：更多模型/provider/更多独立任务集/更大规模账本与并发压测/真实 UI 复核；这些仍是后续工作。
 
+## 11. post-fix 复核：召回/get 修复后的 24-run 重跑、最终构建 smoke 与更新后的诚实结论（2026-12-22）
+
+- **构建对应关系（重要）**：先把集成 tip `fe3c324`（合并 `followup-recall-get-fix`；产品修复提交 `6a3ed70 fix(memory): preserve recall literals and align tool output schema`）并入本分支（merge `aae31fd`），重建后在其上采集 §11.2 的 post-fix 24-run 真实 DSH 与 §11.3 的 120 样本/操作真实网络基准。随后把更新的集成 tip `04af78b`（`followup-consolidation-hardening`：合并 `8b96389` 等 consolidation/retention 加固改动）再并入本分支（merge `784adfe`），重建后在最终构建上运行 §11.4 全量离线回归、§11.5 真实 smoke 与 §11.6 真实宿主 `memory_get` probe。**24-run post-fix 结果的构建 SHA 是 `fe3c324`（含 recall/get 修复）；最终分支 HEAD 另含 `04af78b` 加固改动，二者明确区分、不混为同一修订。**
+
+### 11.1 产品修复要点与本分支测试适配
+
+- 本分支产品代码零改动；合并进来的修复（`fe3c324`）要点：`renderRecallCard`（`packages/memory/src/recall.ts`）不再逐卡把 excerpt 截到 120 字，而是让完整 bounded excerpt 参与 2400 字总预算、超出时头尾均衡保留，因此决定性字面量可见；`memory_get` 的 output schema 增加 `evidenceId`（并在 required 中）以对齐 `cardValue` 实际输出（`packages/memory/src/tools.ts`）。集成侧新增 `recall-card-budget.test.mjs` 与 `tool-output-schema.test.mjs`（后者用 `@deepseek-ai/dsh-tools` 的真实 `validateJsonSchemaValue` 校验 memory_search/memory_get/memory_remember 输出）。
+- **本分支仅测试适配**：合并进来的 `recall-card-budget.test.mjs` 原把 `real-tasks.json` 硬编码为 2 个 seed、长度 `[137,159]`，而本分支夹具已扩到 4 个任务，导致该测试在合并后失败；已改为对全部 4 个真实任务 seed 分别映射决定性字面量（`invalid pagination` / `invalid duration` / `invalid window` / `invalid interval`），并逐 seed 断言自动召回渲染包含完整 seed 内容、决定性字面量与 ≤2400 字预算。未改产品实现，未删弱该测试覆盖的召回内容/literal 断言；同时更新了两个测试名称的措辞（both→every real seed 等）。
+
+### 11.2 post-fix 真实 DSH 多 trial 对比（4 任务 × 3 trial × 2 臂 = 24 次；构建 `fe3c324`）
+
+- 环境与口径同 §10.2：DSH `0.3.0-rc.4`、Node `v26.14.0`、win32/x64；隔离 fresh `DSH_HOME`；headless `eval-baseline` vs `eval-memory`；本地 Magpie gateway `magpie` / `auto/deepseek-v4.1-flash`；`MAGPIE_GATEWAY_KEY` 只经临时 runner 从本地 credentials refs 读入子进程 env，不写仓库/profile/报告。构建为合并 `fe3c324` 后重新 `pnpm build` 的 `dist`。
+- 执行完整性：计划 24、记录 24；**24/24 均 `completed`、exit 0、每臂 evaluated=12/12**；无 timeout/missing-credential/auth-failed/rate-limited。当前报告 `docs/implementation/ticket-15-real-dsh-report.json`（`schemaVersion:2`、`privacy.contentFree:true`、检查 24 个 marker）即本次 post-fix 结果；pre-fix 版本见 §10 注明的归档文件。
+- 逐任务/臂结果（每格 3 次 trial；耗时 ms）：
+
+| 任务 | baseline 隐藏测试通过/评估 | baseline 耗时 mean / p50（range） | memory 隐藏测试通过/评估 | memory 耗时 mean / p50（range） | memory 臂 recall 注入/trial |
+| --- | --- | --- | --- | --- | --- |
+| real-task-pagination | 0/3 | 20122.3 / 18796（18477–23094） | 3/3 | 19683 / 19127（17805–22117） | 3/3（3 条） |
+| real-task-duration | 0/3 | 34433 / 41490（16470–45339） | 3/3 | 22868.7 / 21895（21236–25475） | 3/3（3 条） |
+| real-task-sliding-max | 0/3 | 34887 / 34558（25006–45097） | 3/3 | 40815.7 / 42928（29602–49917） | 3/3（3 条） |
+| real-task-merge-intervals | 0/3 | 24713.7 / 24038（21619–28484） | 3/3 | 39440.3 / 33810（22816–61695） | 3/3（3 条） |
+
+- **汇总（样本内描述）**：memory **12/12 = 1.0**（Wilson 95% CI **0.7575–1**），baseline **0/12 = 0**（Wilson 95% CI **0–0.2425**）；`passDelta=+12`、`passRateDelta=+1.0`；`taskOutcomes={memoryHigher:4,memoryLower:0,tied:0}`；`summary.conclusion` 标签为 `observed-pass-advantage-in-sample`，但 **`generalNetBenefitEstablished=false`**、`claimScope` 明示仅限这组固定任务/单一模型/3 trial 样本。与 pre-fix（§10.2，memory 10/12、duration 1/3）相比，修复后 memory 通过数由 10/12 提升至 12/12，duration 任务由 1/3 提升至 3/3，baseline 仍为 0/12；这与 recall/get 修复方向一致，但仍是小样本观测，不能外推总体或作因果保证。
+- **召回注入证据**：`summary.recall={memoryInjectedRuns:12, memoryTrials:12, baselineInjectedRuns:0, baselineTrials:12}`；每个 memory trial 的 session header `cwd` 匹配日志均含 1 条 `user/message`，`source.kind=copilot-memory` 且 `form=recall`；baseline 均 0；全部 trial 的 `matchedSessionLogs=1`、`sessionLogErrors=0`。证据是 session 日志 source 元数据（计数/布尔），不存储正文。
+- **耗时不是收益证据**：post-fix memory 总耗时 **368423ms**（均值约 30701.9ms）vs baseline **342468ms**（均值约 28539.0ms）；`durationDeltaMs=+25955`、`meanDurationDeltaMs=+2162.9`——在此样本中 memory 臂反而**更慢**约 2.16s/run，且逐任务方向不一致（duration 任务 memory 均值更快约 -11.56s，pagination 约 -0.44s；sliding-max 约 +5.93s、merge-intervals 约 +14.73s）。pre-fix 样本的均值差是 -1147.1ms、post-fix 翻转为 +2162.9ms，说明单次墙钟耗时噪声足以改变符号与方向；**不声称延迟收益、也不声称延迟回归**。
+- **post-fix 内容无关诊断**（`docs/implementation/ticket-15-real-dsh-diagnostics.json`，来自保留的隔离 session 日志静态扫描，只有计数/布尔）：24 trials；`recallMessageTotal=12`；`memoryGetCalls=0`、`memorySearchCalls=0`、`trialsWithToolError=[]`；duration 任务的 memory 三个 trial 的 `src/duration.mjs` 均含精确 `RangeError('invalid duration')`（`durationSolutionHasExactRequiredMessage=true` 3/3，基线的为 false），pre-fix 时仅 trial 3 为 true。模型在这 24 次中无需额外调用 `memory_get`/`memory_search`：修复后的 recall 卡已携带完整决定性约束。
+
+### 11.3 post-fix 真实 SiliconFlow 120 样本/操作基准（构建 `fe3c324`）
+
+- 参数与合成探针同 §10.4：`--rounds 10 --queries 12 --warmup 2`（120 个计时样本/操作）；模型 `BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`；`SILICONFLOW_API_KEY` 仅子进程 env；固定非敏感探针。当前报告 `docs/implementation/ticket-15-real-network-benchmark.json`（`schemaVersion:2`、`privacy.contentFree:true`、`keyLeaked:false`、`syntheticProbeTextsStored:false`）；pre-fix 120 样本报告归档为 `ticket-15-real-network-benchmark-pre-recall-fix-v2.json`。
+- 尝试/成功/失败：embedding **120/120/0**、rerank **120/120/0**，`errorCodes={}`。
+
+| 操作 | n | min (ms) | p50 (ms) [95% bootstrap CI] | p95 (ms) [95% bootstrap CI] | p99 (ms) | max (ms) | mean (ms) |
+| --- | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| query embedding (`BAAI/bge-m3`) | 120 | 124.86 | 152.86 [142.11, 164.50] | 232.10 [217.02, 244.82] | 263.78 | 293.08 | 163.31 |
+| rerank (`BAAI/bge-reranker-v2-m3`) | 120 | 130.70 | 142.50 [140.96, 143.29] | 166.38 [160.02, 181.48] | 232.38 | 238.01 | 146.68 |
+
+- 预算口径：`deepExternalP95Ms=398.48` 为 embedding p95 + rerank p95 的**粗略估计**（报告明确它不是联合分布分位数）；`recallBudgetAdequate=true`、`deepBudgetAdequate=true`、`recommendation=retain-default-budgets`，仍只是本样本内与暂定 800ms/3000ms fail-open 上限一致，默认值保留为可配置截止时间而**不是**鲁棒延迟保证。与 pre-fix 120 样本（embedding p95 236.70ms CI 221.81–451.74；rerank p95 195.49ms CI 173.59–233.98）相比本次 p95 略低、CI 更窄，但两次都在同一量级、样本并非独立长期观测，不能据此宣称改进了延迟或网络更稳定。
+
+### 11.4 最终构建 `04af78b` 离线回归
+
+- 合并最新集成 tip `04af78b` 并重建 `dist` 后在最终构建上执行：
+  - `pnpm build` → exit 0；`pnpm typecheck` → exit 0。
+  - `pnpm test` → exit 0，**155 tests / 155 pass / 0 fail**（含修复侧 recall/get 与 consolidation-hardening 测试，及本分支 eval-suite 14 项/夹具校验等全部离线测试）。
+  - `node packages/memory/eval/validate-real-fixtures.mjs` → exit 0，**4/4**（本机一次观测的隐藏测试耗时：pagination 93ms、duration 87ms、sliding-max 102ms、merge-intervals 155ms；非性能阈值）。
+  - `node packages/memory/eval/run.mjs --json` → exit 0：7/7 场景、378/378 检查、`networkAttempts=0`、`privacy.contentFree=true`（30 标记）；`node packages/memory/eval/benchmark.mjs --json` → exit 0、`networkAttempts=0`、`privacy.contentFree=true`；一次 p95 观测：auto_recall_lexical 6.425ms、auto_recall_hybrid 19.772ms、deep_search_hybrid 14.232ms（离线确定性替身，非真实网络，不作阈值）。
+
+### 11.5 最终构建 `04af78b` 真实宿主 smoke（pagination，1 trial 两臂）
+
+- 在全新隔离临时 `DSH_HOME` 上用同一 Magpie/profile 流程执行 `real-dsh.mjs --run --trials 1 --task real-task-pagination --arm baseline --arm memory`：status `completed`；baseline completed exit 0、duration 15792ms、hiddenTestPassed=false、recall=false（matched=1，userMessages=3）；memory completed exit 0、duration 21450ms、hiddenTestPassed=true、recall=true（1 条，matched=1，userMessages=4）；`privacy.contentFree:true`（24 标记）。证据 JSON：`docs/implementation/ticket-15-real-dsh-final-smoke.json`（harness 原始输出，不含 SHA 字段；运行记录绑定到最终构建 `04af78b`）。
+- 该 2-run smoke 只验证最终合并后的构建/隔离 profile/Magpie/recall/hidden-test 路径仍可运行，**不并入** §11.2 的 24-run 正式报告，也不用于样本结论。
+
+### 11.6 最终构建 `04af78b` 真实宿主 `memory_get` probe
+
+- 方法：复用上述最终构建的隔离 home（已安装 `eval-memory` profile，项目作用域已有 seed active memory），从其账本按 marker 取 seed id，用 `dsh --profile eval-memory --patch <magpie patch> --json -` 在 seed 对应仓库 cwd 下运行一条合成探针 prompt，要求模型只调用 `memory_get`（`id=<seed id>`，`includeHistory=true`）读取该已确认项目记忆后回复 DONE；随后只扫描新建 session 日志中 `tool/call`/`tool/result` 的 name/toolCallId/errorCode 与 seed marker 出现布尔，不存储/输出消息正文或 id。
+- 结果（`docs/implementation/ticket-15-real-dsh-memory-get-probe.json`，`productRevision:"04af78b"`）：status `completed`、exitCode 0、durationMs 6388、newSessionLogs 1；**`memoryGetCalls=1`、`memoryGetResults=1`、`memoryGetSuccesses=1`、`memoryGetErrors=0`、`errorCodes={}`、`resultContainedSeedMarker=true`**、`recallMessagesInSession=1`、`assistantMessagePresent=true`、`privacy.contentFree:true`。这证明先前真实的 `ToolOutputError / INVALID_TOOL_OUTPUT`（`value.card.evidenceId`）在修复后的真实 DSH host 管线已通过校验并返回记忆内容；与合并的 `tool-output-schema.test.mjs` 单元校验互补。注意 24-run post-fix 运行本身 0 次调用 memory_get（模型靠完整 recall 卡即可），所以该真实 get 验证来自最终构建的独立 probe，不混入 24-run 报告字段。
+
+### 11.7 诚实结论与剩余限制（post-fix）
+
+- **通过结果仅限样本**：post-fix 在 `fe3c324` 上 memory 12/12 vs baseline 0/12（4 个固定任务、每臂 12 次 trial、单模型/provider、单会话时段），`generalNetBenefitEstablished=false`；Wilson 区间仍宽（memory 0.7575–1 覆盖不确定上端，baseline 0–0.2425）。相对 pre-fix 的 10/12→12/12 与 duration 1/3→3/3 是值得记录的改进方向，但样本小、trial 相关、任务与模型固定，**不能声称通用净收益、质量保证或生产效果**。
+- **延迟不能声称收益**：post-fix memory 平均墙钟耗时反而高于 baseline（+2162.9ms/run），与 pre-fix 方向相反且逐任务混合；这只是 noisy wall-clock，不是效率结论。800ms/3000ms 仍为暂定可配置 fail-open 预算；真实网络 120 样本/操作的 p95 232.10/166.38ms 与 CI 仅描述本次合成探针，不覆盖其它地区/负载/模型版本/缓存/并发或检索质量。
+- **修订边界诚实说明**：24-run post-fix DSH 与 120 样本网络数据对应构建 `fe3c324`；最终分支 HEAD 已合并更新的 `04af78b`（consolidation/retention 加固）并在最终构建跑完 155 项离线测试、smoke 与真实 memory_get probe，但**未在 `04af78b` 上重跑完整 24-run 真实 DSH**（时间所限）；因此不得把 24-run 数字当成 `04af78b` 的严格同修订测量。若需要同修订完整证据，应在 `04af78b` 或更新提交上重新运行 §11.2 命令。
+- **观测边界**：recall 注入证据仍只是 session source 存在性计数，不证明模型语义使用；duration 的精确字面量分类来自保留隔离目录中 `src/duration.mjs` 的静态布尔检查；未存储模型 transcript/正文/密钥。product `memory_get` probe 只覆盖一次成功调用路径，不覆盖所有参数组合/task experience 分支（这些由合并的 schema 单测覆盖）。
+- **归档与可追溯**：当前主报告 = post-fix `ticket-15-real-dsh-report.json` / `ticket-15-real-dsh-diagnostics.json` / `ticket-15-real-network-benchmark.json`；pre-fix 24-run 归档后缀 `-pre-recall-fix-v2.json` 与 `ticket-15-real-dsh-diagnostics-pre-recall-fix.json`；更早单次/9 样本归档为 `-single-trial-v1.json` / `-9-sample-v1.json`；最终构建验证为 `ticket-15-real-dsh-final-smoke.json`、`ticket-15-real-dsh-memory-get-probe.json`。未 push、未合入集成分支、未关闭 issue。
