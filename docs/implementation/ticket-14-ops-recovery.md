@@ -50,6 +50,7 @@
 - WAL、`synchronous=NORMAL`、外键开启、`busy_timeout` 可配置（默认 5000）。单写者使用同步短事务 `BEGIN IMMEDIATE`（嵌套用 savepoint）；所有写路径在异步外部调用之外提交，不跨 `await` 持有事务。写锁超时/失败映射为 `MEMORY_LEDGER_WRITE_FAILED`，读失败/关闭/不可用映射为 `MEMORY_LEDGER_UNAVAILABLE`，工具保持结构化错误码且消息不回显输入/存储异常原文。
 - 句柄包装对 `prepare/exec/statement run/get/all` 统一翻译错误并记录无内容计数/状态；`close()` 幂等，关闭后的读写返回稳定错误。后台抽取/任务经验写入在 DB 关闭或写失败时被捕获、计入 failed，不影响会话事件回调或宿主流程。
 - 崩溃/重开：WAL 已提交账本与提取幂等键在强制退出（不 close/dispose）后重开可读、可重建派生索引；并发写入（同进程多服务实例）与独立进程写锁等待由测试覆盖。
+- `followup-storage-hardening` 补充：每条连接 `secure_delete=ON`、`wal_autocheckpoint=512`，硬删除/保留期清扫后有界 `wal_checkpoint(TRUNCATE)`（250 ms 等待上限）与显式 `runStorageMaintenance({compact:true})`；状态 `storage` 增加 `backend/secureDelete/walAutocheckpointPages/checkpoint*`。真实子进程锁等待/0 超时/3 进程并发与 Windows `vec0.dll` 升级锁、可选 `better-sqlite3` 后备证据见 [followup-storage-hardening.md](followup-storage-hardening.md)；单 Host/单写者约束不变，物理擦除不覆盖 OS 快照/备份/介质层。
 
 ### 2.3 热卸载
 

@@ -5,7 +5,6 @@
  * as one stable coded error and the plugin degrades to `ledger-unavailable`.
  */
 import { createRequire } from 'node:module';
-import { safeErrorCode } from './diagnostics.ts';
 
 export type SqliteBackendName = 'node:sqlite' | 'better-sqlite3';
 
@@ -68,9 +67,7 @@ export function openSqliteDatabase(file: string, options: OpenSqliteOptions): Op
   let nodeConstructor: DatabaseConstructor | undefined;
   try {
     nodeConstructor = moduleConstructor('node:sqlite', (loaded) => (loaded as { DatabaseSync?: unknown } | null)?.DatabaseSync);
-  } catch (error) {
-    void safeErrorCode(error, 'node-sqlite-unavailable');
-  }
+  } catch { /* node:sqlite unavailable: try the optional fallback below */ }
   if (nodeConstructor !== undefined) {
     const raw: unknown = new nodeConstructor(file, { allowExtension: options.allowExtension });
     if (!isSqliteDatabase(raw)) throw codedError('sqlite-driver-invalid', 'node:sqlite did not return a usable database handle');
@@ -83,9 +80,7 @@ export function openSqliteDatabase(file: string, options: OpenSqliteOptions): Op
       const fallback = loaded !== null && typeof loaded === 'object' ? (loaded as { default?: unknown }).default : undefined;
       return fallback;
     });
-  } catch (error) {
-    void safeErrorCode(error, 'better-sqlite3-unavailable');
-  }
+  } catch { /* optional better-sqlite3 unavailable */ }
   if (betterConstructor !== undefined) {
     const raw: unknown = new betterConstructor(file, { timeout: options.busyTimeoutMs, fileMustExist: false });
     if (!isSqliteDatabase(raw)) throw codedError('sqlite-driver-invalid', 'better-sqlite3 did not return a usable database handle');
