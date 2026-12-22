@@ -270,6 +270,10 @@ export class MemoryService {
   private bgPending = 0;
   private bgCompleted = 0;
   private bgFailed = 0;
+  private consolidationChecks = 0;
+  private derivedInvalidations = 0;
+  private consolidationLastAt: string | null = null;
+  private expiredObserved = 0;
   private backgroundDrain: (() => Promise<void>) | undefined;
   private readonly subagentRuns = new Map<string, MemorySubagentRun>();
   private readonly subagentCompleted: MemorySubagentRun[] = [];
@@ -318,6 +322,32 @@ export class MemoryService {
     this.subagentCompleted.length = 0;
   }
 
+  /**
+   * Compaction / surface replacement triggers only consolidation, expiry and derived-view
+   * invalidation checks. Summary bodies are never passed here as evidence.
+   */
+  noteConsolidationCheck(signal: {
+    readonly seq: number;
+    readonly kind: string;
+    readonly shadowedSeqs: readonly number[];
+  }): { readonly checks: number; readonly expired: number } {
+    this.consolidationChecks += 1;
+    this.derivedInvalidations += 1;
+    this.consolidationLastAt = nowIso(this.clock);
+    let expired = 0;
+    const ledger = this.ledger;
+    if (ledger !== undefined) {
+      try {
+        const now = this.clock().getTime();
+        for (const row of ledger.listCommitments()) {
+          if (row.valid_to !== null && Date.parse(row.valid_to) <= now) expired += 1;
+        }
+      } catch { /* consolidation checks are fail-open */ }
+    }
+    this.expiredObserved = expired;
+    return { checks: this.consolidationChecks, expired };
+  }
+
   private requireLedger(): MemoryLedger {
     if (this.ledger === undefined) {
       throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
@@ -348,11 +378,28 @@ export class MemoryService {
       skills: { provider: this.skillProviderName, count: ledger?.countSkills() ?? 0 },
       background: { pending: this.bgPending, completed: this.bgCompleted, failed: this.bgFailed },
       subagents: { active: this.subagentRuns.size, completed: this.subagentCompleted.length },
+      consolidation: {
+        checks: this.consolidationChecks,
+        derivedInvalidations: this.derivedInvalidations,
+        lastAt: this.consolidationLastAt,
+        expiredObserved: this.expiredObserved,
+      },
     };
   }
 
   async whenIdle(): Promise<void> {
     if (this.backgroundDrain !== undefined) await this.backgroundDrain();
+  }
+
+  /** True when a completed turn (or any other extraction run) is already durable in the ledger. */
+  hasExtractionRun(runKey: string): boolean {
+    const ledger = this.ledger;
+    if (ledger === undefined) return false;
+    try {
+      return ledger.getExtractionRun(runKey) !== undefined;
+    } catch {
+      return false;
+    }
   }
 
   getSubagentRuns(): readonly MemorySubagentRun[] {
@@ -900,6 +947,7 @@ export class MemoryService {
       readonly messageId: string;
       readonly eventTime: number;
       readonly sourceTrust: string;
+      readonly sourceKind?: string | undefined;
     }[];
   }): Promise<{ readonly evidence: number; readonly candidates: number }> {
     const ledger = this.requireLedger();
@@ -938,11 +986,17 @@ export class MemoryService {
           throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'captured turn has no host-resolved temporary scope');
         }
         const conflict = this.findCrossScopeConflict(ledger, candidate.kind, content, scope, visibleKeys, 'stored_as_disputed');
+        const sourceKind = candidate.sourceKind === 'assistant_final_reply'
+          || candidate.sourceKind === 'tool_result'
+          || candidate.sourceKind === 'file_observation'
+          || candidate.sourceKind === 'user_statement'
+          ? candidate.sourceKind
+          : 'user_statement';
         ledger.insertEvidence({
           id: evidenceId,
           scope_type: scope.type,
           scope_id: scope.id,
-          source_kind: 'user_statement',
+          source_kind: sourceKind,
           source_session_id: input.sessionId,
           source_event_seq: candidate.seq,
           source_message_id: candidate.messageId,

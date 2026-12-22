@@ -206,6 +206,12 @@ export interface MemoryStatusInfo {
   readonly skills: { readonly provider: string | null; readonly count: number };
   readonly background: { readonly pending: number; readonly completed: number; readonly failed: number };
   readonly subagents: { readonly active: number; readonly completed: number };
+  readonly consolidation: {
+    readonly checks: number;
+    readonly derivedInvalidations: number;
+    readonly lastAt: string | null;
+    readonly expiredObserved: number;
+  };
 }
 
 export interface MemoryConfig {
@@ -217,6 +223,14 @@ export interface MemoryConfig {
   readonly recallLimit?: number | undefined;
   /** Automatic recall deadline in milliseconds. Default 800. */
   readonly recallBudgetMs?: number | undefined;
+  /** Deadline for one background extraction attempt in milliseconds. Default 15000. */
+  readonly extractionTimeoutMs?: number | undefined;
+  /** Token cap for one host-LLM background extraction call. Default 800. */
+  readonly extractionMaxTokens?: number | undefined;
+  /** Optional dedicated background extraction provider override (non-sensitive). */
+  readonly extractionProvider?: string | undefined;
+  /** Optional dedicated background extraction model override (non-sensitive). */
+  readonly extractionModel?: string | undefined;
   /** Default result limit for memory_search. Default 5. */
   readonly searchLimit?: number | undefined;
   /** Maximum characters in one evidence excerpt or candidate content. Default 500. */
@@ -228,6 +242,10 @@ export interface ResolvedMemoryConfig {
   readonly captureEnabled: boolean;
   readonly recallLimit: number;
   readonly recallBudgetMs: number;
+  readonly extractionTimeoutMs: number;
+  readonly extractionMaxTokens: number;
+  readonly extractionProvider: string | undefined;
+  readonly extractionModel: string | undefined;
   readonly searchLimit: number;
   readonly maxExcerptChars: number;
 }
@@ -237,6 +255,10 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   captureEnabled: true,
   recallLimit: 3,
   recallBudgetMs: 800,
+  extractionTimeoutMs: 15_000,
+  extractionMaxTokens: 800,
+  extractionProvider: undefined,
+  extractionModel: undefined,
   searchLimit: 5,
   maxExcerptChars: 500,
 };
@@ -277,12 +299,50 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     captureEnabled: bool(raw.captureEnabled, DEFAULT_MEMORY_CONFIG.captureEnabled),
     recallLimit: int(raw.recallLimit, DEFAULT_MEMORY_CONFIG.recallLimit, 1, 10),
     recallBudgetMs: int(raw.recallBudgetMs, DEFAULT_MEMORY_CONFIG.recallBudgetMs, 20, 10_000),
+    extractionTimeoutMs: int(raw.extractionTimeoutMs, DEFAULT_MEMORY_CONFIG.extractionTimeoutMs, 50, 120_000),
+    extractionMaxTokens: int(raw.extractionMaxTokens, DEFAULT_MEMORY_CONFIG.extractionMaxTokens, 64, 8_000),
+    extractionProvider: nonEmptyTrimmed(raw.extractionProvider),
+    extractionModel: nonEmptyTrimmed(raw.extractionModel),
     searchLimit: int(raw.searchLimit, DEFAULT_MEMORY_CONFIG.searchLimit, 1, 20),
     maxExcerptChars: int(raw.maxExcerptChars, DEFAULT_MEMORY_CONFIG.maxExcerptChars, 40, 4_000),
   };
 }
 
-/** Extension seam for later capture tickets: replace or augment the deterministic tracer extractor. */
+function nonEmptyTrimmed(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** Evidence source kinds produced by the host capture lifecycle. */
+export const MEMORY_CAPTURE_SOURCE_KINDS = [
+  'user_statement',
+  'assistant_final_reply',
+  'tool_result',
+  'file_observation',
+] as const;
+export type MemoryCaptureSourceKind = (typeof MEMORY_CAPTURE_SOURCE_KINDS)[number];
+
+export interface MemoryModelRoute {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/** One capturable message/observation slice of a completed turn. */
+export interface MemoryExtractionMessage {
+  readonly seq: number;
+  readonly messageId: string;
+  readonly time: number;
+  readonly text: string;
+}
+
+export interface MemoryExtractionObservation extends MemoryExtractionMessage {
+  readonly sourceKind: MemoryCaptureSourceKind;
+  readonly sourceTrust: string;
+  readonly toolName?: string | undefined;
+}
+
+/** Extension seam for capture: replace or augment the deterministic tracer extractor. */
 export interface MemoryCandidateDraft {
   readonly kind: MemoryKind;
   readonly content: string;
@@ -291,6 +351,7 @@ export interface MemoryCandidateDraft {
   readonly messageId: string;
   readonly eventTime: number;
   readonly sourceTrust: string;
+  readonly sourceKind?: MemoryCaptureSourceKind | undefined;
 }
 
 export interface MemoryExtractor {
@@ -303,8 +364,15 @@ export interface MemoryExtractionInput {
   readonly taskId?: string | undefined;
   readonly cwd?: string | undefined;
   readonly projectId?: string | undefined;
-  readonly userMessages: readonly { readonly seq: number; readonly messageId: string; readonly time: number; readonly text: string }[];
+  readonly userMessages: readonly MemoryExtractionMessage[];
+  /** The final successful assistant reply of the turn, if it carried text. */
+  readonly assistantReply?: MemoryExtractionObservation | undefined;
+  /** Durable tool results and file observations from the turn. */
+  readonly toolObservations?: readonly MemoryExtractionObservation[] | undefined;
+  /** Host-resolved model route (or explicit dedicated override) for background extraction. */
+  readonly route?: MemoryModelRoute | undefined;
   readonly maxExcerptChars: number;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export function scopeLabel(scope: MemoryScope): string {
