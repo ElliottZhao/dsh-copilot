@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "kind": "dsh-copilot-memory-real-dsh-session-diagnostics",
+  "derivedFrom": "isolated DSH_HOME session logs of the multi-trial report run (b1f564b build); counts and booleans only",
+  "privacy": {
+    "contentFree": true,
+    "messageTextStored": false
+  },
+  "summary": {
+    "trials": 24,
+    "recallMessageTotal": 12,
+    "memoryGetCalls": 2,
+    "memorySearchCalls": 2,
+    "trialsWithToolError": [
+      {
+        "taskId": "real-task-pagination",
+        "arm": "memory",
+        "trial": 2,
+        "toolErrorCodes": {
+          "ToolOutputError:INVALID_TOOL_OUTPUT": 1
+        }
+      },
+      {
+        "taskId": "real-task-duration",
+        "arm": "memory",
+        "trial": 3,
+        "toolErrorCodes": {
+          "ToolOutputError:INVALID_TOOL_OUTPUT": 1
+        }
+      }
+    ]
+  },
+  "trials": [
+    {
+      "trial": 1,
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {},
+      "durationSolutionHasExactRequiredMessage": false
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {},
+      "durationSolutionHasExactRequiredMessage": false
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 1,
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {},
+      "durationSolutionHasExactRequiredMessage": false
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {},
+      "durationSolutionHasExactRequiredMessage": false
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 1,
+      "memorySearchCalls": 1,
+      "toolErrorCodes": {
+        "ToolOutputError:INVALID_TOOL_OUTPUT": 1
+      }
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 2,
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-duration",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {},
+      "durationSolutionHasExactRequiredMessage": false
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-duration",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 1,
+      "memorySearchCalls": 1,
+      "toolErrorCodes": {
+        "ToolOutputError:INVALID_TOOL_OUTPUT": 1
+      },
+      "durationSolutionHasExactRequiredMessage": true
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-merge-intervals",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "recallMessages": 0,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    },
+    {
+      "trial": 3,
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "recallMessages": 1,
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
+    }
+  ]
+}

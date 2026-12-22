@@ -12,6 +12,12 @@ const realTasks = JSON.parse(readFileSync(new URL('../eval/fixtures/real-tasks.j
 const realSeeds = realTasks.tasks.flatMap((task) => task.seedMemories.map((seed) => ({
   taskId: task.id, content: seed.content, kind: seed.kind,
 })));
+const DECISIVE_LITERALS = {
+  'real-task-pagination': 'invalid pagination',
+  'real-task-duration': 'invalid duration',
+  'real-task-sliding-max': 'invalid window',
+  'real-task-merge-intervals': 'invalid interval',
+};
 
 function recallCard({ id, excerpt, content = 'RAW_MEMORY_CONTENT_MUST_NOT_LEAK', sourceRef = 'manual:schema-seed' }) {
   return {
@@ -32,22 +38,21 @@ function recallCard({ id, excerpt, content = 'RAW_MEMORY_CONTENT_MUST_NOT_LEAK',
   };
 }
 
-test('automatic recall keeps the complete decisive literals from the 137- and 159-char real task seeds', () => {
-  assert.deepEqual(realSeeds.map((seed) => seed.content.length), [137, 159]);
-  const expectedLiteral = {
-    'real-task-pagination': 'invalid pagination',
-    'real-task-duration': 'invalid duration',
-  };
+test('automatic recall keeps the complete decisive literals from every real task seed', () => {
+  assert.ok(realSeeds.length >= 2);
+  assert.deepEqual(realSeeds.map((seed) => seed.taskId), realTasks.tasks.map((task) => task.id));
   for (const seed of realSeeds) {
+    const literal = DECISIVE_LITERALS[seed.taskId];
+    assert.equal(typeof literal, 'string', `${seed.taskId} needs a decisive literal in this test`);
     const rendered = renderRecallCard([recallCard({ id: `mem_${seed.taskId}`, excerpt: seed.content, content: seed.content })]);
-    assert.ok(rendered.includes(expectedLiteral[seed.taskId]), `${seed.taskId} recall must contain its decisive literal`);
+    assert.ok(rendered.includes(literal), `${seed.taskId} recall must contain its decisive literal`);
     const escapedSeed = seed.content.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
     assert.ok(rendered.includes(escapedSeed), `${seed.taskId} recall must contain the full active seed content`);
     assert.ok(rendered.length <= MAX_RECALL_CARD_CHARS);
   }
 });
 
-test('automatic recall through the plugin injects both real seeds with their decisive literals intact', async () => {
+test('automatic recall through the plugin injects every real seed with its decisive literal intact', async () => {
   const home = makeTempHome();
   const restore = withEnv(home);
   try {
@@ -78,7 +83,8 @@ test('automatic recall through the plugin injects both real seeds with their dec
         assert.equal(decision.messages[0], input);
         assert.equal(decision.messages[1].source.kind, 'copilot-memory');
         const card = decision.messages[1].content[0].text;
-        const literal = seed.taskId === 'real-task-pagination' ? 'invalid pagination' : 'invalid duration';
+        const literal = DECISIVE_LITERALS[seed.taskId];
+        assert.equal(typeof literal, 'string', `${seed.taskId} needs a decisive literal in this test`);
         assert.ok(card.includes(seed.id), 'the recalled seed should be the matching active memory');
         assert.ok(card.includes(literal), `${seed.taskId} automatic recall must keep its decisive literal`);
         assert.ok(card.length <= MAX_RECALL_CARD_CHARS);

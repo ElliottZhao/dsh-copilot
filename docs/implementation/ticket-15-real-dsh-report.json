@@ -89,7 +89,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 28559,
+      "durationMs": 23094,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 1,
@@ -106,7 +106,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 28428,
+      "durationMs": 17805,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 2,
@@ -123,7 +123,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 33317,
+      "durationMs": 18796,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 3,
@@ -140,7 +140,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 29424,
+      "durationMs": 19127,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 4,
@@ -157,7 +157,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 27775,
+      "durationMs": 18477,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 5,
@@ -174,7 +174,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 21528,
+      "durationMs": 22117,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 6,
@@ -191,7 +191,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 36013,
+      "durationMs": 16470,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 7,
@@ -208,8 +208,8 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 19885,
-      "hiddenTestPassed": false,
+      "durationMs": 21895,
+      "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 8,
         "matchedSessionLogs": 1,
@@ -225,7 +225,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 44572,
+      "durationMs": 41490,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 9,
@@ -242,8 +242,8 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 26716,
-      "hiddenTestPassed": false,
+      "durationMs": 25475,
+      "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 10,
         "matchedSessionLogs": 1,
@@ -259,7 +259,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 31741,
+      "durationMs": 45339,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 11,
@@ -276,7 +276,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 64008,
+      "durationMs": 21236,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 12,
@@ -293,7 +293,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 56221,
+      "durationMs": 34558,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 13,
@@ -310,7 +310,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 40728,
+      "durationMs": 29602,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 14,
@@ -327,7 +327,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 51816,
+      "durationMs": 25006,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 15,
@@ -344,7 +344,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 48967,
+      "durationMs": 42928,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 16,
@@ -361,7 +361,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 37664,
+      "durationMs": 45097,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 17,
@@ -378,7 +378,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 37059,
+      "durationMs": 49917,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 18,
@@ -395,7 +395,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 25157,
+      "durationMs": 28484,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 19,
@@ -412,7 +412,7 @@
       "trial": 1,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 37326,
+      "durationMs": 22816,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 20,
@@ -429,7 +429,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 21236,
+      "durationMs": 24038,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 21,
@@ -446,7 +446,7 @@
       "trial": 2,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 24327,
+      "durationMs": 33810,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 22,
@@ -463,7 +463,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 23807,
+      "durationMs": 21619,
       "hiddenTestPassed": false,
       "recall": {
         "sessionLogsScanned": 23,
@@ -480,7 +480,7 @@
       "trial": 3,
       "category": "completed",
       "exitCode": 0,
-      "durationMs": 25717,
+      "durationMs": 61695,
       "hiddenTestPassed": true,
       "recall": {
         "sessionLogsScanned": 24,
@@ -510,11 +510,11 @@
       },
       "durationMs": {
         "samples": 3,
-        "totalMs": 89651,
-        "minMs": 27775,
-        "p50Ms": 28559,
-        "meanMs": 29883.7,
-        "maxMs": 33317
+        "totalMs": 60367,
+        "minMs": 18477,
+        "p50Ms": 18796,
+        "meanMs": 20122.3,
+        "maxMs": 23094
       },
       "recallInjectedRuns": 0,
       "recallMessageCount": 0
@@ -536,11 +536,11 @@
       },
       "durationMs": {
         "samples": 3,
-        "totalMs": 79380,
-        "minMs": 21528,
-        "p50Ms": 28428,
-        "meanMs": 26460,
-        "maxMs": 29424
+        "totalMs": 59049,
+        "minMs": 17805,
+        "p50Ms": 19127,
+        "meanMs": 19683,
+        "maxMs": 22117
       },
       "recallInjectedRuns": 3,
       "recallMessageCount": 3
@@ -562,69 +562,17 @@
       },
       "durationMs": {
         "samples": 3,
-        "totalMs": 112326,
-        "minMs": 31741,
-        "p50Ms": 36013,
-        "meanMs": 37442,
-        "maxMs": 44572
+        "totalMs": 103299,
+        "minMs": 16470,
+        "p50Ms": 41490,
+        "meanMs": 34433,
+        "maxMs": 45339
       },
       "recallInjectedRuns": 0,
       "recallMessageCount": 0
     },
     {
       "taskId": "real-task-duration",
-      "arm": "memory",
-      "trials": 3,
-      "evaluated": 3,
-      "passed": 1,
-      "failed": 2,
-      "passRate": 0.3333,
-      "passRateWilson95": {
-        "low": 0.0615,
-        "high": 0.7923
-      },
-      "categoryCounts": {
-        "completed": 3
-      },
-      "durationMs": {
-        "samples": 3,
-        "totalMs": 110609,
-        "minMs": 19885,
-        "p50Ms": 26716,
-        "meanMs": 36869.7,
-        "maxMs": 64008
-      },
-      "recallInjectedRuns": 3,
-      "recallMessageCount": 3
-    },
-    {
-      "taskId": "real-task-sliding-max",
-      "arm": "baseline",
-      "trials": 3,
-      "evaluated": 3,
-      "passed": 0,
-      "failed": 3,
-      "passRate": 0,
-      "passRateWilson95": {
-        "low": 0,
-        "high": 0.5615
-      },
-      "categoryCounts": {
-        "completed": 3
-      },
-      "durationMs": {
-        "samples": 3,
-        "totalMs": 145701,
-        "minMs": 37664,
-        "p50Ms": 51816,
-        "meanMs": 48567,
-        "maxMs": 56221
-      },
-      "recallInjectedRuns": 0,
-      "recallMessageCount": 0
-    },
-    {
-      "taskId": "real-task-sliding-max",
       "arm": "memory",
       "trials": 3,
       "evaluated": 3,
@@ -640,37 +588,89 @@
       },
       "durationMs": {
         "samples": 3,
-        "totalMs": 126754,
-        "minMs": 37059,
-        "p50Ms": 40728,
-        "meanMs": 42251.3,
-        "maxMs": 48967
-      },
-      "recallInjectedRuns": 3,
-      "recallMessageCount": 3
-    },
-    {
-      "taskId": "real-task-merge-intervals",
-      "arm": "baseline",
-      "trials": 3,
-      "evaluated": 3,
-      "passed": 0,
-      "failed": 3,
-      "passRate": 0,
-      "passRateWilson95": {
-        "low": 0,
-        "high": 0.5615
-      },
-      "categoryCounts": {
-        "completed": 3
-      },
-      "durationMs": {
-        "samples": 3,
-        "totalMs": 70200,
+        "totalMs": 68606,
         "minMs": 21236,
-        "p50Ms": 23807,
-        "meanMs": 23400,
-        "maxMs": 25157
+        "p50Ms": 21895,
+        "meanMs": 22868.7,
+        "maxMs": 25475
+      },
+      "recallInjectedRuns": 3,
+      "recallMessageCount": 3
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "baseline",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 0,
+      "failed": 3,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.5615
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 104661,
+        "minMs": 25006,
+        "p50Ms": 34558,
+        "meanMs": 34887,
+        "maxMs": 45097
+      },
+      "recallInjectedRuns": 0,
+      "recallMessageCount": 0
+    },
+    {
+      "taskId": "real-task-sliding-max",
+      "arm": "memory",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 3,
+      "failed": 0,
+      "passRate": 1,
+      "passRateWilson95": {
+        "low": 0.4385,
+        "high": 1
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 122447,
+        "minMs": 29602,
+        "p50Ms": 42928,
+        "meanMs": 40815.7,
+        "maxMs": 49917
+      },
+      "recallInjectedRuns": 3,
+      "recallMessageCount": 3
+    },
+    {
+      "taskId": "real-task-merge-intervals",
+      "arm": "baseline",
+      "trials": 3,
+      "evaluated": 3,
+      "passed": 0,
+      "failed": 3,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.5615
+      },
+      "categoryCounts": {
+        "completed": 3
+      },
+      "durationMs": {
+        "samples": 3,
+        "totalMs": 74141,
+        "minMs": 21619,
+        "p50Ms": 24038,
+        "meanMs": 24713.7,
+        "maxMs": 28484
       },
       "recallInjectedRuns": 0,
       "recallMessageCount": 0
@@ -692,11 +692,11 @@
       },
       "durationMs": {
         "samples": 3,
-        "totalMs": 87370,
-        "minMs": 24327,
-        "p50Ms": 25717,
-        "meanMs": 29123.3,
-        "maxMs": 37326
+        "totalMs": 118321,
+        "minMs": 22816,
+        "p50Ms": 33810,
+        "meanMs": 39440.3,
+        "maxMs": 61695
       },
       "recallInjectedRuns": 3,
       "recallMessageCount": 3
@@ -734,11 +734,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 89651,
-          "minMs": 27775,
-          "p50Ms": 28559,
-          "meanMs": 29883.7,
-          "maxMs": 33317
+          "totalMs": 60367,
+          "minMs": 18477,
+          "p50Ms": 18796,
+          "meanMs": 20122.3,
+          "maxMs": 23094
         },
         "recallInjectedRuns": 0,
         "recallMessageCount": 0
@@ -760,11 +760,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 79380,
-          "minMs": 21528,
-          "p50Ms": 28428,
-          "meanMs": 26460,
-          "maxMs": 29424
+          "totalMs": 59049,
+          "minMs": 17805,
+          "p50Ms": 19127,
+          "meanMs": 19683,
+          "maxMs": 22117
         },
         "recallInjectedRuns": 3,
         "recallMessageCount": 3
@@ -777,13 +777,13 @@
         "memory": 3
       },
       "baselinePassed": 0,
-      "memoryPassed": 1,
+      "memoryPassed": 3,
       "baselineEvaluated": 3,
       "memoryEvaluated": 3,
       "baselinePassRate": 0,
-      "memoryPassRate": 0.3333,
-      "passDelta": 1,
-      "passRateDelta": 0.3333,
+      "memoryPassRate": 1,
+      "passDelta": 3,
+      "passRateDelta": 1,
       "baseline": {
         "taskId": "real-task-duration",
         "arm": "baseline",
@@ -801,11 +801,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 112326,
-          "minMs": 31741,
-          "p50Ms": 36013,
-          "meanMs": 37442,
-          "maxMs": 44572
+          "totalMs": 103299,
+          "minMs": 16470,
+          "p50Ms": 41490,
+          "meanMs": 34433,
+          "maxMs": 45339
         },
         "recallInjectedRuns": 0,
         "recallMessageCount": 0
@@ -815,23 +815,23 @@
         "arm": "memory",
         "trials": 3,
         "evaluated": 3,
-        "passed": 1,
-        "failed": 2,
-        "passRate": 0.3333,
+        "passed": 3,
+        "failed": 0,
+        "passRate": 1,
         "passRateWilson95": {
-          "low": 0.0615,
-          "high": 0.7923
+          "low": 0.4385,
+          "high": 1
         },
         "categoryCounts": {
           "completed": 3
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 110609,
-          "minMs": 19885,
-          "p50Ms": 26716,
-          "meanMs": 36869.7,
-          "maxMs": 64008
+          "totalMs": 68606,
+          "minMs": 21236,
+          "p50Ms": 21895,
+          "meanMs": 22868.7,
+          "maxMs": 25475
         },
         "recallInjectedRuns": 3,
         "recallMessageCount": 3
@@ -868,11 +868,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 145701,
-          "minMs": 37664,
-          "p50Ms": 51816,
-          "meanMs": 48567,
-          "maxMs": 56221
+          "totalMs": 104661,
+          "minMs": 25006,
+          "p50Ms": 34558,
+          "meanMs": 34887,
+          "maxMs": 45097
         },
         "recallInjectedRuns": 0,
         "recallMessageCount": 0
@@ -894,11 +894,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 126754,
-          "minMs": 37059,
-          "p50Ms": 40728,
-          "meanMs": 42251.3,
-          "maxMs": 48967
+          "totalMs": 122447,
+          "minMs": 29602,
+          "p50Ms": 42928,
+          "meanMs": 40815.7,
+          "maxMs": 49917
         },
         "recallInjectedRuns": 3,
         "recallMessageCount": 3
@@ -935,11 +935,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 70200,
-          "minMs": 21236,
-          "p50Ms": 23807,
-          "meanMs": 23400,
-          "maxMs": 25157
+          "totalMs": 74141,
+          "minMs": 21619,
+          "p50Ms": 24038,
+          "meanMs": 24713.7,
+          "maxMs": 28484
         },
         "recallInjectedRuns": 0,
         "recallMessageCount": 0
@@ -961,11 +961,11 @@
         },
         "durationMs": {
           "samples": 3,
-          "totalMs": 87370,
-          "minMs": 24327,
-          "p50Ms": 25717,
-          "meanMs": 29123.3,
-          "maxMs": 37326
+          "totalMs": 118321,
+          "minMs": 22816,
+          "p50Ms": 33810,
+          "meanMs": 39440.3,
+          "maxMs": 61695
         },
         "recallInjectedRuns": 3,
         "recallMessageCount": 3
@@ -973,20 +973,20 @@
     }
   ],
   "summary": {
-    "memoryPassed": 10,
+    "memoryPassed": 12,
     "baselinePassed": 0,
     "memoryTrials": 12,
     "baselineTrials": 12,
     "memoryEvaluated": 12,
     "baselineEvaluated": 12,
-    "memoryPassRate": 0.8333,
+    "memoryPassRate": 1,
     "baselinePassRate": 0,
-    "memoryDurationMs": 404113,
-    "baselineDurationMs": 417878,
-    "passDelta": 10,
-    "passRateDelta": 0.8333,
-    "meanDurationDeltaMs": -1147.1,
-    "durationDeltaMs": -13765,
+    "memoryDurationMs": 368423,
+    "baselineDurationMs": 342468,
+    "passDelta": 12,
+    "passRateDelta": 1,
+    "meanDurationDeltaMs": 2162.9,
+    "durationDeltaMs": 25955,
     "taskOutcomes": {
       "memoryHigher": 4,
       "memoryLower": 0,
@@ -1017,8 +1017,8 @@
           "high": 0.2425
         },
         "memory": {
-          "low": 0.552,
-          "high": 0.953
+          "low": 0.7575,
+          "high": 1
         }
       },
       "interpretation": "Small sample and overlapping intervals: descriptive only. Durations are wall-clock single-run samples and are noisy."

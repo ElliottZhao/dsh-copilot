@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "dsh-copilot-memory-real-dsh-session-diagnostics",
-  "derivedFrom": "isolated DSH_HOME session logs of the multi-trial report run (b1f564b build); counts and booleans only",
+  "derivedFrom": "isolated DSH_HOME session logs of the post-fix multi-trial report run (product revision fe3c324, merge 6a3ed70 recall/get fix); counts and booleans only",
   "privacy": {
     "contentFree": true,
     "messageTextStored": false
@@ -9,26 +9,9 @@
   "summary": {
     "trials": 24,
     "recallMessageTotal": 12,
-    "memoryGetCalls": 2,
-    "memorySearchCalls": 2,
-    "trialsWithToolError": [
-      {
-        "taskId": "real-task-pagination",
-        "arm": "memory",
-        "trial": 2,
-        "toolErrorCodes": {
-          "ToolOutputError:INVALID_TOOL_OUTPUT": 1
-        }
-      },
-      {
-        "taskId": "real-task-duration",
-        "arm": "memory",
-        "trial": 3,
-        "toolErrorCodes": {
-          "ToolOutputError:INVALID_TOOL_OUTPUT": 1
-        }
-      }
-    ]
+    "memoryGetCalls": 0,
+    "memorySearchCalls": 0,
+    "trialsWithToolError": []
   },
   "trials": [
     {
@@ -49,7 +32,7 @@
       "memoryGetCalls": 0,
       "memorySearchCalls": 0,
       "toolErrorCodes": {},
-      "durationSolutionHasExactRequiredMessage": false
+      "durationSolutionHasExactRequiredMessage": true
     },
     {
       "trial": 1,
@@ -123,7 +106,7 @@
       "memoryGetCalls": 0,
       "memorySearchCalls": 0,
       "toolErrorCodes": {},
-      "durationSolutionHasExactRequiredMessage": false
+      "durationSolutionHasExactRequiredMessage": true
     },
     {
       "trial": 2,
@@ -157,11 +140,9 @@
       "taskId": "real-task-pagination",
       "arm": "memory",
       "recallMessages": 1,
-      "memoryGetCalls": 1,
-      "memorySearchCalls": 1,
-      "toolErrorCodes": {
-        "ToolOutputError:INVALID_TOOL_OUTPUT": 1
-      }
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {}
     },
     {
       "trial": 2,
@@ -196,11 +177,9 @@
       "taskId": "real-task-duration",
       "arm": "memory",
       "recallMessages": 1,
-      "memoryGetCalls": 1,
-      "memorySearchCalls": 1,
-      "toolErrorCodes": {
-        "ToolOutputError:INVALID_TOOL_OUTPUT": 1
-      },
+      "memoryGetCalls": 0,
+      "memorySearchCalls": 0,
+      "toolErrorCodes": {},
       "durationSolutionHasExactRequiredMessage": true
     },
     {
