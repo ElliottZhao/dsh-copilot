@@ -1,0 +1,525 @@
+/** Plugin-owned single-file SQLite store: explicit schema version, ordered migration v1 and append-only evidence. */
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { MediaError } from './contracts.ts';
+import { openSqliteDatabase, type SqliteDatabase } from './sqlite.ts';
+
+export const CURRENT_MEDIA_SCHEMA_VERSION = 1;
+export const WAL_AUTOCHECKPOINT_PAGES = 512;
+
+export interface MediaSchemaMigration {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+}
+
+const V1_SQL = `
+  CREATE TABLE schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE media_assets (
+    media_id TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL UNIQUE,
+    size_bytes INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL CHECK(duration_ms > 0),
+    container_json TEXT NOT NULL,
+    probe_backend TEXT NOT NULL,
+    index_state TEXT NOT NULL DEFAULT 'structure_only',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE media_sources (
+    source_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('local_path','dsh_attachment')),
+    locator TEXT NOT NULL,
+    attachment_id TEXT,
+    display_name TEXT,
+    size_bytes INTEGER NOT NULL,
+    availability TEXT NOT NULL DEFAULT 'available',
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_media_sources_locator ON media_sources(kind, locator);
+  CREATE INDEX idx_media_sources_media ON media_sources(media_id);
+  CREATE TABLE media_streams (
+    stream_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_index INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    codec TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    UNIQUE(media_id, stream_index)
+  );
+  CREATE TABLE media_evidence (
+    evidence_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT NOT NULL REFERENCES media_streams(stream_id) ON DELETE CASCADE,
+    modality TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    timing_kind TEXT NOT NULL CHECK(timing_kind IN ('point','interval')),
+    at_ms INTEGER,
+    at_pts INTEGER,
+    at_frame_index INTEGER,
+    start_ms INTEGER,
+    end_ms INTEGER,
+    tolerance_ms INTEGER,
+    payload_json TEXT NOT NULL,
+    confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
+    basis TEXT NOT NULL CHECK(basis IN ('observed','inferred')),
+    analyzer_id TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    analyzer_model TEXT,
+    run_id TEXT NOT NULL,
+    params_hash TEXT NOT NULL,
+    derived_from_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    CHECK (
+      (timing_kind = 'point' AND at_ms IS NOT NULL AND start_ms IS NULL AND end_ms IS NULL)
+      OR (timing_kind = 'interval' AND start_ms IS NOT NULL AND end_ms IS NOT NULL AND end_ms > start_ms AND at_ms IS NULL)
+    )
+  );
+  CREATE INDEX idx_media_evidence_media ON media_evidence(media_id, stream_id, start_ms, at_ms);
+  CREATE INDEX idx_media_evidence_kind ON media_evidence(media_id, kind);
+  CREATE TRIGGER media_evidence_no_update BEFORE UPDATE ON media_evidence
+  BEGIN
+    SELECT RAISE(ABORT, 'media evidence is immutable');
+  END;
+  CREATE TRIGGER media_evidence_no_delete BEFORE DELETE ON media_evidence
+  WHEN EXISTS (SELECT 1 FROM media_assets WHERE media_id = OLD.media_id)
+  BEGIN
+    SELECT RAISE(ABORT, 'media evidence is immutable while its media exists');
+  END;
+  CREATE TABLE media_analysis_runs (
+    run_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    analyzer_id TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    status TEXT NOT NULL,
+    evidence_count INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT,
+    params_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_media_analysis_runs_media ON media_analysis_runs(media_id, created_at);
+  CREATE TABLE media_coverage (
+    coverage_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT NOT NULL REFERENCES media_streams(stream_id) ON DELETE CASCADE,
+    coverage_kind TEXT NOT NULL CHECK(coverage_kind IN ('analyzed','sampled')),
+    modality TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    strategy TEXT NOT NULL,
+    analyzer_id TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+    representative_frames_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    CHECK(start_ms >= 0 AND end_ms > start_ms)
+  );
+  CREATE INDEX idx_media_coverage_media ON media_coverage(media_id, stream_id, start_ms);
+  CREATE TABLE sampling_plans (
+    plan_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT,
+    window_start_ms INTEGER,
+    window_end_ms INTEGER,
+    fps REAL,
+    width INTEGER,
+    height INTEGER,
+    crop_json TEXT,
+    budget_json TEXT,
+    reason TEXT,
+    params_hash TEXT,
+    plan_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE media_requests (
+    request_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    tool TEXT NOT NULL,
+    status TEXT NOT NULL,
+    requested_ms_json TEXT,
+    delivered_json TEXT,
+    coverage_unknown INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE media_tasks (
+    task_id TEXT PRIMARY KEY,
+    media_id TEXT REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued','probing','indexing','analyzing','complete','partial','failed','cancelled')),
+    spec_hash TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    progress REAL NOT NULL DEFAULT 0,
+    diagnostic_code TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  INSERT INTO schema_meta(key, value) VALUES ('schema_version', '1');
+  INSERT INTO schema_meta(key, value) VALUES ('created_by', 'dsh-copilot-media');
+  INSERT INTO schema_meta(key, value) VALUES ('evidence_policy', 'append-only');
+`;
+
+export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
+  Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
+]);
+
+export interface MediaAssetRow {
+  readonly media_id: string;
+  readonly content_hash: string;
+  readonly size_bytes: number;
+  readonly duration_ms: number;
+  readonly container_json: string;
+  readonly probe_backend: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface MediaStreamRow {
+  readonly stream_id: string;
+  readonly media_id: string;
+  readonly stream_index: number;
+  readonly kind: string;
+  readonly codec: string;
+  readonly metadata_json: string;
+}
+
+export interface MediaEvidenceRow {
+  readonly evidence_id: string;
+  readonly media_id: string;
+  readonly stream_id: string;
+  readonly modality: string;
+  readonly kind: string;
+  readonly timing_kind: 'point' | 'interval';
+  readonly at_ms: number | null;
+  readonly at_pts: number | null;
+  readonly at_frame_index: number | null;
+  readonly start_ms: number | null;
+  readonly end_ms: number | null;
+  readonly tolerance_ms: number | null;
+  readonly payload_json: string;
+  readonly confidence: number;
+  readonly basis: string;
+  readonly analyzer_id: string;
+  readonly analyzer_version: string;
+  readonly analyzer_model: string | null;
+  readonly run_id: string;
+  readonly params_hash: string;
+  readonly derived_from_json: string;
+  readonly created_at: string;
+}
+
+export interface MediaCoverageRow {
+  readonly coverage_id: string;
+  readonly media_id: string;
+  readonly stream_id: string;
+  readonly coverage_kind: 'analyzed' | 'sampled';
+  readonly modality: string;
+  readonly start_ms: number;
+  readonly end_ms: number;
+  readonly strategy: string;
+  readonly analyzer_id: string;
+  readonly analyzer_version: string;
+  readonly evidence_ids_json: string;
+  readonly representative_frames_json: string;
+  readonly updated_at: string;
+}
+
+export interface MediaTaskRow {
+  readonly task_id: string;
+  readonly media_id: string | null;
+  readonly kind: string;
+  readonly status: string;
+  readonly progress: number;
+  readonly diagnostic_code: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface MediaAnalysisRunRow {
+  readonly run_id: string;
+  readonly media_id: string;
+  readonly analyzer_id: string;
+  readonly analyzer_version: string;
+  readonly tier: string;
+  readonly status: string;
+  readonly evidence_count: number;
+  readonly error_code: string | null;
+  readonly params_hash: string;
+  readonly created_at: string;
+}
+
+export interface MediaSourceWrite {
+  readonly sourceId: string;
+  readonly kind: 'local_path' | 'dsh_attachment';
+  readonly locator: string;
+  readonly attachmentId: string | null;
+  readonly displayName: string | null;
+  readonly sizeBytes: number;
+}
+
+export interface MediaAssetBundle {
+  readonly asset: MediaAssetRow;
+  readonly source: MediaSourceWrite;
+  readonly streams: readonly MediaStreamRow[];
+  readonly evidence: readonly MediaEvidenceRow[];
+  readonly coverage: readonly MediaCoverageRow[];
+  readonly analysisRuns: readonly MediaAnalysisRunRow[];
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'bigint') return Number(value);
+  return fallback;
+}
+
+/** Thin SQL wrapper with stable error mapping. It never exposes raw SQLite errors (which may carry paths). */
+export class MediaStore {
+  readonly file: string;
+  readonly backend = 'node:sqlite';
+  readonly journalMode: string;
+  readonly schemaVersion: number;
+  private readonly db: SqliteDatabase;
+  private closed = false;
+  private depth = 0;
+
+  constructor(file: string, options: { readonly busyTimeoutMs: number }) {
+    this.file = file;
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+    } catch {
+      throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media data directory is unavailable');
+    }
+    let db: SqliteDatabase;
+    try {
+      db = openSqliteDatabase(file).db;
+    } catch {
+      throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media store could not be opened');
+    }
+    try {
+      const journal = db.prepare('PRAGMA journal_mode = WAL').get() as { journal_mode?: unknown } | undefined;
+      this.journalMode = typeof journal?.journal_mode === 'string' ? journal.journal_mode.toLowerCase() : 'unknown';
+      db.exec('PRAGMA synchronous = NORMAL');
+      db.exec('PRAGMA foreign_keys = ON');
+      db.exec(`PRAGMA busy_timeout = ${options.busyTimeoutMs}`);
+      db.exec(`PRAGMA wal_autocheckpoint = ${WAL_AUTOCHECKPOINT_PAGES}`);
+      this.schemaVersion = this.migrate(db);
+    } catch (error) {
+      try { db.close(); } catch { /* best effort */ }
+      if (error instanceof MediaError) throw error;
+      throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media store initialization failed');
+    }
+    this.db = db;
+  }
+
+  private migrate(db: SqliteDatabase): number {
+    let expected = 0;
+    for (const migration of MEDIA_SCHEMA_MIGRATIONS) {
+      if (migration.version !== expected + 1) {
+        throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migrations are not contiguously ordered');
+      }
+      expected = migration.version;
+    }
+    if (expected !== CURRENT_MEDIA_SCHEMA_VERSION) {
+      throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration manifest does not reach the supported version');
+    }
+    const row = db.prepare('PRAGMA user_version').get() as { user_version?: unknown } | undefined;
+    let version = asNumber(row?.user_version, 0);
+    if (version > CURRENT_MEDIA_SCHEMA_VERSION) {
+      throw new MediaError('MEDIA_MIGRATION_FAILED', 'media store schema is newer than this plugin supports');
+    }
+    if (version === CURRENT_MEDIA_SCHEMA_VERSION) return version;
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      for (const migration of MEDIA_SCHEMA_MIGRATIONS) {
+        if (migration.version <= version) continue;
+        if (migration.version !== version + 1) {
+          throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration is out of order');
+        }
+        db.exec(migration.sql);
+        db.exec(`PRAGMA user_version = ${migration.version}`);
+        version = migration.version;
+      }
+      try {
+        db.prepare('INSERT OR REPLACE INTO schema_meta(key, value) VALUES (?, ?)').run('schema_version', String(version));
+      } catch { /* schema_meta is diagnostic only; PRAGMA user_version remains authoritative */ }
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* preserve the migration diagnostic */ }
+      if (error instanceof MediaError) throw error;
+      throw new MediaError('MEDIA_MIGRATION_FAILED', 'media schema migration failed');
+    }
+    return version;
+  }
+
+  private assertOpen(): void {
+    if (this.closed) throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media store is closed');
+  }
+
+  private write<T>(operation: () => T): T {
+    this.assertOpen();
+    try {
+      if (this.depth === 0) this.db.exec('BEGIN IMMEDIATE');
+      this.depth += 1;
+      try {
+        const value = operation();
+        this.depth -= 1;
+        if (this.depth === 0) this.db.exec('COMMIT');
+        return value;
+      } catch (error) {
+        this.depth -= 1;
+        if (this.depth === 0) {
+          try { this.db.exec('ROLLBACK'); } catch { /* preserve original failure */ }
+        }
+        throw error;
+      }
+    } catch (error) {
+      if (error instanceof MediaError) throw error;
+      throw new MediaError('MEDIA_WRITE_FAILED', 'media store write failed');
+    }
+  }
+
+  transaction<T>(operation: () => T): T {
+    return this.write(operation);
+  }
+
+  private query<T>(operation: () => T): T {
+    this.assertOpen();
+    try { return operation(); }
+    catch (error) {
+      if (error instanceof MediaError) throw error;
+      throw new MediaError('MEDIA_STORE_UNAVAILABLE', 'media store read failed');
+    }
+  }
+
+  findAssetByHash(hash: string): MediaAssetRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_assets WHERE content_hash = ?').get(hash) as MediaAssetRow | undefined);
+  }
+
+  getAsset(mediaId: string): MediaAssetRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_assets WHERE media_id = ?').get(mediaId) as MediaAssetRow | undefined);
+  }
+
+  listStreams(mediaId: string): MediaStreamRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_streams WHERE media_id = ? ORDER BY stream_index ASC').all(mediaId) as MediaStreamRow[]);
+  }
+
+  listEvidence(mediaId: string): MediaEvidenceRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_evidence WHERE media_id = ? ORDER BY COALESCE(start_ms, at_ms) ASC, evidence_id ASC').all(mediaId) as MediaEvidenceRow[]);
+  }
+
+  getEvidence(evidenceId: string): MediaEvidenceRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_evidence WHERE evidence_id = ?').get(evidenceId) as MediaEvidenceRow | undefined);
+  }
+
+  listAnalysisRuns(mediaId: string): MediaAnalysisRunRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_analysis_runs WHERE media_id = ? ORDER BY created_at ASC, run_id ASC').all(mediaId) as MediaAnalysisRunRow[]);
+  }
+
+  listCoverage(mediaId: string): MediaCoverageRow[] {
+    return this.query(() => this.db.prepare('SELECT * FROM media_coverage WHERE media_id = ? ORDER BY stream_id ASC, start_ms ASC, coverage_id ASC').all(mediaId) as MediaCoverageRow[]);
+  }
+
+  listSources(mediaId: string): { source_id: string; kind: string; locator: string; attachment_id: string | null; display_name: string | null; size_bytes: number; availability: string; first_seen_at: string; last_seen_at: string }[] {
+    return this.query(() => this.db.prepare('SELECT source_id, kind, locator, attachment_id, display_name, size_bytes, availability, first_seen_at, last_seen_at FROM media_sources WHERE media_id = ? ORDER BY first_seen_at ASC').all(mediaId) as never);
+  }
+
+  listTasks(limit = 20): MediaTaskRow[] {
+    const bounded = Math.max(1, Math.min(100, Math.trunc(limit)));
+    return this.query(() => this.db.prepare('SELECT * FROM media_tasks ORDER BY created_at DESC LIMIT ?').all(bounded) as MediaTaskRow[]);
+  }
+
+  getCounts(): { assets: number; streams: number; evidence: number; coverage: number; tasks: number; requests: number } {
+    return this.query(() => {
+      const count = (table: string): number => asNumber((this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: unknown } | undefined)?.n, 0);
+      return { assets: count('media_assets'), streams: count('media_streams'), evidence: count('media_evidence'), coverage: count('media_coverage'), tasks: count('media_tasks'), requests: count('media_requests') };
+    });
+  }
+
+  /** Atomically persist one first-open bundle (asset + source + streams + evidence + coverage). */
+  insertBundle(bundle: MediaAssetBundle): void {
+    this.write(() => {
+      const a = bundle.asset;
+      this.db.prepare(`INSERT INTO media_assets(media_id, content_hash, size_bytes, duration_ms, container_json, probe_backend, index_state, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'structure_only', ?, ?)`).run(a.media_id, a.content_hash, a.size_bytes, a.duration_ms, a.container_json, a.probe_backend, a.created_at, a.updated_at);
+      this.insertSourceRow(bundle.source, a.media_id, a.created_at);
+      for (const s of bundle.streams) {
+        this.db.prepare('INSERT INTO media_streams(stream_id, media_id, stream_index, kind, codec, metadata_json) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(s.stream_id, s.media_id, s.stream_index, s.kind, s.codec, s.metadata_json);
+      }
+      for (const e of bundle.evidence) this.insertEvidenceRow(e);
+      for (const run of bundle.analysisRuns) {
+        this.db.prepare(`INSERT INTO media_analysis_runs(run_id, media_id, analyzer_id, analyzer_version, tier, status, evidence_count, error_code, params_hash, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(run.run_id, run.media_id, run.analyzer_id, run.analyzer_version, run.tier, run.status, run.evidence_count, run.error_code, run.params_hash, run.created_at);
+      }
+      for (const c of bundle.coverage) {
+        this.db.prepare(`INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, evidence_ids_json, representative_frames_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.coverage_id, c.media_id, c.stream_id, c.coverage_kind, c.modality, c.start_ms, c.end_ms, c.strategy, c.analyzer_id, c.analyzer_version, c.evidence_ids_json, c.representative_frames_json, c.updated_at);
+      }
+    });
+  }
+
+  /** Append new analysis artifacts for an existing asset without touching earlier evidence or coverage rows. */
+  appendAnalysis(mediaId: string, evidence: readonly MediaEvidenceRow[], coverage: readonly MediaCoverageRow[], analysisRuns: readonly MediaAnalysisRunRow[], updatedAt: string): void {
+    this.write(() => {
+      for (const e of evidence) this.insertEvidenceRow(e);
+      for (const run of analysisRuns) {
+        this.db.prepare(`INSERT INTO media_analysis_runs(run_id, media_id, analyzer_id, analyzer_version, tier, status, evidence_count, error_code, params_hash, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(run.run_id, run.media_id, run.analyzer_id, run.analyzer_version, run.tier, run.status, run.evidence_count, run.error_code, run.params_hash, run.created_at);
+      }
+      for (const c of coverage) {
+        this.db.prepare(`INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, evidence_ids_json, representative_frames_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.coverage_id, c.media_id, c.stream_id, c.coverage_kind, c.modality, c.start_ms, c.end_ms, c.strategy, c.analyzer_id, c.analyzer_version, c.evidence_ids_json, c.representative_frames_json, c.updated_at);
+      }
+      this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(updatedAt, mediaId);
+    });
+  }
+
+  private insertEvidenceRow(e: MediaEvidenceRow): void {
+    this.db.prepare(`INSERT INTO media_evidence(evidence_id, media_id, stream_id, modality, kind, timing_kind, at_ms, at_pts, at_frame_index, start_ms, end_ms, tolerance_ms, payload_json, confidence, basis, analyzer_id, analyzer_version, analyzer_model, run_id, params_hash, derived_from_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      e.evidence_id, e.media_id, e.stream_id, e.modality, e.kind, e.timing_kind, e.at_ms, e.at_pts, e.at_frame_index, e.start_ms, e.end_ms,
+      e.tolerance_ms, e.payload_json, e.confidence, e.basis, e.analyzer_id, e.analyzer_version, e.analyzer_model, e.run_id, e.params_hash, e.derived_from_json, e.created_at,
+    );
+  }
+
+  private insertSourceRow(source: MediaSourceWrite, mediaId: string, now: string): void {
+    this.db.prepare(`INSERT INTO media_sources(source_id, media_id, kind, locator, attachment_id, display_name, size_bytes, availability, first_seen_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?)`).run(source.sourceId, mediaId, source.kind, source.locator, source.attachmentId, source.displayName, source.sizeBytes, now, now);
+  }
+
+  /** Add another authorized source reference for an existing content hash (never copies the media). */
+  addSourceReference(mediaId: string, source: MediaSourceWrite, now: string): boolean {
+    return this.write(() => {
+      const existing = this.db.prepare('SELECT source_id FROM media_sources WHERE media_id = ? AND kind = ? AND locator = ? AND COALESCE(attachment_id, \'\') = COALESCE(?, \'\') LIMIT 1')
+        .get(mediaId, source.kind, source.locator, source.attachmentId) as { source_id?: unknown } | undefined;
+      if (typeof existing?.source_id === 'string') {
+        this.db.prepare('UPDATE media_sources SET last_seen_at = ?, availability = \'available\' WHERE source_id = ?').run(now, existing.source_id);
+        this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(now, mediaId);
+        return false;
+      }
+      this.insertSourceRow(source, mediaId, now);
+      this.db.prepare('UPDATE media_assets SET updated_at = ? WHERE media_id = ?').run(now, mediaId);
+      return true;
+    });
+  }
+
+  /** Delete one media asset and everything derived from it. Never touches the original source file. */
+  deleteMedia(mediaId: string): boolean {
+    return this.write(() => {
+      const result = this.db.prepare('DELETE FROM media_assets WHERE media_id = ?').run(mediaId);
+      return Number(result.changes) > 0;
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try { this.db.close(); } catch { /* handle already closed */ }
+  }
+}

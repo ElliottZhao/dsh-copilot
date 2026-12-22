@@ -35,9 +35,9 @@
     "dsh": "^0.3.0-rc.4"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && pnpm --filter dsh-copilot-memory build",
-    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck",
-    "test": "pnpm --filter dsh-copilot-memory test",
+    "build": "tsc -p tsconfig.json && pnpm --filter dsh-copilot-memory build && pnpm --filter dsh-copilot-media build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck && pnpm --filter dsh-copilot-media typecheck",
+    "test": "pnpm --filter dsh-copilot-memory test && pnpm --filter dsh-copilot-media test",
     "dev": "node --watch src/index.ts",
     "start": "node dist/index.js",
     "eval:memory": "pnpm --filter dsh-copilot-memory eval:run",
@@ -52,6 +52,7 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "dsh-copilot-memory": "workspace:*"
+    "dsh-copilot-memory": "workspace:*",
+    "dsh-copilot-media": "workspace:*"
   }
 }
