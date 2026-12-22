@@ -363,7 +363,7 @@ test('legacy unconfirmed memory_skills rows migrate into the review queue as can
     db.close();
     const skills = makeFakeSkills();
     const mounted = await mountMemory({ tools: makeFakeTools(), skills, credentials: makeFakeCredentials() });
-    assert.equal(mounted.service.getStatus().schemaVersion, 9);
+    assert.equal(mounted.service.getStatus().schemaVersion, 10);
     assert.deepEqual(await skills.list(), [], 'legacy rows were never reviewed, so they are not loadable');
     const records = await mounted.service.listMemorySkillRecords();
     assert.equal(records.length, 1);

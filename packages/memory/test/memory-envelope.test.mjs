@@ -195,7 +195,7 @@ test('a v8 ledger migrates to v9, keeps old evidence and commitments readable an
     const migrated = new MemoryLedger(h.file);
     let envelopeId;
     try {
-      assert.equal(migrated.schemaVersion, 9);
+      assert.equal(migrated.schemaVersion, 10);
       const service = new MemoryService(migrated, resolveMemoryConfig({}), { clock: () => new Date(T0), idGenerator: () => 'migrated' });
       const old = await service.get(recordId, caller, { scope: 'task', includeHistory: true });
       assert.ok(old, 'legacy commitment remains readable after v9 migration');
@@ -212,12 +212,12 @@ test('a v8 ledger migrates to v9, keeps old evidence and commitments readable an
     } finally { migrated.close(); }
     const rawAfter = openRawDb(h.file);
     try {
-      assert.equal(rawAfter.prepare('PRAGMA user_version').get().user_version, 9);
-      assert.equal(rawAfter.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get().value, '9');
+      assert.equal(rawAfter.prepare('PRAGMA user_version').get().user_version, 10);
+      assert.equal(rawAfter.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get().value, '10');
     } finally { rawAfter.close(); }
     const reopened = new MemoryLedger(h.file);
     try {
-      assert.equal(reopened.schemaVersion, 9, 'migration is idempotent when the ledger is reopened');
+      assert.equal(reopened.schemaVersion, 10, 'migration is idempotent when the ledger is reopened');
       const service = new MemoryService(reopened, resolveMemoryConfig({}), { clock: () => new Date(T0) });
       const old = await service.get(recordId, caller, { scope: 'task', includeHistory: true });
       assert.equal(old.evidence.id, evidenceId);
@@ -284,7 +284,7 @@ test('the host ctx.copilotMemory service exposes explicit envelopes without addi
       assert.deepEqual((await service.listEnvelopes(caller, { sourceKind: 'local_file' })).map((env) => env.id), [result.envelope.id]);
       assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
       assert.equal(tools.get('memory_ingest'), undefined, 'no new model tool is exposed');
-      assert.equal(service.getStatus().schemaVersion, 9);
+      assert.equal(service.getStatus().schemaVersion, 10);
     } finally {
       await mounted.dispose();
     }

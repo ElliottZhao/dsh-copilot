@@ -49,6 +49,39 @@ export {
   resolveMemoryConfig,
 } from './contracts.ts';
 export type * from './contracts.ts';
+export * from './evaluation-contracts.ts';
+export {
+  DEFAULT_EPISODE_ALPHA_FAMILY,
+  DEFAULT_EPSILON_FLOOR,
+  DEFAULT_STALLED_COVERAGE_THRESHOLD,
+  classifyProgressStep,
+  clampUnit,
+  computeEpsilon,
+  computeInformationGain,
+  computeProgressRatio,
+  computeProgressState,
+  criterionInterval,
+  criterionSeverity,
+  defaultAlphaForStep,
+  normalCdf,
+  normalQuantile,
+  normalizeCriterionObservation,
+  pairedReplicateSe,
+} from './evaluation-math.ts';
+export {
+  computeGaeBoundary,
+  computeMemQPrior,
+  computeReturnToGo,
+  computeShapley,
+  computeTdBoundary,
+  computeUtilityEvaluation,
+  estimateMonteCarlo,
+  evaluatePavBoundary,
+  evaluateStrategyEstimator,
+  returnToGoFromStepCosts,
+  returnToGoFromTerminalUtility,
+  shapeReturns,
+} from './evaluation-strategy.ts';
 export { MemoryService, SKILL_PROVIDER_NAME, visibleScopesFor } from './service.ts';
 export {
   evaluateAutoActivation,
@@ -111,6 +144,7 @@ export {
 } from './background-llm.ts';
 export type {
   BackgroundLlmOperation,
+  BackgroundLlmCostEvent,
   BackgroundLlmRequest,
   BackgroundLlmResult,
   BackgroundLlmUsage,

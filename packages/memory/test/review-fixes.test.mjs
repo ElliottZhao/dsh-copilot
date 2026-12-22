@@ -415,10 +415,10 @@ test('F5 F6 F10 F11 public contract hides internals, MemoryError preserves Harne
   const file = join(home, 'schema-v8.sqlite');
   const ledger = new MemoryLedger(file);
   try {
-    assert.equal(CURRENT_SCHEMA_VERSION, 9);
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((entry) => entry.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.equal(CURRENT_SCHEMA_VERSION, 10);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((entry) => entry.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const db = rawLedgerDatabase(ledger);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 10);
     const relations = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_relations'").get();
     assert.equal(relations?.name, 'memory_relations', 'authoritative relations table is created by the ordered migration');
     const artifacts = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'consolidation_artifacts'").get();
