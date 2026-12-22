@@ -139,6 +139,9 @@ export function purgeCommitment(
     }
 
     const commitmentEvidence = Number(db.prepare('DELETE FROM commitment_evidence WHERE commitment_id = ?').run(row.id).changes);
+    // Consolidation artifacts are derived summaries that may synthesize deleted content; purge all
+    // of them on any hard delete so no residual derived-text copy survives. They rebuild on compaction.
+    ledger.clearConsolidationArtifacts();
     const revisions = Number(db.prepare('DELETE FROM commitment_revisions WHERE commitment_id = ?').run(row.id).changes);
     const commitments = Number(db.prepare('DELETE FROM commitments WHERE id = ?').run(row.id).changes);
     let evidence = 0;

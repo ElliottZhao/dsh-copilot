@@ -101,7 +101,7 @@
 ## 6. 设计决定、取舍与已知风险
 
 1. **单线程同步写事务即单写者队列**：每个写操作在 `BEGIN IMMEDIATE` 短事务中同步完成，嵌套 savepoint；没有跨 `await` 的未提交事务。`busy_timeout` 控制跨连接/跨进程写锁等待。该设计符合 ADR-0002 “单 Host/单写者”，不支持多个 Host 进程同时写同一 `DSH_HOME`；若未来需要跨进程长队列，应引入显式持久任务表/worker，而不是扩大事务范围。
-2. **未新增 schema v7**：保持 `CURRENT_SCHEMA_VERSION=6` 避免破坏既有 v1→v6 迁移与导出格式；后台任务计数与队列状态是进程内可观测值。已提交的 `extraction_runs` / `task_experiences` 提供跨重启幂等键，WAL 保证已提交账本在崩溃后恢复；未完成的在途后台任务不保证跨进程重启自动重放（与 #6 “冷启动不重放历史事件、恢复依赖账本/精确读取”的边界一致）。
+2. **schema 演进（复核更新）**：本工单实现时保持 `CURRENT_SCHEMA_VERSION=6`；之后复核新增 v7 `capture_jobs`（持久无重复 capture jobs）与 v8 `consolidation_artifacts`（有界派生 consolidation artifacts），当前 `CURRENT_SCHEMA_VERSION=8`。已提交的 `extraction_runs` / `task_experiences` 提供跨重启幂等键，capture jobs 由启动恢复/事件重试兜底，WAL 保证已提交账本在崩溃后恢复；未完成的在途后台任务不保证跨进程重启自动重放。
 3. **一致性校验严格只读**：发现 FTS/向量/图漂移时只报告 issues，不自动修复；用户显式点击重建后恢复。存在待处理 embedding 或 provider 空间不匹配时校验会标为不一致，直到重试/重算成功。
 4. **向量重建与 provider**：provider 未配置时重建跳过向量；provider 激活时重新计算并清理孤立 vec0 行，模型/维度/文本版本切换仍沿用 #8/#9 的 stale 标记规则。
 5. **可选 LLM 降级可见化**：LLM 缺失现在明确列入 `degraded`（`missing-service:llm`）；后台抽取仍使用本地确定性提取器。该行为按 #14 “缺少可选宿主服务（凭据/LLM/技能等）时进入明确降级状态”更新了 boot 测试预期，其余既有降级标记与 fallback 行为不变。

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
+import { rawLedgerDatabase } from '../test-support/db-faults.mjs';
 
 const DAY = 86_400_000;
 const T0 = '2026-03-01T00:00:00.000Z';
@@ -139,7 +140,7 @@ function rawApplicationRowsContain(ledger, marker) {
     'vector_entries', 'export_copies', 'deletion_audit', 'graph_edges', 'task_experiences', 'memory_skills', 'extraction_runs'];
   for (const table of tables) {
     try {
-      const rows = ledger.database().prepare(`SELECT * FROM ${table}`).all();
+      const rows = rawLedgerDatabase(ledger).prepare(`SELECT * FROM ${table}`).all();
       for (const row of rows) {
         const serialized = JSON.stringify(row);
         if (serialized.includes(marker)) return table;
@@ -256,7 +257,7 @@ test('hard delete is scoped, rolls back atomically on failure, and can be retrie
     assert.ok(await service.get(targetId, caller, { scope: 'user' }));
 
     const copy = await service.createExport();
-    ledger.database().exec("CREATE TRIGGER t11_fail_delete_audit BEFORE INSERT ON deletion_audit BEGIN SELECT RAISE(ABORT, 'forced delete failure'); END");
+    rawLedgerDatabase(ledger).exec("CREATE TRIGGER t11_fail_delete_audit BEFORE INSERT ON deletion_audit BEGIN SELECT RAISE(ABORT, 'forced delete failure'); END");
     await assert.rejects(async () => service.forgetForOwnerConsole(targetId));
     assert.ok(await service.get(targetId, caller, { scope: 'user', includeHistory: true }), 'commitment must survive a failed cascade');
     assert.ok((await service.getEvidence(target.record.evidence.id, caller, { scope: 'user' })).excerpt.includes('wallabygamma'), 'evidence excerpt must survive a failed cascade');
@@ -265,7 +266,7 @@ test('hard delete is scoped, rolls back atomically on failure, and can be retrie
     assert.equal((await service.listDeletionAudit(100)).length, 0, 'failed delete leaves no audit');
     const copyAfterFailure = await service.getExportCopy(copy.id);
     assert.ok(JSON.stringify(copyAfterFailure.payload).includes('wallabygamma'), 'export copy unchanged after rollback');
-    ledger.database().exec('DROP TRIGGER t11_fail_delete_audit');
+    rawLedgerDatabase(ledger).exec('DROP TRIGGER t11_fail_delete_audit');
 
     const retried = await service.forget(targetId, 'now allowed', caller, 'user');
     assert.equal(retried.ok, true);
@@ -305,7 +306,7 @@ test('export/import roundtrip preserves schema version, evidence references and 
     exported = await service.exportMemories();
     assert.equal(exported.format, 'dsh-copilot-memory-export');
     assert.equal(exported.formatVersion, 1);
-    assert.equal(exported.schemaVersion, 7);
+    assert.equal(exported.schemaVersion, 8);
     assert.equal(exported.includesSecrets, false);
     assert.equal(exported.commitments.length, 4);
     const evidenceIds = new Set(exported.evidence.map((entry) => entry.id));
@@ -330,8 +331,8 @@ test('export/import roundtrip preserves schema version, evidence references and 
     assert.equal(imported.ok, true, JSON.stringify(imported.errors));
     assert.equal(imported.code, 'MEMORY_IMPORT_OK');
     assert.deepEqual(imported.imported, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0 });
-    assert.equal(imported.schemaVersion, 7);
-    assert.equal(imported.sourceSchemaVersion, 7);
+    assert.equal(imported.schemaVersion, 8);
+    assert.equal(imported.sourceSchemaVersion, 8);
     const got = await fresh.get(corrected.id, caller, { scope: 'project', includeHistory: true });
     assert.ok(got);
     assert.equal(got.content, 'roundtrip marker first fact corrected');
@@ -422,7 +423,7 @@ test('export/import roundtrip preserves schema version, evidence references and 
 test('export excludes secret-sensitive rows and credential-like legacy content by default; local backup and export copies are manageable', async () => {
   await withClockedService({}, T0, async ({ service, ledger }) => {
     const normal = await service.rememberCandidate({ kind: 'fact', content: 'clean export marker okapi', scope: 'user' }, caller);
-    const db = ledger.database();
+    const db = rawLedgerDatabase(ledger);
     const insertEvidence = db.prepare('INSERT INTO evidence(id, scope_type, scope_id, source_kind, source_ref, excerpt, content_hash, occurred_at, recorded_at, source_trust, sensitivity, retention_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     insertEvidence.run('ev_legacy_secret', 'user', 'owner', 'user_statement', 'legacy:secret', 'legacy secret excerpt must never export', 'hash1', null, T0, 'user_direct', 'secret', 'active', T0);
     insertEvidence.run('ev_legacy_token', 'user', 'owner', 'user_statement', 'legacy:token', 'embedded key api_key = 0123456789abcdef', 'hash2', null, T0, 'user_direct', 'normal', 'active', T0);
@@ -442,8 +443,8 @@ test('export excludes secret-sensitive rows and credential-like legacy content b
 
     const exportCopy = await service.createExport();
     const backupCopy = await service.createLocalBackup();
-    assert.equal(exportCopy.schemaVersion, 7);
-    assert.equal(exportCopy.payload.schemaVersion, 7);
+    assert.equal(exportCopy.schemaVersion, 8);
+    assert.equal(exportCopy.payload.schemaVersion, 8);
     assert.match(exportCopy.sha256, /^[0-9a-f]{64}$/);
     assert.ok(exportCopy.size > 0);
     assert.equal(backupCopy.kind, 'backup');
@@ -479,7 +480,7 @@ test('reopened WAL ledger keeps memories, deletion state and audit queryable; de
   try {
     const ledger = new MemoryLedger(file);
     const service = new MemoryService(ledger, resolveMemoryConfig({}), { clock: clock.now });
-    const journal = ledger.database().prepare('PRAGMA journal_mode').get();
+    const journal = rawLedgerDatabase(ledger).prepare('PRAGMA journal_mode').get();
     assert.equal(String(journal.journal_mode).toLowerCase(), 'wal');
     await service.setEmbeddingProvider(fixedEmbeddingProvider());
     const alpha = await service.rememberCandidate({ kind: 'fact', content: 'reopen marker alpha', scope: 'user' }, caller);
