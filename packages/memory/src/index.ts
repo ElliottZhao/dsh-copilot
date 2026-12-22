@@ -17,6 +17,7 @@ export const name = 'dsh-copilot-memory';
 
 export type { MemoryConfig } from './contracts.ts';
 export {
+  Config,
   DEFAULT_MEMORY_CONFIG,
   MEMORY_CAPTURE_SOURCE_KINDS,
   MEMORY_KINDS,
@@ -40,6 +41,19 @@ export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.t
 export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
 export { EMBEDDING_TEXT_VERSION } from './vector-index.ts';
 export { MAX_GRAPH_DEPTH } from './graph-index.ts';
+export {
+  DEFAULT_EMBEDDING_DIMENSION,
+  DEFAULT_EMBEDDING_ENDPOINT,
+  DEFAULT_EMBEDDING_MAX_RETRIES,
+  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_EMBEDDING_TIMEOUT_MS,
+  EmbeddingRequestError,
+  MAX_EMBEDDING_BATCH_SIZE,
+  SILICONFLOW_CREDENTIAL_REF,
+  SILICONFLOW_PROVIDER_NAME,
+  SiliconFlowEmbeddingProvider,
+} from './external-embeddings.ts';
+export { containsSecretLikeText } from './secrets.ts';
 
 function expandHome(path: string): string {
   if (path === '~') return homedir();
