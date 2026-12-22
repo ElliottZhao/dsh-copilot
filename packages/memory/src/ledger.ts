@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MemoryKind, MemoryStatus } from './contracts.ts';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 interface Migration {
   readonly version: number;
@@ -101,10 +101,30 @@ const MIGRATIONS: readonly Migration[] = [
       INSERT INTO schema_meta(key, value) VALUES ('created_by', 'dsh-copilot-memory');
     `,
   },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE evidence ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'session';
+      ALTER TABLE evidence ADD COLUMN scope_id TEXT NOT NULL DEFAULT '';
+      UPDATE evidence SET
+        scope_type = COALESCE(
+          (SELECT c.scope_type FROM commitments c WHERE c.evidence_id = evidence.id LIMIT 1),
+          CASE WHEN evidence.source_session_id IS NOT NULL THEN 'session' ELSE 'user' END
+        ),
+        scope_id = COALESCE(
+          (SELECT c.scope_id FROM commitments c WHERE c.evidence_id = evidence.id LIMIT 1),
+          evidence.source_session_id,
+          'owner'
+        );
+      CREATE INDEX idx_evidence_scope ON evidence(scope_type, scope_id);
+    `,
+  },
 ];
 
 export interface EvidenceRow {
   readonly id: string;
+  readonly scope_type: string;
+  readonly scope_id: string;
   readonly source_kind: string;
   readonly source_session_id: string | null;
   readonly source_event_seq: number | null;
@@ -235,11 +255,11 @@ export class MemoryLedger {
   insertEvidence(row: EvidenceRow): void {
     this.db.prepare(`
       INSERT INTO evidence(
-        id, source_kind, source_session_id, source_event_seq, source_message_id, source_ref,
+        id, scope_type, scope_id, source_kind, source_session_id, source_event_seq, source_message_id, source_ref,
         excerpt, content_hash, occurred_at, recorded_at, source_trust, sensitivity, retention_status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      row.id, row.source_kind, row.source_session_id, row.source_event_seq, row.source_message_id,
+      row.id, row.scope_type, row.scope_id, row.source_kind, row.source_session_id, row.source_event_seq, row.source_message_id,
       row.source_ref, row.excerpt, row.content_hash, row.occurred_at, row.recorded_at, row.source_trust,
       row.sensitivity, row.retention_status, row.created_at,
     );

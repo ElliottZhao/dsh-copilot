@@ -39,9 +39,9 @@ test('agent/pre-step injects one bounded untrusted memory card on the first step
     });
     const service = mounted.service;
     const caller = { userId: 'owner', sessionId: 'session-a', projectId: 'git-demo', cwd: projectDir };
-    const first = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。' }, caller);
-    const second = await service.rememberCandidate({ kind: 'preference', content: '回复保持简洁。' }, caller);
-    const third = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。补充：中文标点。' }, caller);
+    const first = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。', scope: 'user' }, caller);
+    const second = await service.rememberCandidate({ kind: 'preference', content: '回复保持简洁。', scope: 'user' }, caller);
+    const third = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。补充：中文标点。', scope: 'user' }, caller);
     assert.equal(first.accepted && second.accepted && third.accepted, true);
 
     const session = { id: 'session-a', header: { cwd: projectDir } };
@@ -164,13 +164,15 @@ test('session/event enqueues idempotently and completed turns produce candidates
     await service.whenIdle();
     assert.equal(service.getStatus().counts.total, 1);
     assert.equal(service.getStatus().counts.candidate, 1);
-    const recorded = await service.listForReview(20);
+    const recorded = await service.listForReview({
+      scope: 'session', limit: 20,
+    }, { userId: 'owner', sessionId: 'session-capture' });
     assert.equal(recorded.length, 1);
     const candidate = recorded[0];
     assert.equal(candidate.status, 'candidate');
     assert.equal(candidate.kind, 'fact');
     assert.match(candidate.content, /pnpm/);
-    assert.match(candidate.scope.label, /^project:git-/);
+    assert.equal(candidate.scope.label, 'session:session-capture');
     assert.equal(candidate.evidence.sourceKind, 'user_statement');
     assert.equal(candidate.evidence.sourceRef, 'session:session-capture#seq:2');
     assert.equal(candidate.evidence.sourceTrust, 'user_direct');

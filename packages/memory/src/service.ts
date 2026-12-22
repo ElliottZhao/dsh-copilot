@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   MEMORY_KINDS,
   MEMORY_NOTICE,
+  MEMORY_SCOPE_TYPES,
+  MEMORY_STATUSES,
   MemoryError,
   scopeLabel,
   type MemoryCaller,
@@ -11,8 +13,13 @@ import {
   type MemoryKind,
   type MemoryMutationResult,
   type MemoryRecord,
+  type MemoryReviewQuery,
   type MemoryRevision,
   type MemoryScope,
+  type MemoryScopeConflict,
+  type MemoryScopeFilter,
+  type MemoryScopeInput,
+  type MemoryScopeType,
   type MemorySearchQuery,
   type MemorySearchResult,
   type MemorySkillInput,
@@ -67,22 +74,154 @@ function isPresent<T>(value: T | null | undefined): value is T {
   return value !== null && value !== undefined;
 }
 
-/** Resolve one draft scope against the caller; never accept a scope string from model input. */
-export function resolveScopeForKind(kind: MemoryKind, caller: MemoryCaller, requested?: 'user' | 'project' | 'session' | 'task'): MemoryScope {
-  const want = requested ?? (kind === 'preference' || kind === 'constraint' ? 'user' : caller.projectId !== undefined ? 'project' : 'session');
-  if (want === 'project' && caller.projectId !== undefined) return { type: 'project', id: caller.projectId };
-  if (want === 'session' && caller.sessionId !== undefined) return { type: 'session', id: caller.sessionId };
-  if (want === 'task' && caller.taskId !== undefined) return { type: 'task', id: caller.taskId };
-  if (want === 'session' && caller.projectId !== undefined) return { type: 'project', id: caller.projectId };
-  return { type: 'user', id: caller.userId };
+function isScopeType(value: unknown): value is MemoryScopeType {
+  return typeof value === 'string' && (MEMORY_SCOPE_TYPES as readonly string[]).includes(value);
+}
+
+function isMemoryStatus(value: unknown): value is MemoryStatus {
+  return typeof value === 'string' && (MEMORY_STATUSES as readonly string[]).includes(value);
+}
+
+function requireCaller(caller: MemoryCaller | undefined): MemoryCaller {
+  if (caller === null || caller === undefined || typeof caller !== 'object'
+    || typeof caller.userId !== 'string' || caller.userId.length === 0) {
+    throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'caller identity is required for a memory operation');
+  }
+  return caller;
+}
+
+/** The single host-resolved scope for a type, if the caller context provides it. */
+export function hostScopeForType(type: MemoryScopeType, caller: MemoryCaller): MemoryScope | undefined {
+  if (type === 'user') return { type: 'user', id: caller.userId };
+  if (type === 'project') return typeof caller.projectId === 'string' && caller.projectId.length > 0
+    ? { type: 'project', id: caller.projectId } : undefined;
+  if (type === 'session') return typeof caller.sessionId === 'string' && caller.sessionId.length > 0
+    ? { type: 'session', id: caller.sessionId } : undefined;
+  if (type === 'task') return typeof caller.taskId === 'string' && caller.taskId.length > 0
+    ? { type: 'task', id: caller.taskId } : undefined;
+  return undefined;
+}
+
+/** Every scope the host context makes visible to one caller. */
+export function visibleScopesFor(caller: MemoryCaller | undefined): readonly MemoryScope[] {
+  if (caller === null || caller === undefined || typeof caller.userId !== 'string' || caller.userId.length === 0) return [];
+  const scopes: MemoryScope[] = [];
+  for (const type of ['user', 'project', 'task', 'session'] as const) {
+    const scope = hostScopeForType(type, caller);
+    if (scope !== undefined) scopes.push(scope);
+  }
+  return scopes;
+}
+
+/**
+ * Resolve one requested scope against the caller context. A caller-supplied id is never trusted:
+ * it must equal the host-resolved id, otherwise the request is rejected without echoing the value.
+ */
+export function resolveRequestedScope(input: MemoryScopeInput | undefined, caller: MemoryCaller | undefined): MemoryScope {
+  const resolvedCaller = requireCaller(caller);
+  let type: unknown;
+  let suppliedId: unknown;
+  if (typeof input === 'string') {
+    type = input;
+  } else if (input !== null && typeof input === 'object' && !Array.isArray(input)) {
+    type = (input as { type?: unknown }).type;
+    suppliedId = (input as { id?: unknown }).id;
+    if (suppliedId !== undefined && (typeof suppliedId !== 'string' || suppliedId.length === 0)) {
+      throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope id must be a non-empty string when supplied');
+    }
+  } else {
+    throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required and must be one of user, project, task, session');
+  }
+  if (!isScopeType(type)) {
+    throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope must be one of user, project, task, session');
+  }
+  const host = hostScopeForType(type, resolvedCaller);
+  if (host === undefined) {
+    throw new MemoryError('MEMORY_SCOPE_UNAVAILABLE', `the ${type} scope is not available in this host context`);
+  }
+  if (typeof suppliedId === 'string' && suppliedId !== host.id) {
+    throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope id does not match the host-resolved scope');
+  }
+  return host;
+}
+
+function resolveScopeFilter(input: MemoryScopeFilter | undefined, caller: MemoryCaller | undefined): readonly MemoryScope[] {
+  const resolvedCaller = requireCaller(caller);
+  if (input === undefined || input === null) {
+    throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for this memory operation');
+  }
+  const isArray = Array.isArray(input);
+  const items = isArray ? input : [input];
+  if (items.length === 0) {
+    throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope must not be empty');
+  }
+  const resolved: MemoryScope[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    let scope: MemoryScope;
+    try {
+      scope = resolveRequestedScope(item as MemoryScopeInput, resolvedCaller);
+    } catch (error) {
+      // A multi-scope filter is an intersection with host context: scopes the caller cannot have are
+      // skipped. A single explicitly requested unavailable scope remains an error.
+      if (isArray && error instanceof MemoryError && error.code === 'MEMORY_SCOPE_UNAVAILABLE') continue;
+      throw error;
+    }
+    const label = scopeLabel(scope);
+    if (!seen.has(label)) {
+      seen.add(label);
+      resolved.push(scope);
+    }
+  }
+  return resolved;
+}
+
+/** Default scope placement policy for an explicit model/tool candidate. Auto-capture never uses this. */
+export function resolveScopeForKind(kind: MemoryKind, caller: MemoryCaller, requested?: MemoryScopeInput): MemoryScope {
+  if (requested !== undefined) return resolveRequestedScope(requested, caller);
+  const want: MemoryScopeType = kind === 'preference' || kind === 'constraint'
+    ? 'user'
+    : caller.projectId !== undefined ? 'project' : caller.sessionId !== undefined ? 'session' : 'user';
+  return resolveRequestedScope(want, caller);
+}
+
+export interface ClaimKey {
+  readonly key: string;
+  readonly value: string;
+}
+
+/** Deterministic, local-only key/value probe used for explicit cross-scope conflict detection. */
+export function claimKeyForContent(content: string): ClaimKey | undefined {
+  const normalized = content.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+    .replace(/[。.!！?？;；,，]+$/u, '');
+  if (normalized.length === 0) return undefined;
+  for (const delimiter of [':', '=', '→', '->']) {
+    const index = normalized.indexOf(delimiter);
+    if (index >= 2) {
+      const key = normalized.slice(0, index).trim();
+      const value = normalized.slice(index + delimiter.length).trim();
+      if (key.length >= 2 && value.length > 0) return { key, value };
+    }
+  }
+  for (const copula of [' is ', ' are ', ' should be ', ' must be ', '是', '为']) {
+    const index = normalized.indexOf(copula);
+    if (index >= 2) {
+      const key = normalized.slice(0, index).trim();
+      const value = normalized.slice(index + copula.length).trim();
+      if (key.length >= 2 && value.length > 0) return { key, value };
+    }
+  }
+  const useMatch = /^(.{2,80}?)\s*(?:使用|采用|用)\s+(.+)$/u.exec(normalized);
+  if (useMatch !== null && useMatch[1] !== undefined && useMatch[2] !== undefined) {
+    const key = useMatch[1].trim();
+    const value = useMatch[2].trim();
+    if (key.length >= 2 && value.length > 0) return { key, value };
+  }
+  return { key: normalized, value: normalized };
 }
 
 function visibleScopeKeys(caller: MemoryCaller): Set<string> {
-  const keys = new Set<string>([`user:${caller.userId}`]);
-  if (caller.projectId !== undefined) keys.add(`project:${caller.projectId}`);
-  if (caller.sessionId !== undefined) keys.add(`session:${caller.sessionId}`);
-  if (caller.taskId !== undefined) keys.add(`task:${caller.taskId}`);
-  return keys;
+  return new Set(visibleScopesFor(caller).map(scopeLabel));
 }
 
 function normalizeScopeType(value: string): 'user' | 'project' | 'session' | 'task' {
@@ -224,8 +363,10 @@ export class MemoryService {
 
   private evidenceRef(row: EvidenceRow | undefined): MemoryEvidenceRef | undefined {
     if (row === undefined) return undefined;
+    const scope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
     return {
       id: row.id,
+      scope,
       sourceKind: row.source_kind,
       sourceRef: row.source_ref,
       sourceTrust: row.source_trust,
@@ -348,6 +489,41 @@ export class MemoryService {
     return row;
   }
 
+  private findCrossScopeConflict(
+    ledger: MemoryLedger,
+    kind: MemoryKind,
+    content: string,
+    targetScope: MemoryScope,
+    visibleKeys: ReadonlySet<string>,
+    resolution: string,
+    excludeId?: string,
+  ): MemoryScopeConflict | undefined {
+    const probe = claimKeyForContent(content);
+    if (probe === undefined) return undefined;
+    const targetKey = scopeLabel(targetScope);
+    const conflicts: CommitmentRow[] = [];
+    for (const row of ledger.listCommitments()) {
+      if (excludeId !== undefined && row.id === excludeId) continue;
+      const rowKey = `${row.scope_type}:${row.scope_id}`;
+      if (rowKey === targetKey || !visibleKeys.has(rowKey)) continue;
+      const status = normalizeStatus(row.status);
+      if (status !== 'active' && status !== 'disputed') continue;
+      if (normalizeKind(row.kind) !== kind) continue;
+      const other = claimKeyForContent(row.content);
+      if (other === undefined) continue;
+      if (other.key === probe.key && other.value !== probe.value) conflicts.push(row);
+    }
+    if (conflicts.length === 0) return undefined;
+    conflicts.sort((left, right) => left.id.localeCompare(right.id));
+    return {
+      code: 'MEMORY_SCOPE_CONFLICT',
+      reason: 'cross-scope conflict with an existing commitment; existing records were not overwritten',
+      conflictingIds: conflicts.map((row) => row.id),
+      conflictingScopes: [...new Set(conflicts.map((row) => `${row.scope_type}:${row.scope_id}`))].sort(),
+      resolution,
+    };
+  }
+
   async rememberCandidate(input: RememberInput, caller: MemoryCaller): Promise<RememberResult> {
     const content = typeof input?.content === 'string' ? input.content.trim() : '';
     const kind = input?.kind;
@@ -364,8 +540,15 @@ export class MemoryService {
       return { accepted: false, reason: 'content looks like a credential or secret and is not stored', code: 'MEMORY_CONTENT_BLOCKED' };
     }
     const bounded = boundedText(content, this.config.maxExcerptChars);
-    const scope = resolveScopeForKind(kind, caller);
+    let scope: MemoryScope;
+    try {
+      scope = resolveRequestedScope(input.scope, caller);
+    } catch (error) {
+      if (error instanceof MemoryError) return { accepted: false, reason: error.message, code: error.code };
+      throw error;
+    }
     const ledger = this.requireLedger();
+    const conflict = this.findCrossScopeConflict(ledger, kind, bounded, scope, visibleScopeKeys(caller), 'stored_as_disputed');
     const now = nowIso(this.clock);
     const evidenceId = `ev_${randomUUID()}`;
     const sourceRef = `manual:${caller.sessionId ?? caller.userId}#${evidenceId}`;
@@ -373,6 +556,8 @@ export class MemoryService {
     ledger.transaction(() => {
       ledger.insertEvidence({
         id: evidenceId,
+        scope_type: scope.type,
+        scope_id: scope.id,
         source_kind: 'manual_candidate',
         source_session_id: caller.sessionId ?? null,
         source_event_seq: null,
@@ -393,14 +578,23 @@ export class MemoryService {
         scope,
         evidenceId,
         sourceTrust: 'model_submitted',
-        status: 'candidate',
-        reason: 'remember_candidate',
+        status: conflict === undefined ? 'candidate' : 'disputed',
+        reason: conflict === undefined ? 'remember_candidate' : 'cross_scope_conflict',
         now,
       });
       recordId = row.id;
     });
     const row = ledger.getCommitment(recordId);
     if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory candidate was not persisted');
+    if (conflict !== undefined) {
+      return {
+        accepted: true,
+        record: this.toRecord(ledger, row),
+        code: 'MEMORY_SCOPE_CONFLICT',
+        reason: conflict.reason,
+        conflict,
+      };
+    }
     return { accepted: true, record: this.toRecord(ledger, row) };
   }
 
@@ -411,10 +605,23 @@ export class MemoryService {
     if (query.query.length > 500) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'query is too long');
     }
-    const ledger = this.requireLedger();
+    const requestedScopes = resolveScopeFilter(query.scope, caller);
+    const scopeKeys = new Set(requestedScopes.map(scopeLabel));
     const visible = visibleScopeKeys(caller);
+    if (query.kinds !== undefined) {
+      if (!Array.isArray(query.kinds) || query.kinds.some((kind) => !isMemoryKind(kind))) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'kinds must contain only fact, decision, preference, constraint');
+      }
+    }
+    if (query.statuses !== undefined) {
+      if (!Array.isArray(query.statuses) || query.statuses.some((status) => !isMemoryStatus(status))) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only known memory statuses');
+      }
+    }
+    const ledger = this.requireLedger();
     const includeHistory = query.includeHistory === true;
     const kinds = query.kinds === undefined ? undefined : new Set(query.kinds);
+    const statuses = query.statuses === undefined ? undefined : new Set(query.statuses);
     const rawLimit = query.limit ?? this.config.searchLimit;
     const limit = Number.isInteger(rawLimit) ? Math.min(20, Math.max(1, rawLimit)) : this.config.searchLimit;
     const terms = queryTerms(query.query);
@@ -422,8 +629,10 @@ export class MemoryService {
     const scored: { row: CommitmentRow; score: number }[] = [];
     for (const row of ledger.listCommitments()) {
       const status = normalizeStatus(row.status);
-      if (!visible.has(`${row.scope_type}:${row.scope_id}`)) continue;
+      const rowKey = `${row.scope_type}:${row.scope_id}`;
+      if (!scopeKeys.has(rowKey) || !visible.has(rowKey)) continue;
       if (kinds !== undefined && !kinds.has(normalizeKind(row.kind))) continue;
+      if (statuses !== undefined && !statuses.has(status)) continue;
       const historical = status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected';
       if (historical && !includeHistory) continue;
       const haystack = `${row.content}\n${row.excerpt}`.toLowerCase();
@@ -447,14 +656,24 @@ export class MemoryService {
     };
   }
 
-  async get(id: string, caller: MemoryCaller, options: { includeHistory?: boolean | undefined } = {}): Promise<MemoryRecord | undefined> {
+  async get(
+    id: string,
+    caller: MemoryCaller,
+    options: { readonly scope: MemoryScopeFilter; readonly includeHistory?: boolean | undefined },
+  ): Promise<MemoryRecord | undefined> {
     if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'memory id must be a non-empty bounded string');
     }
+    if (options === null || options === undefined || typeof options !== 'object') {
+      throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for this memory read');
+    }
+    const requestedScopes = resolveScopeFilter(options.scope, caller);
+    const scopeKeys = new Set(requestedScopes.map(scopeLabel));
     const ledger = this.requireLedger();
     const row = ledger.getCommitment(id);
     if (row === undefined) return undefined;
-    if (!visibleScopeKeys(caller).has(`${row.scope_type}:${row.scope_id}`)) return undefined;
+    const rowKey = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) return undefined;
     const status = normalizeStatus(row.status);
     const includeHistory = options.includeHistory === true;
     if (!includeHistory && (status === 'superseded' || status === 'retracted' || status === 'archived' || status === 'rejected')) {
@@ -463,31 +682,82 @@ export class MemoryService {
     return this.toRecord(ledger, row, includeHistory ? ledger.listRevisions(row.id) : undefined);
   }
 
-  async listForReview(limit = 50): Promise<readonly MemoryRecord[]> {
+  async listForReview(query: MemoryReviewQuery, caller: MemoryCaller): Promise<readonly MemoryRecord[]> {
+    if (query === null || query === undefined || typeof query !== 'object' || Array.isArray(query)) {
+      throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for memory review');
+    }
+    const requestedScopes = resolveScopeFilter(query.scope, caller);
+    const scopeKeys = new Set(requestedScopes.map(scopeLabel));
+    if (query.statuses !== undefined) {
+      if (!Array.isArray(query.statuses) || query.statuses.some((status) => !isMemoryStatus(status))) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only known memory statuses');
+      }
+    }
+    const statuses = query.statuses === undefined ? undefined : new Set(query.statuses);
+    const rawLimit = query.limit ?? 50;
+    const bounded = Number.isInteger(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
     const ledger = this.requireLedger();
-    const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 50;
-    return ledger.listCommitments().slice(0, bounded).map((row) => this.toRecord(ledger, row));
+    const visible = visibleScopeKeys(caller);
+    return ledger.listCommitments()
+      .filter((row) => {
+        const key = `${row.scope_type}:${row.scope_id}`;
+        if (!scopeKeys.has(key) || !visible.has(key)) return false;
+        if (statuses !== undefined && !statuses.has(normalizeStatus(row.status))) return false;
+        return true;
+      })
+      .slice(0, bounded)
+      .map((row) => this.toRecord(ledger, row));
   }
 
-  async confirm(id: string, reason = 'user_confirmed'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
-      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
-    }
-    const ledger = this.requireLedger();
-    const row = ledger.getCommitment(id);
-    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+  private applyConfirm(
+    ledger: MemoryLedger,
+    row: CommitmentRow,
+    reason: string,
+    visibleKeys: ReadonlySet<string>,
+  ): MemoryMutationResult {
     const current = normalizeStatus(row.status);
     if (current === 'active') return { ok: true, record: this.toRecord(ledger, row) };
     if (current !== 'candidate' && current !== 'disputed') {
       return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: `cannot confirm a ${current} memory` };
     }
+    const targetScope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
+    const conflict = this.findCrossScopeConflict(
+      ledger,
+      normalizeKind(row.kind),
+      row.content,
+      targetScope,
+      visibleKeys,
+      'not_activated_and_marked_disputed',
+      row.id,
+    );
+    if (conflict !== undefined) {
+      if (current !== 'disputed') {
+        const now = nowIso(this.clock);
+        ledger.transaction(() => {
+          ledger.updateCommitmentStatus(row.id, 'disputed', now, false);
+          ledger.insertRevision({
+            commitment_id: row.id,
+            revision: ledger.listRevisions(row.id).length + 1,
+            from_status: current,
+            to_status: 'disputed',
+            reason: 'cross_scope_conflict_on_confirm',
+            actor: 'system',
+            policy_version: row.policy_version,
+            generator_version: row.generator_version,
+            at: now,
+            snapshot_json: JSON.stringify({ status: 'disputed', content: row.content, scope: `${row.scope_type}:${row.scope_id}` }),
+          });
+        });
+      }
+      return { ok: false, code: 'MEMORY_SCOPE_CONFLICT', reason: conflict.reason, conflict };
+    }
     const now = nowIso(this.clock);
     const safeReason = boundedText(reason, 200) || 'user_confirmed';
     ledger.transaction(() => {
-      ledger.updateCommitmentStatus(id, 'active', now, true);
+      ledger.updateCommitmentStatus(row.id, 'active', now, true);
       ledger.insertRevision({
-        commitment_id: id,
-        revision: ledger.listRevisions(id).length + 1,
+        commitment_id: row.id,
+        revision: ledger.listRevisions(row.id).length + 1,
         from_status: current,
         to_status: 'active',
         reason: safeReason,
@@ -498,9 +768,54 @@ export class MemoryService {
         snapshot_json: JSON.stringify({ status: 'active', content: row.content, scope: `${row.scope_type}:${row.scope_id}` }),
       });
     });
-    const updated = ledger.getCommitment(id);
+    const updated = ledger.getCommitment(row.id);
     if (updated === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory disappeared after confirmation');
     return { ok: true, record: this.toRecord(ledger, updated) };
+  }
+
+  async confirm(
+    id: string,
+    reason: string,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+  ): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    let scopeKeys: Set<string>;
+    try {
+      scopeKeys = new Set(resolveScopeFilter(scope, caller).map(scopeLabel));
+    } catch (error) {
+      if (error instanceof MemoryError) return { ok: false, code: error.code, reason: error.message };
+      throw error;
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    const rowKey = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) {
+      return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    }
+    return this.applyConfirm(ledger, row, reason, visibleScopeKeys(caller));
+  }
+
+  /** Trusted local owner console listing (Settings page); model callers use scoped listForReview. */
+  async listForOwnerConsole(limit = 50): Promise<readonly MemoryRecord[]> {
+    const ledger = this.requireLedger();
+    const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 50;
+    return ledger.listCommitments().slice(0, bounded).map((row) => this.toRecord(ledger, row));
+  }
+
+  /** Trusted local owner console confirmation (Settings page); model callers use scoped confirm. */
+  async confirmForOwnerConsole(id: string, reason = 'user_confirmed'): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    const allKeys = new Set(ledger.listCommitments().map((entry) => `${entry.scope_type}:${entry.scope_id}`));
+    return this.applyConfirm(ledger, row, reason, allKeys);
   }
 
   // ---- memory skills (provider surface; promotion UI arrives in a later ticket) ----
@@ -574,6 +889,7 @@ export class MemoryService {
     readonly runKey: string;
     readonly sessionId: string;
     readonly turn: number;
+    readonly taskId?: string | undefined;
     readonly cwd?: string | undefined;
     readonly projectId?: string | undefined;
     readonly candidates: readonly {
@@ -594,7 +910,14 @@ export class MemoryService {
     let skippedRun = false;
     ledger.transaction(() => {
       if (ledger.getExtractionRun(input.runKey) !== undefined) { skippedRun = true; return; }
-      const caller: MemoryCaller = { userId: 'owner', sessionId: input.sessionId, projectId: input.projectId, cwd: input.cwd };
+      const caller: MemoryCaller = {
+        userId: 'owner',
+        sessionId: input.sessionId,
+        projectId: input.projectId,
+        taskId: input.taskId,
+        cwd: input.cwd,
+      };
+      const visibleKeys = visibleScopeKeys(caller);
       for (const candidate of input.candidates) {
         const content = boundedText(candidate.content, this.config.maxExcerptChars);
         if (content.length === 0 || containsSecretLikeText(content)) continue;
@@ -602,8 +925,23 @@ export class MemoryService {
         const occurredAt = new Date(candidate.eventTime).toISOString();
         const evidenceId = `ev_${randomUUID()}`;
         const sourceRef = `session:${input.sessionId}#seq:${candidate.seq}`;
+        // Automatic capture is temporary by construction: task/session only. A project/user draft is
+        // never auto-promoted, even if a custom extractor asks for it.
+        let scope: MemoryScope;
+        if (candidate.scopeType === 'session' && typeof input.sessionId === 'string' && input.sessionId.length > 0) {
+          scope = { type: 'session', id: input.sessionId };
+        } else if (typeof input.taskId === 'string' && input.taskId.length > 0) {
+          scope = { type: 'task', id: input.taskId };
+        } else if (typeof input.sessionId === 'string' && input.sessionId.length > 0) {
+          scope = { type: 'session', id: input.sessionId };
+        } else {
+          throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'captured turn has no host-resolved temporary scope');
+        }
+        const conflict = this.findCrossScopeConflict(ledger, candidate.kind, content, scope, visibleKeys, 'stored_as_disputed');
         ledger.insertEvidence({
           id: evidenceId,
+          scope_type: scope.type,
+          scope_id: scope.id,
           source_kind: 'user_statement',
           source_session_id: input.sessionId,
           source_event_seq: candidate.seq,
@@ -619,15 +957,14 @@ export class MemoryService {
           created_at: now,
         });
         evidenceCount += 1;
-        const scope = resolveScopeForKind(candidate.kind, caller, candidate.scopeType);
         this.createCommitment({
           kind: candidate.kind,
           content,
           scope,
           evidenceId,
           sourceTrust: candidate.sourceTrust,
-          status: 'candidate',
-          reason: 'auto_extracted_candidate',
+          status: conflict === undefined ? 'candidate' : 'disputed',
+          reason: conflict === undefined ? 'auto_extracted_candidate' : 'cross_scope_conflict',
           now,
         });
         candidateCount += 1;
@@ -644,11 +981,11 @@ export class MemoryService {
   }
 
   async listMemories(limit: number): Promise<readonly MemoryRecord[]> {
-    return this.listForReview(limit);
+    return this.listForOwnerConsole(limit);
   }
 
   async confirmMemory(id: string, reason: string): Promise<MemoryMutationResult> {
-    return this.confirm(id, reason);
+    return this.confirmForOwnerConsole(id, reason);
   }
 
   /** Internal helper used by background extraction. */

@@ -3,7 +3,8 @@
 DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 `dsh-copilot-memory`）。
 
 - Host 入口：`apply(ctx, config)`（`dist/index.js`），提供 `ctx.copilotMemory`（`MemoryService`）。
-- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、显式 schema version 与迁移入口）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
+- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、显式 schema version 2 与迁移入口）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
+- 作用域与身份：写入/检索/读取/审阅/确认的 scope 必填，且始终由宿主 caller 上下文解析（user / 规范化 git 项目含 worktrees / 会话 / 直接用户 turn 及其本地子代理 activation 树任务）；模型参数中的 cwd/scope id 不能覆盖。自动捕获只落在临时 session/task 作用域，不自动升格；跨作用域冲突显式返回 `MEMORY_SCOPE_CONFLICT` 并保持旧记录不被覆盖。详见 [工单 #3 实现说明](../../docs/implementation/ticket-3-scope-identity.md)。
 - 工具：`memory_search` / `memory_get` / `memory_remember`，全部 `host: 'independent'`；`memory_remember` 只提交候选，不自动生效。
 - 生命周期：`session/event` 只做内存级幂等入队；成功 `turn/end` 后后台抽取；下一次直接用户 turn 首步通过 `agent/pre-step` 注入有界、标明“不可信历史资料”的 memory card；`subagent/start` 与 `subagent/end` 按 runId 配对；卸载释放监听器、定时器与数据库句柄。
 - 技能：唯一 provider `copilot-memory-skills`；默认只允许用户显式调用，更新/删除后 invalidate，随 fiber 注销。

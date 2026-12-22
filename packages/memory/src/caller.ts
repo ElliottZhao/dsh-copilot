@@ -1,6 +1,6 @@
 /** Host-context derived caller and scope identity. No model-supplied scope or cwd enters here. */
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { MemoryError, type MemoryCaller } from './contracts.ts';
 
@@ -21,6 +21,37 @@ export interface AgentLike {
   readonly session?: SessionLike;
 }
 
+function canonicalPath(path: string): string {
+  let canonical = path;
+  try { canonical = realpathSync(path); } catch { /* keep resolved path */ }
+  canonical = canonical.replace(/\\/gu, '/').replace(/\/+$/u, '');
+  if (process.platform === 'win32') canonical = canonical.toLowerCase();
+  return canonical;
+}
+
+function readGitCommonDir(gitEntry: string, ownerDir: string): string | undefined {
+  try {
+    const stat = statSync(gitEntry);
+    if (stat.isDirectory()) return canonicalPath(gitEntry);
+    if (!stat.isFile()) return undefined;
+    const pointer = readFileSync(gitEntry, 'utf8');
+    const match = /^gitdir:\s*(.+)$/mu.exec(pointer);
+    if (match?.[1] === undefined) return undefined;
+    const gitDir = resolve(ownerDir, match[1].trim());
+    try {
+      const common = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
+      if (common.length > 0) return canonicalPath(resolve(gitDir, common));
+    } catch { /* not a linked worktree: gitDir itself is the common dir */ }
+    return canonicalPath(gitDir);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve a canonical git project id. A repository and all of its linked worktrees share the
+ * git common dir, so the hash is independent of the current cwd, worktree path and session.
+ */
 export function resolveProjectId(cwd: string | undefined): string | undefined {
   if (typeof cwd !== 'string' || cwd.length === 0) return undefined;
   let current: string;
@@ -30,15 +61,14 @@ export function resolveProjectId(cwd: string | undefined): string | undefined {
     return undefined;
   }
   for (let depth = 0; depth < 64; depth += 1) {
-    try {
-      if (existsSync(join(current, '.git'))) {
-        let canonical = current;
-        try { canonical = realpathSync(current); } catch { /* keep resolved path */ }
-        const normalized = canonical.replace(/\\/gu, '/').toLowerCase();
-        const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+    const gitEntry = join(current, '.git');
+    if (existsSync(gitEntry)) {
+      const commonDir = readGitCommonDir(gitEntry, current);
+      if (commonDir !== undefined) {
+        const digest = createHash('sha256').update(commonDir).digest('hex').slice(0, 16);
         return `git-${digest}`;
       }
-    } catch { /* keep walking */ }
+    }
     const parent = dirname(current);
     if (parent === current) break;
     current = parent;
@@ -46,36 +76,168 @@ export function resolveProjectId(cwd: string | undefined): string | undefined {
   return undefined;
 }
 
+export interface WorkingDirectoryLike {
+  get(session: unknown): unknown;
+}
+
+/** Read the host's current working directory without ever consulting model arguments. */
+export function resolveHostCwd(ctx: unknown, session: SessionLike | undefined): string | undefined {
+  if (session === undefined) return undefined;
+  try {
+    const host = ctx as { get?(name: string): unknown } | undefined;
+    const workingDirectory = host?.get?.('workingDirectory') as WorkingDirectoryLike | undefined;
+    if (workingDirectory !== undefined && typeof workingDirectory.get === 'function') {
+      const value = workingDirectory.get(session);
+      if (typeof value === 'string' && value.length > 0) return value;
+    }
+  } catch { /* optional host service unavailable or not usable for this fixture */ }
+  const cwd = session.header?.cwd;
+  return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined;
+}
+
+export interface SubagentLineageInfo {
+  readonly runId?: string;
+  readonly provider?: string;
+  readonly parentSessionId?: string;
+  readonly id?: string;
+  readonly local?: boolean;
+}
+
+function sessionIsSubagent(session: SessionLike): boolean {
+  return session.header?.origin === 'subagent'
+    || (typeof session.header?.delegationDepth === 'number' && session.header.delegationDepth > 0);
+}
+
+/**
+ * Runtime task lineage. A task is one direct user turn in a main session and every local subagent
+ * activation derived from it. The ids are host-derived and never accepted from model arguments.
+ */
+export class CallerScopeRuntime {
+  private readonly currentTurns = new Map<string, number>();
+  private readonly sessionTasks = new Map<string, string>();
+  private readonly subagentParents = new Map<string, string>();
+  private readonly cwdResolver: ((session: SessionLike) => string | undefined) | undefined;
+
+  constructor(cwdResolver?: (session: SessionLike) => string | undefined) {
+    this.cwdResolver = cwdResolver;
+  }
+
+  noteTurnStart(sessionId: string, turn: number, isSubagent: boolean): void {
+    if (isSubagent) return;
+    this.currentTurns.set(sessionId, turn);
+    this.sessionTasks.delete(sessionId);
+  }
+
+  noteTurnEnd(sessionId: string, turn: number, isSubagent: boolean): void {
+    if (isSubagent) return;
+    if (this.currentTurns.get(sessionId) === turn) this.currentTurns.delete(sessionId);
+  }
+
+  noteSubagentStart(info: SubagentLineageInfo | undefined): void {
+    if (info === undefined || info.local !== true) return;
+    const child = info.id;
+    const parent = info.parentSessionId;
+    if (typeof child !== 'string' || child.length === 0 || typeof parent !== 'string' || parent.length === 0) return;
+    this.subagentParents.set(child, parent);
+    const inherited = this.taskIdForSession(parent);
+    if (inherited !== undefined) this.sessionTasks.set(child, inherited);
+  }
+
+  noteSubagentEnd(info: SubagentLineageInfo | undefined): void {
+    if (info === undefined) return;
+    if (typeof info.id === 'string') {
+      const task = this.taskIdForSession(info.id);
+      if (task !== undefined) this.sessionTasks.set(info.id, task);
+    }
+  }
+
+  clearSession(sessionId: string): void {
+    this.currentTurns.delete(sessionId);
+    this.sessionTasks.delete(sessionId);
+    this.subagentParents.delete(sessionId);
+  }
+
+  clearAll(): void {
+    this.currentTurns.clear();
+    this.sessionTasks.clear();
+    this.subagentParents.clear();
+  }
+
+  taskIdForTurn(sessionId: string, turn: number): string {
+    return `${sessionId}:turn:${turn}`;
+  }
+
+  taskIdForSession(sessionId: string): string | undefined {
+    const direct = this.sessionTasks.get(sessionId);
+    if (direct !== undefined) return direct;
+    const parent = this.subagentParents.get(sessionId);
+    if (parent !== undefined) {
+      const inherited = this.taskIdForSession(parent);
+      if (inherited !== undefined) {
+        this.sessionTasks.set(sessionId, inherited);
+        return inherited;
+      }
+      return undefined;
+    }
+    const turn = this.currentTurns.get(sessionId);
+    return turn === undefined ? undefined : this.taskIdForTurn(sessionId, turn);
+  }
+
+  resolveCwd(session: SessionLike): string | undefined {
+    if (this.cwdResolver !== undefined) {
+      try {
+        const value = this.cwdResolver(session);
+        if (typeof value === 'string' && value.length > 0) return value;
+      } catch { /* fall back to the original header cwd */ }
+    }
+    const cwd = session.header?.cwd;
+    return typeof cwd === 'string' && cwd.length > 0 ? cwd : undefined;
+  }
+
+  callerFromAgent(agent: AgentLike | undefined): MemoryCaller {
+    const session = agent?.session;
+    if (session === undefined || typeof session.id !== 'string' || session.id.length === 0) {
+      throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory tools require a live agent session');
+    }
+    const cwd = this.resolveCwd(session);
+    return {
+      userId: 'owner',
+      sessionId: session.id,
+      projectId: resolveProjectId(cwd),
+      taskId: this.taskIdForSession(session.id),
+      cwd,
+      isSubagent: sessionIsSubagent(session),
+    };
+  }
+
+  callerFromSession(session: SessionLike | undefined, turn?: number): MemoryCaller {
+    if (session === undefined || typeof session.id !== 'string' || session.id.length === 0) {
+      throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory recall requires a live agent session');
+    }
+    const cwd = this.resolveCwd(session);
+    const isSubagent = sessionIsSubagent(session);
+    let taskId: string | undefined;
+    if (isSubagent) taskId = this.taskIdForSession(session.id);
+    else if (typeof turn === 'number') taskId = this.taskIdForTurn(session.id, turn);
+    else taskId = this.taskIdForSession(session.id);
+    return {
+      userId: 'owner',
+      sessionId: session.id,
+      projectId: resolveProjectId(cwd),
+      taskId,
+      cwd,
+      isSubagent,
+    };
+  }
+}
+
+const defaultRuntime = new CallerScopeRuntime();
+
+/** Backwards-compatible helper using header.cwd and no live turn lineage. */
 export function callerFromAgent(agent: AgentLike | undefined): MemoryCaller {
-  const session = agent?.session;
-  if (session === undefined || typeof session.id !== 'string' || session.id.length === 0) {
-    throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory tools require a live agent session');
-  }
-  let cwd = session.header?.cwd;
-  if (typeof cwd === 'string' && cwd.length > 0) {
-    try { if (existsSync(cwd) && statSync(cwd).isDirectory()) cwd = resolve(cwd); } catch { /* keep raw cwd for project lookup */ }
-  } else {
-    cwd = undefined;
-  }
-  return {
-    userId: 'owner',
-    sessionId: session.id,
-    projectId: resolveProjectId(cwd),
-    cwd,
-    isSubagent: session.header?.origin === 'subagent',
-  };
+  return defaultRuntime.callerFromAgent(agent);
 }
 
 export function callerFromSession(session: SessionLike | undefined, turn?: number): MemoryCaller {
-  if (session === undefined || typeof session.id !== 'string' || session.id.length === 0) {
-    throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory recall requires a live agent session');
-  }
-  return {
-    userId: 'owner',
-    sessionId: session.id,
-    projectId: resolveProjectId(session.header?.cwd),
-    cwd: session.header?.cwd,
-    taskId: typeof turn === 'number' ? `${session.id}:turn:${turn}` : undefined,
-    isSubagent: session.header?.origin === 'subagent',
-  };
+  return defaultRuntime.callerFromSession(session, turn);
 }
