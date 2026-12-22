@@ -18,6 +18,7 @@ export const name = 'dsh-copilot-memory';
 export type { MemoryConfig } from './contracts.ts';
 export {
   DEFAULT_MEMORY_CONFIG,
+  MEMORY_CAPTURE_SOURCE_KINDS,
   MEMORY_KINDS,
   MEMORY_NOTICE,
   MEMORY_STATUSES,

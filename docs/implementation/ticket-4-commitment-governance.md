@@ -137,7 +137,8 @@ service.getPredicatePolicy(predicate, version?): PredicatePolicy | undefined
 - 页面点击 **拒绝** `回答先给结论，再给证据。` → 页面状态变为 `rejected`（revision `user_rejected`）。
 - 页面点击 **纠正** `测试命令：pnpm test` → 编辑区输入 `测试命令：pnpm run test` 与理由 → 页面出现新 `active` 记录（`supersedesId` 指向旧 id，user_confirmed）与旧 `superseded` 记录（`supersededById` 指向新 id，保留旧证据）。
 - 真实 Host RPC 读回：`status` → `schemaVersion:3, counts:{active:3,candidate:0,total:5}, degraded:[]`；`listReviewQueue` 返回 0 条；`getMemory(oldId)` 显示 revision #1 candidate、#2 `user_correction`（reason `corrected_by_user: settings page correction test`、policyVersion、generatorVersion、at、details）。截图：`impl-t4-review-queue.png`（implementation-notes 目录）。
-- 自动化测试：`pnpm --filter dsh-copilot-memory test` → 24 tests / 24 pass；根 `pnpm build`、`pnpm typecheck` 通过。
+- 自动化测试：合并前 `pnpm --filter dsh-copilot-memory test` → 24 tests / 24 pass；合入集成分支最新 tip `c575f23`（含 #7 本地检索、#6 捕获生命周期）后 `pnpm test` → 39 tests / 39 pass，根 `pnpm build`、`pnpm typecheck` 通过。
+- 合并兼容：保留 #7 的 `searchMemories` RPC/搜索 UI、FTS5 检索与证据卡 schema，并同时保留 #4 的 `listReviewQueue/getMemory/confirmMemory/rejectMemory/correctMemory` 与审阅 UI；`tools.ts` 证据卡同时包含 #7 的 assertedAt/validFrom/validTo/evidenceId 与 #4 的 actionable/predicate/policyVersion/retentionStatus；#7 检索过滤与 #4 状态转换（rejected/superseded/retracted/archived 历史过滤）通过回归测试。
 
 ## 10. 已知风险与边界
 
@@ -145,4 +146,4 @@ service.getPredicatePolicy(predicate, version?): PredicatePolicy | undefined
 2. 自动生效只覆盖 `user_direct` 直述 + 受控低风险谓词；自然语言判断采用确定性关键词/问句模式，可能漏判语义推断（例如隐晦猜测），保守地落为候选。
 3. 自动生效记录 `userConfirmed=false`；设置页审阅队列仍会显示候选，只有 `actionable` 与状态区分可作为行动依据。
 4. 设置页使用 `listMemories` 展示全部记录（含 active/superseded/rejected）以便操作结果可见；`listReviewQueue` RPC 单独提供仅 candidate/disputed 的队列。
-5. 与 #7 的检索/工具/页面改动合并后需回归所有测试与构建（见提交记录）。
+5. 已合并集成分支 `c575f23`（含 #7/#6）并完成全量回归；后续集成若继续前进，需再次合并并回归。

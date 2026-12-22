@@ -1,8 +1,9 @@
-/** Deterministic tracer extractor; the MemoryExtractor seam will accept a host-LLM extractor in a later ticket. */
+/** Deterministic tracer extractor and shared candidate-shaping rules for background capture. */
 import {
   MEMORY_NOTICE,
   type MemoryCandidateDraft,
   type MemoryExtractionInput,
+  type MemoryExtractionObservation,
   type MemoryExtractor,
   type MemoryKind,
   type MemoryScopeType,
@@ -12,6 +13,11 @@ import { boundedText, containsSecretLikeText } from './service.ts';
 const REMEMBER_PREFIX = /^(?:请|帮我|麻烦)?(?:记住|记下|记录一下|记一下|remember(?: that)?)[：:，,。\s-]*/iu;
 const OPT_OUT = /(?:不要记住|别记住|不要记|别记(?:住|下)?|忘记这个|忘掉这个|do not remember|don't remember|forget this)/iu;
 const QUESTION_START = /^(?:什么|为什么|怎么|如何|是否|能否|可以吗|谁|哪|几|多少|what|why|how|when|where|who|which|is|are|do|does|can|could|should)\b/iu;
+const TRIVIAL_REPLY = /^(?:好的|好|行|可以|明白|了解|收到|完成|已完成|已记住|已记录|已更新|已处理|done|ok|okay|got it|understood|noted|sure)[。.!！,，\s]*$/iu;
+const MAX_USER_DRAFTS = 4;
+const MAX_TOTAL_DRAFTS = 8;
+const MIN_ASSISTANT_REPLY_CHARS = 8;
+const MIN_TOOL_OBSERVATION_CHARS = 8;
 
 function extractMessageText(message: { readonly content?: unknown } | undefined): string {
   const content = message?.content;
@@ -40,11 +46,41 @@ function scopeTypeFor(_kind: MemoryKind, input: MemoryExtractionInput): MemorySc
   return 'session';
 }
 
+function looksLikeDurableAssistantReply(text: string): boolean {
+  if (text.length < MIN_ASSISTANT_REPLY_CHARS) return false;
+  if (TRIVIAL_REPLY.test(text)) return false;
+  if (/[?？]\s*$/u.test(text)) return false;
+  return true;
+}
+
+function looksLikeDurableToolObservation(text: string): boolean {
+  if (text.length < MIN_TOOL_OBSERVATION_CHARS) return false;
+  if (TRIVIAL_REPLY.test(text)) return false;
+  return true;
+}
+
+function draftFromObservation(
+  observation: MemoryExtractionObservation,
+  kind: MemoryKind,
+  input: MemoryExtractionInput,
+): MemoryCandidateDraft {
+  return {
+    kind,
+    content: boundedText(observation.text, input.maxExcerptChars),
+    scopeType: scopeTypeFor(kind, input),
+    seq: observation.seq,
+    messageId: observation.messageId,
+    eventTime: observation.time,
+    sourceTrust: observation.sourceTrust,
+    sourceKind: observation.sourceKind,
+  };
+}
+
 export class TracerDeterministicExtractor implements MemoryExtractor {
   async extract(input: MemoryExtractionInput): Promise<readonly MemoryCandidateDraft[]> {
     const drafts: MemoryCandidateDraft[] = [];
     for (const message of input.userMessages) {
-      if (drafts.length >= 4) break;
+      if (drafts.length >= MAX_USER_DRAFTS) break;
       let text = message.text.replace(/\s+/gu, ' ').trim();
       if (text.length < 4) continue;
       if (containsSecretLikeText(text)) continue;
@@ -66,7 +102,23 @@ export class TracerDeterministicExtractor implements MemoryExtractor {
         messageId: message.messageId,
         eventTime: message.time,
         sourceTrust: 'user_direct',
+        sourceKind: 'user_statement',
       });
+    }
+
+    const assistant = input.assistantReply;
+    if (assistant !== undefined && drafts.length < MAX_TOTAL_DRAFTS) {
+      const text = assistant.text.replace(/\s+/gu, ' ').trim();
+      if (looksLikeDurableAssistantReply(text) && !containsSecretLikeText(text)) {
+        drafts.push(draftFromObservation(assistant, classifyKind(text), input));
+      }
+    }
+
+    for (const observation of input.toolObservations ?? []) {
+      if (drafts.length >= MAX_TOTAL_DRAFTS) break;
+      const text = observation.text.replace(/\s+/gu, ' ').trim();
+      if (!looksLikeDurableToolObservation(text) || containsSecretLikeText(text)) continue;
+      drafts.push(draftFromObservation(observation, 'fact', input));
     }
     return drafts;
   }

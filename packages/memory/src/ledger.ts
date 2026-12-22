@@ -267,6 +267,11 @@ export class MemoryLedger {
     this.db.close();
   }
 
+  /** Internal low-level handle for derived-index modules; not exposed to plugin callers. */
+  database(): DatabaseSync {
+    return this.db;
+  }
+
   transaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try {
