@@ -203,6 +203,19 @@ import {
   getEvalJob, getGoalSpec, getInferenceCostSummary, getTaskEvaluation, listEvalJobs, listEvaluationRuns,
   listGoalSpecs, listInferenceCosts, listStrategyAssessments, recordInferenceCost, runEvalJobs,
 } from './evaluation-service.ts';
+import type {
+  CounterfactualRun, CounterfactualRunFilter, CounterfactualRunInput,
+  MemoryCreditFilter, MemoryCreditRecord, MemoryCreditSettlement, MemoryCreditSettlementInput,
+  MemoryUseFilter, MemoryUseInput, MemoryUseRecord, MemoryUseResult,
+  MemoryValuePosterior, MemoryValuePosteriorOptions,
+  RecallAttribution, RecallAttributionFilter, RecallAttributionInput,
+  RecallReceipt, RecallReceiptFilter, RecallReceiptInput, RecallReceiptView,
+} from './recall-credit-contracts.ts';
+import {
+  getMemoryValuePosterior, getRecallReceipt, listCounterfactualRuns, listMemoryCredits, listMemoryUses,
+  listRecallAttributions, listRecallReceipts, recordCounterfactualRun, recordMemoryUse, recordRecallAttribution,
+  recordRecallReceipt, settleOutcomeCredit,
+} from './recall-credit-service.ts';
 import {
   forgetEnvelope,
   getEnvelope,
@@ -490,6 +503,20 @@ export class MemoryService {
   recordInferenceCost(input: InferenceCostInput): InferenceCostRecord { return recordInferenceCost(this, input); }
   listInferenceCosts(filter: InferenceCostFilter = {}): readonly InferenceCostRecord[] { return listInferenceCosts(this, filter); }
   getInferenceCostSummary(filter: InferenceCostFilter = {}): InferenceCostSummary { return getInferenceCostSummary(this, filter); }
+
+  // ---- recall receipts, use, attribution, credit and posterior (Spec #37 T04) ----
+  recordRecallReceipt(input: RecallReceiptInput): RecallReceipt { return recordRecallReceipt(this, input); }
+  getRecallReceipt(recallEventId: string): RecallReceiptView | undefined { return getRecallReceipt(this, recallEventId); }
+  listRecallReceipts(filter: RecallReceiptFilter = {}): readonly RecallReceipt[] { return listRecallReceipts(this, filter); }
+  recordMemoryUse(input: MemoryUseInput): MemoryUseResult { return recordMemoryUse(this, input); }
+  listMemoryUses(filter: MemoryUseFilter = {}): readonly MemoryUseRecord[] { return listMemoryUses(this, filter); }
+  recordRecallAttribution(input: RecallAttributionInput): RecallAttribution { return recordRecallAttribution(this, input); }
+  listRecallAttributions(filter: RecallAttributionFilter = {}): readonly RecallAttribution[] { return listRecallAttributions(this, filter); }
+  recordCounterfactualRun(input: CounterfactualRunInput): CounterfactualRun { return recordCounterfactualRun(this, input); }
+  listCounterfactualRuns(filter: CounterfactualRunFilter = {}): readonly CounterfactualRun[] { return listCounterfactualRuns(this, filter); }
+  getMemoryValuePosterior(memoryVersionId: string, options: MemoryValuePosteriorOptions = {}): MemoryValuePosterior { return getMemoryValuePosterior(this, memoryVersionId, options); }
+  settleOutcomeCredit(input: MemoryCreditSettlementInput): MemoryCreditSettlement { return settleOutcomeCredit(this, input); }
+  listMemoryCredits(filter: MemoryCreditFilter = {}): readonly MemoryCreditRecord[] { return listMemoryCredits(this, filter); }
 
   /** @internal Host wiring and lifecycle coordination. */
   detachLedger(): void {

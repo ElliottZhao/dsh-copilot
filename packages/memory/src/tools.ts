@@ -19,6 +19,7 @@ import {
   type MemoryScopeType,
 } from './contracts.ts';
 import { CallerScopeRuntime, type AgentLike } from './caller.ts';
+import { estimateTokens } from './retrieval.ts';
 import {
   boundedText,
   containsSecretLikeText,
@@ -68,9 +69,11 @@ const FLAGS_SCHEMA = {
 const CARD_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  properties: {
-    id: { type: 'string' },
-    kind: { type: 'string' },
+    properties: {
+      id: { type: 'string' },
+      logicalId: { type: 'string' },
+      versionId: { type: 'string' },
+      kind: { type: 'string' },
     status: { type: 'string' },
     scope: { type: 'string' },
     excerpt: { type: 'string' },
@@ -89,7 +92,7 @@ const CARD_SCHEMA = {
     retentionStatus: { type: 'string' },
     flags: FLAGS_SCHEMA,
   },
-  required: ['id', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'actionable', 'predicate', 'policyVersion', 'retentionStatus', 'flags'],
+  required: ['id', 'logicalId', 'versionId', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'actionable', 'predicate', 'policyVersion', 'retentionStatus', 'flags'],
 } as const;
 
 const TASK_EXPERIENCE_EVIDENCE_SCHEMA = {
@@ -131,6 +134,8 @@ const TASK_EXPERIENCE_CARD_SCHEMA = {
   additionalProperties: false,
   properties: {
     id: { type: 'string' },
+    logicalId: { type: 'string' },
+    versionId: { type: 'string' },
     recordType: { type: 'string' },
     layer: { type: 'string' },
     label: { type: 'string' },
@@ -169,7 +174,7 @@ const TASK_EXPERIENCE_CARD_SCHEMA = {
     },
   },
   required: [
-    'id', 'recordType', 'layer', 'label', 'status', 'outcome', 'taskId', 'projectId', 'childSessionId',
+    'id', 'logicalId', 'versionId', 'recordType', 'layer', 'label', 'status', 'outcome', 'taskId', 'projectId', 'childSessionId',
     'runId', 'provider', 'stopReason', 'resultSummary', 'validatedFindings', 'failureModes', 'lessons',
     'evidenceRefs', 'lineage', 'candidate', 'historical', 'active', 'recordedAt', 'startedAt', 'endedAt',
     'updatedAt', 'promotedCommitmentId', 'promotedAt', 'promotionMethod', 'promotion',
@@ -179,6 +184,8 @@ const TASK_EXPERIENCE_CARD_SCHEMA = {
 function taskExperienceCardValue(record: TaskExperienceRecord): Record<string, unknown> {
   return {
     id: record.id,
+    logicalId: record.id,
+    versionId: record.id,
     recordType: record.recordType,
     layer: record.layer,
     label: record.label,
@@ -248,6 +255,8 @@ function flagsOf(record: MemoryRecord): Record<string, boolean> {
 function cardValue(record: MemoryRecord): Record<string, unknown> {
   return {
     id: record.id,
+    logicalId: record.id,
+    versionId: record.id,
     kind: record.kind,
     status: record.status,
     scope: record.scope.label,
@@ -384,6 +393,22 @@ function checkContext(exec: ToolRunContextLike, runtime: CallerScopeRuntime): Me
   return runtime.callerFromAgent(exec.agent);
 }
 
+function callerTurnOf(caller: MemoryCaller): number | null {
+  const match = /:turn:(\d+)$/u.exec(caller.taskId ?? '');
+  return match === null ? null : Number(match[1]);
+}
+
+function receiptBaseFor(caller: MemoryCaller): {
+  taskId: string | null; sessionId: string | null; turn: number | null; scope: MemoryScope;
+} {
+  const taskId = caller.taskId ?? null;
+  const sessionId = caller.sessionId ?? null;
+  const scope: MemoryScope = taskId !== null
+    ? { type: 'task', id: taskId }
+    : sessionId !== null ? { type: 'session', id: sessionId } : { type: 'user', id: 'owner' };
+  return { taskId, sessionId, turn: callerTurnOf(caller), scope };
+}
+
 export function createMemoryTools(
   service: MemoryService,
   scopeRuntime: CallerScopeRuntime = new CallerScopeRuntime(),
@@ -416,12 +441,13 @@ export function createMemoryTools(
           notice: { type: 'string' },
           total: { type: 'integer' },
           truncated: { type: 'boolean' },
+          recallEventId: { type: 'string' },
           reranked: { type: 'boolean' },
           degraded: { type: 'array', items: { type: 'string' } },
           cards: { type: 'array', items: CARD_SCHEMA },
           taskExperiences: { type: 'array', items: TASK_EXPERIENCE_CARD_SCHEMA },
         },
-        required: ['notice', 'total', 'truncated', 'cards', 'taskExperiences'],
+        required: ['notice', 'total', 'truncated', 'recallEventId', 'cards', 'taskExperiences'],
       },
       render(_args, raw) {
         const value = raw as {
@@ -501,15 +527,42 @@ export function createMemoryTools(
             taskExperiences = [];
           }
         }
+        const cards = result.items.map(cardValue);
+        const renderedText = renderCards({
+          notice: result.notice, cards, taskExperiences, total: result.total, truncated: result.truncated,
+        })[0]!.text;
+        const receipt = service.recordRecallReceipt({
+          surface: 'memory_search', ...receiptBaseFor(caller), query,
+          injected: [
+            ...cards.map((card, index) => {
+              const line = cardLine(card);
+              return {
+                logicalId: String(card.logicalId), versionId: String(card.versionId), recordKind: 'commitment',
+                rank: index + 1, score: null, tokens: estimateTokens(line), region: 'memory_search.cards',
+                renderedChars: line.length,
+              };
+            }),
+            ...taskExperiences.map((experience, index) => {
+              const line = taskExperienceLine(experience);
+              return {
+                logicalId: String(experience.logicalId), versionId: String(experience.versionId), recordKind: 'candidate',
+                rank: cards.length + index + 1, score: null, tokens: estimateTokens(line),
+                region: 'memory_search.task_experiences', renderedChars: line.length,
+              };
+            }),
+          ],
+          renderedChars: renderedText.length,
+          budgetChars: result.budget?.maxChars ?? service.config.searchCharBudget,
+        });
         return {
           notice: result.notice,
           total: result.total,
           truncated: result.truncated,
-          cards: result.items.map(cardValue),
+          recallEventId: receipt.recallEventId,
+          cards,
           taskExperiences,
           ...(result.reranked === undefined ? {} : { reranked: result.reranked }),
           ...(result.degraded === undefined ? {} : { degraded: [...result.degraded] }),
-          // The renderer also receives canonical records in the internal non-enumerable slot below.
           // Keeping only serializable card fields keeps the canonical value bounded.
         } as unknown as Record<string, unknown>;
       } catch (error) {
@@ -540,11 +593,14 @@ export function createMemoryTools(
         properties: {
           notice: { type: 'string' },
           found: { type: 'boolean' },
+          recallEventId: { type: 'string' },
           card: {
             type: 'object',
             additionalProperties: false,
             properties: {
               id: { type: 'string' },
+              logicalId: { type: 'string' },
+              versionId: { type: 'string' },
               kind: { type: 'string' },
               status: { type: 'string' },
               scope: { type: 'string' },
@@ -615,7 +671,7 @@ export function createMemoryTools(
               },
             },
             required: [
-              'id', 'kind', 'status', 'scope', 'content', 'excerpt', 'sourceRef', 'evidenceId', 'sourceTrust',
+              'id', 'logicalId', 'versionId', 'kind', 'status', 'scope', 'content', 'excerpt', 'sourceRef', 'evidenceId', 'sourceTrust',
               'userConfirmed', 'recordedAt', 'assertedAt', 'updatedAt', 'validFrom', 'validTo',
               'policyVersion', 'generatorVersion', 'policyId', 'predicate', 'sensitivity', 'retentionStatus',
               'retentionPolicy', 'actionable', 'confidence', 'entrenchment', 'salience', 'flags', 'evidence', 'revisions',
@@ -623,7 +679,7 @@ export function createMemoryTools(
           },
           taskExperience: TASK_EXPERIENCE_CARD_SCHEMA,
         },
-        required: ['notice', 'found'],
+        required: ['notice', 'found', 'recallEventId'],
       },
       render(_args, raw) {
         const value = raw as Record<string, unknown>;
@@ -700,11 +756,27 @@ export function createMemoryTools(
               && (raw.scope !== 'task' || caller.taskId === experience.taskId)
               && (raw.scope !== 'project' || caller.projectId === experience.projectId);
             if (experience !== undefined && scopeMatches) {
-              return { notice: TASK_EXPERIENCE_NOTICE, found: true, taskExperience: taskExperienceCardValue(experience) };
+              const value = { notice: TASK_EXPERIENCE_NOTICE, found: true, taskExperience: taskExperienceCardValue(experience) };
+              const renderedText = getTool.output.render({}, value)[0]!.text;
+              const receipt = service.recordRecallReceipt({
+                surface: 'memory_get', ...receiptBaseFor(caller),
+                injected: [{
+                  logicalId: experience.id, versionId: experience.id, recordKind: 'candidate', rank: 1, score: null,
+                  tokens: estimateTokens(renderedText), region: 'memory_get.task_experience', renderedChars: renderedText.length,
+                }],
+                renderedChars: renderedText.length, budgetChars: null,
+              });
+              return { ...value, recallEventId: receipt.recallEventId };
             }
           }
           void scopeUnavailable;
-          return { notice: MEMORY_NOTICE, found: false };
+          const missing = { notice: MEMORY_NOTICE, found: false };
+          const renderedMissing = getTool.output.render({}, missing)[0]!.text;
+          const missingReceipt = service.recordRecallReceipt({
+            surface: 'memory_get', ...receiptBaseFor(caller), injected: [],
+            renderedChars: renderedMissing.length, budgetChars: null,
+          });
+          return { ...missing, recallEventId: missingReceipt.recallEventId };
         }
         const card = {
           ...cardValue(record),
@@ -751,7 +823,26 @@ export function createMemoryTools(
           })),
           adjudications: record.conflictAdjudications ?? [],
         };
-        return { notice: MEMORY_NOTICE, found: true, card };
+        try {
+          const useBase = receiptBaseFor(caller);
+          service.recordMemoryUse({
+            logicalId: record.id, versionId: record.id, useKind: 'read_expanded', reporter: 'tool',
+            taskId: useBase.taskId, sessionId: useBase.sessionId, turn: useBase.turn,
+          });
+        } catch {
+          // Memory-use instrumentation is fail-open; reading the card still succeeds.
+        }
+        const value = { notice: MEMORY_NOTICE, found: true, card };
+        const renderedText = getTool.output.render({}, value)[0]!.text;
+        const receipt = service.recordRecallReceipt({
+          surface: 'memory_get', ...receiptBaseFor(caller),
+          injected: [{
+            logicalId: record.id, versionId: record.id, recordKind: 'commitment', rank: 1, score: null,
+            tokens: estimateTokens(renderedText), region: 'memory_get.card', renderedChars: renderedText.length,
+          }],
+          renderedChars: renderedText.length, budgetChars: null,
+        });
+        return { ...value, recallEventId: receipt.recallEventId };
       } catch (error) {
         throw toolError(error, 'MEMORY_INVALID_INPUT');
       }

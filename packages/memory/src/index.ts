@@ -51,6 +51,12 @@ export {
 export type * from './contracts.ts';
 export * from './record-contracts.ts';
 export * from './evaluation-contracts.ts';
+export * from './recall-credit-contracts.ts';
+export {
+  allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
+  dirichletPosteriorSummary, effectQualificationReason, estimandInterpretation, normalizeVerification,
+  qualifyRecallEffect, regularizedIncompleteBeta,
+} from './recall-credit-math.ts';
 export {
   DEFAULT_EPISODE_ALPHA_FAMILY,
   DEFAULT_EPSILON_FLOOR,
