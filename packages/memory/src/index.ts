@@ -17,6 +17,7 @@ import {
   SILICONFLOW_CREDENTIAL_REF,
   type HostCredentialService,
 } from './external-embeddings.ts';
+import { ExternalRerankRuntime } from './external-rerank.ts';
 
 export const name = 'dsh-copilot-memory';
 
@@ -61,6 +62,41 @@ export {
 } from './external-embeddings.ts';
 export { containsSecretLikeText } from './secrets.ts';
 export type { HostCredentialService, ExternalEmbeddingRuntimeDependencies } from './external-embeddings.ts';
+export {
+  ExternalRerankRuntime,
+  DEFAULT_RERANK_ENDPOINT,
+  DEFAULT_RERANK_MAX_CANDIDATES,
+  DEFAULT_RERANK_MAX_DOCUMENT_CHARS,
+  DEFAULT_RERANK_MAX_QUERY_CHARS,
+  DEFAULT_RERANK_MAX_RETRIES,
+  DEFAULT_RERANK_MODEL,
+  DEFAULT_RERANK_TIMEOUT_MS,
+  RerankRequestError,
+  SiliconFlowRerankProvider,
+  normalizeRerankEndpoint,
+  normalizeRerankModel,
+  rerankRequestUrl,
+} from './external-rerank.ts';
+export {
+  ExternalInferenceMonitor,
+  ExternalInferenceConcurrencyError,
+  DEFAULT_DEEP_SEARCH_BUDGET_MS,
+  DEFAULT_EXTERNAL_MAX_CONCURRENCY,
+  DEFAULT_EMBEDDING_MAX_INPUT_CHARS,
+} from './external-inference.ts';
+export type { ExternalInferenceMonitorLike, ExternalInferenceAcquireOptions } from './external-inference.ts';
+export {
+  BackgroundLlmRuntime,
+  BackgroundLlmError,
+} from './background-llm.ts';
+export type {
+  BackgroundLlmOperation,
+  BackgroundLlmRequest,
+  BackgroundLlmResult,
+  BackgroundLlmUsage,
+  HostLlmLike,
+  HostLlmStreamOptions,
+} from './background-llm.ts';
 
 function expandHome(path: string): string {
   if (path === '~') return homedir();
@@ -155,16 +191,31 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
     service,
     getConfig: readConfig,
     getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
+    monitor: service.externalInferenceMonitor,
   });
   service.setExternalEmbeddingRuntime(embeddingRuntime);
   ctx.effect(() => () => { embeddingRuntime.dispose(); service.setExternalEmbeddingRuntime(undefined); }, 'dsh-copilot-memory: external embeddings runtime');
+  // External rerank: registered only when enabled with an available credential; explicit deep
+  // memory_search is the only caller and automatic recall never reaches it.
+  const rerankRuntime = new ExternalRerankRuntime({
+    service,
+    getConfig: readConfig,
+    getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
+    monitor: service.externalInferenceMonitor,
+  });
+  service.setExternalRerankRuntime(rerankRuntime);
+  ctx.effect(() => () => { rerankRuntime.dispose(); service.setExternalRerankRuntime(undefined); }, 'dsh-copilot-memory: external rerank runtime');
   interface EventHost {
     on(name: string, listener: (...args: never[]) => unknown): () => boolean;
   }
   const eventHost = ctx as unknown as EventHost;
-  const offVolatile = eventHost.on('loader/volatile-update', () => { void embeddingRuntime.refresh(); });
+  const refreshExternalProviders = (): void => {
+    void embeddingRuntime.refresh();
+    void rerankRuntime.refresh();
+  };
+  const offVolatile = eventHost.on('loader/volatile-update', () => { refreshExternalProviders(); });
   const offCredential = eventHost.on('credentials/reference-updated', ((ref: unknown) => {
-    if (ref === SILICONFLOW_CREDENTIAL_REF) void embeddingRuntime.refresh();
+    if (ref === SILICONFLOW_CREDENTIAL_REF) refreshExternalProviders();
   }) as (...args: never[]) => unknown);
   ctx.effect(() => () => {
     for (const off of [offVolatile, offCredential]) { try { off(); } catch { /* already removed */ } }
@@ -231,11 +282,12 @@ export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<vo
   injectHost.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.effect(() => {
       service.removeDegraded('missing-service:credentials');
-      void embeddingRuntime.refresh();
-      return () => { service.addDegraded('missing-service:credentials'); void embeddingRuntime.refresh(); };
+      refreshExternalProviders();
+      return () => { service.addDegraded('missing-service:credentials'); refreshExternalProviders(); };
     }, 'dsh-copilot-memory: optional credentials seam');
   });
 
   // Initial availability check uses describe() only; no secret is resolved or cached for this step.
   await embeddingRuntime.refresh();
+  await rerankRuntime.refresh();
 }

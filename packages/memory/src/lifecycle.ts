@@ -23,7 +23,8 @@ import {
   type SessionEventLike,
 } from './capture.ts';
 import { TracerDeterministicExtractor } from './extraction.ts';
-import { HostLlmExtractor, type HostLlmLike } from './llm-extraction.ts';
+import { HostLlmExtractor } from './llm-extraction.ts';
+import { BackgroundLlmRuntime, type HostLlmLike } from './background-llm.ts';
 import { readConsolidationSignal } from './consolidation.ts';
 import { boundedText, visibleScopesFor, type MemoryService } from './service.ts';
 import { buildTaskExperienceDraft } from './task-experience.ts';
@@ -230,6 +231,12 @@ export function attachLifecycle(
 ): LifecycleHandle {
   const deterministic = new TracerDeterministicExtractor();
   const runtime = options.scopeRuntime ?? new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
+  const backgroundLlm = new BackgroundLlmRuntime({
+    getConfig: () => service.config,
+    getLlm: () => hostLlmFromContext(ctx),
+    monitor: service.externalInferenceMonitor,
+  });
+  service.setBackgroundLlmRuntime(backgroundLlm);
   const buffers = new Map<string, SessionBuffer>();
   const recalledTurns = new Map<string, Set<number>>();
   const recalledActivations = new Set<string>();
@@ -340,10 +347,7 @@ export function attachLifecycle(
   };
 
   const resolveHostRoute = (session: SessionLike, events: readonly SessionEventLike[]): MemoryModelRoute | undefined => {
-    return resolveTurnRoute(events, session, {
-      provider: config.extractionProvider,
-      model: config.extractionModel,
-    });
+    return backgroundLlm.resolveRoute({ events, session });
   };
 
   const runExtraction = async (job: {
@@ -364,9 +368,14 @@ export function attachLifecycle(
     const projectId = resolveProjectId(cwd);
     const taskId = runtime.taskIdForTurn(sessionId, job.turn);
     const route = resolveHostRoute(job.session, turnEvents.routeEvents);
+    const liveConfig = service.config;
+    const caller = runtime.callerFromSession(job.session, job.turn);
+    const scopeKeys: string[] = [`session:${sessionId}`, `task:${taskId}`];
+    if (projectId !== undefined && projectId.length > 0) scopeKeys.push(`project:${projectId}`);
+    if (caller.userId.length > 0) scopeKeys.push(`user:${caller.userId}`);
     const controller = new AbortController();
     activeControllers.add(controller);
-    const timeout = setTimeout(() => { controller.abort(new Error('memory extraction timed out')); }, config.extractionTimeoutMs);
+    const timeout = setTimeout(() => { controller.abort(new Error('memory extraction timed out')); }, liveConfig.extractionTimeoutMs);
     const input: MemoryExtractionInput = {
       sessionId,
       turn: job.turn,
@@ -377,27 +386,24 @@ export function attachLifecycle(
       assistantReply: capture.assistantReply,
       toolObservations: capture.toolObservations,
       route,
-      maxExcerptChars: config.maxExcerptChars,
+      maxExcerptChars: liveConfig.maxExcerptChars,
+      scopeKeys,
+      maxTokens: liveConfig.extractionMaxTokens,
       signal: controller.signal,
     };
     let drafts: readonly MemoryCandidateDraft[] = [];
     try {
       if (options.extractor !== undefined) {
-        drafts = await withDeadline(options.extractor.extract(input), config.extractionTimeoutMs, controller.signal);
+        drafts = await withDeadline(options.extractor.extract(input), liveConfig.extractionTimeoutMs, controller.signal);
       } else {
-        const llm = hostLlmFromContext(ctx);
-        if (llm !== undefined && route !== undefined) {
-          try {
-            drafts = await withDeadline(
-              new HostLlmExtractor(llm, config.extractionMaxTokens).extract(input),
-              config.extractionTimeoutMs,
-              controller.signal,
-            );
-          } catch {
-            if (disposed) return false;
-            drafts = await deterministic.extract(input);
-          }
-        } else {
+        try {
+          drafts = await withDeadline(
+            new HostLlmExtractor(backgroundLlm).extract(input),
+            liveConfig.extractionTimeoutMs,
+            controller.signal,
+          );
+        } catch {
+          if (disposed) return false;
           drafts = await deterministic.extract(input);
         }
       }
@@ -563,21 +569,41 @@ export function attachLifecycle(
         }
       }
       const caller = runtime.callerFromSession(session, typeof payload.turn === 'number' ? payload.turn : undefined);
-      const [result, experiences] = await withDeadline(
-        Promise.all([
-          service.search({
-            query,
-            includeHistory: false,
-            limit: config.recallLimit,
-            statuses: ['active'],
-            scope: visibleScopesFor(caller),
-          }, caller),
-          service.searchTaskExperiencesForCaller(query, caller, { scope: 'task', limit: config.recallLimit })
-            .catch(() => ({ items: [] as readonly TaskExperienceRecord[], total: 0, notice: '', label: '' })),
-        ]),
-        config.recallBudgetMs,
-        payload.signal,
-      );
+      const recallBudgetMs = service.config.recallBudgetMs;
+      const recallController = new AbortController();
+      const abortRecall = (): void => { try { recallController.abort(); } catch { /* already aborted */ } };
+      if (payload.signal !== undefined) {
+        if (payload.signal.aborted) abortRecall();
+        else payload.signal.addEventListener('abort', abortRecall, { once: true });
+      }
+      const recallTimer = setTimeout(abortRecall, Math.max(1, recallBudgetMs));
+      recallTimer.unref?.();
+      let result: Awaited<ReturnType<typeof service.search>>;
+      let experiences: Awaited<ReturnType<typeof service.searchTaskExperiencesForCaller>>;
+      try {
+        [result, experiences] = await withDeadline(
+          Promise.all([
+            service.search({
+              query,
+              includeHistory: false,
+              limit: config.recallLimit,
+              statuses: ['active'],
+              scope: visibleScopesFor(caller),
+              // Automatic recall is local-first and NEVER calls rerank; the shared deadline aborts
+              // any in-flight query embedding call so it cannot outlive the recall budget.
+              deep: false,
+              signal: recallController.signal,
+            }, caller),
+            service.searchTaskExperiencesForCaller(query, caller, { scope: 'task', limit: config.recallLimit })
+              .catch(() => ({ items: [] as readonly TaskExperienceRecord[], total: 0, notice: '', label: '' })),
+          ]),
+          recallBudgetMs,
+          recallController.signal,
+        );
+      } finally {
+        clearTimeout(recallTimer);
+        if (payload.signal !== undefined) payload.signal.removeEventListener('abort', abortRecall);
+      }
       if (disposed) return decision;
       // Automatic recall may only inject current, actionable active commitments. Candidates,
       // disputes and non-current validity windows are review material, never recalled as fact.
@@ -925,6 +951,7 @@ export function attachLifecycle(
     await Promise.allSettled([...pending]);
     for (const childId of [...childScoped.keys()]) disposeChildScope(childId);
     activeRuns.clear();
+    service.setBackgroundLlmRuntime(undefined);
     completedRuns.clear();
     buffers.clear();
     recalledTurns.clear();

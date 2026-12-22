@@ -34,6 +34,20 @@ window.__ModuleLoader__.load({
       embeddingNotActive: 'No active vector space (no credential or external inference off). Local retrieval stays available.',
       embeddingError: 'Last embedding error: {error}',
       embeddingUsage: 'Only the current query text and individual memory snippets are sent; never full ledgers, system prompts, full tool outputs or credentials.',
+      rerankHeading: 'Deep-search rerank (SiliconFlow)',
+      rerankHint: 'Only an explicit active deep search (memory_search) may call rerank; automatic recall never does. Failures fall back to the fused vector/lexical order within the configured budget.',
+      rerankEnabledOn: 'Switch: enabled',
+      rerankEnabledOff: 'Switch: disabled',
+      rerankModel: 'Model: {model}',
+      rerankEndpoint: 'Endpoint: {endpoint}/v1/rerank',
+      rerankLimits: 'Candidates: {candidates} · doc chars: {docChars} · query chars: {queryChars} · timeout: {timeout} ms · retries: {retries}',
+      rerankBudget: 'Deep-search budget: {budget} ms · external concurrency cap: {concurrency} · active {active} · queued {queued}',
+      rerankUsage: 'On explicit deep search only the query and a bounded snippet of each candidate are sent; ids, evidence, full ledgers and credentials are never sent.',
+      inferenceHeading: 'External inference calls, cost and degradation',
+      inferenceOperations: 'Embedding: {embedding} · Rerank: {rerank} · Host LLM: {llm}',
+      inferenceOperationLine: '{label}: {requests} req / {successes} ok / {failures} fail / {timeouts} timeout / {skipped} skipped / {degraded} degraded · {tokens} tokens · last {latency} ms',
+      inferenceLabels: 'embedding,rerank,host LLM',
+      inferenceLast: 'Last external error: {code} · last degraded reason: {reason} · last latency: {latency} ms',
       credentialHeading: 'SiliconFlow credential',
       credentialHint: 'The key is stored by DSH credentials under the shared reference SILICONFLOW_API_KEY. It is not written into plugin configuration, is never displayed in plaintext, and is resolved per operation. Memory enhancements fall back to local retrieval when it is absent.',
       credentialConfigured: 'Configured: yes',
@@ -217,6 +231,20 @@ window.__ModuleLoader__.load({
       embeddingNotActive: '当前没有激活的向量空间（无凭据或外部推理已关闭）。本地检索仍然可用。',
       embeddingError: '最近一次向量错误：{error}',
       embeddingUsage: '只发送当前查询文本与单条记忆片段；绝不发送整本账本、系统提示、完整工具输出或凭据。',
+      rerankHeading: '深查重排（SiliconFlow）',
+      rerankHint: '只有显式主动深查（memory_search）才会调用重排，自动召回绝不会调用。失败时在配置预算内回退到向量/词法融合顺序。',
+      rerankEnabledOn: '开关：已启用',
+      rerankEnabledOff: '开关：已停用',
+      rerankModel: '模型：{model}',
+      rerankEndpoint: '端点：{endpoint}/v1/rerank',
+      rerankLimits: '候选数：{candidates} · 文档字符：{docChars} · 查询字符：{queryChars} · 超时：{timeout} ms · 重试：{retries}',
+      rerankBudget: '深查预算：{budget} ms · 外部调用并发上限：{concurrency} · 进行中 {active} · 排队 {queued}',
+      rerankUsage: '仅显式深查时发送查询与每条候选的有界片段；绝不发送 id、证据、完整账本或凭据。',
+      inferenceHeading: '外部调用、成本与降级观测',
+      inferenceOperations: '外部向量：{embedding} · 深查重排：{rerank} · 宿主 LLM：{llm}',
+      inferenceOperationLine: '{label}：{requests} 次请求 / {successes} 成功 / {failures} 失败 / {timeouts} 超时 / {skipped} 跳过 / {degraded} 降级 · {tokens} tokens · 最近 {latency} ms',
+      inferenceLabels: '外部向量,重排,宿主 LLM',
+      inferenceLast: '最近外部错误：{code} · 最近降级原因：{reason} · 最近延迟：{latency} ms',
       credentialHeading: 'SiliconFlow 凭据',
       credentialHint: '密钥由 DSH 凭据服务保存在共享引用 SILICONFLOW_API_KEY 下，不写入插件配置、任何位置不回显明文，并按操作解析。缺少凭据时记忆增强自动回退本地检索。',
       credentialConfigured: '已配置：是',
@@ -1039,6 +1067,46 @@ window.__ModuleLoader__.load({
           if (vectors.error) children.push(h('p', { key: 'error', style: style.error }, t('embeddingError', { error: String(vectors.error) })));
           return h('div', { style: { display: 'grid', gap: '2px' }, 'data-memory-embedding': 'true' }, children);
         }
+        function renderInferenceOperation(label, stat) {
+          var s = stat || {};
+          return t('inferenceOperationLine', {
+            label: label, requests: s.requests || 0, successes: s.successes || 0, failures: s.failures || 0,
+            timeouts: s.timeouts || 0, skipped: s.skipped || 0, degraded: s.degraded || 0,
+            tokens: s.totalTokens || 0, latency: s.lastLatencyMs === null || s.lastLatencyMs === undefined ? '-' : s.lastLatencyMs,
+          });
+        }
+        function renderRerank() {
+          if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
+          if (status.error === 'unavailable') return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var config = status.externalRerank;
+          if (!config) return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var inference = status.externalInference || {};
+          var ops = inference.operations || {};
+          var embeddingOps = ops.embedding || {};
+          var rerankOps = ops.rerank || {};
+          var llmOps = ops.llm || {};
+          var labels = t('inferenceLabels').split(',');
+          var children = [
+            h('p', { key: 'switch', style: style.meta, 'data-rerank-enabled': config.enabled ? 'true' : 'false' }, (config.enabled ? t('rerankEnabledOn') : t('rerankEnabledOff')) + ' · ' + (config.externalInference ? t('embeddingExternalOn') : t('embeddingExternalOff'))),
+            h('p', { key: 'model', style: style.meta, 'data-rerank-model': config.model }, t('rerankModel', { model: config.model })),
+            h('p', { key: 'endpoint', style: style.meta }, t('rerankEndpoint', { endpoint: config.endpoint })),
+            h('p', { key: 'limits', style: style.meta }, t('rerankLimits', { candidates: config.maxCandidates, docChars: config.maxDocumentChars, queryChars: config.maxQueryChars, timeout: config.timeoutMs, retries: config.maxRetries })),
+            h('p', { key: 'budget', style: style.meta }, t('rerankBudget', { budget: config.deepSearchBudgetMs, concurrency: inference.maxConcurrency || 1, active: inference.active || 0, queued: inference.queued || 0 })),
+            h('p', { key: 'usage', style: style.hint }, t('rerankUsage')),
+            h('p', { key: 'inference-heading', style: style.meta }, t('inferenceHeading')),
+            h('p', { key: 'embedding-stats', style: style.meta, 'data-inference-op': 'embedding' }, renderInferenceOperation(labels[0] || 'embedding', embeddingOps)),
+            h('p', { key: 'rerank-stats', style: style.meta, 'data-inference-op': 'rerank' }, renderInferenceOperation(labels[1] || 'rerank', rerankOps)),
+            h('p', { key: 'llm-stats', style: style.meta, 'data-inference-op': 'llm' }, renderInferenceOperation(labels[2] || 'host LLM', llmOps)),
+          ];
+          var lastCode = rerankOps.lastErrorCode || embeddingOps.lastErrorCode || llmOps.lastErrorCode || '-';
+          var lastDegraded = rerankOps.lastDegradedReason || embeddingOps.lastDegradedReason || llmOps.lastDegradedReason || '-';
+          var lastLatency = rerankOps.lastLatencyMs;
+          if (lastLatency === null || lastLatency === undefined) lastLatency = embeddingOps.lastLatencyMs;
+          if (lastLatency === null || lastLatency === undefined) lastLatency = llmOps.lastLatencyMs;
+          if (lastLatency === null || lastLatency === undefined) lastLatency = '-';
+          children.push(h('p', { key: 'inference-last', style: style.meta, 'data-inference-last': 'true' }, t('inferenceLast', { code: lastCode, reason: lastDegraded, latency: lastLatency })));
+          return h('div', { style: { display: 'grid', gap: '2px' }, 'data-memory-rerank': 'true' }, children);
+        }
         function formatTrust(value) {
           return value === null || value === undefined ? t('memoryTrustNone') : String(value);
         }
@@ -1280,6 +1348,11 @@ window.__ModuleLoader__.load({
             h('h2', { key: 'heading', style: style.heading }, t('embeddingHeading')),
             h('p', { key: 'hint', style: style.hint }, t('embeddingHint')),
             renderEmbedding(),
+          ]),
+          h('section', { key: 'rerank', style: style.section, 'aria-label': t('rerankHeading') }, [
+            h('h2', { key: 'heading', style: style.heading }, t('rerankHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('rerankHint')),
+            renderRerank(),
           ]),
           h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
           h('div', { key: 'search', style: { display: 'contents' } }, renderSearch()),

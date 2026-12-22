@@ -54,6 +54,11 @@ import {
   type MemoryStatus,
   type MemoryStatusInfo,
   type MemorySubagentRun,
+  type ExternalInferenceEvent,
+  type ExternalInferenceStatus,
+  type MemoryExternalRerankStatus,
+  type MemoryRerankCandidate,
+  type MemoryRerankProvider,
   TASK_EXPERIENCE_LABEL,
   TASK_EXPERIENCE_LAYER,
   TASK_EXPERIENCE_NOTICE,
@@ -91,6 +96,8 @@ import type {
 import { buildExportPayload, validateImportPayload } from './portability.ts';
 import { parseCounts, purgeCommitment, type PurgeCommitmentOutcome } from './deletion.ts';
 import { SILICONFLOW_CREDENTIAL_REF } from './external-embeddings.ts';
+import { ExternalInferenceMonitor } from './external-inference.ts';
+import type { BackgroundLlmRuntime } from './background-llm.ts';
 import {
   GOVERNANCE_POLICY_ID,
   GOVERNANCE_POLICY_VERSION,
@@ -102,7 +109,7 @@ import {
   looksSpeculativeOrQuestion,
 } from './policy.ts';
 import type { PredicatePolicy } from './contracts.ts';
-import { RetrievalIndex, estimateTokens } from './retrieval.ts';
+import { RetrievalIndex, estimateTokens, type RetrievalHit } from './retrieval.ts';
 import {
   claimKeyForContent,
   classifySourceClass,
@@ -549,6 +556,73 @@ function isoOrUndefined(value: unknown): string | undefined {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : undefined;
 }
 
+interface ExternalDeadline {
+  readonly signal: AbortSignal | undefined;
+  readonly deadlineAt: number | undefined;
+  abort(): void;
+  dispose(): void;
+}
+
+function createExternalDeadline(parentSignal: AbortSignal | undefined, budgetMs: number | undefined): ExternalDeadline {
+  if (parentSignal === undefined && budgetMs === undefined) {
+    return { signal: undefined, deadlineAt: undefined, abort: () => {}, dispose: () => {} };
+  }
+  const controller = new AbortController();
+  const abort = (): void => { try { controller.abort(); } catch { /* already aborted */ } };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (parentSignal !== undefined) {
+    if (parentSignal.aborted) abort();
+    else parentSignal.addEventListener('abort', abort, { once: true });
+  }
+  if (budgetMs !== undefined) {
+    timer = setTimeout(abort, Math.max(1, budgetMs));
+    timer.unref?.();
+  }
+  return {
+    signal: controller.signal,
+    deadlineAt: budgetMs === undefined ? undefined : Date.now() + Math.max(1, budgetMs),
+    abort,
+    dispose: () => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (parentSignal !== undefined) parentSignal.removeEventListener('abort', abort);
+    },
+  };
+}
+
+function externalErrorCode(error: unknown): string {
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[a-z0-9-]{1,80}$/iu.test(code)) return code;
+    if (error.message === 'rerank-timeout' || error.message === 'rerank-aborted' || error.message === 'deep-search-budget-exceeded') {
+      return error.message;
+    }
+  }
+  return 'rerank-failed';
+}
+
+async function raceExternalCall<T>(work: Promise<T>, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
+  if (signal?.aborted === true) throw new Error('deep-search-budget-exceeded');
+  if (timeoutMs <= 0) throw new Error('deep-search-budget-exceeded');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => { reject(new Error('rerank-timeout')); }, timeoutMs);
+        if (signal !== undefined) {
+          onAbort = () => { reject(new Error('rerank-aborted')); };
+          signal.addEventListener('abort', onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        }
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export class MemoryService {
   /** Visible binding consumed by the Typert Gateway source-mode discovery. */
   readonly typertRemote: { readonly service: object; readonly serviceKey: string; readonly namespace: string };
@@ -560,6 +634,14 @@ export class MemoryService {
     readonly refresh: () => Promise<void>;
     readonly idle: () => Promise<void>;
   } | undefined;
+  private externalRerankRuntime: {
+    readonly refresh: () => Promise<void>;
+    readonly idle: () => Promise<void>;
+  } | undefined;
+  /** Shared content-free external-inference metrics and concurrency limiter. */
+  readonly externalInferenceMonitor: ExternalInferenceMonitor;
+  private rerankProvider: MemoryRerankProvider | undefined;
+  private backgroundLlmRuntime: BackgroundLlmRuntime | undefined;
   private readonly degraded = new Set<string>();
   private readonly clock: () => Date;
   private ledger: MemoryLedger | undefined;
@@ -583,6 +665,10 @@ export class MemoryService {
     this.ledger = ledger;
     this.configSource = typeof config === 'function' ? config : () => config;
     this.clock = options.clock ?? (() => new Date());
+    this.externalInferenceMonitor = new ExternalInferenceMonitor({
+      getMaxConcurrency: () => this.config.externalMaxConcurrency,
+      clock: this.clock,
+    });
     for (const reason of options.degraded ?? []) this.degraded.add(reason);
     if (ledger === undefined) this.degraded.add('ledger-unavailable');
     let retrieval: RetrievalIndex | undefined;
@@ -724,6 +810,8 @@ export class MemoryService {
       },
       retrieval: this.getRetrievalStatus(),
       externalEmbedding: this.getExternalEmbeddingStatus(),
+      externalRerank: this.getExternalRerankStatus(),
+      externalInference: this.getExternalInferenceStatus(),
     };
   }
 
@@ -732,14 +820,53 @@ export class MemoryService {
     this.externalEmbeddingRuntime = runtime;
   }
 
-  /** Reconcile the external embedding provider with current config and credential availability. */
-  async refreshExternalEmbeddings(): Promise<void> {
-    if (this.externalEmbeddingRuntime !== undefined) await this.externalEmbeddingRuntime.refresh();
+  /** Host-wiring hook for the optional rerank provider runtime. */
+  setExternalRerankRuntime(runtime: { readonly refresh: () => Promise<void>; readonly idle: () => Promise<void> } | undefined): void {
+    this.externalRerankRuntime = runtime;
   }
 
-  /** Wait for event-triggered external-embedding reconciliations started so far. */
+  /** Reconcile external providers with current config and credential availability. */
+  async refreshExternalEmbeddings(): Promise<void> {
+    if (this.externalEmbeddingRuntime !== undefined) await this.externalEmbeddingRuntime.refresh();
+    if (this.externalRerankRuntime !== undefined) await this.externalRerankRuntime.refresh();
+  }
+
+  /** Wait for event-triggered external provider reconciliations started so far. */
   async whenExternalEmbeddingsSettled(): Promise<void> {
     if (this.externalEmbeddingRuntime !== undefined) await this.externalEmbeddingRuntime.idle();
+    if (this.externalRerankRuntime !== undefined) await this.externalRerankRuntime.idle();
+  }
+
+  async refreshExternalInference(): Promise<void> {
+    await this.refreshExternalEmbeddings();
+  }
+
+  async whenExternalInferenceSettled(): Promise<void> {
+    await this.whenExternalEmbeddingsSettled();
+  }
+
+  /** Content-free external inference observability counters and limiter state. */
+  getExternalInferenceStatus(): ExternalInferenceStatus {
+    return this.externalInferenceMonitor.status();
+  }
+
+  /** Record one sanitized external inference outcome for status/metrics. */
+  recordExternalInference(event: ExternalInferenceEvent): void {
+    try { this.externalInferenceMonitor.record(event); } catch { /* observability is best effort */ }
+  }
+
+  /** Attach (or clear) the optional rerank provider used only by explicit deep search. */
+  async setRerankProvider(provider: MemoryRerankProvider | undefined): Promise<void> {
+    this.rerankProvider = provider;
+  }
+
+  /** Host-wiring hook: shared background LLM runtime for extraction, consolidation and skill drafts. */
+  setBackgroundLlmRuntime(runtime: BackgroundLlmRuntime | undefined): void {
+    this.backgroundLlmRuntime = runtime;
+  }
+
+  getBackgroundLlmRuntime(): BackgroundLlmRuntime | undefined {
+    return this.backgroundLlmRuntime;
   }
 
   async whenIdle(): Promise<void> {
@@ -2233,6 +2360,7 @@ export class MemoryService {
     total: number,
     limit: number,
     staleIds?: ReadonlySet<string>,
+    extras?: { readonly reranked?: boolean | undefined; readonly degraded?: readonly string[] | undefined },
   ): MemorySearchResult {
     const maxChars = this.config.searchCharBudget;
     const maxTokens = this.config.searchTokenBudget;
@@ -2272,7 +2400,114 @@ export class MemoryService {
       truncated: total > items.length || budgetTruncated,
       notice: MEMORY_NOTICE,
       budget: { maxChars, maxTokens, usedChars, usedTokens },
+      ...(extras?.reranked === undefined ? {} : { reranked: extras.reranked }),
+      ...(extras?.degraded === undefined ? {} : { degraded: extras.degraded }),
     };
+  }
+
+  /**
+   * Optional rerank for explicit deep search only. Reorders the fused candidate pool using bounded
+   * memory snippets; every failure or gate denial returns the original fused order unchanged.
+   */
+  private async rerankForDeepSearch(input: {
+    readonly query: string;
+    readonly hits: readonly RetrievalHit[];
+    readonly limit: number;
+    readonly scopeKeys: ReadonlySet<string>;
+    readonly signal: AbortSignal;
+    readonly deadlineAt: number | undefined;
+    readonly provider: MemoryRerankProvider | undefined;
+  }): Promise<{ readonly hits: readonly RetrievalHit[]; readonly reranked: boolean; readonly degraded: readonly string[] }> {
+    const original = input.hits;
+    const provider = input.provider;
+    const config = this.config;
+    if (provider === undefined) {
+      const code = !config.rerankEnabled ? 'rerank-disabled' : !config.externalInference ? 'external-inference-off' : 'rerank-unavailable';
+      this.recordExternalInference({ kind: 'rerank', outcome: 'skipped', code });
+      return { hits: original, reranked: false, degraded: [code] };
+    }
+    let allowed = true;
+    if (provider.allowsQuery !== undefined) {
+      try { allowed = provider.allowsQuery([...input.scopeKeys], undefined) !== false; } catch { allowed = false; }
+    }
+    if (!allowed) {
+      this.recordExternalInference({ kind: 'rerank', outcome: 'skipped', code: 'external-inference-off' });
+      return { hits: original, reranked: false, degraded: ['external-inference-off'] };
+    }
+    if (input.signal.aborted) {
+      this.recordExternalInference({ kind: 'rerank', outcome: 'degraded', code: 'deep-search-timeout' });
+      return { hits: original, reranked: false, degraded: ['deep-search-timeout'] };
+    }
+    const maxCandidates = Math.min(30, Math.max(input.limit, config.rerankMaxCandidates));
+    const candidates: MemoryRerankCandidate[] = [];
+    const candidateHits: RetrievalHit[] = [];
+    for (const hit of original.slice(0, maxCandidates)) {
+      const row = hit.row;
+      if (row.sensitivity === 'secret') continue;
+      const text = boundedText(row.content, config.rerankMaxDocumentChars);
+      if (containsSecretLikeText(row.content) || containsSecretLikeText(text)) continue;
+      if (provider.allowsText !== undefined) {
+        let allows = true;
+        try { allows = provider.allowsText(text, { scopeType: row.scope_type, scopeId: row.scope_id }) !== false; } catch { allows = false; }
+        if (!allows) continue;
+      }
+      candidates.push({ id: row.id, text, scopeType: row.scope_type, scopeId: row.scope_id });
+      candidateHits.push(hit);
+    }
+    if (candidates.length === 0) {
+      this.recordExternalInference({ kind: 'rerank', outcome: 'skipped', code: 'rerank-no-candidates' });
+      return { hits: original, reranked: false, degraded: ['rerank-no-candidates'] };
+    }
+    const topN = Math.min(input.limit, candidates.length);
+    const remaining = input.deadlineAt === undefined ? config.rerankTimeoutMs : input.deadlineAt - Date.now();
+    if (remaining <= 0) {
+      this.recordExternalInference({ kind: 'rerank', outcome: 'degraded', code: 'deep-search-timeout' });
+      return { hits: original, reranked: false, degraded: ['deep-search-timeout'] };
+    }
+    try {
+      const ranked = await raceExternalCall(
+        Promise.resolve(provider.rerank(input.query, candidates, { topN, signal: input.signal, timeoutMs: remaining })),
+        remaining,
+        input.signal,
+      );
+      if (!Array.isArray(ranked) || ranked.length === 0 || ranked.length > topN) throw new Error('rerank-invalid-result');
+      const seen = new Set<number>();
+      const valid: { readonly index: number; readonly score: number }[] = [];
+      for (const entry of ranked) {
+        if (entry === null || typeof entry !== 'object') throw new Error('rerank-invalid-result');
+        const index = entry.index;
+        const score = entry.score;
+        if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= candidates.length || seen.has(index)) {
+          throw new Error('rerank-invalid-result');
+        }
+        if (typeof score !== 'number' || !Number.isFinite(score)) throw new Error('rerank-invalid-result');
+        const candidate = candidates[index];
+        if (candidate === undefined || entry.id !== candidate.id) throw new Error('rerank-invalid-result');
+        seen.add(index);
+        valid.push({ index, score });
+      }
+      valid.sort((left, right) => right.score - left.score || left.index - right.index);
+      const orderedHits: RetrievalHit[] = [];
+      for (const entry of valid) {
+        const hit = candidateHits[entry.index];
+        if (hit !== undefined) orderedHits.push(hit);
+      }
+      const chosen = new Set(orderedHits.map((hit) => hit.row.id));
+      for (const hit of original) {
+        if (chosen.has(hit.row.id)) continue;
+        chosen.add(hit.row.id);
+        orderedHits.push(hit);
+      }
+      return { hits: orderedHits, reranked: true, degraded: [] };
+    } catch (error) {
+      const rawCode = externalErrorCode(error);
+      const deadlineExpired = rawCode === 'rerank-aborted' && input.deadlineAt !== undefined && Date.now() >= input.deadlineAt - 25;
+      const code = rawCode === 'deep-search-budget-exceeded' || deadlineExpired
+        ? 'deep-search-timeout'
+        : rawCode.startsWith('rerank-') && rawCode.length > 'rerank-'.length ? rawCode : 'rerank-failed';
+      this.recordExternalInference({ kind: 'rerank', outcome: 'degraded', code });
+      return { hits: original, reranked: false, degraded: [code] };
+    }
   }
 
   async search(query: MemorySearchQuery, caller: MemoryCaller): Promise<MemorySearchResult> {
@@ -2284,6 +2519,9 @@ export class MemoryService {
     }
     if (query.query.length > 500) {
       throw new MemoryError('MEMORY_INVALID_INPUT', 'query is too long');
+    }
+    if (query.deep !== undefined && typeof query.deep !== 'boolean') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'deep must be a boolean');
     }
     const requestedScopes = resolveScopeFilter(query.scope, caller);
     const scopeKeys = new Set(requestedScopes.map(scopeLabel));
@@ -2321,19 +2559,43 @@ export class MemoryService {
     const retrieval = this.retrieval;
     const nowIso = query.asOf ?? this.clock().toISOString();
     if (retrieval !== undefined) {
-      const outcome = await retrieval.search({
-        query: query.query,
-        scopeKeys: visibleScopeKeysSet,
-        kinds,
-        statuses,
-        sensitivities,
-        includeHistory,
-        now: nowIso,
-        limit,
-        relations: graphOptions.relations,
-        graphDepth: graphOptions.graphDepth,
-      });
-      return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds);
+      const deep = query.deep === true;
+      const deadline = createExternalDeadline(query.signal, deep ? this.config.deepSearchBudgetMs : undefined);
+      try {
+        const outcome = await retrieval.search({
+          query: query.query,
+          scopeKeys: visibleScopeKeysSet,
+          kinds,
+          statuses,
+          sensitivities,
+          includeHistory,
+          now: nowIso,
+          limit,
+          relations: graphOptions.relations,
+          graphDepth: graphOptions.graphDepth,
+          ...(deadline.signal === undefined ? {} : { signal: deadline.signal }),
+        });
+        if (!deep) {
+          return this.buildSearchResult(ledger, outcome.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds);
+        }
+        const reranked = await this.rerankForDeepSearch({
+          query: query.query,
+          hits: outcome.hits,
+          limit,
+          scopeKeys: visibleScopeKeysSet,
+          signal: deadline.signal as AbortSignal,
+          deadlineAt: deadline.deadlineAt,
+          provider: this.rerankProvider,
+        });
+        const degraded = [...new Set([...outcome.degraded, ...reranked.degraded])];
+        return this.buildSearchResult(
+          ledger, reranked.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds,
+          { reranked: reranked.reranked, degraded },
+        );
+      } finally {
+        deadline.abort();
+        deadline.dispose();
+      }
     }
     // FTS5 unavailable: deterministic local substring fallback keeps search usable in degraded mode.
     const terms = queryTerms(query.query);
@@ -3485,12 +3747,32 @@ export class MemoryService {
       batchSize: config.embeddingBatchSize,
       timeoutMs: config.embeddingTimeoutMs,
       maxRetries: config.embeddingMaxRetries,
+      maxInputChars: config.embeddingMaxInputChars,
       credentialRef: SILICONFLOW_CREDENTIAL_REF,
       externalInference: config.externalInference,
       offScopes: [...config.externalInferenceOffScopes],
     };
   }
 
+  /** Non-sensitive rerank configuration, budgets and per-scope inference gates. */
+  getExternalRerankStatus(): MemoryExternalRerankStatus {
+    const config = this.config;
+    return {
+      enabled: config.rerankEnabled,
+      provider: 'siliconflow',
+      model: config.rerankModel,
+      endpoint: config.rerankEndpoint,
+      timeoutMs: config.rerankTimeoutMs,
+      maxRetries: config.rerankMaxRetries,
+      maxCandidates: config.rerankMaxCandidates,
+      maxDocumentChars: config.rerankMaxDocumentChars,
+      maxQueryChars: config.rerankMaxQueryChars,
+      deepSearchBudgetMs: config.deepSearchBudgetMs,
+      credentialRef: SILICONFLOW_CREDENTIAL_REF,
+      externalInference: config.externalInference,
+      offScopes: [...config.externalInferenceOffScopes],
+    };
+  }
   getRetrievalStatus(): MemoryRetrievalStatus {
     const retrieval = this.retrieval;
     if (retrieval === undefined) {

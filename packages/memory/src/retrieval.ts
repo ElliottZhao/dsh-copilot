@@ -160,6 +160,7 @@ export interface RetrievalSearchInput extends HardFilterInput {
   readonly candidatePool?: number | undefined;
   readonly graphDepth?: number | undefined;
   readonly relations?: readonly string[] | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface RetrievalHit {
@@ -423,13 +424,14 @@ export class RetrievalIndex {
     return this.vectorIndex.pendingCommitments(space).filter((row) => this.embeddableRow(provider, row));
   }
 
-  private async syncPendingVectorsInternal(provider: MemoryEmbeddingProvider, space: VectorSpaceInput): Promise<void> {
+  private async syncPendingVectorsInternal(provider: MemoryEmbeddingProvider, space: VectorSpaceInput, signal?: AbortSignal): Promise<void> {
     const pending = this.pendingFor(provider, space);
     if (pending.length === 0) return;
     const batchSize = this.embeddingBatchSize(provider);
     for (let start = 0; start < pending.length; start += batchSize) {
       const batch = pending.slice(start, start + batchSize);
-      const raw = await provider.embed(batch.map((row) => embeddingText(row)));
+      if (signal?.aborted === true) throw new Error('embedding aborted');
+      const raw = await provider.embed(batch.map((row) => embeddingText(row)), signal === undefined ? undefined : { signal });
       if (!Array.isArray(raw) || raw.length !== batch.length) throw new Error('embedding batch size mismatch');
       const items: VectorBatchItem[] = batch.map((row, index) => ({
         commitmentId: row.id,
@@ -459,13 +461,13 @@ export class RetrievalIndex {
   }
 
   /** Embed commitments that have no fresh vector for the active space (write-side pending sync). */
-  async syncEmbeddings(): Promise<void> {
+  async syncEmbeddings(signal?: AbortSignal): Promise<void> {
     const provider = this.provider;
     if (provider === undefined || !this.vectorIndex.available) return;
     const active = this.vectorIndex.activeSpace();
     if (active === null) return;
     try {
-      await this.syncPendingVectorsInternal(provider, active);
+      await this.syncPendingVectorsInternal(provider, active, signal);
       this.vectorError = undefined;
     } catch (error) {
       this.vectorError = errorMessage(error);
@@ -494,8 +496,8 @@ export class RetrievalIndex {
     }
   }
 
-  private async queryVectorFor(provider: MemoryEmbeddingProvider, query: string, space: MemoryEmbeddingSpace): Promise<readonly number[] | undefined> {
-    const vectors = await provider.embed([query]);
+  private async queryVectorFor(provider: MemoryEmbeddingProvider, query: string, space: MemoryEmbeddingSpace, signal?: AbortSignal): Promise<readonly number[] | undefined> {
+    const vectors = await provider.embed([query], signal === undefined ? undefined : { signal });
     if (!Array.isArray(vectors) || vectors.length !== 1) return undefined;
     return validateVector(vectors[0], space.dimension);
   }
@@ -532,7 +534,7 @@ export class RetrievalIndex {
     let activeSpace: MemoryEmbeddingSpace | null = null;
     if (provider !== undefined && this.vectorIndex.available) {
       try {
-        await this.syncEmbeddings();
+        await this.syncEmbeddings(input.signal);
         activeSpace = this.vectorIndex.activeSpace();
         if (activeSpace !== null) {
           let queryAllowed = !containsSecretLikeText(input.query);
@@ -547,7 +549,9 @@ export class RetrievalIndex {
             }
           }
           if (queryAllowed) {
-            const queryVector = await this.queryVectorFor(provider, input.query, activeSpace);
+            const queryVector = input.signal?.aborted === true
+              ? undefined
+              : await this.queryVectorFor(provider, input.query, activeSpace, input.signal);
             if (queryVector !== undefined) {
               vectorHits = this.vectorIndex.search(queryVector, activeSpace, input, pool);
             }

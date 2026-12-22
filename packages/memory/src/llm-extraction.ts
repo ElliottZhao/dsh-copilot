@@ -8,23 +8,7 @@ import {
   type MemoryKind,
 } from './contracts.ts';
 import { boundedText, containsSecretLikeText } from './service.ts';
-
-export interface HostLlmStreamOptions {
-  readonly provider: string;
-  readonly model: string;
-  readonly messages: readonly {
-    readonly role: 'user';
-    readonly content: readonly { readonly type: 'text'; readonly text: string }[];
-  }[];
-  readonly maxTokens?: number | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly sessionId?: string | undefined;
-  readonly purpose?: string | undefined;
-}
-
-export interface HostLlmLike {
-  stream(options: HostLlmStreamOptions): AsyncIterable<unknown>;
-}
+import type { BackgroundLlmRuntime } from './background-llm.ts';
 
 interface PromptItem {
   readonly index: number;
@@ -89,31 +73,6 @@ function buildPrompt(items: readonly PromptItem[], maxExcerptChars: number): str
   return lines.join('\n');
 }
 
-async function readStreamText(stream: AsyncIterable<unknown>): Promise<string> {
-  let deltas = '';
-  let blockText = '';
-  let sawFinish = false;
-  for await (const raw of stream) {
-    if (raw === null || typeof raw !== 'object') continue;
-    const chunk = raw as { type?: unknown; text?: unknown; block?: unknown; reason?: unknown };
-    if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
-      deltas += chunk.text;
-    } else if (chunk.type === 'block-end') {
-      const block = chunk.block as { type?: unknown; text?: unknown } | undefined;
-      if (block?.type === 'text' && typeof block.text === 'string') blockText += block.text;
-    } else if (chunk.type === 'finish') {
-      sawFinish = true;
-      const reason = chunk.reason as { kind?: unknown } | undefined;
-      if (reason?.kind === 'error' || reason?.kind === 'aborted') {
-        throw new Error('host llm extraction failed');
-      }
-    }
-  }
-  const text = deltas.length > 0 ? deltas : blockText;
-  if (text.trim().length === 0) throw new Error(sawFinish ? 'empty host llm extraction response' : 'incomplete host llm extraction response');
-  return text;
-}
-
 function isKind(value: unknown): value is MemoryKind {
   return typeof value === 'string' && (MEMORY_KINDS as readonly string[]).includes(value);
 }
@@ -157,12 +116,10 @@ function parseDrafts(text: string, input: MemoryExtractionInput, items: readonly
 }
 
 export class HostLlmExtractor implements MemoryExtractor {
-  private readonly llm: HostLlmLike;
-  private readonly maxTokens: number;
+  private readonly runtime: BackgroundLlmRuntime;
 
-  constructor(llm: HostLlmLike, maxTokens: number) {
-    this.llm = llm;
-    this.maxTokens = maxTokens;
+  constructor(runtime: BackgroundLlmRuntime) {
+    this.runtime = runtime;
   }
 
   async extract(input: MemoryExtractionInput): Promise<readonly MemoryCandidateDraft[]> {
@@ -171,15 +128,15 @@ export class HostLlmExtractor implements MemoryExtractor {
     const items = collectPromptItems(input);
     if (items.length === 0) return [];
     const prompt = buildPrompt(items, input.maxExcerptChars);
-    const text = await readStreamText(this.llm.stream({
-      provider: route.provider,
-      model: route.model,
-      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-      maxTokens: this.maxTokens,
-      signal: input.signal,
+    const completion = await this.runtime.complete({
+      operation: 'extraction',
+      route,
       sessionId: input.sessionId,
-      purpose: 'copilot-memory',
-    }));
-    return parseDrafts(text, input, items);
+      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+      ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
+      ...(input.scopeKeys === undefined ? {} : { scopeKeys: input.scopeKeys }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
+    return parseDrafts(completion.text, input, items);
   }
 }
