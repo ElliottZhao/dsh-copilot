@@ -7,6 +7,7 @@ import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type S
 import { registerLedgerDatabase } from './ledger-database.ts';
 import { RECORDS_SCHEMA_V10_SQL } from './records-schema.ts';
 import { EVALUATION_SCHEMA_V10_SQL } from './evaluation-schema.ts';
+import { DECISION_SCHEMA_V10_SQL } from './decision-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -417,7 +418,7 @@ const MIGRATIONS: readonly Migration[] = [
     // context-rich MemoryRecord tables (#37/T03). Both DDL blocks are idempotent and additive.
     version: 10,
     name: 'evaluation-shadow-and-context-records',
-    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL,
+    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL,
   },
 ];
 

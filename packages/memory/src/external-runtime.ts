@@ -1,7 +1,7 @@
 /** Shared serialized reconciliation of external providers with config and per-operation credentials. */
 import type { ResolvedMemoryConfig } from './contracts.ts';
 import type { ExternalInferenceMonitorLike } from './external-inference.ts';
-import type { SiliconFlowProviderDependencies } from './external-request.ts';
+import type { ExternalProviderCostSink, SiliconFlowProviderDependencies } from './external-request.ts';
 
 /** Minimal host credentials seam (`ctx.credentials`); only non-secret facts and per-operation resolution are used. */
 export interface HostCredentialService {
@@ -16,6 +16,7 @@ export interface ExternalProviderRuntimeOptions<TProvider> {
   readonly fetch?: ((input: string, init: RequestInit) => Promise<Response>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   readonly monitor?: ExternalInferenceMonitorLike | undefined;
+  readonly onCost?: ExternalProviderCostSink | undefined;
   readonly credentialRef: string;
   readonly isEnabled: (config: ResolvedMemoryConfig) => boolean;
   readonly createProvider: (deps: SiliconFlowProviderDependencies) => TProvider;
@@ -76,6 +77,7 @@ export class ExternalProviderRuntime<TProvider> {
       ...(this.options.fetch === undefined ? {} : { fetch: this.options.fetch }),
       ...(this.options.sleep === undefined ? {} : { sleep: this.options.sleep }),
       ...(this.options.monitor === undefined ? {} : { monitor: this.options.monitor }),
+      ...(this.options.onCost === undefined ? {} : { onCost: this.options.onCost }),
     });
     try {
       await this.options.setProvider(provider);
