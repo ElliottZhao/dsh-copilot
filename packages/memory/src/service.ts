@@ -292,6 +292,20 @@ import {
   clarificationGateAllowsIrreversibleAction, closeClarificationGate, expireClarificationGates, getClarificationGate,
   getZeroQuestionPolicy, listClarificationGates, requestClarificationGate, respondClarificationGate,
 } from './clarification-gate-service.ts';
+import type {
+  HostVerificationCommandTemplate, HostVerificationService, HostVerificationStatus, ValidationContract,
+  ValidationContractFilter, ValidationContractInput, VerificationAuditEntry, VerificationAuditFilter,
+  VerificationInvalidationInput, VerificationInvalidationReport, VerificationRevalidation, VerificationRun,
+  VerificationRunFilter, VerificationRunRequest, VerificationRunResult, VerificationScopeRoot,
+  VerificationScopeRootInput, VerificationSkillDependency, VerificationSkillDependencyInput,
+} from './verification-contracts.ts';
+import {
+  getHostVerificationStatus, getValidationContract, getVerificationRun, invalidateVerificationRuns,
+  linkVerificationSkillDependency, listHostVerificationCommands, listValidationContracts, listVerificationAudit,
+  listVerificationRevalidations, listVerificationRuns, listVerificationScopeRoots,
+  listVerificationSkillDependencies, registerHostVerificationCommands, registerValidationContract,
+  registerVerificationScopeRoot, runVerification, setHostVerificationService,
+} from './verification-service.ts';
 import {
   getCalibrationState,
   listCalibrationStates,
@@ -1809,6 +1823,25 @@ export class MemoryService {
   clarificationGateAllowsIrreversibleAction(gate: ClarificationGate): boolean { return clarificationGateAllowsIrreversibleAction(gate); }
   migrateLegacyPolicyState(): LegacyPolicyMigrationReport { return migrateLegacyPolicyState(this); }
   listLegacyPolicyAudits(filter: { readonly legacyStatus?: string | undefined } = {}): readonly LegacyPolicyAudit[] { return listLegacyPolicyAudits(this, filter); }
+
+  // ---- host verification service, verification_runs and per-rule validation lifecycle (Spec #37 T07) ----
+  setHostVerificationService(service: HostVerificationService | undefined): HostVerificationStatus { return setHostVerificationService(this, service); }
+  getHostVerificationStatus(): HostVerificationStatus { return getHostVerificationStatus(this); }
+  registerHostVerificationCommands(templates: readonly HostVerificationCommandTemplate[]): readonly HostVerificationCommandTemplate[] { return registerHostVerificationCommands(this, templates); }
+  listHostVerificationCommands(): readonly HostVerificationCommandTemplate[] { return listHostVerificationCommands(this); }
+  registerVerificationScopeRoot(input: VerificationScopeRootInput): VerificationScopeRoot { return registerVerificationScopeRoot(this, input); }
+  listVerificationScopeRoots(): readonly VerificationScopeRoot[] { return listVerificationScopeRoots(this); }
+  registerValidationContract(input: ValidationContractInput): ValidationContract { return registerValidationContract(this, input); }
+  getValidationContract(id: string): ValidationContract | undefined { return getValidationContract(this, id); }
+  listValidationContracts(filter: ValidationContractFilter = {}): readonly ValidationContract[] { return listValidationContracts(this, filter); }
+  async runVerification(input: VerificationRunRequest): Promise<VerificationRunResult> { return runVerification(this, input); }
+  listVerificationRuns(filter: VerificationRunFilter = {}): readonly VerificationRun[] { return listVerificationRuns(this, filter); }
+  getVerificationRun(id: string): VerificationRun | undefined { return getVerificationRun(this, id); }
+  async invalidateVerificationRuns(input: VerificationInvalidationInput): Promise<VerificationInvalidationReport> { return invalidateVerificationRuns(this, input); }
+  listVerificationRevalidations(filter: { readonly contractId?: string | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly VerificationRevalidation[] { return listVerificationRevalidations(this, filter); }
+  linkVerificationSkillDependency(input: VerificationSkillDependencyInput): VerificationSkillDependency { return linkVerificationSkillDependency(this, input); }
+  listVerificationSkillDependencies(filter: { readonly logicalId?: string | undefined; readonly skillId?: string | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly VerificationSkillDependency[] { return listVerificationSkillDependencies(this, filter); }
+  listVerificationAudit(filter: VerificationAuditFilter = {}): readonly VerificationAuditEntry[] { return listVerificationAudit(this, filter); }
 
   async status(): Promise<MemoryStatusInfo> {
     return this.getStatus();

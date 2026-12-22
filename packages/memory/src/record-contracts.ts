@@ -346,6 +346,11 @@ export interface MemoryRecordDeletionCounts {
   readonly counterfactualRuns?: number | undefined;
   readonly pagesStale?: number | undefined;
   readonly observationsStale?: number | undefined;
+  readonly validationContracts?: number | undefined;
+  readonly verificationSkillDependencies?: number | undefined;
+  readonly verificationRevalidations?: number | undefined;
+  readonly verificationAuditEvents?: number | undefined;
+  readonly verificationRuns?: number | undefined;
 }
 
 export interface MemoryRecordDeletionResult {

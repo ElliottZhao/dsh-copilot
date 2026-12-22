@@ -163,6 +163,33 @@ export function cascadeMemoryForget(
   }
   counts.observationsStale = observationsStale;
 
+  // Host-verification records that reference the forgotten memory version are removed too; their
+  // audit text must not outlive the record. The numeric deletion audit in the caller remains.
+  try {
+    counts.validationContracts = changes(db.prepare('DELETE FROM validation_contracts WHERE logical_id = ?').run(logicalId));
+  } catch { /* table absent */ }
+  try {
+    counts.verificationSkillDependencies = changes(db.prepare('DELETE FROM verification_skill_dependencies WHERE logical_id = ?').run(logicalId));
+  } catch { /* table absent */ }
+  try {
+    counts.verificationRevalidations = changes(db.prepare('DELETE FROM verification_revalidations WHERE logical_id = ?').run(logicalId));
+  } catch { /* table absent */ }
+  try {
+    counts.verificationAuditEvents = changes(db.prepare('DELETE FROM verification_audit_events WHERE logical_id = ?').run(logicalId));
+  } catch { /* table absent */ }
+  try {
+    if (versions.length > 0) {
+      const runs = readAll<{ id: string; target_refs_json: string }>(db, 'SELECT id, target_refs_json FROM verification_runs');
+      let deletedRuns = 0;
+      for (const run of runs) {
+        const refs = parseStringArray(run.target_refs_json);
+        if (!refs.some((ref) => ref === logicalId || versions.includes(ref))) continue;
+        deletedRuns += changes(db.prepare('DELETE FROM verification_runs WHERE id = ?').run(run.id));
+      }
+      counts.verificationRuns = deletedRuns;
+    }
+  } catch { /* table absent */ }
+
   return counts;
 }
 
@@ -174,7 +201,7 @@ const TASK_AND_SESSION_TABLES: readonly BothScopedTable[] = [
   { table: 'task_outcomes' }, { table: 'evaluation_runs' }, { table: 'eval_jobs' },
   { table: 'inference_costs' }, { table: 'recall_events' }, { table: 'memory_use' },
   { table: 'recall_attributions' }, { table: 'reflection_episodes' }, { table: 'decision_runs' },
-  { table: 'memory_task_states' }, { table: 'verification_runs' },
+  { table: 'memory_task_states' },
 ];
 const TASK_ONLY_TABLES: readonly TaskScopedTable[] = [
   { table: 'goal_specs', column: 'task_id' }, { table: 'strategy_assessments', column: 'task_id' },
@@ -182,6 +209,7 @@ const TASK_ONLY_TABLES: readonly TaskScopedTable[] = [
   { table: 'observations', column: 'task_id' }, { table: 'promotion_evidence', column: 'task_id' },
   { table: 'task_experiences', column: 'task_id' }, { table: 'world_experiments', column: 'task_id' },
   { table: 'world_rules', column: 'task_id' }, { table: 'world_predictions', column: 'task_id' },
+  { table: 'verification_runs', column: 'task_id' },
 ];
 
 /** Collect task ids associated with a session from tables that carry both columns. */
@@ -221,12 +249,8 @@ export function cascadeTaskOrSessionDelete(
   for (const { table } of TASK_AND_SESSION_TABLES) {
     if (!sqliteTableExists(db, table)) { counts[table] = 0; continue; }
     const bySession = deleteWhereIn(table, 'session_id', [target.id]);
-    let byTask = 0;
-    if (table !== 'verification_runs') byTask = deleteWhereIn(table, 'task_id', taskIds);
+    const byTask = deleteWhereIn(table, 'task_id', taskIds);
     counts[table] = bySession + byTask;
-  }
-  if (sqliteTableExists(db, 'memory_task_states')) {
-    // memory_task_states can be keyed by session id with a null task_id: covered by bySession above.
   }
   for (const { table } of TASK_ONLY_TABLES) {
     counts[table] = deleteWhereIn(table, 'task_id', taskIds);
