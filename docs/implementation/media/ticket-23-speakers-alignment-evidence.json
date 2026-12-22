@@ -1,0 +1,1163 @@
+{
+  "schemaVersion": 1,
+  "ticket": 23,
+  "branch": "ticket-23-speakers-alignment",
+  "startedAt": "2026-12-22T16:21:57.249Z",
+  "finishedAt": "2026-12-22T16:22:14.354Z",
+  "status": "passed",
+  "route": {
+    "diarizer": "sherpa-onnx-node@2.0.4 OfflineSpeakerDiarization CPU, pyannote segmentation 3.0 ONNX + 3D-Speaker ERes2Net base zh-cn ONNX, numClusters=-1 threshold=0.5",
+    "speech": "phase 0A selected whisper.cpp v1.9.2 CUDA 12.4 sidecar + Whisper large-v3-turbo ggml Q5_0",
+    "diarizerModel": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+    "diarizerParams": {
+      "backend": "cpu",
+      "runtime": "sherpa-onnx-node",
+      "runtimeVersion": "2.0.4",
+      "sampleRate": 16000,
+      "segmentationModel": "pyannote-segmentation-3.0-onnx",
+      "embeddingModel": "3dspeaker-eres2net-base-zh-cn-onnx",
+      "threads": 4,
+      "clusteringThreshold": 0.5,
+      "numClusters": -1,
+      "minDurationOn": 0.3,
+      "minDurationOff": 0.5,
+      "provider": "cpu"
+    }
+  },
+  "fixture": {
+    "id": "phase0a-fixed-speech-v1",
+    "durationMs": 29860,
+    "expectedSha256": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143",
+    "actualSha256": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143",
+    "truthTurns": 4,
+    "provenance": "synthetic-local-tts",
+    "limitation": "Synthetic speech, only two installed voices, one female per language; not a field recording or multi-speaker human benchmark."
+  },
+  "artifacts": {
+    "phase0aRoot": "C:/Users/ellio/.dsh/media-spike/phase0a",
+    "segmentation": {
+      "present": true,
+      "bytes": 5992913,
+      "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
+    },
+    "embedding": {
+      "present": true,
+      "bytes": 39593762,
+      "sha256": "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498"
+    },
+    "whisperCli": {
+      "present": true,
+      "bytes": 489984
+    },
+    "whisperModel": {
+      "present": true,
+      "bytes": 574041195
+    }
+  },
+  "environment": {
+    "node": "v26.14.0",
+    "platform": "win32",
+    "arch": "x64",
+    "electronAsNode": true
+  },
+  "checks": [
+    {
+      "id": "fixtureSha256MatchesTruth",
+      "ok": true,
+      "detail": {
+        "expected": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143",
+        "actual": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143"
+      }
+    },
+    {
+      "id": "segmentationModelPresentAndPinnedHash",
+      "ok": true,
+      "detail": {
+        "present": true,
+        "bytes": 5992913,
+        "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"
+      }
+    },
+    {
+      "id": "embeddingModelPresentAndPinnedHash",
+      "ok": true,
+      "detail": {
+        "present": true,
+        "bytes": 39593762,
+        "sha256": "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498"
+      }
+    },
+    {
+      "id": "sherpaRuntimePackagePresent",
+      "ok": true
+    },
+    {
+      "id": "whisperRuntimeAndModelPresent",
+      "ok": true
+    },
+    {
+      "id": "realWhisperAnalyzerConfigured",
+      "ok": true
+    },
+    {
+      "id": "mediaOpenedLightly",
+      "ok": true,
+      "detail": {
+        "durationMs": 29860,
+        "status": "opened"
+      }
+    },
+    {
+      "id": "mediaReadOk",
+      "ok": true
+    },
+    {
+      "id": "speechAnalysisCompleted",
+      "ok": true,
+      "detail": {
+        "status": "analyzed",
+        "diagnostic": null
+      }
+    },
+    {
+      "id": "speakerAnalysisCompleted",
+      "ok": true,
+      "detail": {
+        "status": "analyzed",
+        "diagnostic": null,
+        "degradedReason": null
+      }
+    },
+    {
+      "id": "realDiarizerProducedTurns",
+      "ok": true,
+      "detail": {
+        "turns": 8
+      }
+    },
+    {
+      "id": "anonymousLabelsOnly",
+      "ok": true,
+      "detail": [
+        "SPEAKER_01",
+        "SPEAKER_02"
+      ]
+    },
+    {
+      "id": "transcriptsExist",
+      "ok": true,
+      "detail": {
+        "transcripts": 8
+      }
+    },
+    {
+      "id": "oneIndependentAlignmentPerTranscript",
+      "ok": true,
+      "detail": {
+        "alignments": 8,
+        "transcripts": 8
+      }
+    },
+    {
+      "id": "allTurnsObservedWithProvenance",
+      "ok": true,
+      "detail": {
+        "sample": "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+      }
+    },
+    {
+      "id": "allAlignmentsInferredWithBothSides",
+      "ok": true,
+      "detail": {
+        "sample": [
+          "speaker alignment: assigned to SPEAKER_01",
+          "speaker alignment: assigned to SPEAKER_01",
+          "speaker alignment: assigned to SPEAKER_02",
+          "speaker alignment: assigned to SPEAKER_02",
+          "speaker alignment: assigned to SPEAKER_01",
+          "speaker alignment: assigned to SPEAKER_01",
+          "speaker alignment: assigned to SPEAKER_02",
+          "speaker alignment: assigned to SPEAKER_02"
+        ]
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7",
+      "ok": true,
+      "detail": {
+        "startMs": 318,
+        "endMs": 3929,
+        "speakerId": "SPEAKER_01",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4",
+      "ok": true,
+      "detail": {
+        "startMs": 4722,
+        "endMs": 7608,
+        "speakerId": "SPEAKER_01",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_d105c1f5-b93b-475e-9dab-701a0bd606cf",
+      "ok": true,
+      "detail": {
+        "startMs": 7928,
+        "endMs": 8975,
+        "speakerId": "SPEAKER_02",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4",
+      "ok": true,
+      "detail": {
+        "startMs": 9683,
+        "endMs": 13868,
+        "speakerId": "SPEAKER_02",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_1b50995a-382f-458d-a051-b67115174c96",
+      "ok": true,
+      "detail": {
+        "startMs": 14257,
+        "endMs": 16501,
+        "speakerId": "SPEAKER_01",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_99c40451-db22-4d06-8491-df466cfcd34f",
+      "ok": true,
+      "detail": {
+        "startMs": 17294,
+        "endMs": 22272,
+        "speakerId": "SPEAKER_01",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813",
+      "ok": true,
+      "detail": {
+        "startMs": 22660,
+        "endMs": 26170,
+        "speakerId": "SPEAKER_02",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "turnEvidenceShape:evd_cc963dc6-8dcb-406f-a04b-b588df12474f",
+      "ok": true,
+      "detail": {
+        "startMs": 26828,
+        "endMs": 29225,
+        "speakerId": "SPEAKER_02",
+        "confidence": 0
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_220f42d8-28a4-4289-b165-8649626d94e1",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 0.915873
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_7b9b6dc9-6311-4955-a8f5-eca236bed32d",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 0.984892
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_1b644bbc-98a3-48e2-bfec-718702161a9d",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 1
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_3a79945b-92ec-4d2a-a83d-d40a866c2de9",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 1
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_83ee2aba-303c-4d90-b87e-330de712c3df",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 1
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_32668d70-ebe0-4626-b541-15964a3ed277",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 1
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_b20c085b-7249-42d5-8e14-047bded8c04d",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 0.993711
+      }
+    },
+    {
+      "id": "alignmentEvidenceShape:evd_c728dca5-6cb4-4f13-9e3b-3e15157bc858",
+      "ok": true,
+      "detail": {
+        "status": "assigned",
+        "confidence": 0.996364
+      }
+    },
+    {
+      "id": "predictedTwoAnonymousSpeakers",
+      "ok": true,
+      "detail": {
+        "count": 2,
+        "mapping": {
+          "0": "SPK_A",
+          "1": "SPK_B"
+        }
+      }
+    },
+    {
+      "id": "turnAssignmentsConsistentWithFixtureTruth",
+      "ok": true,
+      "detail": [
+        {
+          "turnId": "t1",
+          "truthSpeaker": "SPK_A",
+          "predictedSpeaker": 0,
+          "overlapFrames": 642
+        },
+        {
+          "turnId": "t2",
+          "truthSpeaker": "SPK_B",
+          "predictedSpeaker": 1,
+          "overlapFrames": 513
+        },
+        {
+          "turnId": "t3",
+          "truthSpeaker": "SPK_A",
+          "predictedSpeaker": 0,
+          "overlapFrames": 715
+        },
+        {
+          "turnId": "t4",
+          "truthSpeaker": "SPK_B",
+          "predictedSpeaker": 1,
+          "overlapFrames": 588
+        }
+      ]
+    },
+    {
+      "id": "diarizationCloseToPhase0aFixedSample",
+      "ok": true,
+      "detail": {
+        "der": 0.115806,
+        "purity": 1
+      }
+    },
+    {
+      "id": "noForcedSpeakerOnLowConfidenceOrOverlap",
+      "ok": true,
+      "detail": {
+        "assigned": 8,
+        "conflict": 0,
+        "unassigned": 0,
+        "not_analyzed": 0
+      }
+    },
+    {
+      "id": "speakerFilterReturnsEvidenceIds:SPEAKER_01",
+      "ok": true,
+      "detail": {
+        "label": "SPEAKER_01",
+        "returned": 1,
+        "total": 1
+      }
+    },
+    {
+      "id": "speakerFilterFindsAssignedTranscript:SPEAKER_01",
+      "ok": true,
+      "detail": {
+        "expected": "evd_18178206-2767-4054-b4cd-6e3440bb752c",
+        "actual": [
+          "evd_18178206-2767-4054-b4cd-6e3440bb752c"
+        ]
+      }
+    },
+    {
+      "id": "speakerFilterReturnsEvidenceIds:SPEAKER_02",
+      "ok": true,
+      "detail": {
+        "label": "SPEAKER_02",
+        "returned": 1,
+        "total": 1
+      }
+    },
+    {
+      "id": "speakerFilterFindsAssignedTranscript:SPEAKER_02",
+      "ok": true,
+      "detail": {
+        "expected": "evd_4b51d358-5958-4a96-8305-d424160fbd09",
+        "actual": [
+          "evd_4b51d358-5958-4a96-8305-d424160fbd09"
+        ]
+      }
+    },
+    {
+      "id": "unknownSpeakerHasNoHitsWithCoverageWording",
+      "ok": true,
+      "detail": {
+        "status": "no_hits",
+        "returned": 0,
+        "coverageStatement": "No hits in indexed scope. Coverage of the requested range is complete for speech analysis; this is only a lexical result over indexed transcript text, not proof that a topic was never mentioned.",
+        "speakerCoverageStatement": "No hits for this anonymous-speaker filter in indexed scope. Speaker coverage is complete, but unassigned or conflicting transcripts remain unattributed by design; this is not proof that the speaker never spoke.",
+        "speakerCoverageComplete": true
+      }
+    },
+    {
+      "id": "searchDoesNotMutateAuthoritativeState",
+      "ok": true
+    },
+    {
+      "id": "repeatReadIsIdempotent",
+      "ok": true,
+      "detail": {
+        "before": {
+          "assets": 1,
+          "streams": 1,
+          "evidence": 44,
+          "coverage": 3,
+          "tasks": 2,
+          "requests": 1
+        },
+        "after": {
+          "assets": 1,
+          "streams": 1,
+          "evidence": 44,
+          "coverage": 3,
+          "tasks": 2,
+          "requests": 2
+        }
+      }
+    },
+    {
+      "id": "repeatReadReusedFlag",
+      "ok": true,
+      "detail": {
+        "reused": true,
+        "reusedFromRequestId": "req_83beba31-bc31-45a9-9179-bdbbef65ecd4"
+      }
+    }
+  ],
+  "timing": {
+    "speech": {
+      "wallMs": 3907,
+      "segments": 8,
+      "language": "en"
+    },
+    "diarization": {
+      "wallMs": 12649,
+      "segments": 8
+    },
+    "readWallMs": 16678
+  },
+  "evidence": {
+    "mediaId": "med_ba10da7f-0ea1-4191-aeb4-92292bec1e58",
+    "durationMs": 29860,
+    "counts": {
+      "assets": 1,
+      "streams": 1,
+      "evidence": 44,
+      "coverage": 3,
+      "tasks": 2,
+      "requests": 1
+    },
+    "speakerTurnCount": 8,
+    "transcriptCount": 8,
+    "alignmentCount": 8,
+    "labels": [
+      "SPEAKER_01",
+      "SPEAKER_02"
+    ],
+    "annotationCounts": {
+      "assigned": 8,
+      "conflict": 0,
+      "unassigned": 0,
+      "not_analyzed": 0
+    },
+    "turns": [
+      {
+        "evidenceId": "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7",
+        "speakerId": "SPEAKER_01",
+        "startMs": 318,
+        "endMs": 3929,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4",
+        "speakerId": "SPEAKER_01",
+        "startMs": 4722,
+        "endMs": 7608,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf",
+        "speakerId": "SPEAKER_02",
+        "startMs": 7928,
+        "endMs": 8975,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4",
+        "speakerId": "SPEAKER_02",
+        "startMs": 9683,
+        "endMs": 13868,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_1b50995a-382f-458d-a051-b67115174c96",
+        "speakerId": "SPEAKER_01",
+        "startMs": 14257,
+        "endMs": 16501,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_99c40451-db22-4d06-8491-df466cfcd34f",
+        "speakerId": "SPEAKER_01",
+        "startMs": 17294,
+        "endMs": 22272,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813",
+        "speakerId": "SPEAKER_02",
+        "startMs": 22660,
+        "endMs": 26170,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      },
+      {
+        "evidenceId": "evd_cc963dc6-8dcb-406f-a04b-b588df12474f",
+        "speakerId": "SPEAKER_02",
+        "startMs": 26828,
+        "endMs": 29225,
+        "confidence": 0,
+        "confidenceProvided": false,
+        "provenance": {
+          "id": "sherpa-onnx-offline-speaker-diarization",
+          "version": "1",
+          "model": "sherpa-onnx-node@2.0.4:pyannote-segmentation-3.0+3dspeaker-eres2net-base-zh-cn",
+          "runId": "run_c71cfc66-eb79-453f-9a2c-bcb6c116d63c",
+          "paramsHash": "8bf1518b0cab55807d0257911540ebadc902ead3f92b0e296c46b10d17b4b36e"
+        }
+      }
+    ],
+    "transcripts": [
+      {
+        "evidenceId": "evd_18178206-2767-4054-b4cd-6e3440bb752c",
+        "startMs": 0,
+        "endMs": 3780,
+        "text": "大家好,欢迎参加今天的项目评审。",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "turnEvidenceIds": [
+            "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_220f42d8-28a4-4289-b165-8649626d94e1"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 0.915873,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_220f42d8-28a4-4289-b165-8649626d94e1",
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "confidence": 0.915873,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_18178206-2767-4054-b4cd-6e3440bb752c",
+            "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+          ],
+          "turnEvidenceIds": [
+            "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_a45adde5-30f7-4f7e-8c44-54cd18c60ca7",
+              "speakerId": "SPEAKER_01",
+              "turnStartMs": 318,
+              "turnEndMs": 3929,
+              "overlapMs": 3462,
+              "confidence": 0.915873
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_6d7cecc3-0f56-4fef-9664-8b6e769c3992",
+        "startMs": 4680,
+        "endMs": 7460,
+        "text": "我们先确认本季度的交付目标。",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "turnEvidenceIds": [
+            "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_7b9b6dc9-6311-4955-a8f5-eca236bed32d"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 0.984892,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_7b9b6dc9-6311-4955-a8f5-eca236bed32d",
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "confidence": 0.984892,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_6d7cecc3-0f56-4fef-9664-8b6e769c3992",
+            "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4"
+          ],
+          "turnEvidenceIds": [
+            "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_15b9a2ea-112c-4f48-881f-bb0adfca1bb4",
+              "speakerId": "SPEAKER_01",
+              "turnStartMs": 4722,
+              "turnEndMs": 7608,
+              "overlapMs": 2738,
+              "confidence": 0.984892
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_4b51d358-5958-4a96-8305-d424160fbd09",
+        "startMs": 7960,
+        "endMs": 8740,
+        "text": "Thanks everyone.",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "turnEvidenceIds": [
+            "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_1b644bbc-98a3-48e2-bfec-718702161a9d"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 1,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_1b644bbc-98a3-48e2-bfec-718702161a9d",
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "confidence": 1,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_4b51d358-5958-4a96-8305-d424160fbd09",
+            "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf"
+          ],
+          "turnEvidenceIds": [
+            "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_d105c1f5-b93b-475e-9dab-701a0bd606cf",
+              "speakerId": "SPEAKER_02",
+              "turnStartMs": 7928,
+              "turnEndMs": 8975,
+              "overlapMs": 780,
+              "confidence": 1
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_73b3b4fd-4f33-43dd-bb36-fc0cd996b8dd",
+        "startMs": 9700,
+        "endMs": 13680,
+        "text": "Please review the local audio evidence and note the exact time of each decision.",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "turnEvidenceIds": [
+            "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_3a79945b-92ec-4d2a-a83d-d40a866c2de9"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 1,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_3a79945b-92ec-4d2a-a83d-d40a866c2de9",
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "confidence": 1,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_73b3b4fd-4f33-43dd-bb36-fc0cd996b8dd",
+            "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4"
+          ],
+          "turnEvidenceIds": [
+            "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_08d6cc4b-bb38-421a-a41d-7b91495bd0b4",
+              "speakerId": "SPEAKER_02",
+              "turnStartMs": 9683,
+              "turnEndMs": 13868,
+              "overlapMs": 3980,
+              "confidence": 1
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_a6468a7f-de80-4679-90dd-524221901134",
+        "startMs": 14280,
+        "endMs": 16360,
+        "text": "第二项议题是模型部署。",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "turnEvidenceIds": [
+            "evd_1b50995a-382f-458d-a051-b67115174c96"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_83ee2aba-303c-4d90-b87e-330de712c3df"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 1,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_83ee2aba-303c-4d90-b87e-330de712c3df",
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "confidence": 1,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_a6468a7f-de80-4679-90dd-524221901134",
+            "evd_1b50995a-382f-458d-a051-b67115174c96"
+          ],
+          "turnEvidenceIds": [
+            "evd_1b50995a-382f-458d-a051-b67115174c96"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_1b50995a-382f-458d-a051-b67115174c96",
+              "speakerId": "SPEAKER_01",
+              "turnStartMs": 14257,
+              "turnEndMs": 16501,
+              "overlapMs": 2080,
+              "confidence": 1
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_e5fbfee1-4a26-431c-8c92-198cae3981b6",
+        "startMs": 17300,
+        "endMs": 22180,
+        "text": "我们要验证离线环境中的速度、准确率和显存占用。",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "turnEvidenceIds": [
+            "evd_99c40451-db22-4d06-8491-df466cfcd34f"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_32668d70-ebe0-4626-b541-15964a3ed277"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 1,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_32668d70-ebe0-4626-b541-15964a3ed277",
+          "status": "assigned",
+          "speakerId": "SPEAKER_01",
+          "speakerIds": [
+            "SPEAKER_01"
+          ],
+          "confidence": 1,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_e5fbfee1-4a26-431c-8c92-198cae3981b6",
+            "evd_99c40451-db22-4d06-8491-df466cfcd34f"
+          ],
+          "turnEvidenceIds": [
+            "evd_99c40451-db22-4d06-8491-df466cfcd34f"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_99c40451-db22-4d06-8491-df466cfcd34f",
+              "speakerId": "SPEAKER_01",
+              "turnStartMs": 17294,
+              "turnEndMs": 22272,
+              "overlapMs": 4880,
+              "confidence": 1
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_e4dedfc3-25e1-4066-9a09-1833a1ce4181",
+        "startMs": 22640,
+        "endMs": 25820,
+        "text": "We tested version 12.4 on the laptop GPU.",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "turnEvidenceIds": [
+            "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_b20c085b-7249-42d5-8e14-047bded8c04d"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 0.993711,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_b20c085b-7249-42d5-8e14-047bded8c04d",
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "confidence": 0.993711,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_e4dedfc3-25e1-4066-9a09-1833a1ce4181",
+            "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813"
+          ],
+          "turnEvidenceIds": [
+            "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_4b073a94-398c-4a4a-9b9e-7bcdb1081813",
+              "speakerId": "SPEAKER_02",
+              "turnStartMs": 22660,
+              "turnEndMs": 26170,
+              "overlapMs": 3160,
+              "confidence": 0.993711
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "evd_00cc0cea-7ae2-41bb-a9f7-2fbc0c06297f",
+        "startMs": 26820,
+        "endMs": 29020,
+        "text": "The final deadline is Friday afternoon.",
+        "textType": "verbatim_transcript",
+        "speaker": {
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "turnEvidenceIds": [
+            "evd_cc963dc6-8dcb-406f-a04b-b588df12474f"
+          ],
+          "alignmentEvidenceIds": [
+            "evd_c728dca5-6cb4-4f13-9e3b-3e15157bc858"
+          ],
+          "method": "time_overlap_v1",
+          "confidence": 0.996364,
+          "reason": null
+        },
+        "textEvidenceUnchangedByAlignment": true,
+        "alignment": {
+          "evidenceId": "evd_c728dca5-6cb4-4f13-9e3b-3e15157bc858",
+          "status": "assigned",
+          "speakerId": "SPEAKER_02",
+          "speakerIds": [
+            "SPEAKER_02"
+          ],
+          "confidence": 0.996364,
+          "method": "time_overlap_v1",
+          "derivedFrom": [
+            "evd_00cc0cea-7ae2-41bb-a9f7-2fbc0c06297f",
+            "evd_cc963dc6-8dcb-406f-a04b-b588df12474f"
+          ],
+          "turnEvidenceIds": [
+            "evd_cc963dc6-8dcb-406f-a04b-b588df12474f"
+          ],
+          "candidates": [
+            {
+              "turnEvidenceId": "evd_cc963dc6-8dcb-406f-a04b-b588df12474f",
+              "speakerId": "SPEAKER_02",
+              "turnStartMs": 26828,
+              "turnEndMs": 29225,
+              "overlapMs": 2192,
+              "confidence": 0.996364
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "metrics": {
+    "der": 0.115806,
+    "purity": 1,
+    "predictedSpeakerCount": 2,
+    "predictedSpeakers": [
+      0,
+      1
+    ],
+    "mapping": {
+      "0": "SPK_A",
+      "1": "SPK_B"
+    },
+    "missesFrames": 296,
+    "falseAlarmFrames": 0,
+    "confusionFrames": 0,
+    "referenceSpeechFrames": 2756,
+    "evaluatedReferenceSpeechFrames": 2556,
+    "coSpeechFrames": 2458,
+    "frameStepMs": 10,
+    "collarMs": 250,
+    "totalDurationMs": 29860,
+    "consistentTurnAssignment": true,
+    "turnAssignments": [
+      {
+        "turnId": "t1",
+        "truthSpeaker": "SPK_A",
+        "predictedSpeaker": 0,
+        "overlapFrames": 642
+      },
+      {
+        "turnId": "t2",
+        "truthSpeaker": "SPK_B",
+        "predictedSpeaker": 1,
+        "overlapFrames": 513
+      },
+      {
+        "turnId": "t3",
+        "truthSpeaker": "SPK_A",
+        "predictedSpeaker": 0,
+        "overlapFrames": 715
+      },
+      {
+        "turnId": "t4",
+        "truthSpeaker": "SPK_B",
+        "predictedSpeaker": 1,
+        "overlapFrames": 588
+      }
+    ]
+  },
+  "search": {
+    "bySpeaker": {
+      "SPEAKER_01": {
+        "query": "大家",
+        "returned": 1,
+        "total": 1,
+        "evidenceIds": [
+          "evd_18178206-2767-4054-b4cd-6e3440bb752c"
+        ],
+        "speakers": [
+          "SPEAKER_01"
+        ],
+        "statuses": [
+          "assigned"
+        ],
+        "coverageComplete": true,
+        "coverageStatement": "Returned 1 of 1 matching indexed transcript item(s). Coverage of the requested range is complete for speech analysis.",
+        "speakerCoverageStatement": "Returned hits have a non-conflicting anonymous speaker alignment; speaker coverage of the requested range is complete. Unassigned or conflicting transcripts are never attributed."
+      },
+      "SPEAKER_02": {
+        "query": "Thanks",
+        "returned": 1,
+        "total": 1,
+        "evidenceIds": [
+          "evd_4b51d358-5958-4a96-8305-d424160fbd09"
+        ],
+        "speakers": [
+          "SPEAKER_02"
+        ],
+        "statuses": [
+          "assigned"
+        ],
+        "coverageComplete": true,
+        "coverageStatement": "Returned 1 of 1 matching indexed transcript item(s). Coverage of the requested range is complete for speech analysis.",
+        "speakerCoverageStatement": "Returned hits have a non-conflicting anonymous speaker alignment; speaker coverage of the requested range is complete. Unassigned or conflicting transcripts are never attributed."
+      }
+    },
+    "all": {
+      "query": "的",
+      "returned": 3,
+      "total": 3,
+      "coverageComplete": true,
+      "evidenceIds": [
+        "evd_18178206-2767-4054-b4cd-6e3440bb752c",
+        "evd_6d7cecc3-0f56-4fef-9664-8b6e769c3992",
+        "evd_e5fbfee1-4a26-431c-8c92-198cae3981b6"
+      ],
+      "speakerStatuses": [
+        "assigned",
+        "assigned",
+        "assigned"
+      ]
+    },
+    "conflictSamples": [],
+    "unknown": {
+      "status": "no_hits",
+      "returned": 0,
+      "coverageStatement": "No hits in indexed scope. Coverage of the requested range is complete for speech analysis; this is only a lexical result over indexed transcript text, not proof that a topic was never mentioned.",
+      "speakerCoverageStatement": "No hits for this anonymous-speaker filter in indexed scope. Speaker coverage is complete, but unassigned or conflicting transcripts remain unattributed by design; this is not proof that the speaker never spoke.",
+      "speakerCoverageComplete": true
+    }
+  },
+  "limitations": [
+    "Synthetic two-voice TTS fixture, 29.86s, clean turns; not a real meeting, overlap, noise or long-form benchmark.",
+    "Diarization confidence is 0 because sherpa Onnx OfflineSpeakerDiarization returns cluster segments without scores; zero means not provided, not calibrated probability.",
+    "Speaker labels are anonymous analysis-local cluster labels; no identity/face binding and no memory write.",
+    "Speaker labels are deterministic by first appearance within this run; model/parameter/version reruns may relabel clusters and are separate evidence.",
+    "The sherpa-onnx-node runtime package is not bundled into the plugin package dependencies; the real adapter resolves an operator-provisioned package plus verified model artifacts. Without those, production falls back to not-configured speaker attribution while transcription/search continue."
+  ],
+  "checksSummary": {
+    "passed": 44,
+    "failed": 0,
+    "total": 44
+  }
+}
