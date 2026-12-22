@@ -250,6 +250,31 @@ export interface MemoryEnvelopeStaleResult {
   readonly reason?: string | undefined;
 }
 
+/** Explicit cleanup boundary returned by a successful `forgetEnvelope` (plugin-owned data only). */
+export const MEMORY_ENVELOPE_FORGET_BOUNDARY = 'Only plugin-owned memory envelope data is removed; original files, Session Log, media originals and DSH attachments are not touched.' as const;
+
+export interface MemoryEnvelopeForgetCounts {
+  readonly envelopes: number;
+  readonly blocks: number;
+  readonly evidence: number;
+  readonly exportCopiesRewritten: number;
+  readonly exportCopiesDeleted: number;
+  readonly consolidationArtifacts: number;
+}
+
+export interface MemoryEnvelopeForgetResult {
+  readonly ok: boolean;
+  readonly code?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly envelopeId?: string | undefined;
+  readonly deleted: boolean;
+  readonly counts?: MemoryEnvelopeForgetCounts | undefined;
+  /** Number of envelope evidence ids still referenced by a commitment when the forget was refused. */
+  readonly referencedEvidenceCount?: number | undefined;
+  readonly warnings?: readonly string[] | undefined;
+  readonly boundary?: string | undefined;
+}
+
 export interface MemoryEnvelopeListOptions {
   readonly limit?: number | undefined;
   readonly sourceId?: string | undefined;
@@ -1186,8 +1211,13 @@ export interface MemoryRetentionReport {
   readonly evidenceRetentionDays: number;
   readonly expiredCandidateCount: number;
   readonly expiredEvidenceCount: number;
+  /** Number of Memory Envelopes whose retention status changed to expired in this sweep. */
+  readonly expiredEnvelopeCount: number;
+  /** Number of envelope blocks whose content was cleared in this sweep. */
+  readonly expiredEnvelopeBlockCount: number;
   readonly expiredCandidates: readonly string[];
   readonly expiredEvidence: readonly string[];
+  readonly expiredEnvelopes: readonly string[];
 }
 
 export const MEMORY_EXPORT_FORMAT = 'dsh-copilot-memory-export' as const;
@@ -1386,6 +1416,10 @@ export interface MemoryDeletionCounts {
   readonly relations: number;
   readonly exportCopiesRewritten: number;
   readonly exportCopiesDeleted: number;
+  /** Envelope blocks cascaded because their evidence was deleted. */
+  readonly envelopeBlocks: number;
+  /** Envelopes removed because they had no remaining blocks. */
+  readonly envelopes: number;
 }
 
 export interface MemoryDeletionAuditEntry {

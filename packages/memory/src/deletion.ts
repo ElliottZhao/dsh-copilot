@@ -1,6 +1,6 @@
 /** Transactional hard delete cascade: ledger rows, revisions, evidence, indexes and plugin-owned copies. */
 import { createHash, randomUUID } from 'node:crypto';
-import type { MemoryDeletionCounts, MemoryExportPayload } from './contracts.ts';
+import type { MemoryDeletionCounts, MemoryEnvelopeForgetCounts, MemoryExportPayload } from './contracts.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
 import { rewriteExportPayloadForDeletion } from './portability.ts';
 import type { RetrievalIndex } from './retrieval.ts';
@@ -19,6 +19,48 @@ export interface PurgeCommitmentOutcome {
   readonly counts: MemoryDeletionCounts;
   readonly warnings: string[];
   readonly deletedEvidenceIds: string[];
+}
+
+export interface PurgeEnvelopeOutcome {
+  readonly removed: boolean;
+  readonly blocked: boolean;
+  readonly counts: MemoryEnvelopeForgetCounts;
+  readonly warnings: string[];
+  readonly referencedEvidenceCount: number;
+}
+
+function rewritePluginExportCopies(
+  ledger: MemoryLedger,
+  commitmentId: string | null,
+  deletedEvidenceIds: readonly string[],
+): { readonly rewritten: number; readonly deleted: number } {
+  let exportCopiesRewritten = 0;
+  let exportCopiesDeleted = 0;
+  for (const copy of ledger.listExportCopies()) {
+    let parsed: MemoryExportPayload;
+    try {
+      parsed = JSON.parse(copy.payload_json) as MemoryExportPayload;
+    } catch {
+      ledger.deleteExportCopy(copy.id);
+      exportCopiesDeleted += 1;
+      continue;
+    }
+    let result: { payload: MemoryExportPayload; changed: boolean };
+    try {
+      result = rewriteExportPayloadForDeletion(parsed, commitmentId, deletedEvidenceIds);
+    } catch {
+      ledger.deleteExportCopy(copy.id);
+      exportCopiesDeleted += 1;
+      continue;
+    }
+    if (!result.changed) continue;
+    const payloadJson = JSON.stringify(result.payload);
+    const sha256 = createHash('sha256').update(payloadJson).digest('hex');
+    const size = Buffer.byteLength(payloadJson, 'utf8');
+    ledger.updateExportCopy(copy.id, sha256, size, JSON.stringify(result.payload.summary), payloadJson);
+    exportCopiesRewritten += 1;
+  }
+  return { rewritten: exportCopiesRewritten, deleted: exportCopiesDeleted };
 }
 
 function parseCounts(value: string): Record<string, number> {
@@ -54,7 +96,7 @@ export function purgeCommitment(
   let counts: MemoryDeletionCounts = {
     commitments: 0, evidence: 0, revisions: 0, commitmentEvidence: 0, otherRevisionsRemoved: 0,
     clearedReferences: 0, fts: 0, vectorEntries: 0, vectorRows: 0, graphEdges: 0, relations: 0,
-    exportCopiesRewritten: 0, exportCopiesDeleted: 0,
+    exportCopiesRewritten: 0, exportCopiesDeleted: 0, envelopeBlocks: 0, envelopes: 0,
   };
   const deletedEvidenceIds: string[] = [];
   const auditId = options.auditId ?? 'del_' + randomUUID();
@@ -77,6 +119,24 @@ export function purgeCommitment(
       if (!referencedElsewhere.has(evidenceId)) deletedEvidenceIds.push(evidenceId);
     }
     const deletedEvidenceSet = new Set(deletedEvidenceIds);
+
+    // Envelope blocks own their evidence (foreign key). Remove the blocks of evidence that is
+    // really gone, then drop an envelope only when it has no remaining block. Shared evidence
+    // was excluded above, so its block and any still-referenced sibling blocks survive.
+    let envelopeBlocks = 0;
+    let envelopes = 0;
+    const affectedEnvelopes = new Set<string>();
+    for (const evidenceId of deletedEvidenceIds) {
+      for (const block of ledger.listEnvelopeBlocksByEvidence(evidenceId)) {
+        if (ledger.deleteEnvelopeBlock(block.id)) {
+          envelopeBlocks += 1;
+          affectedEnvelopes.add(block.envelope_id);
+        }
+      }
+    }
+    for (const envelopeId of affectedEnvelopes) {
+      if (ledger.listEnvelopeBlocks(envelopeId).length === 0 && ledger.deleteEnvelope(envelopeId)) envelopes += 1;
+    }
 
     // Other commitments must not keep dangling supersedes links or premise references to the deleted id.
     let clearedReferences = Number(db.prepare('UPDATE commitments SET supersedes_id = NULL WHERE supersedes_id = ?').run(row.id).changes);
@@ -159,36 +219,13 @@ export function purgeCommitment(
     try { retrieval?.syncIfNeeded(); } catch { warnings.push('derived-resync-failed'); }
 
     // Rewrite/delete every plugin-owned export and backup copy that mentioned the deleted memory.
-    let exportCopiesRewritten = 0;
-    let exportCopiesDeleted = 0;
-    for (const copy of ledger.listExportCopies()) {
-      let parsed: MemoryExportPayload;
-      try {
-        parsed = JSON.parse(copy.payload_json) as MemoryExportPayload;
-      } catch {
-        ledger.deleteExportCopy(copy.id);
-        exportCopiesDeleted += 1;
-        continue;
-      }
-      let result: { payload: MemoryExportPayload; changed: boolean };
-      try {
-        result = rewriteExportPayloadForDeletion(parsed, row.id, deletedEvidenceIds);
-      } catch {
-        ledger.deleteExportCopy(copy.id);
-        exportCopiesDeleted += 1;
-        continue;
-      }
-      if (!result.changed) continue;
-      const payloadJson = JSON.stringify(result.payload);
-      const sha256 = createHash('sha256').update(payloadJson).digest('hex');
-      const size = Buffer.byteLength(payloadJson, 'utf8');
-      ledger.updateExportCopy(copy.id, sha256, size, JSON.stringify(result.payload.summary), payloadJson);
-      exportCopiesRewritten += 1;
-    }
+    const { rewritten: exportCopiesRewritten, deleted: exportCopiesDeleted } =
+      rewritePluginExportCopies(ledger, row.id, deletedEvidenceIds);
 
     counts = {
       commitments, evidence, revisions, commitmentEvidence, otherRevisionsRemoved, clearedReferences,
       fts, vectorEntries, vectorRows, graphEdges, relations, exportCopiesRewritten, exportCopiesDeleted,
+      envelopeBlocks, envelopes,
     };
 
     ledger.insertDeletionAudit({
@@ -208,4 +245,105 @@ export function purgeCommitment(
   const checkpoint = ledger.checkpoint('TRUNCATE');
   if (!checkpoint.ok) warnings.push(checkpoint.busy ? 'wal-checkpoint-busy' : 'wal-checkpoint-failed');
   return { auditId, counts, warnings, deletedEvidenceIds };
+}
+
+/**
+ * Delete one complete Memory Envelope (blocks, linked evidence, plugin-owned derived copies) in
+ * ONE transaction. Any evidence still referenced by any commitment blocks the whole operation
+ * before a single row is touched. Original sources (files, Session Log, media, attachments) are
+ * never opened or modified by this plugin-owned cleanup.
+ */
+export function purgeEnvelope(
+  ledger: MemoryLedger,
+  retrieval: RetrievalIndex | undefined,
+  envelopeId: string,
+): PurgeEnvelopeOutcome {
+  const db = getLedgerDatabase(ledger);
+  const warnings: string[] = [];
+  let counts: MemoryEnvelopeForgetCounts = {
+    envelopes: 0, blocks: 0, evidence: 0, exportCopiesRewritten: 0, exportCopiesDeleted: 0, consolidationArtifacts: 0,
+  };
+  let removed = false;
+  let blocked = false;
+  let referencedEvidenceCount = 0;
+  ledger.transaction(() => {
+    const row = ledger.getEnvelope(envelopeId);
+    if (row === undefined) return;
+    const blocks = ledger.listEnvelopeBlocks(envelopeId);
+    const evidenceIds = blocks.map((block) => block.evidence_id);
+    const deletedEvidenceSet = new Set(evidenceIds);
+    const referenced = new Set<string>();
+    for (const evidenceId of evidenceIds) {
+      if (ledger.listCommitmentsByEvidence(evidenceId).length > 0) referenced.add(evidenceId);
+    }
+    if (referenced.size > 0) {
+      blocked = true;
+      referencedEvidenceCount = referenced.size;
+      return;
+    }
+    // Surviving commitments must not keep premise ids pointing at evidence that is being removed.
+    for (const other of ledger.listCommitments()) {
+      if (other.derivation_json === null) continue;
+      try {
+        const parsed: unknown = JSON.parse(other.derivation_json);
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const record = parsed as Record<string, unknown>;
+          if (Array.isArray(record.premiseIds)) {
+            const next = record.premiseIds.filter((id): id is string => typeof id === 'string' && !deletedEvidenceSet.has(id));
+            if (next.length !== record.premiseIds.length) {
+              db.prepare('UPDATE commitments SET derivation_json = ? WHERE id = ?')
+                .run(JSON.stringify({ ...record, premiseIds: next }), other.id);
+            }
+          }
+        }
+      } catch { /* keep the original malformed derivation untouched */ }
+    }
+    // Revision snapshots/details may embed the removed evidence id; drop those derived copies.
+    const evidenceFragments = [...deletedEvidenceSet].filter((id) => id.length > 0);
+    const revisions = db.prepare('SELECT id, snapshot_json, details_json FROM commitment_revisions').all() as unknown as {
+      id: number; snapshot_json: string; details_json: string | null;
+    }[];
+    for (const revision of revisions) {
+      const serialized = String(revision.snapshot_json ?? '') + '\n' + String(revision.details_json ?? '');
+      if (evidenceFragments.some((id) => serialized.includes(id))) {
+        db.prepare('DELETE FROM commitment_revisions WHERE id = ?').run(revision.id);
+      }
+    }
+    // Envelope blocks reference evidence (foreign key), so remove blocks, then the envelope, then evidence.
+    let blocksDeleted = 0;
+    for (const block of blocks) {
+      if (ledger.deleteEnvelopeBlock(block.id)) blocksDeleted += 1;
+    }
+    const envelopesDeleted = ledger.deleteEnvelope(envelopeId) ? 1 : 0;
+    let evidence = 0;
+    for (const evidenceId of evidenceIds) {
+      db.prepare('DELETE FROM commitment_evidence WHERE evidence_id = ?').run(evidenceId);
+      evidence += Number(db.prepare('DELETE FROM evidence WHERE id = ?').run(evidenceId).changes);
+    }
+    if (retrieval !== undefined) {
+      const derived = retrieval.purgeCommitment('', evidenceIds);
+      warnings.push(...derived.warnings);
+    } else {
+      for (const evidenceId of evidenceIds) {
+        const node = 'evidence:' + evidenceId;
+        try { db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(node, node); } catch { warnings.push('graph-purge-unavailable'); }
+        try { db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(node, node); } catch { /* optional table */ }
+      }
+    }
+    try { retrieval?.syncIfNeeded(); } catch { warnings.push('derived-resync-failed'); }
+    const consolidationArtifacts = ledger.clearConsolidationArtifacts();
+    const copies = rewritePluginExportCopies(ledger, null, evidenceIds);
+    counts = {
+      envelopes: envelopesDeleted,
+      blocks: blocksDeleted,
+      evidence,
+      exportCopiesRewritten: copies.rewritten,
+      exportCopiesDeleted: copies.deleted,
+      consolidationArtifacts,
+    };
+    removed = envelopesDeleted > 0;
+  });
+  const checkpoint = ledger.checkpoint('TRUNCATE');
+  if (!checkpoint.ok) warnings.push(checkpoint.busy ? 'wal-checkpoint-busy' : 'wal-checkpoint-failed');
+  return { removed, blocked, counts, warnings, referencedEvidenceCount };
 }

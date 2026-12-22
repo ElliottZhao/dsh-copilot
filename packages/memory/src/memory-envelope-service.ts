@@ -1,5 +1,6 @@
 /** Explicit Memory Envelope ingest/read collaborator (ticket #31 tracer bullet). */
 import {
+  MEMORY_ENVELOPE_FORGET_BOUNDARY,
   MEMORY_ENVELOPE_SCHEMA_VERSION,
   MEMORY_ENVELOPE_SENSITIVITIES,
   MEMORY_ENVELOPE_SOURCE_KINDS,
@@ -9,6 +10,7 @@ import {
   type MemoryEnvelopeBlock,
   type MemoryEnvelopeCompleteness,
   type MemoryEnvelopeDerivationStep,
+  type MemoryEnvelopeForgetResult,
   type MemoryEnvelopeIngestResult,
   type MemoryEnvelopeInput,
   type MemoryEnvelopeListOptions,
@@ -20,6 +22,7 @@ import {
 import type { EnvelopeBlockRow, EnvelopeRow, MemoryLedger } from './ledger.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { boundedText, containsSecretLikeText, hashText } from './safety.ts';
+import { purgeEnvelope } from './deletion.ts';
 import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
 import { nowIso } from './service-utils.ts';
 
@@ -660,4 +663,55 @@ export async function listEnvelopes(
     ...(options.sourceKind === undefined ? {} : { sourceKind: options.sourceKind }),
     limit,
   }).map((row) => toEnvelope(ledger, row));
+}
+function forgetFailure(code: string, reason: string): MemoryEnvelopeForgetResult {
+  return { ok: false, code, reason, deleted: false };
+}
+
+/**
+ * Explicitly forget one visible Memory Envelope. The whole envelope (blocks, linked evidence and
+ * plugin-owned export/backup copies) is removed transactionally only when no evidence of the
+ * envelope is still referenced by any commitment. Invisible ids and missing ids yield the same
+ * MEMORY_NOT_FOUND result; a repeated forget after success is therefore a safe no-op refusal.
+ * Original sources, Session Log, media originals and DSH attachments are never touched.
+ */
+export async function forgetEnvelope(
+  host: MemoryServiceHost,
+  id: string,
+  caller: MemoryCaller,
+): Promise<MemoryEnvelopeForgetResult> {
+  let resolvedCaller: MemoryCaller;
+  try {
+    resolvedCaller = requireCaller(caller);
+  } catch (error) {
+    if (error instanceof MemoryError) return forgetFailure(error.code, error.message);
+    throw error;
+  }
+  if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    return forgetFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  }
+  const ledger = host.requireLedger();
+  const visible = visibleScopeKeys(resolvedCaller);
+  const existing = ledger.getEnvelope(id);
+  if (existing === undefined || !visible.has(scopeKeyOfRow(existing))) {
+    return forgetFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  }
+  host.fenceRetrievalSync();
+  const outcome = purgeEnvelope(ledger, host.retrieval, id);
+  if (outcome.blocked) {
+    return {
+      ok: false, code: 'MEMORY_CONFLICT',
+      reason: 'memory envelope evidence is still referenced by a commitment; forget that commitment first',
+      envelopeId: id, deleted: false, referencedEvidenceCount: outcome.referencedEvidenceCount,
+    };
+  }
+  if (!outcome.removed) return forgetFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  return {
+    ok: true,
+    deleted: true,
+    envelopeId: id,
+    counts: outcome.counts,
+    boundary: MEMORY_ENVELOPE_FORGET_BOUNDARY,
+    ...(outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
+  };
 }

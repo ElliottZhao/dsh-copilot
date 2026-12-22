@@ -10,6 +10,7 @@ import {
 
 import type {
   DeletionAuditRow,
+  EvidenceRow,
   MemoryLedger,
 } from './ledger.ts';
 
@@ -44,6 +45,8 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
   const evidenceRetentionDays = host.config.evidenceRetentionDays;
   const expiredCandidates: string[] = [];
   const expiredEvidence: string[] = [];
+  const expiredEnvelopes: string[] = [];
+  let expiredEnvelopeBlockCount = 0;
   const DAY_MS = 86_400_000;
   ledger.transaction(() => {
     if (candidateRetentionDays > 0) {
@@ -69,11 +72,7 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     }
     if (evidenceRetentionDays > 0) {
       const cutoff = nowMs - evidenceRetentionDays * DAY_MS;
-      const evidenceRows = ledger.listActiveEvidenceExcerpts();
-      for (const evidence of evidenceRows) {
-        const recorded = Date.parse(evidence.recorded_at);
-        if (!Number.isFinite(recorded) || recorded > cutoff) continue;
-        const dueIso = new Date(recorded + evidenceRetentionDays * DAY_MS).toISOString();
+      const expireEvidence = (evidence: EvidenceRow, dueIso: string): void => {
         ledger.expireEvidenceExcerpt(evidence.id);
         const linked = ledger.listCommitmentsByEvidence(evidence.id);
         for (const row of linked) {
@@ -84,6 +83,28 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
           });
         }
         expiredEvidence.push(evidence.id);
+      };
+      const evidenceRows = ledger.listActiveEvidenceExcerpts();
+      for (const evidence of evidenceRows) {
+        const recorded = Date.parse(evidence.recorded_at);
+        if (!Number.isFinite(recorded) || recorded > cutoff) continue;
+        const dueIso = new Date(recorded + evidenceRetentionDays * DAY_MS).toISOString();
+        expireEvidence(evidence, dueIso);
+      }
+      // Memory Envelopes share the evidence retention window. Expiry clears only the block
+      // content and evidence excerpt; ids, hashes, locators, derivation and scope metadata stay.
+      for (const envelope of ledger.listActiveEnvelopes()) {
+        const recorded = Date.parse(envelope.recorded_at);
+        if (!Number.isFinite(recorded) || recorded > cutoff) continue;
+        const dueIso = new Date(recorded + evidenceRetentionDays * DAY_MS).toISOString();
+        for (const block of ledger.listEnvelopeBlocks(envelope.id)) {
+          if (ledger.expireEnvelopeBlockContent(block.id)) expiredEnvelopeBlockCount += 1;
+          const evidence = ledger.getEvidence(block.evidence_id);
+          if (evidence !== undefined && (evidence.retention_status === 'active' || evidence.excerpt !== '')) {
+            expireEvidence(evidence, dueIso);
+          }
+        }
+        if (ledger.expireEnvelope(envelope.id, ranAt)) expiredEnvelopes.push(envelope.id);
       }
     }
     // Derived consolidation artifacts are rebuildable views: apply the current bounded retention
@@ -99,8 +120,11 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     evidenceRetentionDays,
     expiredCandidateCount: expiredCandidates.length,
     expiredEvidenceCount: expiredEvidence.length,
+    expiredEnvelopeCount: expiredEnvelopes.length,
+    expiredEnvelopeBlockCount,
     expiredCandidates,
     expiredEvidence,
+    expiredEnvelopes,
   };
 }
 
