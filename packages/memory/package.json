@@ -45,5 +45,8 @@
     "@deepseek-ai/cordis": "~4.2.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "sqlite-vec": "0.1.9"
   }
 }
