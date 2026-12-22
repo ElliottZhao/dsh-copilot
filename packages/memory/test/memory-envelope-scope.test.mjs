@@ -1,31 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
-
-const T0 = '2026-05-01T12:00:00.000Z';
-
-function makeService(config = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-envelope-scope-'));
-  const ledger = new MemoryLedger(join(dir, 'memory.sqlite'));
-  let now = new Date(T0);
-  let nextId = 0;
-  const service = new MemoryService(ledger, resolveMemoryConfig(config), {
-    clock: () => now,
-    idGenerator: (prefix = 'id') => `${prefix}-${++nextId}`,
-  });
-  return {
-    dir,
-    ledger,
-    service,
-    dispose() {
-      try { ledger.close(); } catch {}
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
-    },
-  };
-}
+import {
+  envelopeInput, makeEnvelopeService as makeService,
+} from '../test-support/envelope-fixtures.mjs';
 
 const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' };
 const sameProjectOtherSession = { userId: 'owner', sessionId: 's2', projectId: 'git-p1', taskId: 's2:turn:1' };
@@ -33,28 +10,17 @@ const otherProject = { userId: 'owner', sessionId: 's3', projectId: 'git-p2', ta
 const otherUserSameProject = { userId: 'other', sessionId: 's-other', projectId: 'git-p1', taskId: 's-other:turn:1' };
 const otherUser = { userId: 'other', sessionId: 's-other', projectId: 'git-p-other', taskId: 's-other:turn:1' };
 
-function pageInput(overrides = {}) {
-  return {
-    schemaVersion: 1,
-    sourceKind: 'web_page',
-    sourceId: 'page-1',
-    sourceLocator: 'https://example.test/article',
-    chunks: [{ content: 'Alpha page content', locator: 'https://example.test/article#p1', language: 'en' }],
-    ...overrides,
-  };
-}
-
 test('confirmed project and user envelopes use host-resolved ids and write matching evidence scopes', async () => {
   const h = makeService();
   try {
-    const project = await h.service.ingestEnvelope(pageInput({
+    const project = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'project-page', scope: 'project', scopeConfirmed: true,
     }), caller);
     assert.equal(project.ok, true, JSON.stringify(project));
     assert.equal(project.reused, false);
     assert.deepEqual(project.envelope.scope, { type: 'project', id: 'git-p1' });
 
-    const projectWithId = await h.service.ingestEnvelope(pageInput({
+    const projectWithId = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'project-page-with-id', sourceLocator: 'https://example.test/with-id',
       chunks: [{ content: 'Project block with id', locator: 'https://example.test/with-id#p1' }],
       scope: { type: 'project', id: 'git-p1' }, scopeConfirmed: true,
@@ -62,7 +28,7 @@ test('confirmed project and user envelopes use host-resolved ids and write match
     assert.equal(projectWithId.ok, true, JSON.stringify(projectWithId));
     assert.deepEqual(projectWithId.envelope.scope, { type: 'project', id: 'git-p1' });
 
-    const user = await h.service.ingestEnvelope(pageInput({
+    const user = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'user-page', sourceLocator: 'https://example.test/user',
       chunks: [{ content: 'User block', locator: 'https://example.test/user#p1' }],
       scope: { type: 'user', id: 'owner' }, scopeConfirmed: true,
@@ -70,7 +36,7 @@ test('confirmed project and user envelopes use host-resolved ids and write match
     assert.equal(user.ok, true, JSON.stringify(user));
     assert.deepEqual(user.envelope.scope, { type: 'user', id: 'owner' });
 
-    const userByType = await h.service.ingestEnvelope(pageInput({
+    const userByType = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'user-page-by-type', sourceLocator: 'https://example.test/user-type',
       chunks: [{ content: 'User block by type', locator: 'https://example.test/user-type#p1' }],
       scope: 'user', scopeConfirmed: true,
@@ -141,7 +107,7 @@ test('unconfirmed, forged or unavailable explicit project/user scopes are reject
     let index = 0;
     for (const [label, who, scopeFields, code] of cases) {
       index += 1;
-      await expectScopeRejected(h, who, pageInput({
+      await expectScopeRejected(h, who, envelopeInput({
         sourceId: `rejected-${index}`,
         sourceLocator: `https://example.test/rejected-${index}`,
         chunks: [{ content: `Rejected payload ${index}`, locator: `https://example.test/rejected-${index}#p1` }],
@@ -165,7 +131,7 @@ test('unconfirmed, forged or unavailable explicit project/user scopes are reject
       assert.deepEqual(await h.service.listEnvelopes(who, { limit: 100 }), []);
     }
 
-    const accepted = await h.service.ingestEnvelope(pageInput({
+    const accepted = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'after-rejections', scope: 'project', scopeConfirmed: true,
     }), caller);
     assert.equal(accepted.ok, true, JSON.stringify(accepted));
@@ -194,27 +160,27 @@ async function assertEvidenceScope(h, result, reader) {
 test('default scope prefers task then session, never auto-promotes, and explicit task/session bind to host ids', async () => {
   const h = makeService();
   try {
-    const defaultTask = await h.service.ingestEnvelope(pageInput({ sourceId: 'default-task', scopeConfirmed: true }), caller);
+    const defaultTask = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'default-task', scopeConfirmed: true }), caller);
     await assertEvidenceScope(h, defaultTask, caller);
     assert.deepEqual(defaultTask.envelope.scope, { type: 'task', id: 's1:turn:1' });
 
     const sessionOnly = { userId: 'owner', sessionId: 'sess-only', projectId: 'git-p1' };
-    const defaultSession = await h.service.ingestEnvelope(pageInput({ sourceId: 'default-session', scopeConfirmed: true }), sessionOnly);
+    const defaultSession = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'default-session', scopeConfirmed: true }), sessionOnly);
     await assertEvidenceScope(h, defaultSession, sessionOnly);
     assert.deepEqual(defaultSession.envelope.scope, { type: 'session', id: 'sess-only' });
 
     const taskOnly = { userId: 'owner', taskId: 'task-only' };
-    const taskOnlyDefault = await h.service.ingestEnvelope(pageInput({ sourceId: 'task-only-default' }), taskOnly);
+    const taskOnlyDefault = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'task-only-default' }), taskOnly);
     assert.equal(taskOnlyDefault.ok, true, JSON.stringify(taskOnlyDefault));
     assert.deepEqual(taskOnlyDefault.envelope.scope, { type: 'task', id: 'task-only' });
 
     for (const [result, reader, expectedScope] of [
-      [await h.service.ingestEnvelope(pageInput({ sourceId: 'explicit-task-object', scope: { type: 'task' } }), caller), caller, { type: 'task', id: 's1:turn:1' }],
-      [await h.service.ingestEnvelope(pageInput({ sourceId: 'explicit-task-string', scope: 'task' }), caller), caller, { type: 'task', id: 's1:turn:1' }],
-      [await h.service.ingestEnvelope(pageInput({ sourceId: 'explicit-task-id', scope: { type: 'task', id: 'task-only' } }), taskOnly), taskOnly, { type: 'task', id: 'task-only' }],
-      [await h.service.ingestEnvelope(pageInput({ sourceId: 'explicit-session-object', scope: { type: 'session' } }), sessionOnly), sessionOnly, { type: 'session', id: 'sess-only' }],
-      [await h.service.ingestEnvelope(pageInput({ sourceId: 'explicit-session-string', scope: 'session' }), sessionOnly), sessionOnly, { type: 'session', id: 'sess-only' }],
-      [await h.service.ingestEnvelope(pageInput({ sourceId: 'explicit-session-on-task-caller', scope: 'session' }), caller), caller, { type: 'session', id: 's1' }],
+      [await h.service.ingestEnvelope(envelopeInput({ sourceId: 'explicit-task-object', scope: { type: 'task' } }), caller), caller, { type: 'task', id: 's1:turn:1' }],
+      [await h.service.ingestEnvelope(envelopeInput({ sourceId: 'explicit-task-string', scope: 'task' }), caller), caller, { type: 'task', id: 's1:turn:1' }],
+      [await h.service.ingestEnvelope(envelopeInput({ sourceId: 'explicit-task-id', scope: { type: 'task', id: 'task-only' } }), taskOnly), taskOnly, { type: 'task', id: 'task-only' }],
+      [await h.service.ingestEnvelope(envelopeInput({ sourceId: 'explicit-session-object', scope: { type: 'session' } }), sessionOnly), sessionOnly, { type: 'session', id: 'sess-only' }],
+      [await h.service.ingestEnvelope(envelopeInput({ sourceId: 'explicit-session-string', scope: 'session' }), sessionOnly), sessionOnly, { type: 'session', id: 'sess-only' }],
+      [await h.service.ingestEnvelope(envelopeInput({ sourceId: 'explicit-session-on-task-caller', scope: 'session' }), caller), caller, { type: 'session', id: 's1' }],
     ]) {
       await assertEvidenceScope(h, result, reader);
       assert.deepEqual(result.envelope.scope, expectedScope);
@@ -236,7 +202,7 @@ test('default scope prefers task then session, never auto-promotes, and explicit
       [taskOnly, { scope: 'session' }, 'MEMORY_SCOPE_UNAVAILABLE'],
       [taskOnly, { scope: { type: 'session', id: 'forged-session' } }, 'MEMORY_SCOPE_UNAVAILABLE'],
     ]) {
-      await expectScopeRejected(h, who, pageInput({ sourceId: 'forged-task-session-input', ...scopeFields }), code);
+      await expectScopeRejected(h, who, envelopeInput({ sourceId: 'forged-task-session-input', ...scopeFields }), code);
     }
     assert.deepEqual((await h.service.listEnvelopes(caller, { limit: 100 })).map((env) => env.id), beforeIds);
     assert.deepEqual(await h.service.listEnvelopes(forgedTask, { limit: 100 }), []);
@@ -245,7 +211,7 @@ test('default scope prefers task then session, never auto-promotes, and explicit
     const noTemporaryScope = { userId: 'owner', projectId: 'git-p1' };
     const userIdOnly = { userId: 'owner' };
     for (const [who, extra] of [[noTemporaryScope, {}], [noTemporaryScope, { scopeConfirmed: true }], [userIdOnly, {}], [userIdOnly, { scopeConfirmed: true }]]) {
-      await expectScopeRejected(h, who, pageInput({ sourceId: 'no-default-scope', ...extra }), 'MEMORY_SCOPE_UNAVAILABLE');
+      await expectScopeRejected(h, who, envelopeInput({ sourceId: 'no-default-scope', ...extra }), 'MEMORY_SCOPE_UNAVAILABLE');
       assert.deepEqual(await h.service.listEnvelopes(who, { limit: 100 }), [], 'no project/user envelope was auto-promoted');
     }
     assert.deepEqual(await h.service.listEnvelopes({ userId: 'owner', projectId: 'git-p1', sessionId: 's-forged' }, { limit: 100 }), []);
@@ -259,21 +225,21 @@ async function expectListRejected(h, who, options, code) {
 test('getEnvelope and listEnvelopes are host-visible only and scope evidence through the existing pipeline', async () => {
   const h = makeService();
   try {
-    const taskEnv = await h.service.ingestEnvelope(pageInput({
+    const taskEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'task-env', sourceLocator: 'https://example.test/task-env',
       chunks: [{ content: 'Task envelope body', locator: 'https://example.test/task-env#p1' }],
     }), caller);
-    const sessionEnv = await h.service.ingestEnvelope(pageInput({
+    const sessionEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'session-env', sourceLocator: 'https://example.test/session-env',
       chunks: [{ content: 'Session envelope body', locator: 'https://example.test/session-env#p1' }],
       scope: 'session',
     }), caller);
-    const projectEnv = await h.service.ingestEnvelope(pageInput({
+    const projectEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'project-env', sourceLocator: 'https://example.test/project-env',
       chunks: [{ content: 'Project envelope body', locator: 'https://example.test/project-env#p1' }],
       scope: 'project', scopeConfirmed: true,
     }), caller);
-    const userEnv = await h.service.ingestEnvelope(pageInput({
+    const userEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'user-env', sourceLocator: 'https://example.test/user-env',
       chunks: [{ content: 'User envelope body', locator: 'https://example.test/user-env#p1' }],
       scope: 'user', scopeConfirmed: true,
@@ -382,11 +348,11 @@ test('existing envelope state changes stay scoped: invisible and missing ids yie
   const h = makeService();
   try {
     assert.equal(typeof h.service.markEnvelopeStale, 'function');
-    const projectEnv = await h.service.ingestEnvelope(pageInput({
+    const projectEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'stale-project-env', sourceLocator: 'https://example.test/stale-project',
       scope: 'project', scopeConfirmed: true,
     }), caller);
-    const userEnv = await h.service.ingestEnvelope(pageInput({
+    const userEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'stale-user-env', sourceLocator: 'https://example.test/stale-user',
       scope: 'user', scopeConfirmed: true,
     }), caller);
@@ -432,11 +398,11 @@ test('forgetEnvelope is host-visible only: invisible and missing ids yield the s
   const h = makeService();
   try {
     assert.equal(typeof h.service.forgetEnvelope, 'function');
-    const projectEnv = await h.service.ingestEnvelope(pageInput({
+    const projectEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'forget-project-env', sourceLocator: 'https://example.test/forget-project',
       scope: 'project', scopeConfirmed: true,
     }), caller);
-    const userEnv = await h.service.ingestEnvelope(pageInput({
+    const userEnv = await h.service.ingestEnvelope(envelopeInput({
       sourceId: 'forget-user-env', sourceLocator: 'https://example.test/forget-user',
       scope: 'user', scopeConfirmed: true,
     }), caller);

@@ -5,6 +5,7 @@ import type { CommitmentRow, MemoryLedger } from './ledger.ts';
 import { rewriteExportPayloadForDeletion } from './portability.ts';
 import type { RetrievalIndex } from './retrieval.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
+import type { SqliteDatabase } from './sqlite-backend.ts';
 
 export interface PurgeCommitmentOptions {
   readonly actor: string;
@@ -28,6 +29,9 @@ export interface PurgeEnvelopeOutcome {
   readonly warnings: string[];
   readonly referencedEvidenceCount: number;
 }
+
+/** Stale reason for an envelope whose snapshot is no longer intact after a cascade block deletion. */
+const FORGOTTEN_EVIDENCE_STALE_REASON = 'evidence_forgotten';
 
 function rewritePluginExportCopies(
   ledger: MemoryLedger,
@@ -80,6 +84,54 @@ function parseCounts(value: string): Record<string, number> {
 export { parseCounts };
 
 /**
+ * Remove references surviving commitments or their revision snapshots still hold to a hard-deleted
+ * commitment and/or evidence set. Runs inside the caller's deletion transaction; malformed
+ * derivation JSON is left untouched rather than rewritten.
+ */
+function scrubRemovedReferences(
+  db: SqliteDatabase,
+  removedCommitmentId: string | null,
+  removedEvidenceIds: readonly string[],
+): { readonly clearedPremiseLinks: number; readonly removedRevisions: number } {
+  const evidenceFragments = removedEvidenceIds.filter((id) => id.length > 0);
+  const evidenceSet = new Set(evidenceFragments);
+  let clearedPremiseLinks = 0;
+  const commitments = removedCommitmentId === null
+    ? db.prepare('SELECT id, derivation_json FROM commitments').all()
+    : db.prepare('SELECT id, derivation_json FROM commitments WHERE id <> ?').all(removedCommitmentId);
+  for (const other of commitments as unknown as { id: string; derivation_json: string | null }[]) {
+    if (other.derivation_json === null) continue;
+    try {
+      const parsed: unknown = JSON.parse(other.derivation_json);
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      const record = parsed as Record<string, unknown>;
+      if (!Array.isArray(record.premiseIds)) continue;
+      const next = record.premiseIds.filter((id): id is string =>
+        typeof id === 'string' && id !== removedCommitmentId && !evidenceSet.has(id));
+      if (next.length !== record.premiseIds.length) {
+        db.prepare('UPDATE commitments SET derivation_json = ? WHERE id = ?')
+          .run(JSON.stringify({ ...record, premiseIds: next }), other.id);
+        clearedPremiseLinks += record.premiseIds.length - next.length;
+      }
+    } catch { /* keep the original malformed derivation untouched */ }
+  }
+
+  let removedRevisions = 0;
+  const revisions = removedCommitmentId === null
+    ? db.prepare('SELECT id, snapshot_json, details_json FROM commitment_revisions').all()
+    : db.prepare('SELECT id, snapshot_json, details_json FROM commitment_revisions WHERE commitment_id <> ?').all(removedCommitmentId);
+  for (const revision of revisions as unknown as { id: number; snapshot_json: string; details_json: string | null }[]) {
+    const serialized = String(revision.snapshot_json ?? '') + '\n' + String(revision.details_json ?? '');
+    const mentionsCommitment = removedCommitmentId !== null && serialized.includes(removedCommitmentId);
+    if (mentionsCommitment || evidenceFragments.some((id) => serialized.includes(id))) {
+      db.prepare('DELETE FROM commitment_revisions WHERE id = ?').run(revision.id);
+      removedRevisions += 1;
+    }
+  }
+  return { clearedPremiseLinks, removedRevisions };
+}
+
+/**
  * Delete one commitment and everything the plugin owns for it in ONE transaction: evidence rows that
  * no surviving commitment references, revision snapshots, FTS5 rows, vec0 rows + vector metadata,
  * typed graph edges, explicit relations, related audit references and plugin-owned export/backup
@@ -118,11 +170,12 @@ export function purgeCommitment(
     for (const evidenceId of linked) {
       if (!referencedElsewhere.has(evidenceId)) deletedEvidenceIds.push(evidenceId);
     }
-    const deletedEvidenceSet = new Set(deletedEvidenceIds);
 
     // Envelope blocks own their evidence (foreign key). Remove the blocks of evidence that is
-    // really gone, then drop an envelope only when it has no remaining block. Shared evidence
-    // was excluded above, so its block and any still-referenced sibling blocks survive.
+    // really gone, then drop an envelope only when it has no remaining block. A surviving
+    // envelope has lost part of its source snapshot, so it is marked stale and can no longer
+    // satisfy snapshot deduplication: re-ingesting the full source must create a new version.
+    // Shared evidence was excluded above, so its block and still-referenced siblings survive.
     let envelopeBlocks = 0;
     let envelopes = 0;
     const affectedEnvelopes = new Set<string>();
@@ -135,46 +188,20 @@ export function purgeCommitment(
       }
     }
     for (const envelopeId of affectedEnvelopes) {
-      if (ledger.listEnvelopeBlocks(envelopeId).length === 0 && ledger.deleteEnvelope(envelopeId)) envelopes += 1;
+      if (ledger.listEnvelopeBlocks(envelopeId).length === 0) {
+        if (ledger.deleteEnvelope(envelopeId)) envelopes += 1;
+      } else {
+        ledger.markEnvelopeStale(envelopeId, FORGOTTEN_EVIDENCE_STALE_REASON, options.now);
+      }
     }
 
     // Other commitments must not keep dangling supersedes links or premise references to the deleted id.
     let clearedReferences = Number(db.prepare('UPDATE commitments SET supersedes_id = NULL WHERE supersedes_id = ?').run(row.id).changes);
     clearedReferences += Number(db.prepare('UPDATE commitments SET superseded_by_id = NULL WHERE superseded_by_id = ?').run(row.id).changes);
-    for (const other of ledger.listCommitments()) {
-      if (other.id === row.id) continue;
-      if (other.derivation_json !== null) {
-        try {
-          const parsed: unknown = JSON.parse(other.derivation_json);
-          if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const record = parsed as Record<string, unknown>;
-            if (Array.isArray(record.premiseIds)) {
-              const next = record.premiseIds.filter((id): id is string => typeof id === 'string' && id !== row.id && !deletedEvidenceSet.has(id));
-              if (next.length !== record.premiseIds.length) {
-                db.prepare('UPDATE commitments SET derivation_json = ? WHERE id = ?')
-                  .run(JSON.stringify({ ...record, premiseIds: next }), other.id);
-                clearedReferences += record.premiseIds.length - next.length;
-              }
-            }
-          }
-        } catch { /* keep the original malformed derivation untouched */ }
-      }
-    }
-
-    // Other commitments' revision snapshots/details can embed the deleted record through conflict
-    // adjudications; remove those revisions so no copy of the deleted content remains in the ledger.
-    let otherRevisionsRemoved = 0;
-    const otherRevisions = db.prepare(
-      'SELECT id, snapshot_json, details_json FROM commitment_revisions WHERE commitment_id <> ?',
-    ).all(row.id) as unknown as { id: number; snapshot_json: string; details_json: string | null }[];
-    const evidenceFragments = deletedEvidenceIds;
-    for (const revision of otherRevisions) {
-      const serialized = String(revision.snapshot_json ?? '') + '\n' + String(revision.details_json ?? '');
-      if (serialized.includes(row.id) || evidenceFragments.some((id) => serialized.includes(id))) {
-        db.prepare('DELETE FROM commitment_revisions WHERE id = ?').run(revision.id);
-        otherRevisionsRemoved += 1;
-      }
-    }
+    // Other commitments and their revision snapshots must not embed the deleted commitment/evidence.
+    const scrubbed = scrubRemovedReferences(db, row.id, deletedEvidenceIds);
+    clearedReferences += scrubbed.clearedPremiseLinks;
+    const otherRevisionsRemoved = scrubbed.removedRevisions;
 
     // Derived indexes inside the same transaction (nested ledger.transaction calls become savepoints).
     let fts = 0;
@@ -271,7 +298,6 @@ export function purgeEnvelope(
     if (row === undefined) return;
     const blocks = ledger.listEnvelopeBlocks(envelopeId);
     const evidenceIds = blocks.map((block) => block.evidence_id);
-    const deletedEvidenceSet = new Set(evidenceIds);
     const referenced = new Set<string>();
     for (const evidenceId of evidenceIds) {
       if (ledger.listCommitmentsByEvidence(evidenceId).length > 0) referenced.add(evidenceId);
@@ -281,34 +307,9 @@ export function purgeEnvelope(
       referencedEvidenceCount = referenced.size;
       return;
     }
-    // Surviving commitments must not keep premise ids pointing at evidence that is being removed.
-    for (const other of ledger.listCommitments()) {
-      if (other.derivation_json === null) continue;
-      try {
-        const parsed: unknown = JSON.parse(other.derivation_json);
-        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const record = parsed as Record<string, unknown>;
-          if (Array.isArray(record.premiseIds)) {
-            const next = record.premiseIds.filter((id): id is string => typeof id === 'string' && !deletedEvidenceSet.has(id));
-            if (next.length !== record.premiseIds.length) {
-              db.prepare('UPDATE commitments SET derivation_json = ? WHERE id = ?')
-                .run(JSON.stringify({ ...record, premiseIds: next }), other.id);
-            }
-          }
-        }
-      } catch { /* keep the original malformed derivation untouched */ }
-    }
-    // Revision snapshots/details may embed the removed evidence id; drop those derived copies.
-    const evidenceFragments = [...deletedEvidenceSet].filter((id) => id.length > 0);
-    const revisions = db.prepare('SELECT id, snapshot_json, details_json FROM commitment_revisions').all() as unknown as {
-      id: number; snapshot_json: string; details_json: string | null;
-    }[];
-    for (const revision of revisions) {
-      const serialized = String(revision.snapshot_json ?? '') + '\n' + String(revision.details_json ?? '');
-      if (evidenceFragments.some((id) => serialized.includes(id))) {
-        db.prepare('DELETE FROM commitment_revisions WHERE id = ?').run(revision.id);
-      }
-    }
+    // Surviving commitments and revision snapshots must not keep premise or content references to
+    // the evidence being removed.
+    scrubRemovedReferences(db, null, evidenceIds);
     // Envelope blocks reference evidence (foreign key), so remove blocks, then the envelope, then evidence.
     let blocksDeleted = 0;
     for (const block of blocks) {
@@ -321,7 +322,7 @@ export function purgeEnvelope(
       evidence += Number(db.prepare('DELETE FROM evidence WHERE id = ?').run(evidenceId).changes);
     }
     if (retrieval !== undefined) {
-      const derived = retrieval.purgeCommitment('', evidenceIds);
+      const derived = retrieval.purgeEvidence(evidenceIds);
       warnings.push(...derived.warnings);
     } else {
       for (const evidenceId of evidenceIds) {

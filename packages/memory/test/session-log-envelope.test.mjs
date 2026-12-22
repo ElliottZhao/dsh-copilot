@@ -8,18 +8,9 @@ import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.
 import {
   cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
 } from '../test-support/harness.mjs';
-
-function event(seq, type, data, extra = {}) {
-  return { seq, time: 1_700_000_000_000 + seq * 1_000, type, data, ...extra };
-}
-
-function userMessage(id, text, source = { kind: 'user' }) {
-  return { id, role: 'user', content: [{ type: 'text', text }], source };
-}
-
-function assistantMessage(id, blocks, source = { kind: 'model', provider: 'host-provider', model: 'host-model' }) {
-  return { id, role: 'assistant', content: blocks, source };
-}
+import {
+  assistantMessage, event, userMessage,
+} from '../test-support/envelope-fixtures.mjs';
 
 async function mount(extra = {}) {
   return mountMemory({

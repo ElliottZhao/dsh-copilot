@@ -1,22 +1,27 @@
 /** Session Log adapter (ticket #34): one session_log envelope for the evidence a captured turn already produced. */
 import {
-  MEMORY_ENVELOPE_SCHEMA_VERSION,
   type MemoryEnvelopeDerivationStep,
   type MemoryModelRoute,
   type MemoryScope,
   type MemorySensitivity,
 } from './contracts.ts';
-import type { EnvelopeBlockRow, EnvelopeRow, MemoryLedger } from './ledger.ts';
+import {
+  MAX_ENVELOPE_BLOCKS,
+  MAX_LOCATOR_CHARS,
+  MAX_MODEL_CHARS,
+  MAX_SOURCE_ID_CHARS,
+  MAX_SOURCE_LOCATOR_CHARS,
+  buildEnvelopeBlockRow,
+  buildEnvelopeRow,
+  computeSourceHash,
+  insertEnvelopeRecords,
+  type NormalizedEnvelopeBlock,
+} from './envelope-records.ts';
+import type { EnvelopeSnapshotKey, EnvelopeSourceKey, MemoryLedger } from './ledger.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
-import { computeSourceHash, type NormalizedEnvelopeBlock } from './memory-envelope-service.ts';
 import { boundedText, containsSecretLikeText, hashText } from './safety.ts';
 import { scopeKeyOf } from './scope.ts';
 
-const MAX_SESSION_ENVELOPE_BLOCKS = 32;
-const MAX_SOURCE_ID_CHARS = 256;
-const MAX_SOURCE_LOCATOR_CHARS = 1024;
-const MAX_LOCATOR_CHARS = 1024;
-const MAX_MODEL_CHARS = 128;
 const SESSION_LOG_SOURCE_TRUST = 'session_log';
 const SESSION_LOG_ADAPTER_VERSION = 'dsh-copilot-memory/session-log-adapter-1';
 
@@ -47,11 +52,11 @@ function derivedValue(value: string, maxChars: number, fallbackPrefix: string): 
   return `${fallbackPrefix}:${hashText(value)}`;
 }
 
-function derivationField(value: unknown, maxChars: number, allowSecretGuard = true): string | undefined {
+function derivationField(value: unknown, maxChars: number): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (trimmed.length === 0) return undefined;
-  if (allowSecretGuard && containsSecretLikeText(trimmed)) return undefined;
+  if (containsSecretLikeText(trimmed)) return undefined;
   return boundedText(trimmed, maxChars);
 }
 
@@ -117,8 +122,8 @@ export function persistSessionLogEnvelopes(
   for (const group of groups.values()) {
     const rawSourceId = groups.size === 1 ? input.runKey : `${input.runKey}#${group.scope.type}`;
     const sourceId = derivedValue(rawSourceId, MAX_SOURCE_ID_CHARS, 'session_log_turn');
-    const kept = group.evidence.slice(0, MAX_SESSION_ENVELOPE_BLOCKS);
-    const truncated = group.evidence.length > MAX_SESSION_ENVELOPE_BLOCKS;
+    const kept = group.evidence.slice(0, MAX_ENVELOPE_BLOCKS);
+    const truncated = group.evidence.length > MAX_ENVELOPE_BLOCKS;
     const locators = kept.map((item) => derivedValue(item.locator, MAX_LOCATOR_CHARS, 'session_log_evidence'));
     const normalized: NormalizedEnvelopeBlock[] = kept.map((item, ordinal) => ({
       content: item.content,
@@ -127,63 +132,54 @@ export function persistSessionLogEnvelopes(
       sourceTrust: item.sourceTrust,
     }));
     const sourceHash = computeSourceHash(normalized);
-    const sourceKey = {
+    const sourceKey: EnvelopeSourceKey = {
       scopeType: group.scope.type,
       scopeId: group.scope.id,
       sourceKind: 'session_log',
       sourceId,
     };
-    const activeSnapshot = ledger.findActiveEnvelopeBySnapshot({ ...sourceKey, sourceLocator, sourceHash });
+    const snapshotKey: EnvelopeSnapshotKey = { ...sourceKey, sourceLocator, sourceHash };
+    const activeSnapshot = ledger.findActiveEnvelopeBySnapshot(snapshotKey);
     if (activeSnapshot !== undefined) continue; // An identical active snapshot is already persisted.
     const previous = ledger.getLatestEnvelopeForSource(sourceKey);
     if (previous !== undefined) ledger.markSourceEnvelopesStale(sourceKey, 'newer_snapshot', input.recordedAt);
     const envelopeId = host.newId('env');
-    const envelopeRow: EnvelopeRow = {
+    const envelopeRow = buildEnvelopeRow({
       id: envelopeId,
-      schema_version: MEMORY_ENVELOPE_SCHEMA_VERSION,
-      source_kind: 'session_log',
-      source_id: sourceId,
-      source_locator: sourceLocator,
-      source_hash: sourceHash,
-      previous_envelope_id: previous?.id ?? null,
-      recorded_at: input.recordedAt,
-      occurred_at: earliestOccurredAt(kept) ?? null,
-      valid_from: null,
-      valid_to: null,
-      source_trust: SESSION_LOG_SOURCE_TRUST,
+      sourceKind: 'session_log',
+      sourceId,
+      sourceLocator,
+      sourceHash,
+      previousEnvelopeId: previous?.id ?? null,
+      recordedAt: input.recordedAt,
+      occurredAt: earliestOccurredAt(kept) ?? null,
+      validFrom: null,
+      validTo: null,
+      sourceTrust: SESSION_LOG_SOURCE_TRUST,
       sensitivity: kept.some((item) => item.sensitivity === 'private') ? 'private' : 'normal',
-      scope_type: group.scope.type,
-      scope_id: group.scope.id,
-      retention_status: 'active',
-      stale: 0,
-      stale_reason: null,
+      scope: group.scope,
       completeness: 'complete',
-      flags_json: JSON.stringify([]),
-      derivation_json: JSON.stringify(derivation),
-      truncated: truncated ? 1 : 0,
-      created_at: input.recordedAt,
-      updated_at: input.recordedAt,
-    };
-    ledger.insertEnvelope(envelopeRow);
-    kept.forEach((item, ordinal) => {
-      const block: EnvelopeBlockRow = {
-        id: host.newId('blk'),
-        envelope_id: envelopeId,
-        ordinal,
-        content: item.content,
-        content_hash: item.contentHash,
-        locator: locators[ordinal] ?? item.locator,
-        language: null,
-        occurred_at: item.occurredAt,
-        valid_from: null,
-        valid_to: null,
-        source_trust: item.sourceTrust,
-        truncated: 0,
-        retention_status: 'active',
-        evidence_id: item.evidenceId,
-        created_at: input.recordedAt,
-      };
-      ledger.insertEnvelopeBlock(block);
+      flags: [],
+      derivation,
+      truncated,
+      createdAt: input.recordedAt,
     });
+    const blockRows = kept.map((item, ordinal) => buildEnvelopeBlockRow({
+      id: host.newId('blk'),
+      envelopeId,
+      ordinal,
+      content: item.content,
+      contentHash: item.contentHash,
+      locator: locators[ordinal] ?? item.locator,
+      language: null,
+      occurredAt: item.occurredAt,
+      validFrom: null,
+      validTo: null,
+      sourceTrust: item.sourceTrust,
+      truncated: false,
+      evidenceId: item.evidenceId,
+      createdAt: input.recordedAt,
+    }));
+    insertEnvelopeRecords(ledger, envelopeRow, blockRows);
   }
 }

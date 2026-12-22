@@ -8,6 +8,9 @@ import * as memoryPlugin from '../dist/index.js';
 import {
   cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, withEnv,
 } from '../test-support/harness.mjs';
+import {
+  assistantMessage, event, userMessage,
+} from '../test-support/envelope-fixtures.mjs';
 
 // Fixed acceptance fixture for spec #30 / ticket #36. Every step uses the public
 // ctx.copilotMemory service exposed by the real apply(ctx, config, runtimeOptions) host seam,
@@ -98,18 +101,6 @@ function envelopeInput(item, overrides = {}) {
     chunks: [{ content: item.content, locator: item.sourceLocator + '#chunk-0', language: 'zh-CN' }],
     ...overrides,
   };
-}
-
-function event(seq, type, data, extra = {}) {
-  return { seq, time: EVENT_BASE_MS + seq * 1_000, type, data, ...extra };
-}
-
-function userMessage(id, text, source = { kind: 'user' }) {
-  return { id, role: 'user', content: [{ type: 'text', text }], source };
-}
-
-function assistantMessage(id, blocks, source = { kind: 'model', provider: 'host-provider', model: 'host-model' }) {
-  return { id, role: 'assistant', content: blocks, source };
 }
 
 async function mountAcceptanceHost(clock, idGenerator, config = ACCEPT_CONFIG) {
