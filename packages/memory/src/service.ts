@@ -4,13 +4,19 @@ import {
   MEMORY_KINDS,
   MAX_MEMORY_CONTENT_CHARS,
   MEMORY_NOTICE,
-  MEMORY_SCOPE_TYPES,
   MEMORY_SENSITIVITIES,
+  MEMORY_SCOPE_TYPES,
   MEMORY_STATUSES,
   MemoryError,
   scopeLabel,
+  type AutoActivationDecision,
+  type CommitmentEvidenceInput,
+  type CommitmentProposal,
   type MemoryCaller,
   type MemoryEmbeddingProvider,
+  type MemoryAuditEntry,
+  type MemoryCorrectionInput,
+  type MemoryDerivation,
   type MemoryEvidenceRef,
   type MemoryFlags,
   type MemoryKind,
@@ -43,12 +49,22 @@ import {
   type RetrievalRebuildReport,
 } from './contracts.ts';
 import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow } from './ledger.ts';
+import {
+  GOVERNANCE_POLICY_ID,
+  GOVERNANCE_POLICY_VERSION,
+  UNCONTROLLED_POLICY_ID,
+  evaluateAutoActivation,
+  getPredicatePolicy,
+  listPredicatePolicies,
+  listPredicatePolicyVersions,
+} from './policy.ts';
+import type { PredicatePolicy } from './contracts.ts';
 import { RetrievalIndex, estimateTokens } from './retrieval.ts';
 import { MAX_GRAPH_DEPTH, RELATION_PATTERN, isEntityNodeId } from './graph-index.ts';
 
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
-const GENERATOR_VERSION = 'dsh-copilot-memory/tracer-1';
-const POLICY_VERSION = 'memory-policy/v1-tracer';
+const GENERATOR_VERSION = 'dsh-copilot-memory/governance-1';
+const POLICY_VERSION = GOVERNANCE_POLICY_VERSION;
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const SKILL_PROVIDER_NAME = 'copilot-memory-skills';
@@ -249,6 +265,40 @@ function normalizeStatus(value: string): MemoryStatus {
 
 function normalizeKind(value: string): MemoryKind {
   return isMemoryKind(value) ? value : 'fact';
+}
+
+function isMemorySensitivity(value: unknown): value is MemorySensitivity {
+  return typeof value === 'string' && (MEMORY_SENSITIVITIES as readonly string[]).includes(value);
+}
+
+function normalizeSensitivity(value: unknown): MemorySensitivity {
+  return isMemorySensitivity(value) ? value : 'normal';
+}
+
+function parseJsonRecord(value: string | null | undefined): Record<string, unknown> | undefined {
+  if (typeof value !== 'string' || value.length === 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // A malformed snapshot is not a read failure; the typed fields remain authoritative.
+  }
+  return undefined;
+}
+
+function optionalUnitInterval(value: unknown): number | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) return null;
+  return value;
+}
+
+function evidenceInputList(
+  input: CommitmentEvidenceInput | readonly CommitmentEvidenceInput[] | undefined,
+): readonly CommitmentEvidenceInput[] {
+  if (input === undefined) return [];
+  return Array.isArray(input) ? input as readonly CommitmentEvidenceInput[] : [input as CommitmentEvidenceInput];
 }
 
 function queryTerms(query: string): string[] {
@@ -465,6 +515,21 @@ export class MemoryService {
     return [...[...this.subagentRuns.values()].map((run) => ({ ...run })), ...this.subagentCompleted.map((run) => ({ ...run }))];
   }
 
+  /** Versioned controlled predicate policy registry (public contract, read-only). */
+  listPredicatePolicies(): readonly PredicatePolicy[] {
+    return listPredicatePolicies();
+  }
+
+  listPredicatePolicyVersions(predicate: string): readonly PredicatePolicy[] {
+    if (typeof predicate !== 'string' || predicate.length === 0) return [];
+    return listPredicatePolicyVersions(predicate);
+  }
+
+  getPredicatePolicy(predicate: string, version?: string): PredicatePolicy | undefined {
+    if (typeof predicate !== 'string' || predicate.length === 0) return undefined;
+    return getPredicatePolicy(predicate, version);
+  }
+
   // ---- commitments and evidence ----
 
   private evidenceRef(row: EvidenceRow | undefined): MemoryEvidenceRef | undefined {
@@ -479,6 +544,9 @@ export class MemoryService {
       recordedAt: row.recorded_at,
       occurredAt: row.occurred_at ?? undefined,
       excerpt: row.excerpt,
+      contentHash: row.content_hash,
+      sensitivity: normalizeSensitivity(row.sensitivity),
+      retentionStatus: row.retention_status,
     };
   }
 
@@ -492,6 +560,9 @@ export class MemoryService {
       policyVersion: row.policy_version,
       generatorVersion: row.generator_version,
       at: row.at,
+      policyId: row.policy_id ?? undefined,
+      decisionCode: row.decision_code ?? undefined,
+      details: parseJsonRecord(row.details_json),
     };
   }
 
@@ -513,6 +584,18 @@ export class MemoryService {
       userConfirmed: row.user_confirmed === 1,
     };
     const scope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
+    const linkedEvidence = ledger.listCommitmentEvidence(row.id)
+      .map((entry) => this.evidenceRef(entry))
+      .filter(isPresent);
+    const rawDerivation = parseJsonRecord(row.derivation_json);
+    const derivation: MemoryDerivation | undefined = rawDerivation === undefined ? undefined : {
+      origin: typeof rawDerivation.origin === 'string' ? rawDerivation.origin : 'unknown',
+      generatorVersion: typeof rawDerivation.generatorVersion === 'string'
+        ? rawDerivation.generatorVersion : row.generator_version,
+      premiseIds: Array.isArray(rawDerivation.premiseIds)
+        ? rawDerivation.premiseIds.filter((value): value is string => typeof value === 'string') : [],
+      inference: rawDerivation.inference === true,
+    };
     return {
       id: row.id,
       kind: normalizeKind(row.kind),
@@ -521,8 +604,8 @@ export class MemoryService {
       excerpt: row.excerpt,
       scope: { ...scope, label: scopeLabel(scope) },
       evidence: this.evidenceRef(evidenceRow),
+      evidenceRefs: linkedEvidence.length > 0 ? linkedEvidence : undefined,
       sourceTrust: row.source_trust,
-      sensitivity,
       confidence: row.confidence ?? undefined,
       entrenchment: row.entrenchment ?? undefined,
       salience: row.salience ?? undefined,
@@ -536,10 +619,55 @@ export class MemoryService {
       supersededById: row.superseded_by_id ?? undefined,
       reason: row.reason ?? undefined,
       policyVersion: row.policy_version,
+      policyId: row.policy_id ?? undefined,
+      predicate: row.predicate ?? undefined,
+      sensitivity: normalizeSensitivity(sensitivity ?? row.sensitivity),
+      retentionStatus: row.retention_status,
+      retentionPolicy: row.retention_policy ?? undefined,
+      derivation,
+      actionable: status === 'active' && !expired,
       generatorVersion: row.generator_version,
       flags,
       revisions: revisions === undefined ? undefined : revisions.map((entry) => this.revision(entry)),
     };
+  }
+
+  private appendRevision(
+    ledger: MemoryLedger,
+    row: CommitmentRow,
+    fromStatus: MemoryStatus | null,
+    toStatus: MemoryStatus,
+    reason: string,
+    actor: string,
+    at: string,
+    options: {
+      readonly policyVersion?: string | undefined;
+      readonly generatorVersion?: string | undefined;
+      readonly policyId?: string | undefined;
+      readonly decisionCode?: string | undefined;
+      readonly details?: Readonly<Record<string, unknown>> | undefined;
+    } = {},
+  ): void {
+    ledger.insertRevision({
+      commitment_id: row.id,
+      revision: ledger.listRevisions(row.id).length + 1,
+      from_status: fromStatus,
+      to_status: toStatus,
+      reason,
+      actor,
+      policy_version: options.policyVersion ?? row.policy_version,
+      generator_version: options.generatorVersion ?? row.generator_version,
+      at,
+      snapshot_json: JSON.stringify({
+        status: toStatus,
+        content: row.content,
+        scope: `${row.scope_type}:${row.scope_id}`,
+        ...(options.details ?? {}),
+      }),
+      policy_id: options.policyId ?? row.policy_id,
+      decision_code: options.decisionCode ?? null,
+      details_json: options.details === undefined ? null : JSON.stringify(options.details),
+    });
   }
 
   private createCommitment(input: {
@@ -551,11 +679,34 @@ export class MemoryService {
     readonly status: MemoryStatus;
     readonly reason: string;
     readonly now: string;
-    readonly userConfirmed?: boolean;
+    readonly userConfirmed?: boolean | undefined;
+    readonly predicate?: string | undefined;
+    readonly policyId?: string | undefined;
+    readonly policyVersion?: string | undefined;
+    readonly sensitivity?: MemorySensitivity | undefined;
+    readonly retentionStatus?: string | undefined;
+    readonly retentionPolicy?: string | undefined;
+    readonly derivation?: MemoryDerivation | undefined;
+    readonly confidence?: number | undefined;
+    readonly entrenchment?: number | undefined;
+    readonly salience?: number | undefined;
+    readonly validFrom?: string | undefined;
+    readonly validTo?: string | undefined;
+    readonly supersedesId?: string | undefined;
+    readonly extraEvidence?: readonly { readonly evidenceId: string; readonly relation: string }[] | undefined;
+    readonly actor?: string | undefined;
+    readonly decisionCode?: string | undefined;
+    readonly details?: Readonly<Record<string, unknown>> | undefined;
   }): CommitmentRow {
     const ledger = this.requireLedger();
     const content = boundedText(input.content, this.config.maxExcerptChars);
     const excerpt = boundedText(content, Math.min(this.config.maxExcerptChars, 240));
+    const derivation: MemoryDerivation = input.derivation ?? {
+      origin: 'system',
+      generatorVersion: GENERATOR_VERSION,
+      premiseIds: [],
+      inference: false,
+    };
     const row: CommitmentRow = {
       id: `mem_${randomUUID()}`,
       kind: input.kind,
@@ -567,34 +718,39 @@ export class MemoryService {
       content_hash: hashText(content),
       evidence_id: input.evidenceId,
       source_trust: input.sourceTrust,
-      policy_version: POLICY_VERSION,
-      generator_version: GENERATOR_VERSION,
-      confidence: null,
-      entrenchment: null,
-      salience: null,
+      policy_version: input.policyVersion ?? POLICY_VERSION,
+      generator_version: derivation.generatorVersion || GENERATOR_VERSION,
+      confidence: input.confidence ?? null,
+      entrenchment: input.entrenchment ?? null,
+      salience: input.salience ?? null,
       user_confirmed: input.userConfirmed === true ? 1 : 0,
-      valid_from: input.now,
-      valid_to: null,
+      valid_from: input.validFrom ?? input.now,
+      valid_to: input.validTo ?? null,
       asserted_at: input.now,
       recorded_at: input.now,
       updated_at: input.now,
-      supersedes_id: null,
+      supersedes_id: input.supersedesId ?? null,
       superseded_by_id: null,
       reason: input.reason,
+      predicate: input.predicate ?? null,
+      policy_id: input.policyId ?? GOVERNANCE_POLICY_ID,
+      sensitivity: input.sensitivity ?? 'normal',
+      retention_status: input.retentionStatus ?? 'active',
+      retention_policy: input.retentionPolicy ?? null,
+      derivation_json: JSON.stringify(derivation),
     };
     ledger.insertCommitment(row);
     this.retrieval?.indexCommitment(row);
-    ledger.insertRevision({
-      commitment_id: row.id,
-      revision: 1,
-      from_status: null,
-      to_status: row.status,
-      reason: input.reason,
-      actor: 'system',
-      policy_version: row.policy_version,
-      generator_version: row.generator_version,
-      at: input.now,
-      snapshot_json: JSON.stringify({ status: row.status, content: row.content, scope: `${row.scope_type}:${row.scope_id}` }),
+    ledger.insertCommitmentEvidence(row.id, input.evidenceId, 'primary', input.now);
+    for (const link of input.extraEvidence ?? []) {
+      if (link.evidenceId !== input.evidenceId) {
+        ledger.insertCommitmentEvidence(row.id, link.evidenceId, link.relation, input.now);
+      }
+    }
+    this.appendRevision(ledger, row, null, input.status, input.reason, input.actor ?? 'system', input.now, {
+      policyId: row.policy_id ?? undefined,
+      decisionCode: input.decisionCode,
+      details: input.details,
     });
     return row;
   }
@@ -632,6 +788,253 @@ export class MemoryService {
       conflictingScopes: [...new Set(conflicts.map((row) => `${row.scope_type}:${row.scope_id}`))].sort(),
       resolution,
     };
+  }
+
+  /**
+   * Policy-gated proposal path. Defaults to a candidate; only an explicit attemptAutoActivate with a
+   * controlled predicate, direct-user origin/trust, normal sensitivity and linked evidence may become
+   * active. A blocked attempt is still stored as a candidate with its reasons and audit revision.
+   */
+  async proposeCommitment(input: CommitmentProposal, caller: MemoryCaller): Promise<RememberResult> {
+    const content = typeof input?.content === 'string' ? input.content.trim() : '';
+    const kind = input?.kind;
+    if (content.length === 0) {
+      return { accepted: false, reason: 'content must be a non-empty string', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (!isMemoryKind(kind)) {
+      return { accepted: false, reason: 'kind must be one of fact, decision, preference, constraint', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (typeof caller?.userId !== 'string' || caller.userId.length === 0) {
+      throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'caller identity is required for a memory write');
+    }
+    const sensitivity = input.sensitivity === undefined ? 'normal' : input.sensitivity;
+    if (!isMemorySensitivity(sensitivity)) {
+      return { accepted: false, reason: 'sensitivity must be one of normal, private, secret', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (sensitivity === 'secret' || containsSecretLikeText(content)) {
+      return { accepted: false, reason: 'content is secret or looks like a credential and is not stored', code: 'MEMORY_CONTENT_BLOCKED' };
+    }
+    const confidence = optionalUnitInterval(input.confidence);
+    const entrenchment = optionalUnitInterval(input.entrenchment);
+    const salience = optionalUnitInterval(input.salience);
+    if (confidence === null || entrenchment === null || salience === null) {
+      return { accepted: false, reason: 'confidence, entrenchment and salience must each be a number between 0 and 1', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (input.validFrom !== undefined && Number.isNaN(Date.parse(input.validFrom))) {
+      return { accepted: false, reason: 'validFrom must be an ISO timestamp', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (input.validTo !== undefined && Number.isNaN(Date.parse(input.validTo))) {
+      return { accepted: false, reason: 'validTo must be an ISO timestamp', code: 'MEMORY_INVALID_INPUT' };
+    }
+    if (input.validFrom !== undefined && input.validTo !== undefined
+      && Date.parse(input.validFrom) > Date.parse(input.validTo)) {
+      return { accepted: false, reason: 'validFrom must not be after validTo', code: 'MEMORY_INVALID_INPUT' };
+    }
+    let scope: MemoryScope;
+    try {
+      scope = resolveRequestedScope(input.scope, caller);
+    } catch (error) {
+      if (error instanceof MemoryError) return { accepted: false, reason: error.message, code: error.code };
+      throw error;
+    }
+    const ledger = this.requireLedger();
+    const bounded = boundedText(content, this.config.maxExcerptChars);
+    const origin = typeof input.origin === 'string' && input.origin.trim().length > 0
+      ? input.origin.trim() : 'model_inference';
+    const sourceTrust = typeof input.sourceTrust === 'string' && input.sourceTrust.trim().length > 0
+      ? input.sourceTrust.trim() : (origin === 'user_direct' ? 'user_direct' : 'model_submitted');
+    const evidenceInputs = evidenceInputList(input.evidence);
+    const evidencePlan: {
+      readonly existing?: EvidenceRow;
+      readonly input: CommitmentEvidenceInput;
+      readonly excerpt?: string;
+      readonly sensitivity?: MemorySensitivity;
+    }[] = [];
+    for (const evidenceInput of evidenceInputs) {
+      if (evidenceInput === null || typeof evidenceInput !== 'object') {
+        return { accepted: false, reason: 'evidence must be an object or array of objects', code: 'MEMORY_INVALID_INPUT' };
+      }
+      if (typeof evidenceInput.id === 'string' && evidenceInput.id.length > 0) {
+        const existing = ledger.getEvidence(evidenceInput.id);
+        if (existing === undefined) {
+          return { accepted: false, reason: 'referenced evidence was not found', code: 'MEMORY_NOT_FOUND' };
+        }
+        if (`${existing.scope_type}:${existing.scope_id}` !== scopeLabel(scope)) {
+          return { accepted: false, reason: 'referenced evidence is not in the requested scope', code: 'MEMORY_SCOPE_INVALID' };
+        }
+        if (normalizeSensitivity(existing.sensitivity) === 'secret' || containsSecretLikeText(existing.excerpt)) {
+          return { accepted: false, reason: 'referenced evidence is secret and cannot be linked', code: 'MEMORY_CONTENT_BLOCKED' };
+        }
+        evidencePlan.push({ existing, input: evidenceInput });
+        continue;
+      }
+      const excerpt = typeof evidenceInput.excerpt === 'string' && evidenceInput.excerpt.trim().length > 0
+        ? evidenceInput.excerpt.trim() : bounded;
+      const evidenceSensitivity = evidenceInput.sensitivity === undefined ? sensitivity : evidenceInput.sensitivity;
+      if (!isMemorySensitivity(evidenceSensitivity)) {
+        return { accepted: false, reason: 'evidence sensitivity must be one of normal, private, secret', code: 'MEMORY_INVALID_INPUT' };
+      }
+      if (evidenceSensitivity === 'secret' || containsSecretLikeText(excerpt)) {
+        return { accepted: false, reason: 'evidence is secret or looks like a credential and is not stored', code: 'MEMORY_CONTENT_BLOCKED' };
+      }
+      evidencePlan.push({ input: evidenceInput, excerpt, sensitivity: evidenceSensitivity });
+    }
+    const predicate = typeof input.predicate === 'string' && input.predicate.trim().length > 0
+      ? input.predicate.trim() : undefined;
+    const policy: PredicatePolicy | undefined = predicate === undefined
+      ? undefined : getPredicatePolicy(predicate, input.policyVersion);
+    const evidenceTrusts = evidencePlan.map((entry) => entry.existing?.source_trust ?? entry.input.sourceTrust ?? sourceTrust);
+    let decision: AutoActivationDecision;
+    if (input.attemptAutoActivate === true) {
+      decision = evaluateAutoActivation({
+        predicate,
+        policyVersion: input.policyVersion,
+        kind,
+        content: bounded,
+        origin,
+        sourceTrust,
+        sensitivity,
+        evidenceCount: evidencePlan.length,
+        evidenceTrusts,
+      });
+    } else {
+      decision = {
+        requested: false,
+        outcome: 'not_requested',
+        activated: false,
+        reason: 'auto activation was not requested',
+        reasons: [],
+        predicate,
+        policyVersion: policy?.version,
+      };
+    }
+    const conflict = this.findCrossScopeConflict(ledger, kind, bounded, scope, visibleScopeKeys(caller), 'stored_as_disputed');
+    if (conflict !== undefined && decision.activated) {
+      decision = {
+        requested: true,
+        outcome: 'blocked',
+        activated: false,
+        code: 'MEMORY_AUTO_ACTIVATION_BLOCKED',
+        reason: 'cross_scope_conflict',
+        reasons: [{ code: 'cross_scope_conflict', message: conflict.reason }],
+        predicate,
+        policyVersion: policy?.version,
+      };
+    }
+    const status: MemoryStatus = conflict !== undefined ? 'disputed' : decision.activated ? 'active' : 'candidate';
+    const userReason = typeof input.reason === 'string' && input.reason.trim().length > 0
+      ? boundedText(input.reason, 200) : undefined;
+    const reason = conflict !== undefined
+      ? 'cross_scope_conflict'
+      : decision.activated
+        ? decision.reason
+        : decision.requested
+          ? `auto_activation_blocked:${decision.reasons.map((entry) => entry.code).join(',')}`
+          : (userReason ?? 'proposal_candidate');
+    const policyVersion = policy?.version ?? (predicate === undefined ? POLICY_VERSION : GOVERNANCE_POLICY_VERSION);
+    const policyId = policy?.predicate ?? (predicate === undefined ? GOVERNANCE_POLICY_ID : UNCONTROLLED_POLICY_ID);
+    const retentionPolicy = policy?.retentionPolicy ?? 'indefinite';
+    const derivation: MemoryDerivation = {
+      origin: typeof input.derivation?.origin === 'string' ? input.derivation.origin : origin,
+      generatorVersion: typeof input.derivation?.generatorVersion === 'string'
+        ? input.derivation.generatorVersion : GENERATOR_VERSION,
+      premiseIds: Array.isArray(input.derivation?.premiseIds)
+        ? input.derivation.premiseIds.filter((value): value is string => typeof value === 'string') : [],
+      inference: input.derivation?.inference === true || origin === 'model_inference',
+    };
+    const now = nowIso(this.clock);
+    let recordId = '';
+    ledger.transaction(() => {
+      const evidenceIds: string[] = [];
+      for (const entry of evidencePlan) {
+        if (entry.existing !== undefined) {
+          evidenceIds.push(entry.existing.id);
+          continue;
+        }
+        const evidenceId = `ev_${randomUUID()}`;
+        const excerpt = boundedText(entry.excerpt ?? bounded, this.config.maxExcerptChars);
+        ledger.insertEvidence({
+          id: evidenceId,
+          scope_type: scope.type,
+          scope_id: scope.id,
+          source_kind: typeof entry.input.sourceKind === 'string' && entry.input.sourceKind.length > 0
+            ? entry.input.sourceKind : 'proposal_evidence',
+          source_session_id: caller.sessionId ?? null,
+          source_event_seq: null,
+          source_message_id: null,
+          source_ref: typeof entry.input.sourceRef === 'string' && entry.input.sourceRef.length > 0
+            ? entry.input.sourceRef : `proposal:${caller.sessionId ?? caller.userId}#${evidenceId}`,
+          excerpt,
+          content_hash: hashText(excerpt),
+          occurred_at: entry.input.occurredAt ?? null,
+          recorded_at: now,
+          source_trust: typeof entry.input.sourceTrust === 'string' && entry.input.sourceTrust.length > 0
+            ? entry.input.sourceTrust : sourceTrust,
+          sensitivity: entry.sensitivity ?? sensitivity,
+          retention_status: typeof entry.input.retentionStatus === 'string' && entry.input.retentionStatus.length > 0
+            ? entry.input.retentionStatus : 'active',
+          created_at: now,
+        });
+        evidenceIds.push(evidenceId);
+      }
+      let primaryEvidenceId = evidenceIds[0];
+      if (primaryEvidenceId === undefined) {
+        primaryEvidenceId = `ev_${randomUUID()}`;
+        ledger.insertEvidence({
+          id: primaryEvidenceId,
+          scope_type: scope.type,
+          scope_id: scope.id,
+          source_kind: 'proposal_claim',
+          source_session_id: caller.sessionId ?? null,
+          source_event_seq: null,
+          source_message_id: null,
+          source_ref: `proposal:${caller.sessionId ?? caller.userId}#${primaryEvidenceId}`,
+          excerpt: bounded,
+          content_hash: hashText(bounded),
+          occurred_at: null,
+          recorded_at: now,
+          source_trust: sourceTrust,
+          sensitivity,
+          retention_status: 'active',
+          created_at: now,
+        });
+      }
+      const extraEvidence = evidenceIds.slice(1).map((evidenceId) => ({ evidenceId, relation: 'supporting' }));
+      const row = this.createCommitment({
+        kind,
+        content: bounded,
+        scope,
+        evidenceId: primaryEvidenceId,
+        sourceTrust,
+        status,
+        reason,
+        now,
+        predicate,
+        policyId,
+        policyVersion,
+        sensitivity,
+        retentionStatus: 'active',
+        retentionPolicy,
+        derivation,
+        confidence,
+        entrenchment,
+        salience,
+        validFrom: input.validFrom,
+        validTo: input.validTo,
+        extraEvidence,
+        decisionCode: decision.requested
+          ? (decision.activated ? 'auto_activated' : 'auto_activation_blocked') : undefined,
+        details: { activation: decision, conflict: conflict === undefined ? null : conflict.code },
+      });
+      recordId = row.id;
+    });
+    const row = ledger.getCommitment(recordId);
+    if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory proposal was not persisted');
+    const record = this.toRecord(ledger, row, ledger.listRevisions(row.id));
+    if (conflict !== undefined) {
+      return { accepted: true, record, code: 'MEMORY_SCOPE_CONFLICT', reason: conflict.reason, conflict, activation: decision };
+    }
+    return { accepted: true, record, activation: decision };
   }
 
   async rememberCandidate(input: RememberInput, caller: MemoryCaller): Promise<RememberResult> {
@@ -931,17 +1334,10 @@ export class MemoryService {
         const now = nowIso(this.clock);
         ledger.transaction(() => {
           ledger.updateCommitmentStatus(row.id, 'disputed', now, false);
-          ledger.insertRevision({
-            commitment_id: row.id,
-            revision: ledger.listRevisions(row.id).length + 1,
-            from_status: current,
-            to_status: 'disputed',
-            reason: 'cross_scope_conflict_on_confirm',
-            actor: 'system',
-            policy_version: row.policy_version,
-            generator_version: row.generator_version,
-            at: now,
-            snapshot_json: JSON.stringify({ status: 'disputed', content: row.content, scope: `${row.scope_type}:${row.scope_id}` }),
+          this.appendRevision(ledger, row, current, 'disputed', 'cross_scope_conflict_on_confirm', 'system', now, {
+            policyId: row.policy_id ?? undefined,
+            decisionCode: 'cross_scope_conflict_on_confirm',
+            details: { conflictingIds: conflict.conflictingIds, conflictingScopes: conflict.conflictingScopes },
           });
         });
       }
@@ -951,17 +1347,9 @@ export class MemoryService {
     const safeReason = boundedText(reason, 200) || 'user_confirmed';
     ledger.transaction(() => {
       ledger.updateCommitmentStatus(row.id, 'active', now, true);
-      ledger.insertRevision({
-        commitment_id: row.id,
-        revision: ledger.listRevisions(row.id).length + 1,
-        from_status: current,
-        to_status: 'active',
-        reason: safeReason,
-        actor: 'user',
-        policy_version: row.policy_version,
-        generator_version: row.generator_version,
-        at: now,
-        snapshot_json: JSON.stringify({ status: 'active', content: row.content, scope: `${row.scope_type}:${row.scope_id}` }),
+      this.appendRevision(ledger, row, current, 'active', safeReason, 'user', now, {
+        policyId: row.policy_id ?? undefined,
+        decisionCode: 'user_confirmed',
       });
     });
     const updated = ledger.getCommitment(row.id);
@@ -993,6 +1381,391 @@ export class MemoryService {
       return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
     }
     return this.applyConfirm(ledger, row, reason, visibleScopeKeys(caller));
+  }
+
+  private applyReject(ledger: MemoryLedger, row: CommitmentRow, reason: string, actor = 'user'): MemoryMutationResult {
+    const current = normalizeStatus(row.status);
+    if (current === 'rejected') {
+      return { ok: true, record: this.toRecord(ledger, row, ledger.listRevisions(row.id)) };
+    }
+    if (current !== 'candidate' && current !== 'disputed') {
+      return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: `cannot reject a ${current} memory` };
+    }
+    const now = nowIso(this.clock);
+    const safeReason = boundedText(reason, 200) || 'user_rejected';
+    ledger.transaction(() => {
+      ledger.updateCommitmentStatus(row.id, 'rejected', now, false);
+      this.appendRevision(ledger, row, current, 'rejected', safeReason, actor, now, {
+        policyId: row.policy_id ?? undefined,
+        decisionCode: 'user_rejected',
+      });
+    });
+    const updated = ledger.getCommitment(row.id);
+    if (updated === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory disappeared after rejection');
+    return { ok: true, record: this.toRecord(ledger, updated, ledger.listRevisions(updated.id)) };
+  }
+
+  async reject(
+    id: string,
+    reason: string,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+  ): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    let scopeKeys: Set<string>;
+    try {
+      scopeKeys = new Set(resolveScopeFilter(scope, caller).map(scopeLabel));
+    } catch (error) {
+      if (error instanceof MemoryError) return { ok: false, code: error.code, reason: error.message };
+      throw error;
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    const rowKey = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) {
+      return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    }
+    return this.applyReject(ledger, row, reason);
+  }
+
+  private applyTerminalTransition(
+    ledger: MemoryLedger,
+    row: CommitmentRow,
+    target: 'retracted' | 'archived',
+    reason: string,
+  ): MemoryMutationResult {
+    const current = normalizeStatus(row.status);
+    const allowedFrom: readonly MemoryStatus[] = target === 'retracted'
+      ? ['candidate', 'active', 'disputed', 'retracted']
+      : ['candidate', 'active', 'disputed', 'superseded', 'retracted', 'archived'];
+    if (!allowedFrom.includes(current)) {
+      return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: `cannot ${target === 'retracted' ? 'retract' : 'archive'} a ${current} memory` };
+    }
+    if (current === target) {
+      return { ok: true, record: this.toRecord(ledger, row, ledger.listRevisions(row.id)) };
+    }
+    const now = nowIso(this.clock);
+    const safeReason = boundedText(reason, 200) || `user_${target}`;
+    ledger.transaction(() => {
+      ledger.updateCommitmentStatus(row.id, target, now, row.user_confirmed === 1);
+      this.appendRevision(ledger, row, current, target, safeReason, 'user', now, {
+        policyId: row.policy_id ?? undefined,
+        decisionCode: target === 'retracted' ? 'user_retracted' : 'user_archived',
+      });
+    });
+    const updated = ledger.getCommitment(row.id);
+    if (updated === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', `memory disappeared after ${target}`);
+    return { ok: true, record: this.toRecord(ledger, updated, ledger.listRevisions(updated.id)) };
+  }
+
+  private async transitionScoped(
+    id: string,
+    reason: string,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+    target: 'retracted' | 'archived',
+  ): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    let scopeKeys: Set<string>;
+    try {
+      scopeKeys = new Set(resolveScopeFilter(scope, caller).map(scopeLabel));
+    } catch (error) {
+      if (error instanceof MemoryError) return { ok: false, code: error.code, reason: error.message };
+      throw error;
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    const rowKey = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) {
+      return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    }
+    return this.applyTerminalTransition(ledger, row, target, reason);
+  }
+
+  /** Withdraw trust in a commitment (distinct from rejection, archival and deletion). */
+  async retract(
+    id: string,
+    reason: string,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+  ): Promise<MemoryMutationResult> {
+    return this.transitionScoped(id, reason, caller, scope, 'retracted');
+  }
+
+  /** Archive a commitment so it is no longer current, keeping its history readable. */
+  async archive(
+    id: string,
+    reason: string,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+  ): Promise<MemoryMutationResult> {
+    return this.transitionScoped(id, reason, caller, scope, 'archived');
+  }
+
+  /** Read the immutable state-transition audit, optionally following the supersedes chain. */
+  async getAudit(
+    id: string,
+    caller: MemoryCaller,
+    options: { readonly scope: MemoryScopeFilter; readonly includeChain?: boolean | undefined },
+  ): Promise<readonly MemoryAuditEntry[] | undefined> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'memory id must be a non-empty bounded string');
+    }
+    if (options === null || options === undefined || typeof options !== 'object') {
+      throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for this memory read');
+    }
+    const requestedScopes = resolveScopeFilter(options.scope, caller);
+    const scopeKeys = new Set(requestedScopes.map(scopeLabel));
+    const visible = visibleScopeKeys(caller);
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return undefined;
+    const inScope = (entry: CommitmentRow): boolean => {
+      const key = `${entry.scope_type}:${entry.scope_id}`;
+      return scopeKeys.has(key) && visible.has(key);
+    };
+    if (!inScope(row)) return undefined;
+    const chain: CommitmentRow[] = [row];
+    const seen = new Set<string>([row.id]);
+    if (options.includeChain === true) {
+      let cursor: CommitmentRow = row;
+      while (cursor.supersedes_id !== null) {
+        const previous = ledger.getCommitment(cursor.supersedes_id);
+        if (previous === undefined || seen.has(previous.id) || !inScope(previous)) break;
+        seen.add(previous.id);
+        chain.unshift(previous);
+        cursor = previous;
+      }
+      cursor = row;
+      while (cursor.superseded_by_id !== null) {
+        const next = ledger.getCommitment(cursor.superseded_by_id);
+        if (next === undefined || seen.has(next.id) || !inScope(next)) break;
+        seen.add(next.id);
+        chain.push(next);
+        cursor = next;
+      }
+    }
+    const entries: MemoryAuditEntry[] = [];
+    for (const item of chain) {
+      for (const revision of ledger.listRevisions(item.id)) {
+        entries.push({ commitmentId: item.id, ...this.revision(revision) });
+      }
+    }
+    return entries;
+  }
+
+  /** Read one append-only evidence row within the caller's visible scope. */
+  async getEvidence(
+    evidenceId: string,
+    caller: MemoryCaller,
+    options: { readonly scope: MemoryScopeFilter },
+  ): Promise<MemoryEvidenceRef | undefined> {
+    if (typeof evidenceId !== 'string' || evidenceId.length === 0 || evidenceId.length > 128) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'evidence id must be a non-empty bounded string');
+    }
+    if (options === null || options === undefined || typeof options !== 'object') {
+      throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope is required for this memory read');
+    }
+    const scopeKeys = new Set(resolveScopeFilter(options.scope, caller).map(scopeLabel));
+    const ledger = this.requireLedger();
+    const row = ledger.getEvidence(evidenceId);
+    if (row === undefined) return undefined;
+    const key = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(key) || !visibleScopeKeys(caller).has(key)) return undefined;
+    return this.evidenceRef(row);
+  }
+
+  /**
+   * User correction: create a new active commitment in the same scope, link it to the prior evidence
+   * and mark the old record superseded. The old row/content/evidence are never physically rewritten.
+   */
+  async correct(
+    id: string,
+    correction: MemoryCorrectionInput,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+  ): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    if (correction === null || correction === undefined || typeof correction !== 'object'
+      || typeof correction.content !== 'string' || correction.content.trim().length === 0) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'correction content must be a non-empty string' };
+    }
+    let scopeKeys: Set<string>;
+    try {
+      scopeKeys = new Set(resolveScopeFilter(scope, caller).map(scopeLabel));
+    } catch (error) {
+      if (error instanceof MemoryError) return { ok: false, code: error.code, reason: error.message };
+      throw error;
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    const rowKey = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) {
+      return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    }
+    const current = normalizeStatus(row.status);
+    if (current !== 'candidate' && current !== 'active' && current !== 'disputed') {
+      return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: `cannot correct a ${current} memory` };
+    }
+    const content = boundedText(correction.content.trim(), this.config.maxExcerptChars);
+    if (content.length === 0) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'correction content must be a non-empty string' };
+    }
+    if (content === row.content) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'correction content must differ from the current content' };
+    }
+    if (containsSecretLikeText(correction.content)) {
+      return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'correction looks like a credential or secret and is not stored' };
+    }
+    const sensitivity = correction.sensitivity === undefined
+      ? normalizeSensitivity(row.sensitivity) : correction.sensitivity;
+    if (!isMemorySensitivity(sensitivity)) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'sensitivity must be one of normal, private, secret' };
+    }
+    if (sensitivity === 'secret') {
+      return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'secret corrections are not stored' };
+    }
+    const kind = correction.kind === undefined ? normalizeKind(row.kind) : correction.kind;
+    if (!isMemoryKind(kind)) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'kind must be one of fact, decision, preference, constraint' };
+    }
+    const confidence = optionalUnitInterval(correction.confidence);
+    const entrenchment = optionalUnitInterval(correction.entrenchment);
+    const salience = optionalUnitInterval(correction.salience);
+    if (confidence === null || entrenchment === null || salience === null) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'confidence, entrenchment and salience must each be a number between 0 and 1' };
+    }
+    const predicate = correction.predicate ?? row.predicate ?? undefined;
+    const policy = predicate === undefined ? undefined : getPredicatePolicy(predicate, correction.policyVersion);
+    const policyVersion = policy?.version ?? correction.policyVersion ?? row.policy_version;
+    const policyId = policy?.predicate ?? row.policy_id ?? GOVERNANCE_POLICY_ID;
+    const retentionPolicy = policy?.retentionPolicy ?? row.retention_policy ?? undefined;
+    const safeReason = boundedText(
+      typeof correction.reason === 'string' && correction.reason.trim().length > 0 ? correction.reason : 'user_correction',
+      200,
+    );
+    const sourceTrust = typeof correction.sourceTrust === 'string' && correction.sourceTrust.length > 0
+      ? correction.sourceTrust : 'user_direct';
+    const now = nowIso(this.clock);
+    const priorEvidence = ledger.listCommitmentEvidence(row.id);
+    const evidenceInput = correction.evidence;
+    let referencedEvidenceId: string | undefined;
+    if (evidenceInput?.id !== undefined) {
+      const existing = ledger.getEvidence(evidenceInput.id);
+      if (existing === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'referenced evidence was not found' };
+      if (`${existing.scope_type}:${existing.scope_id}` !== rowKey) {
+        return { ok: false, code: 'MEMORY_SCOPE_INVALID', reason: 'referenced evidence is not in the requested scope' };
+      }
+      if (normalizeSensitivity(existing.sensitivity) === 'secret' || containsSecretLikeText(existing.excerpt)) {
+        return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'referenced evidence is secret and cannot be linked' };
+      }
+      referencedEvidenceId = existing.id;
+    }
+    const evidenceExcerpt = typeof evidenceInput?.excerpt === 'string' && evidenceInput.excerpt.trim().length > 0
+      ? evidenceInput.excerpt.trim() : content;
+    if (containsSecretLikeText(evidenceExcerpt)) {
+      return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'correction evidence looks like a credential or secret and is not stored' };
+    }
+    const evidenceSensitivity = evidenceInput?.sensitivity === undefined
+      ? sensitivity : evidenceInput.sensitivity;
+    if (!isMemorySensitivity(evidenceSensitivity)) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'evidence sensitivity must be one of normal, private, secret' };
+    }
+    if (evidenceSensitivity === 'secret') {
+      return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'secret correction evidence is not stored' };
+    }
+    const targetScope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
+    let newRecordId = '';
+    ledger.transaction(() => {
+      let newEvidenceId = referencedEvidenceId;
+      if (newEvidenceId === undefined) {
+        newEvidenceId = `ev_${randomUUID()}`;
+        const excerpt = boundedText(evidenceExcerpt, this.config.maxExcerptChars);
+        ledger.insertEvidence({
+          id: newEvidenceId,
+          scope_type: targetScope.type,
+          scope_id: targetScope.id,
+          source_kind: typeof evidenceInput?.sourceKind === 'string' && evidenceInput.sourceKind.length > 0
+            ? evidenceInput.sourceKind : 'user_correction',
+          source_session_id: caller.sessionId ?? null,
+          source_event_seq: null,
+          source_message_id: null,
+          source_ref: typeof evidenceInput?.sourceRef === 'string' && evidenceInput.sourceRef.length > 0
+            ? evidenceInput.sourceRef : `correction:${row.id}#${newEvidenceId}`,
+          excerpt,
+          content_hash: hashText(excerpt),
+          occurred_at: evidenceInput?.occurredAt ?? null,
+          recorded_at: now,
+          source_trust: typeof evidenceInput?.sourceTrust === 'string' && evidenceInput.sourceTrust.length > 0
+            ? evidenceInput.sourceTrust : sourceTrust,
+          sensitivity: evidenceSensitivity,
+          retention_status: typeof evidenceInput?.retentionStatus === 'string' && evidenceInput.retentionStatus.length > 0
+            ? evidenceInput.retentionStatus : 'active',
+          created_at: now,
+        });
+      }
+      const extraEvidence = priorEvidence
+        .filter((entry) => entry.id !== newEvidenceId)
+        .map((entry) => ({ evidenceId: entry.id, relation: 'prior' }));
+      const newRow = this.createCommitment({
+        kind,
+        content,
+        scope: targetScope,
+        evidenceId: newEvidenceId,
+        sourceTrust,
+        status: 'active',
+        reason: safeReason,
+        now,
+        userConfirmed: true,
+        predicate,
+        policyId,
+        policyVersion,
+        sensitivity,
+        retentionStatus: 'active',
+        retentionPolicy,
+        derivation: {
+          origin: 'user_correction',
+          generatorVersion: typeof correction.generatorVersion === 'string' && correction.generatorVersion.length > 0
+            ? correction.generatorVersion : GENERATOR_VERSION,
+          premiseIds: [row.id],
+          inference: false,
+        },
+        confidence: confidence ?? (row.confidence ?? undefined),
+        entrenchment: entrenchment ?? (row.entrenchment ?? undefined),
+        salience: salience ?? (row.salience ?? undefined),
+        supersedesId: row.id,
+        extraEvidence,
+        actor: 'user',
+        decisionCode: 'user_correction',
+        details: { supersedesId: row.id, previousStatus: current, reason: safeReason },
+      });
+      ledger.markCommitmentSuperseded(row.id, newRow.id, now);
+      this.appendRevision(ledger, row, current, 'superseded', `corrected_by_user: ${safeReason}`, 'user', now, {
+        policyId: row.policy_id ?? undefined,
+        decisionCode: 'user_correction',
+        details: { supersededBy: newRow.id, reason: safeReason },
+      });
+      newRecordId = newRow.id;
+    });
+    const newRow = ledger.getCommitment(newRecordId);
+    const oldRow = ledger.getCommitment(row.id);
+    if (newRow === undefined || oldRow === undefined) {
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory correction was not persisted');
+    }
+    return {
+      ok: true,
+      record: this.toRecord(ledger, newRow, ledger.listRevisions(newRow.id)),
+      previousRecord: this.toRecord(ledger, oldRow, ledger.listRevisions(oldRow.id)),
+    };
   }
 
   /** Rebuild the derived FTS5, vector and graph indexes from the authoritative ledger. */
@@ -1189,7 +1962,30 @@ export class MemoryService {
   async listForOwnerConsole(limit = 50): Promise<readonly MemoryRecord[]> {
     const ledger = this.requireLedger();
     const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 50;
-    return ledger.listCommitments().slice(0, bounded).map((row) => this.toRecord(ledger, row));
+    return ledger.listCommitments().slice(0, bounded)
+      .map((row) => this.toRecord(ledger, row, ledger.listRevisions(row.id)));
+  }
+
+  /** Trusted local owner review queue: candidates and disputed records, with audit revisions. */
+  async listReviewQueueForOwnerConsole(limit = 50): Promise<readonly MemoryRecord[]> {
+    const ledger = this.requireLedger();
+    const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 50;
+    return ledger.listCommitments()
+      .filter((row) => {
+        const status = normalizeStatus(row.status);
+        return status === 'candidate' || status === 'disputed';
+      })
+      .slice(0, bounded)
+      .map((row) => this.toRecord(ledger, row, ledger.listRevisions(row.id)));
+  }
+
+  /** Trusted local owner detail read with its immutable revision history. */
+  async getMemoryForOwnerConsole(id: string): Promise<MemoryRecord | undefined> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) return undefined;
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return undefined;
+    return this.toRecord(ledger, row, ledger.listRevisions(row.id));
   }
 
   /** Trusted local owner console confirmation (Settings page); model callers use scoped confirm. */
@@ -1202,6 +1998,37 @@ export class MemoryService {
     if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
     const allKeys = new Set(ledger.listCommitments().map((entry) => `${entry.scope_type}:${entry.scope_id}`));
     return this.applyConfirm(ledger, row, reason, allKeys);
+  }
+
+  private ownerCallerForRow(row: CommitmentRow): MemoryCaller {
+    return {
+      userId: row.scope_type === 'user' ? row.scope_id : 'owner',
+      ...(row.scope_type === 'project' ? { projectId: row.scope_id } : {}),
+      ...(row.scope_type === 'session' ? { sessionId: row.scope_id } : {}),
+      ...(row.scope_type === 'task' ? { taskId: row.scope_id } : {}),
+    };
+  }
+
+  /** Trusted local owner console rejection (Settings page); model callers use scoped reject. */
+  async rejectForOwnerConsole(id: string, reason = 'user_rejected'): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    return this.applyReject(ledger, row, reason);
+  }
+
+  /** Trusted local owner console correction (Settings page); model callers use scoped correct. */
+  async correctForOwnerConsole(id: string, content: string, reason = 'user_correction'): Promise<MemoryMutationResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found' };
+    return this.correct(id, { content, reason }, this.ownerCallerForRow(row), normalizeScopeType(row.scope_type));
   }
 
   // ---- memory skills (provider surface; promotion UI arrives in a later ticket) ----
@@ -1286,6 +2113,20 @@ export class MemoryService {
       readonly messageId: string;
       readonly eventTime: number;
       readonly sourceTrust: string;
+      readonly predicate?: string | undefined;
+      readonly policyVersion?: string | undefined;
+      readonly origin?: string | undefined;
+      readonly sensitivity?: MemorySensitivity | undefined;
+      readonly attemptAutoActivate?: boolean | undefined;
+      readonly derivation?: {
+        readonly origin?: string | undefined;
+        readonly generatorVersion?: string | undefined;
+        readonly premiseIds?: readonly string[] | undefined;
+        readonly inference?: boolean | undefined;
+      } | undefined;
+      readonly confidence?: number | undefined;
+      readonly entrenchment?: number | undefined;
+      readonly salience?: number | undefined;
       readonly sourceKind?: string | undefined;
     }[];
   }): Promise<{ readonly evidence: number; readonly candidates: number }> {
@@ -1324,7 +2165,51 @@ export class MemoryService {
         } else {
           throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'captured turn has no host-resolved temporary scope');
         }
+        const sensitivity = candidate.sensitivity === undefined ? 'normal' : candidate.sensitivity;
+        if (!isMemorySensitivity(sensitivity) || sensitivity === 'secret') continue;
+        const origin = typeof candidate.origin === 'string' && candidate.origin.length > 0
+          ? candidate.origin : (candidate.sourceTrust === 'user_direct' ? 'user_direct' : 'model_inference');
+        const predicate = typeof candidate.predicate === 'string' && candidate.predicate.trim().length > 0
+          ? candidate.predicate.trim() : undefined;
+        const policy: PredicatePolicy | undefined = predicate === undefined
+          ? undefined : getPredicatePolicy(predicate, candidate.policyVersion);
         const conflict = this.findCrossScopeConflict(ledger, candidate.kind, content, scope, visibleKeys, 'stored_as_disputed');
+        let decision: AutoActivationDecision;
+        if (candidate.attemptAutoActivate === true) {
+          decision = evaluateAutoActivation({
+            predicate,
+            policyVersion: candidate.policyVersion,
+            kind: candidate.kind,
+            content,
+            origin,
+            sourceTrust: candidate.sourceTrust,
+            sensitivity,
+            evidenceCount: 1,
+            evidenceTrusts: [candidate.sourceTrust],
+          });
+        } else {
+          decision = {
+            requested: false,
+            outcome: 'not_requested',
+            activated: false,
+            reason: 'auto activation was not requested',
+            reasons: [],
+            predicate,
+            policyVersion: policy?.version,
+          };
+        }
+        if (conflict !== undefined && decision.activated) {
+          decision = {
+            requested: true,
+            outcome: 'blocked',
+            activated: false,
+            code: 'MEMORY_AUTO_ACTIVATION_BLOCKED',
+            reason: 'cross_scope_conflict',
+            reasons: [{ code: 'cross_scope_conflict', message: conflict.reason }],
+            predicate,
+            policyVersion: policy?.version,
+          };
+        }
         const sourceKind = candidate.sourceKind === 'assistant_final_reply'
           || candidate.sourceKind === 'tool_result'
           || candidate.sourceKind === 'file_observation'
@@ -1345,20 +2230,49 @@ export class MemoryService {
           occurred_at: occurredAt,
           recorded_at: now,
           source_trust: candidate.sourceTrust,
-          sensitivity: 'normal',
+          sensitivity,
           retention_status: 'active',
           created_at: now,
         });
         evidenceCount += 1;
+        const confidence = optionalUnitInterval(candidate.confidence);
+        const entrenchment = optionalUnitInterval(candidate.entrenchment);
+        const salience = optionalUnitInterval(candidate.salience);
         this.createCommitment({
           kind: candidate.kind,
           content,
           scope,
           evidenceId,
           sourceTrust: candidate.sourceTrust,
-          status: conflict === undefined ? 'candidate' : 'disputed',
-          reason: conflict === undefined ? 'auto_extracted_candidate' : 'cross_scope_conflict',
+          status: conflict !== undefined ? 'disputed' : decision.activated ? 'active' : 'candidate',
+          reason: conflict !== undefined
+            ? 'cross_scope_conflict'
+            : decision.activated
+              ? decision.reason
+              : decision.requested
+                ? `auto_activation_blocked:${decision.reasons.map((entry) => entry.code).join(',')}`
+                : 'auto_extracted_candidate',
           now,
+          predicate,
+          policyId: policy?.predicate ?? (predicate === undefined ? GOVERNANCE_POLICY_ID : UNCONTROLLED_POLICY_ID),
+          policyVersion: policy?.version ?? (predicate === undefined ? POLICY_VERSION : GOVERNANCE_POLICY_VERSION),
+          sensitivity,
+          retentionStatus: 'active',
+          retentionPolicy: policy?.retentionPolicy ?? 'indefinite',
+          derivation: {
+            origin: typeof candidate.derivation?.origin === 'string' ? candidate.derivation.origin : origin,
+            generatorVersion: typeof candidate.derivation?.generatorVersion === 'string'
+              ? candidate.derivation.generatorVersion : GENERATOR_VERSION,
+            premiseIds: Array.isArray(candidate.derivation?.premiseIds)
+              ? candidate.derivation.premiseIds.filter((value): value is string => typeof value === 'string') : [],
+            inference: candidate.derivation?.inference === true || origin === 'model_inference',
+          },
+          confidence: confidence ?? undefined,
+          entrenchment: entrenchment ?? undefined,
+          salience: salience ?? undefined,
+          decisionCode: decision.requested
+            ? (decision.activated ? 'auto_activated' : 'auto_activation_blocked') : undefined,
+          details: { activation: decision, conflict: conflict === undefined ? null : conflict.code },
         });
         candidateCount += 1;
       }
@@ -1378,8 +2292,24 @@ export class MemoryService {
     return this.listForOwnerConsole(limit);
   }
 
+  async listReviewQueue(limit: number): Promise<readonly MemoryRecord[]> {
+    return this.listReviewQueueForOwnerConsole(limit);
+  }
+
+  async getMemory(id: string): Promise<MemoryRecord | undefined> {
+    return this.getMemoryForOwnerConsole(id);
+  }
+
   async confirmMemory(id: string, reason: string): Promise<MemoryMutationResult> {
     return this.confirmForOwnerConsole(id, reason);
+  }
+
+  async rejectMemory(id: string, reason: string): Promise<MemoryMutationResult> {
+    return this.rejectForOwnerConsole(id, reason);
+  }
+
+  async correctMemory(id: string, content: string, reason: string): Promise<MemoryMutationResult> {
+    return this.correctForOwnerConsole(id, content, reason);
   }
 
   /** Internal helper used by background extraction. */
@@ -1405,7 +2335,11 @@ Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
     methods: Object.freeze([
       Object.freeze({ method: 'status', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'listMemories', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'listReviewQueue', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'getMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'confirmMemory', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'rejectMemory', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'correctMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),

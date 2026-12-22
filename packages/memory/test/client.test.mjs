@@ -50,6 +50,7 @@ test('browser client registers one settings.section page and mounts only its own
         localeDictionaries = dictionaries;
         return () => {};
       },
+      registered: undefined,
     },
     remote: {
       $mount(contribution) {
@@ -91,7 +92,8 @@ test('browser client registers one settings.section page and mounts only its own
   assert.equal(mountCalls[0].package, 'dsh-copilot-memory');
   const descriptors = mountCalls[0].descriptors;
   assert.deepEqual(Array.from(descriptors, (descriptor) => descriptor.namespace + '/' + descriptor.method), [
-    'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/confirmMemory', 'copilotMemory/searchMemories',
+    'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/listReviewQueue', 'copilotMemory/getMemory',
+    'copilotMemory/confirmMemory', 'copilotMemory/rejectMemory', 'copilotMemory/correctMemory', 'copilotMemory/searchMemories',
   ]);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.service, 'copilotMemory');
@@ -103,10 +105,14 @@ test('browser client registers one settings.section page and mounts only its own
     }
   }
   assert.deepEqual(Array.from(descriptors[1].parameters, (parameter) => parameter.wire), ['limit']);
-  assert.deepEqual(Array.from(descriptors[2].parameters, (parameter) => parameter.wire), ['id', 'reason']);
-  assert.deepEqual(Array.from(descriptors[3].parameters, (parameter) => parameter.wire), ['query', 'kind', 'scope', 'includeHistory', 'limit']);
+  assert.deepEqual(Array.from(descriptors[2].parameters, (parameter) => parameter.wire), ['limit']);
+  assert.deepEqual(Array.from(descriptors[3].parameters, (parameter) => parameter.wire), ['id']);
+  assert.deepEqual(Array.from(descriptors[4].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[5].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[6].parameters, (parameter) => parameter.wire), ['id', 'content', 'reason']);
+  assert.deepEqual(Array.from(descriptors[7].parameters, (parameter) => parameter.wire), ['query', 'kind', 'scope', 'includeHistory', 'limit']);
   for (const language of ['en', 'zh']) {
-    for (const key of ['searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory']) {
+    for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading', 'searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory']) {
       assert.equal(typeof localeDictionaries[language][key], 'string', language + ' dictionary must define ' + key);
     }
   }
