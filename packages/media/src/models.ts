@@ -597,6 +597,27 @@ export class MediaModelManager {
     } as Omit<MediaRuntimeStatus, 'contractVersion' | 'generatedAt' | 'schemaVersion' | 'ready' | 'degraded' | 'notice'> & { readonly modelStoreProblems: readonly string[] };
   }
 
+  /**
+   * Resolve the phase 0A selected Whisper route from already installed, verified pinned artifacts.
+   * Only the preferred whisper.cpp CUDA runtime + Q5_0 model are recognized here; no download or path is accepted.
+   */
+  resolveInstalledSpeechAnalyzerInputs(): { readonly executablePath: string; readonly modelPath: string; readonly modelId: string } | undefined {
+    const runtimeSpec = this.manifest.runtimes.find((runtime) => runtime.id === 'whisper-cpp-cuda12.4');
+    const modelSpec = this.manifest.artifacts.find((artifact) => artifact.id === 'whisper-turbo-q5_0');
+    if (runtimeSpec === undefined || modelSpec === undefined) return undefined;
+    const runtimeRecord = this.installed.get(runtimeSpec.artifactId);
+    const modelRecord = this.installed.get(modelSpec.id);
+    if (runtimeRecord === undefined || modelRecord === undefined) return undefined;
+    const runtimeArtifact = this.artifactById.get(runtimeSpec.artifactId);
+    if (runtimeArtifact === undefined) return undefined;
+    const executablePath = this.entryPath(runtimeArtifact, runtimeRecord.entryRelativePath);
+    const modelPath = this.entryPath(modelSpec, modelRecord.entryRelativePath);
+    try {
+      if (!existsSync(executablePath) || !existsSync(modelPath)) return undefined;
+    } catch { return undefined; }
+    return { executablePath, modelPath, modelId: 'whisper-large-v3-turbo-q5_0' };
+  }
+
   /** Host-exit/uninstall cleanup: abort network, wait for partial-file cleanup, kill runtime and clear timers. */
   async dispose(): Promise<void> {
     if (this.disposing !== undefined) return this.disposing;

@@ -39,7 +39,7 @@ Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`read
 - 兼容版本：`engines.dsh` 为 `^0.3.0-rc.4`，对应创建时本机运行的 DSH `0.3.0-rc.4`。
 - 根 bundle 通过 `cordis.patch.yml` 暴露独立 `dsh-copilot-memory` 与 `dsh-copilot-media` 插件行（依赖声明于根 `package.json`）。先在仓库根运行 `pnpm install && pnpm build`，再在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
 - 独立记忆包实现说明、宿主接缝与实测记录见 [`docs/implementation/ticket-2-host-integration.md`](docs/implementation/ticket-2-host-integration.md)。
-- 媒体子插件基础接线与干净 profile 验收见 [`docs/implementation/media/ticket-19-host-tracer.md`](docs/implementation/media/ticket-19-host-tracer.md)；模型配置页与运行时/模型管理（#26）见 [`docs/implementation/media/ticket-26-model-settings.md`](docs/implementation/media/ticket-26-model-settings.md)。`media_open`/`media_overview` 已实现；`media_search`/`media_read`/`media_inspect` 仍返回结构化未实现结果，留给 #20–#22。模型下载与配置管理本身不等于已实现语音识别或其他重型分析。
+- 媒体子插件基础接线与干净 profile 验收见 [`docs/implementation/media/ticket-19-host-tracer.md`](docs/implementation/media/ticket-19-host-tracer.md)；模型配置页与运行时/模型管理（#26）见 [`docs/implementation/media/ticket-26-model-settings.md`](docs/implementation/media/ticket-26-model-settings.md)；按需本地 Whisper 转写、后台任务、不可变转写证据与 `media_read`（#20）见 [`docs/implementation/media/ticket-20-asr-read.md`](docs/implementation/media/ticket-20-asr-read.md)。目前 `media_open`/`media_overview`/`media_read` 已实现；`media_search`/`media_inspect` 仍仅注册并返回结构化未实现结果，留给 #21–#22。模型下载与配置管理本身不等于已实现语音识别；语音识别需本地分析器可用（已安装的固定 Whisper 制品或受控配置）后才启用。
 
 ## 开发
 
@@ -51,8 +51,9 @@ pnpm dev         # 监听并运行 src/index.ts
 pnpm typecheck   # 用 tsc 做类型检查（根 + memory + media）
 pnpm build       # 编译根 src/，并构建 packages/memory 与 packages/media
 pnpm test        # 运行 packages/memory 与 packages/media 的 node:test 契约/集成测试
-node packages/media/eval/real-dsh.mjs --report docs/implementation/media/ticket-19-host-tracer-evidence.json # 媒体基础真实 DSH 干净 profile 验收（手动）
+node packages/media/eval/real-dsh.mjs --report docs/implementation/media/ticket-19-host-tracer-evidence.json # 媒体真实 DSH 干净 profile 验收 #19（手动）
 node packages/media/eval/ticket-26-dsh.mjs --report docs/implementation/media/ticket-26-model-settings-evidence.json # 模型配置真实下载/取消/清理验收（手动，访问网络）
+node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json # #20 真实 Whisper 转写/读取验收（手动；需阶段 0A artifacts）
 pnpm eval:memory # 运行固定离线记忆评测夹具（不访问网络/真实模型）
 pnpm bench:memory # 运行多轮自动召回/主动深查离线基准（不访问真实网络）
 pnpm bench:memory:storage # 大账本存储/重建/导出导入/冷重开基准（默认 2000 条、1024 维、6000 关系）

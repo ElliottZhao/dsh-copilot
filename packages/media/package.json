@@ -41,7 +41,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm build && node --test",
-    "verify:host": "node eval/real-dsh.mjs"
+    "verify:host": "node eval/real-dsh.mjs",
+    "verify:host:20": "node eval/ticket-20-asr-read.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

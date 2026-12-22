@@ -544,7 +544,7 @@ test('media_overview enforces fixed item limits, range filtering, ordering and s
     assert.equal(defaults.structural.truncated, true);
     assert.equal(defaults.truncated, true);
     assert.equal(typeof defaults.continuation, 'string');
-    assert.match(defaults.continuation, /remaining 9 structural items/);
+    assert.match(defaults.continuation, /remaining 9 items/);
     assert.deepEqual(defaults.limits, { items: 3, maxItems: 5, defaultItems: 3, absoluteMaxItems: 50 });
     assert.equal(defaults.range.startMs, 0);
     assert.equal(defaults.range.endMs, 3600);
@@ -586,7 +586,7 @@ test('media_overview enforces fixed item limits, range filtering, ordering and s
   }
 });
 
-test('search/read/inspect are honest structured unimplemented results, add no coverage and validate inputs', async () => {
+test('search/inspect stay honest unimplemented results; read reports coverage gaps without a speech analyzer and validates inputs', async () => {
   const w = workspace();
   const probe = makeFakeProbe(audioProbeResult({ durationMs: 1200 }));
   const { service } = makeService({ dataDir: w.dataDir, probe, analyzers: [makeAudioAnalyzer()] });
@@ -595,10 +595,9 @@ test('search/read/inspect are honest structured unimplemented results, add no co
     const before = service.getStatus().counts;
     const results = [
       await service.searchMedia({ mediaId: opened.mediaId, query: 'hello' }),
-      await service.readMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500 }),
       await service.inspectMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500, modalities: ['frames'], fps: 1 }),
     ];
-    const expectedTools = ['media_search', 'media_read', 'media_inspect'];
+    const expectedTools = ['media_search', 'media_inspect'];
     for (let i = 0; i < results.length; i += 1) {
       const result = results[i];
       assert.equal(result.contractVersion, 1);
@@ -616,6 +615,21 @@ test('search/read/inspect are honest structured unimplemented results, add no co
       assert.equal(Object.isFrozen(result.error), true);
     }
     assert.deepEqual(service.getStatus().counts, before, 'unimplemented tools must not add evidence, coverage or requests');
+    const gapRead = await service.readMedia({ mediaId: opened.mediaId, startMs: 0, endMs: 500, modalities: ['speech'] });
+    assert.equal(gapRead.ok, true);
+    assert.equal(gapRead.status, 'gap');
+    assert.deepEqual(gapRead.items, []);
+    assert.equal(gapRead.analysis.status, 'not_configured');
+    assert.ok(gapRead.speechCoverage.streams[0].gaps.length > 0);
+    assert.ok(gapRead.analysis.uncovered.length > 0);
+    assert.match(gapRead.notice, /not evidence that nothing occurred/i);
+    assert.equal(service.getStatus().counts.evidence, before.evidence);
+    assert.equal(service.getStatus().counts.coverage, before.coverage);
+    assert.equal(service.getStatus().counts.requests, before.requests + 1);
+    const requests = await service.listRequests(opened.mediaId);
+    assert.equal(requests[0].requestId, gapRead.requestId);
+    assert.deepEqual(requests[0].requested.range, { startMs: 0, endMs: 500 });
+    assert.equal(requests[0].coverageUnknown, true);
     await expectCode(service.searchMedia({ mediaId: opened.mediaId, query: '' }), 'MEDIA_INVALID_INPUT');
     await expectCode(service.searchMedia({ mediaId: opened.mediaId, query: 'x', limit: 21 }), 'MEDIA_INVALID_INPUT');
     await expectCode(service.readMedia({ mediaId: opened.mediaId, startMs: 500, endMs: 500 }), 'MEDIA_INVALID_INPUT');
@@ -695,7 +709,7 @@ test('schema migration failure and corrupted/unsupported versions degrade with s
     try {
       const freshStatus = fresh.getStatus();
       assert.equal(freshStatus.ready, true);
-      assert.equal(freshStatus.schemaVersion, 1);
+      assert.equal(freshStatus.schemaVersion, 2);
       assert.equal(freshStatus.storage.singleFile, true);
       assert.equal(freshStatus.storage.journalMode, 'wal');
       assert.equal(freshStatus.storage.backend, 'node:sqlite');

@@ -173,6 +173,30 @@ export function makeHeavyAnalyzer(calls) {
   };
 }
 
+/*** Deterministic speech analyzer. Default: one segment covering the first half of each window. */
+export function makeSpeechAnalyzer({ id = 'fake-speech', version = '1', model = 'fake-whisper-segment', params = { language: 'auto' }, resource = 'cpu', calls = [], respond = null, ...rest } = {}) {
+  return {
+    id, version, model, resource, params, ...rest,
+    async analyze(input) {
+      const entry = { id, version, mediaId: input.mediaId, streamIndex: input.streamIndex, window: { ...input.window }, timeoutMs: input.timeoutMs, aborted: input.signal?.aborted === true };
+      calls.push(entry);
+      if (respond) return await respond(input, calls.length - 1, calls);
+      const end = Math.min(input.window.endMs, input.window.startMs + Math.max(1, Math.round((input.window.endMs - input.window.startMs) / 2)));
+      return { language: 'en', analyzed: { ...input.window }, segments: [{ startMs: input.window.startMs, endMs: end, text: 'spoken ' + input.window.startMs + '-' + end, confidence: 0.75, basis: 'observed' }] };
+    },
+  };
+}
+
+/*** Wait until a predicate holds (real timers). */
+export async function waitUntil(predicate, { timeoutMs = 3000, intervalMs = 10 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await new Promise((resolveWait) => setTimeout(resolveWait, intervalMs));
+  }
+  throw new Error('condition was not reached within ' + timeoutMs + 'ms');
+}
+
 export function makeFakeHardware(snapshot = null) {
   const calls = [];
   const fallback = {

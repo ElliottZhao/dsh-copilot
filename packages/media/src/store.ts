@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { MediaError } from './contracts.ts';
 import { openSqliteDatabase, type SqliteDatabase } from './sqlite.ts';
 
-export const CURRENT_MEDIA_SCHEMA_VERSION = 1;
+export const CURRENT_MEDIA_SCHEMA_VERSION = 2;
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
 
 export interface MediaSchemaMigration {
@@ -165,8 +165,40 @@ const V1_SQL = `
   INSERT INTO schema_meta(key, value) VALUES ('evidence_policy', 'append-only');
 `;
 
+const V2_SQL = `
+  ALTER TABLE media_requests ADD COLUMN requested_hash TEXT;
+  ALTER TABLE media_requests ADD COLUMN reused INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX idx_media_requests_media ON media_requests(media_id, created_at);
+  CREATE INDEX idx_media_requests_hash ON media_requests(media_id, tool, requested_hash);
+  CREATE TABLE media_speech_jobs (
+    job_id TEXT PRIMARY KEY,
+    media_id TEXT NOT NULL REFERENCES media_assets(media_id) ON DELETE CASCADE,
+    stream_id TEXT NOT NULL REFERENCES media_streams(stream_id) ON DELETE CASCADE,
+    analyzer_id TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    analyzer_model TEXT NOT NULL,
+    params_hash TEXT NOT NULL,
+    spec_hash TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued','running','partial','complete','failed','cancelled')),
+    progress REAL NOT NULL DEFAULT 0 CHECK(progress >= 0 AND progress <= 1),
+    diagnostic_code TEXT,
+    windows_json TEXT NOT NULL,
+    evidence_ids_json TEXT NOT NULL DEFAULT '[]',
+    calls_made INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+  );
+  CREATE INDEX idx_media_speech_jobs_media ON media_speech_jobs(media_id, created_at);
+  CREATE INDEX idx_media_speech_jobs_status ON media_speech_jobs(status);
+`;
+
 export const MEDIA_SCHEMA_MIGRATIONS: readonly MediaSchemaMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: 'media-tracer-schema-v1', sql: V1_SQL }),
+  Object.freeze({ version: 2, name: 'media-speech-read-v2', sql: V2_SQL }),
 ]);
 
 export interface MediaAssetRow {
@@ -261,6 +293,79 @@ export interface MediaSourceWrite {
   readonly attachmentId: string | null;
   readonly displayName: string | null;
   readonly sizeBytes: number;
+}
+
+export type MediaSpeechWindowStatus = 'pending' | 'complete' | 'failed';
+
+export interface MediaSpeechWindow {
+  readonly index: number;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly status: MediaSpeechWindowStatus;
+  readonly evidenceIds?: readonly string[];
+}
+
+export interface MediaSpeechJobRow {
+  readonly job_id: string;
+  readonly media_id: string;
+  readonly stream_id: string;
+  readonly analyzer_id: string;
+  readonly analyzer_version: string;
+  readonly analyzer_model: string;
+  readonly params_hash: string;
+  readonly spec_hash: string;
+  readonly idempotency_key: string;
+  readonly run_id: string;
+  readonly status: string;
+  readonly progress: number;
+  readonly diagnostic_code: string | null;
+  readonly windows_json: string;
+  readonly evidence_ids_json: string;
+  readonly calls_made: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly started_at: string | null;
+  readonly finished_at: string | null;
+}
+
+export interface MediaSpeechJobPatch {
+  readonly status?: string;
+  readonly progress?: number;
+  readonly diagnostic_code?: string | null;
+  readonly windows_json?: string;
+  readonly evidence_ids_json?: string;
+  readonly calls_made?: number;
+  readonly started_at?: string | null;
+  readonly finished_at?: string | null;
+  readonly updated_at?: string;
+}
+
+export interface MediaRequestRow {
+  readonly request_id: string;
+  readonly media_id: string;
+  readonly tool: string;
+  readonly status: string;
+  readonly requested_ms_json: string | null;
+  readonly delivered_json: string | null;
+  readonly coverage_unknown: number;
+  readonly error_code: string | null;
+  readonly requested_hash: string | null;
+  readonly reused: number;
+  readonly created_at: string;
+}
+
+export interface MediaRequestWrite {
+  readonly requestId: string;
+  readonly mediaId: string;
+  readonly tool: string;
+  readonly status: string;
+  readonly requestedJson: string;
+  readonly deliveredJson: string | null;
+  readonly coverageUnknown: boolean;
+  readonly errorCode: string | null;
+  readonly requestedHash: string;
+  readonly reused: boolean;
+  readonly createdAt: string;
 }
 
 export interface MediaAssetBundle {
@@ -380,7 +485,7 @@ export class MediaStore {
       }
     } catch (error) {
       if (error instanceof MediaError) throw error;
-      throw new MediaError('MEDIA_WRITE_FAILED', 'media store write failed');
+      throw new MediaError('MEDIA_WRITE_FAILED', 'media store write failed', { cause: error });
     }
   }
 
@@ -437,8 +542,81 @@ export class MediaStore {
   getCounts(): { assets: number; streams: number; evidence: number; coverage: number; tasks: number; requests: number } {
     return this.query(() => {
       const count = (table: string): number => asNumber((this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: unknown } | undefined)?.n, 0);
-      return { assets: count('media_assets'), streams: count('media_streams'), evidence: count('media_evidence'), coverage: count('media_coverage'), tasks: count('media_tasks'), requests: count('media_requests') };
+      return { assets: count('media_assets'), streams: count('media_streams'), evidence: count('media_evidence'), coverage: count('media_coverage'), tasks: count('media_tasks') + count('media_speech_jobs'), requests: count('media_requests') };
     });
+  }
+
+  listSpeechJobs(mediaId: string | undefined = undefined, limit = 100): MediaSpeechJobRow[] {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.query(() => mediaId === undefined
+      ? this.db.prepare('SELECT * FROM media_speech_jobs ORDER BY rowid DESC LIMIT ?').all(bounded) as MediaSpeechJobRow[]
+      : this.db.prepare('SELECT * FROM media_speech_jobs WHERE media_id = ? ORDER BY rowid DESC LIMIT ?').all(mediaId, bounded) as MediaSpeechJobRow[]);
+  }
+
+  getSpeechJob(jobId: string): MediaSpeechJobRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_speech_jobs WHERE job_id = ?').get(jobId) as MediaSpeechJobRow | undefined);
+  }
+
+  findSpeechJobByKey(idempotencyKey: string): MediaSpeechJobRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_speech_jobs WHERE idempotency_key = ?').get(idempotencyKey) as MediaSpeechJobRow | undefined);
+  }
+
+  countSpeechCalls(): number {
+    return this.query(() => asNumber((this.db.prepare('SELECT COALESCE(SUM(calls_made), 0) AS n FROM media_speech_jobs').get() as { n?: unknown } | undefined)?.n, 0));
+  }
+
+  insertSpeechJob(row: MediaSpeechJobRow): void {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO media_speech_jobs(job_id, media_id, stream_id, analyzer_id, analyzer_version, analyzer_model, params_hash, spec_hash, idempotency_key, run_id, status, progress, diagnostic_code, windows_json, evidence_ids_json, calls_made, created_at, updated_at, started_at, finished_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        row.job_id, row.media_id, row.stream_id, row.analyzer_id, row.analyzer_version, row.analyzer_model, row.params_hash, row.spec_hash, row.idempotency_key, row.run_id, row.status, row.progress, row.diagnostic_code, row.windows_json, row.evidence_ids_json, row.calls_made, row.created_at, row.updated_at, row.started_at, row.finished_at,
+      );
+    });
+  }
+
+  private applySpeechJobPatch(jobId: string, patch: MediaSpeechJobPatch): void {
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    for (const key of ['status', 'progress', 'diagnostic_code', 'windows_json', 'evidence_ids_json', 'calls_made', 'started_at', 'finished_at', 'updated_at'] as const) {
+      if (patch[key] === undefined) continue;
+      assignments.push(`${key} = ?`);
+      values.push(patch[key]);
+    }
+    if (assignments.length === 0) return;
+    values.push(jobId);
+    this.db.prepare(`UPDATE media_speech_jobs SET ${assignments.join(', ')} WHERE job_id = ?`).run(...values);
+  }
+
+  updateSpeechJob(jobId: string, patch: MediaSpeechJobPatch): void {
+    this.write(() => { this.applySpeechJobPatch(jobId, patch); });
+  }
+
+  /** Atomically append one analyzed window's evidence/coverage and advance its job checkpoint. */
+  appendSpeechWindowResult(jobId: string, evidence: readonly MediaEvidenceRow[], coverage: readonly MediaCoverageRow[], patch: MediaSpeechJobPatch): void {
+    this.write(() => {
+      for (const e of evidence) this.insertEvidenceRow(e);
+      for (const c of coverage) {
+        this.db.prepare(`INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, evidence_ids_json, representative_frames_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(c.coverage_id, c.media_id, c.stream_id, c.coverage_kind, c.modality, c.start_ms, c.end_ms, c.strategy, c.analyzer_id, c.analyzer_version, c.evidence_ids_json, c.representative_frames_json, c.updated_at);
+      }
+      this.applySpeechJobPatch(jobId, patch);
+    });
+  }
+
+  insertRequest(row: MediaRequestWrite): void {
+    this.write(() => {
+      this.db.prepare(`INSERT INTO media_requests(request_id, media_id, tool, status, requested_ms_json, delivered_json, coverage_unknown, error_code, created_at, requested_hash, reused)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.requestId, row.mediaId, row.tool, row.status, row.requestedJson, row.deliveredJson, row.coverageUnknown ? 1 : 0, row.errorCode, row.createdAt, row.requestedHash, row.reused ? 1 : 0);
+    });
+  }
+
+  listRequests(mediaId: string, limit = 100): MediaRequestRow[] {
+    const bounded = Math.max(1, Math.min(500, Math.trunc(limit)));
+    return this.query(() => this.db.prepare('SELECT * FROM media_requests WHERE media_id = ? ORDER BY rowid DESC LIMIT ?').all(mediaId, bounded) as MediaRequestRow[]);
+  }
+
+  findLatestReadRequest(mediaId: string, requestedHash: string): MediaRequestRow | undefined {
+    return this.query(() => this.db.prepare("SELECT * FROM media_requests WHERE media_id = ? AND tool = 'media_read' AND requested_hash = ? ORDER BY rowid DESC LIMIT 1").get(mediaId, requestedHash) as MediaRequestRow | undefined);
   }
 
   /** Atomically persist one first-open bundle (asset + source + streams + evidence + coverage). */

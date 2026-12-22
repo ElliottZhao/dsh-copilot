@@ -141,11 +141,14 @@ window.__ModuleLoader__.load({
       policyLine: 'Policy: VRAM safety margin {vram} · keep {disk} free disk · idle unload {ttl}',
       capabilitiesHeading: 'Capabilities in this build',
       capabilitiesLine: 'Available: light probing, structural overview, pinned model/runtime download and verification, tier/runtime selection, cleanup and minimal runtime smoke test. Not available: speech recognition, semantic search, frame inspection.',
+      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows, pinned model/runtime download and verification, cleanup and minimal runtime smoke test. Not available: semantic search, frame inspection.',
+      speechConfiguredLine: 'Local speech analyzer configured: {analyzer} (model {model}). No cloud audio API is used.',
+      speechUnconfiguredLine: 'No local speech analyzer is configured; speech coverage remains unknown.',
       statusLine: 'Contract v{contract} · schema v{schema} · {ready}',
       ready: 'ready',
       degraded: 'degraded',
       degradedLine: 'Degraded: {reasons}',
-      readyNote: 'The light tier is built in. Installing model artifacts does not yet implement speech recognition or any other heavy analysis.',
+      readyNote: 'The light tier is built in. A verified local speech analyzer, when configured, runs only on demand for bounded windows; semantic search and frame inspection are not implemented.',
       privacy: 'Only read-only hardware facts, pinned manifest metadata and model/runtime state are shown. This page never renders media content, filesystem paths or credentials. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
     };
     var zh = {
@@ -284,11 +287,14 @@ window.__ModuleLoader__.load({
       policyLine: '策略：显存安全余量 {vram} · 保留空闲磁盘 {disk} · 空闲卸载 {ttl}',
       capabilitiesHeading: '本构建的能力',
       capabilitiesLine: '可用：轻量探测、结构概览、固定模型/运行时下载与校验、档位/运行时切换、清理、最小运行时 smoke test。不可用：语音识别、语义检索、抽帧查看。',
+      capabilitiesLineSpeech: '可用：轻量探测、结构概览、对有限窗口按需本地语音转写、固定模型/运行时下载与校验、清理、最小运行时 smoke test。不可用：语义检索、抽帧查看。',
+      speechConfiguredLine: '已配置本地语音分析器：{analyzer}（模型 {model}）。不使用云端音频 API。',
+      speechUnconfiguredLine: '未配置本地语音分析器；语音覆盖保持未知。',
       statusLine: '契约 v{contract} · schema v{schema} · {ready}',
       ready: '就绪',
       degraded: '降级',
       degradedLine: '降级原因：{reasons}',
-      readyNote: '轻量档为内置能力。安装模型制品尚未实现语音识别或其他重型分析。',
+      readyNote: '轻量档为内置能力。已配置并通过校验的本地语音分析器只在需要时对有限窗口运行；语义检索与抽帧查看仍未实现。',
       privacy: '仅显示只读硬件事实、固定清单元数据与模型/运行时状态。此页从不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
     };
     function strictCodec(typeSymbol) {
@@ -714,7 +720,11 @@ window.__ModuleLoader__.load({
 
           children.push(h('section', { key: 'capabilities', style: style.section, 'aria-label': t('capabilitiesHeading'), 'data-media-capabilities': 'true' }, [
             h('h2', { key: 'heading', style: style.heading }, t('capabilitiesHeading')),
-            h('p', { key: 'line', style: style.line }, t('capabilitiesLine')),
+            h('p', { key: 'line', style: style.line }, t(status.capabilities && status.capabilities.speechRecognition === true ? 'capabilitiesLineSpeech' : 'capabilitiesLine')),
+            h('p', { key: 'speech', style: style.hint, 'data-media-speech-config': status.speech && status.speech.configured === true ? 'configured' : 'unconfigured' },
+              status.speech && status.speech.configured === true
+                ? t('speechConfiguredLine', { analyzer: typeof status.speech.analyzerId === 'string' ? status.speech.analyzerId : 'unknown', model: typeof status.speech.model === 'string' ? status.speech.model : 'unknown' })
+                : t('speechUnconfiguredLine')),
             h('p', { key: 'note', style: style.hint }, t('readyNote')),
             h('p', { key: 'status', style: style.hint, 'data-media-status-line': 'true' }, t('statusLine', {
               contract: status.contractVersion !== undefined ? status.contractVersion : '-',
