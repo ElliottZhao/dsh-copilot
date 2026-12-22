@@ -100,7 +100,7 @@ test('ingestEnvelope persists an immutable envelope DTO readable by getEnvelope 
   } finally { h.dispose(); }
 });
 
-test('default envelope scope prefers task then session, and explicit project/user scopes fail closed', async () => {
+test('default envelope scope prefers task then session, explicit task/session bind to host ids, and unconfirmed project/user scopes fail closed', async () => {
   const h = makeService();
   try {
     const noScope = await h.service.ingestEnvelope(pageInput(), caller);
@@ -121,9 +121,9 @@ test('default envelope scope prefers task then session, and explicit project/use
     await expectRejected(h, pageInput({ sourceId: 'bad-scope-shape', scope: { type: 'task', extra: true } }), 'MEMORY_INVALID_INPUT');
     await expectRejected(h, pageInput({ sourceId: 'bad-confirm-type', scopeConfirmed: 'yes' }), 'MEMORY_INVALID_INPUT');
     await expectRejected(h, pageInput({ sourceId: 'project-unconfirmed', scope: 'project' }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
-    await expectRejected(h, pageInput({ sourceId: 'project-confirmed', scope: 'project', scopeConfirmed: true }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
+    await expectRejected(h, pageInput({ sourceId: 'project-false', scope: 'project', scopeConfirmed: false }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
     await expectRejected(h, pageInput({ sourceId: 'user-unconfirmed', scope: 'user' }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
-    await expectRejected(h, pageInput({ sourceId: 'user-confirmed', scope: { type: 'user', id: 'owner' }, scopeConfirmed: true }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
+    await expectRejected(h, pageInput({ sourceId: 'user-false', scope: { type: 'user', id: 'owner' }, scopeConfirmed: false }), 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
     await expectRejected(h, pageInput({ sourceId: 'project-wrong-id', scope: { type: 'project', id: 'other-project' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
     await expectRejected(h, pageInput({ sourceId: 'user-wrong-id', scope: { type: 'user', id: 'other-user' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
    assert.equal(await h.service.getEnvelope(noScope.envelope.id, sessionOnlyCaller), undefined, 'task-scoped envelope is not visible from a session-only caller');
