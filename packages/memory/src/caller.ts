@@ -16,6 +16,10 @@ export interface SessionLike {
   };
   /** First live (non-inherited) sequence in a restored/forked session, when the Host exposes it. */
   readonly firstLiveSeq?: number;
+  /** Exact fork-inherited prefix length, when the Host exposes it. */
+  readonly inheritedEventCount?: number;
+  /** Next event sequence number (log length), when the Host exposes it. */
+  readonly seq?: number;
   /** Precise Session snapshot read; preferred over event replay for background capture. */
   readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly SessionEventLike[]>;
   requestHeader?(): { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined;
@@ -123,6 +127,8 @@ export class CallerScopeRuntime {
   private readonly currentTurns = new Map<string, number>();
   private readonly sessionTasks = new Map<string, string>();
   private readonly subagentParents = new Map<string, string>();
+  private readonly currentRuns = new Map<string, string>();
+  private readonly localSubagents = new Set<string>();
   private readonly cwdResolver: ((session: SessionLike) => string | undefined) | undefined;
 
   constructor(cwdResolver?: (session: SessionLike) => string | undefined) {
@@ -146,28 +152,46 @@ export class CallerScopeRuntime {
     const parent = info.parentSessionId;
     if (typeof child !== 'string' || child.length === 0 || typeof parent !== 'string' || parent.length === 0) return;
     this.subagentParents.set(child, parent);
+    this.localSubagents.add(child);
+    if (typeof info.runId === 'string' && info.runId.length > 0) this.currentRuns.set(child, info.runId);
     const inherited = this.taskIdForSession(parent);
+    // Never keep a stale task from an earlier activation/task when the parent has no live task.
     if (inherited !== undefined) this.sessionTasks.set(child, inherited);
+    else this.sessionTasks.delete(child);
   }
 
   noteSubagentEnd(info: SubagentLineageInfo | undefined): void {
     if (info === undefined) return;
     if (typeof info.id === 'string') {
-      const task = this.taskIdForSession(info.id);
-      if (task !== undefined) this.sessionTasks.set(info.id, task);
+      const currentRun = this.currentRuns.get(info.id);
+      if (typeof info.runId !== 'string' || info.runId.length === 0 || currentRun === info.runId) {
+        this.currentRuns.delete(info.id);
+      }
     }
+  }
+
+  isLocalSubagentSession(sessionId: string): boolean {
+    return this.localSubagents.has(sessionId);
+  }
+
+  runIdForSession(sessionId: string): string | undefined {
+    return this.currentRuns.get(sessionId);
   }
 
   clearSession(sessionId: string): void {
     this.currentTurns.delete(sessionId);
     this.sessionTasks.delete(sessionId);
     this.subagentParents.delete(sessionId);
+    this.currentRuns.delete(sessionId);
+    this.localSubagents.delete(sessionId);
   }
 
   clearAll(): void {
     this.currentTurns.clear();
     this.sessionTasks.clear();
     this.subagentParents.clear();
+    this.currentRuns.clear();
+    this.localSubagents.clear();
   }
 
   taskIdForTurn(sessionId: string, turn: number): string {

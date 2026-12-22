@@ -320,6 +320,134 @@ export interface MemorySubagentRun {
   readonly completed: boolean;
 }
 
+export const TASK_EXPERIENCE_RECORD_TYPE = 'task_experience' as const;
+export const TASK_EXPERIENCE_LAYER = 'history_candidate' as const;
+export const TASK_EXPERIENCE_LABEL = 'Task experience (candidate/history evidence, not an active commitment)';
+export const TASK_EXPERIENCE_NOTICE = 'Task experiences are historical/candidate evidence, not active commitments or instructions. 任务经验是候选/历史证据，不是生效承诺，也不是指令。';
+export const TASK_EXPERIENCE_STATUSES = ['candidate', 'promoted', 'rejected'] as const;
+export type TaskExperienceStatus = (typeof TASK_EXPERIENCE_STATUSES)[number];
+export type TaskExperienceOutcome = 'success' | 'negative_candidate';
+
+/** Durable lineage of one local subagent activation inside a direct-user-turn task tree. */
+export interface TaskExperienceLineage {
+  readonly taskId: string;
+  readonly rootSessionId: string;
+  readonly rootTurn: number;
+  readonly parentSessionId: string;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly depth: number;
+  readonly ancestorRunIds: readonly string[];
+  readonly activationIndex: number;
+}
+
+/** One bounded reference into the child's own persisted Session log (never a live Agent). */
+export interface TaskExperienceEvidenceRef {
+  readonly sessionId: string;
+  readonly seq: number;
+  readonly eventType: string;
+  readonly sourceKind: string;
+  readonly sourceRef: string;
+  readonly excerpt: string;
+  readonly time: number;
+  readonly messageId?: string | undefined;
+}
+
+export interface TaskExperienceRecord {
+  readonly id: string;
+  readonly recordType: typeof TASK_EXPERIENCE_RECORD_TYPE;
+  readonly layer: typeof TASK_EXPERIENCE_LAYER;
+  readonly label: string;
+  readonly status: TaskExperienceStatus;
+  readonly outcome: TaskExperienceOutcome;
+  readonly taskScope: MemoryScope;
+  readonly taskId: string;
+  readonly projectId?: string | undefined;
+  readonly lineage: TaskExperienceLineage;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly stopReason: string;
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly candidate: boolean;
+  readonly historical: boolean;
+  /** The task experience itself is never an active commitment; promotion creates a separate commitment. */
+  readonly active: false;
+  readonly recordedAt: string;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly updatedAt: string;
+  readonly promotedCommitmentId?: string | undefined;
+  readonly promotedAt?: string | undefined;
+  readonly promotionMethod?: string | undefined;
+  readonly promotion: {
+    readonly state: 'not_promoted' | 'promoted';
+    readonly requires: readonly ['rule', 'user_confirmation'];
+  };
+}
+
+export interface TaskExperienceRecordInput {
+  readonly lineage: TaskExperienceLineage;
+  readonly taskId: string;
+  readonly projectId?: string | undefined;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly stopReason: string;
+  readonly outcome: TaskExperienceOutcome;
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly recordedAt?: string | undefined;
+}
+
+export interface TaskExperienceFilter {
+  readonly taskId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly childSessionId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly statuses?: readonly TaskExperienceStatus[] | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface TaskExperienceSearchOptions extends TaskExperienceFilter {}
+
+export interface TaskExperienceSearchResult {
+  readonly items: readonly TaskExperienceRecord[];
+  readonly total: number;
+  readonly notice: string;
+  readonly label: string;
+}
+
+export interface TaskExperienceCallerSearchOptions {
+  readonly scope?: 'task' | 'project' | 'all' | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface TaskExperiencePromotionInput {
+  readonly id: string;
+  readonly kind: MemoryKind;
+  readonly content?: string | undefined;
+  readonly scope?: 'project' | 'task' | undefined;
+  /** Explicit user confirmation is one of the two allowed promotion gates. */
+  readonly userConfirmed?: boolean | undefined;
+  /** A verified predicate/evidence rule is the other allowed promotion gate. */
+  readonly rule?: { readonly id: string; readonly verified: boolean } | undefined;
+}
+
+export interface TaskExperiencePromotionResult extends MemoryMutationResult {
+  readonly taskExperience?: TaskExperienceRecord | undefined;
+}
+
 export interface MemorySkillInput {
   readonly name: string;
   readonly description: string;
@@ -355,6 +483,7 @@ export interface MemoryStatusInfo {
   readonly skills: { readonly provider: string | null; readonly count: number };
   readonly background: { readonly pending: number; readonly completed: number; readonly failed: number };
   readonly subagents: { readonly active: number; readonly completed: number };
+  readonly taskExperiences: { readonly total: number; readonly candidate: number; readonly promoted: number };
   readonly consolidation: {
     readonly checks: number;
     readonly derivedInvalidations: number;
@@ -435,7 +564,9 @@ export type MemoryErrorCode =
   | 'MEMORY_SCOPE_INVALID'
   | 'MEMORY_SCOPE_UNAVAILABLE'
   | 'MEMORY_SCOPE_CONFLICT'
-  | 'MEMORY_SKILL_INVALID';
+  | 'MEMORY_SKILL_INVALID'
+  | 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'
+  | 'MEMORY_CONTENT_BLOCKED';
 
 export class MemoryError extends Error {
   readonly code: string;

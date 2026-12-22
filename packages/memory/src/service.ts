@@ -38,11 +38,28 @@ import {
   type MemoryStatus,
   type MemoryStatusInfo,
   type MemorySubagentRun,
+  TASK_EXPERIENCE_LABEL,
+  TASK_EXPERIENCE_LAYER,
+  TASK_EXPERIENCE_NOTICE,
+  TASK_EXPERIENCE_RECORD_TYPE,
+  TASK_EXPERIENCE_STATUSES,
+  type TaskExperienceCallerSearchOptions,
+  type TaskExperienceEvidenceRef,
+  type TaskExperienceFilter,
+  type TaskExperienceLineage,
+  type TaskExperienceOutcome,
+  type TaskExperiencePromotionInput,
+  type TaskExperiencePromotionResult,
+  type TaskExperienceRecord,
+  type TaskExperienceRecordInput,
+  type TaskExperienceSearchOptions,
+  type TaskExperienceSearchResult,
+  type TaskExperienceStatus,
   type RememberInput,
   type RememberResult,
   type ResolvedMemoryConfig,
 } from './contracts.ts';
-import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow } from './ledger.ts';
+import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow, TaskExperienceRow } from './ledger.ts';
 import {
   GOVERNANCE_POLICY_ID,
   GOVERNANCE_POLICY_VERSION,
@@ -307,6 +324,123 @@ function queryTerms(query: string): string[] {
   return [...terms];
 }
 
+function isTaskExperienceStatus(value: unknown): value is TaskExperienceStatus {
+  return typeof value === 'string' && (TASK_EXPERIENCE_STATUSES as readonly string[]).includes(value);
+}
+
+function safeBoundedStringList(value: unknown, maxItems: number, maxChars: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string' || entry.trim().length === 0) continue;
+    if (containsSecretLikeText(entry)) continue;
+    const text = boundedText(entry, maxChars);
+    if (text.length === 0 || out.includes(text)) continue;
+    out.push(text);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function parseTaskExperienceStringArray(value: string | null | undefined): string[] {
+  if (typeof value !== 'string' || value.length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is string => typeof entry === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function parseTaskExperienceEvidenceRefs(value: string | null | undefined): TaskExperienceEvidenceRef[] {
+  if (typeof value !== 'string' || value.length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    const refs: TaskExperienceEvidenceRef[] = [];
+    for (const entry of parsed) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const record = entry as Record<string, unknown>;
+      if (typeof record.sessionId !== 'string' || typeof record.seq !== 'number'
+        || typeof record.eventType !== 'string' || typeof record.sourceKind !== 'string'
+        || typeof record.sourceRef !== 'string' || typeof record.excerpt !== 'string'
+        || typeof record.time !== 'number') continue;
+      refs.push({
+        sessionId: record.sessionId,
+        seq: record.seq,
+        eventType: record.eventType,
+        sourceKind: record.sourceKind,
+        sourceRef: record.sourceRef,
+        excerpt: record.excerpt,
+        time: record.time,
+        ...(typeof record.messageId === 'string' ? { messageId: record.messageId } : {}),
+      });
+    }
+    return refs;
+  } catch {
+    return [];
+  }
+}
+
+function parseTaskExperienceLineage(
+  value: string | null | undefined,
+  row: TaskExperienceRow,
+): TaskExperienceLineage {
+  const fallback: TaskExperienceLineage = {
+    taskId: row.task_id,
+    rootSessionId: row.root_session_id,
+    rootTurn: row.root_turn,
+    parentSessionId: row.parent_session_id,
+    childSessionId: row.child_session_id,
+    runId: row.run_id,
+    provider: row.provider,
+    depth: row.depth,
+    ancestorRunIds: [],
+    activationIndex: 1,
+  };
+  if (typeof value !== 'string' || value.length === 0) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback;
+    const record = parsed as Record<string, unknown>;
+    const ancestorRunIds = Array.isArray(record.ancestorRunIds)
+      ? record.ancestorRunIds.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+    return {
+      taskId: typeof record.taskId === 'string' ? record.taskId : fallback.taskId,
+      rootSessionId: typeof record.rootSessionId === 'string' ? record.rootSessionId : fallback.rootSessionId,
+      rootTurn: typeof record.rootTurn === 'number' ? record.rootTurn : fallback.rootTurn,
+      parentSessionId: typeof record.parentSessionId === 'string' ? record.parentSessionId : fallback.parentSessionId,
+      childSessionId: typeof record.childSessionId === 'string' ? record.childSessionId : fallback.childSessionId,
+      runId: typeof record.runId === 'string' ? record.runId : fallback.runId,
+      provider: typeof record.provider === 'string' ? record.provider : fallback.provider,
+      depth: typeof record.depth === 'number' ? record.depth : fallback.depth,
+      ancestorRunIds,
+      activationIndex: typeof record.activationIndex === 'number' ? record.activationIndex : 1,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function taskExperienceHaystack(record: TaskExperienceRecord): string {
+  return [
+    record.resultSummary,
+    ...record.validatedFindings,
+    ...record.failureModes,
+    ...record.lessons,
+    ...record.evidenceRefs.map((ref) => ref.excerpt),
+    record.stopReason,
+    record.outcome,
+    record.childSessionId,
+    record.runId,
+    record.provider,
+    record.taskId,
+    record.projectId ?? '',
+  ].join('\n').toLowerCase();
+}
+
 /** Options injected by the plugin coordinator. */
 export interface MemoryServiceOptions {
   readonly degraded?: readonly string[];
@@ -374,15 +508,25 @@ export class MemoryService {
     if (ok) this.bgCompleted += 1;
     else this.bgFailed += 1;
   }
-  recordSubagentStart(run: Omit<MemorySubagentRun, 'endedAt' | 'stopReason' | 'completed'>): void {
-    this.subagentRuns.set(run.runId, { ...run, completed: false });
+  private static subagentRunKey(childSessionId: string, runId: string): string {
+    return `${childSessionId}:${runId}`;
   }
-  recordSubagentEnd(runId: string, stopReason: string, endedAt: string): void {
-    const current = this.subagentRuns.get(runId);
-    if (current === undefined) return;
-    this.subagentRuns.delete(runId);
+  recordSubagentStart(run: Omit<MemorySubagentRun, 'endedAt' | 'stopReason' | 'completed'>): void {
+    this.subagentRuns.set(MemoryService.subagentRunKey(run.childSessionId, run.runId), { ...run, completed: false });
+  }
+  recordSubagentEnd(runId: string, stopReason: string, endedAt: string, childSessionId?: string): boolean {
+    let key = childSessionId === undefined ? undefined : MemoryService.subagentRunKey(childSessionId, runId);
+    if (key === undefined || !this.subagentRuns.has(key)) {
+      key = [...this.subagentRuns.entries()]
+        .find(([, candidate]) => candidate.runId === runId)?.[0];
+    }
+    if (key === undefined) return false;
+    const current = this.subagentRuns.get(key);
+    if (current === undefined) return false;
+    this.subagentRuns.delete(key);
     this.subagentCompleted.push({ ...current, endedAt, stopReason, completed: true });
     if (this.subagentCompleted.length > 50) this.subagentCompleted.splice(0, this.subagentCompleted.length - 50);
+    return true;
   }
   clearRuntimeCaches(): void {
     this.subagentRuns.clear();
@@ -445,6 +589,9 @@ export class MemoryService {
       skills: { provider: this.skillProviderName, count: ledger?.countSkills() ?? 0 },
       background: { pending: this.bgPending, completed: this.bgCompleted, failed: this.bgFailed },
       subagents: { active: this.subagentRuns.size, completed: this.subagentCompleted.length },
+      taskExperiences: ledger === undefined
+        ? { total: 0, candidate: 0, promoted: 0 }
+        : ledger.countTaskExperiences(),
       consolidation: {
         checks: this.consolidationChecks,
         derivedInvalidations: this.derivedInvalidations,
@@ -471,6 +618,453 @@ export class MemoryService {
 
   getSubagentRuns(): readonly MemorySubagentRun[] {
     return [...[...this.subagentRuns.values()].map((run) => ({ ...run })), ...this.subagentCompleted.map((run) => ({ ...run }))];
+  }
+
+  // ---- task experiences (local subagent activations) ----
+
+  private toTaskExperienceRecord(row: TaskExperienceRow): TaskExperienceRecord {
+    const status: TaskExperienceStatus = isTaskExperienceStatus(row.status) ? row.status : 'candidate';
+    const outcome: TaskExperienceOutcome = row.outcome === 'negative_candidate' ? 'negative_candidate' : 'success';
+    const lineage = parseTaskExperienceLineage(row.lineage_json, row);
+    const promoted = row.promoted_commitment_id !== null;
+    return {
+      id: row.id,
+      recordType: TASK_EXPERIENCE_RECORD_TYPE,
+      layer: TASK_EXPERIENCE_LAYER,
+      label: TASK_EXPERIENCE_LABEL,
+      status,
+      outcome,
+      taskScope: { type: 'task', id: row.task_id },
+      taskId: row.task_id,
+      projectId: row.project_id ?? undefined,
+      lineage,
+      childSessionId: row.child_session_id,
+      runId: row.run_id,
+      provider: row.provider,
+      stopReason: row.stop_reason,
+      resultSummary: row.result_summary,
+      validatedFindings: parseTaskExperienceStringArray(row.validated_findings_json),
+      failureModes: parseTaskExperienceStringArray(row.failure_modes_json),
+      lessons: parseTaskExperienceStringArray(row.lessons_json),
+      evidenceRefs: parseTaskExperienceEvidenceRefs(row.evidence_refs_json),
+      candidate: status === 'candidate',
+      historical: true,
+      active: false,
+      recordedAt: row.recorded_at,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      updatedAt: row.updated_at,
+      promotedCommitmentId: row.promoted_commitment_id ?? undefined,
+      promotedAt: row.promoted_at ?? undefined,
+      promotionMethod: row.promotion_method ?? undefined,
+      promotion: {
+        state: promoted ? 'promoted' : 'not_promoted',
+        requires: ['rule', 'user_confirmation'],
+      },
+    };
+  }
+
+  async listTaskExperiences(filter: TaskExperienceFilter = {}): Promise<readonly TaskExperienceRecord[]> {
+    if (filter === null || typeof filter !== 'object' || Array.isArray(filter)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'task experience filter must be an object');
+    }
+    if (filter.statuses !== undefined) {
+      if (!Array.isArray(filter.statuses) || filter.statuses.some((status) => !isTaskExperienceStatus(status))) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only candidate, promoted, or rejected');
+      }
+    }
+    let limit: number | undefined;
+    if (filter.limit !== undefined) {
+      if (!Number.isInteger(filter.limit) || filter.limit < 1 || filter.limit > 100) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 100');
+      }
+      limit = filter.limit;
+    }
+    const statuses = filter.statuses === undefined ? undefined : new Set(filter.statuses);
+    const ledger = this.requireLedger();
+    let records = ledger.listTaskExperiences()
+      .map((row) => this.toTaskExperienceRecord(row))
+      .filter((record) => {
+        if (typeof filter.taskId === 'string' && record.taskId !== filter.taskId) return false;
+        if (typeof filter.projectId === 'string' && record.projectId !== filter.projectId) return false;
+        if (typeof filter.childSessionId === 'string' && record.childSessionId !== filter.childSessionId) return false;
+        if (typeof filter.runId === 'string' && record.runId !== filter.runId) return false;
+        if (statuses !== undefined && !statuses.has(record.status)) return false;
+        return true;
+      });
+    if (limit !== undefined) records = records.slice(0, limit);
+    return records;
+  }
+
+  async getTaskExperience(id: string): Promise<TaskExperienceRecord | undefined> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) return undefined;
+    const row = this.requireLedger().getTaskExperience(id);
+    return row === undefined ? undefined : this.toTaskExperienceRecord(row);
+  }
+
+  async getTaskExperienceByActivation(childSessionId: string, runId: string): Promise<TaskExperienceRecord | undefined> {
+    if (typeof childSessionId !== 'string' || typeof runId !== 'string' || childSessionId.length === 0 || runId.length === 0) return undefined;
+    const row = this.requireLedger().getTaskExperienceByActivation(childSessionId, runId);
+    return row === undefined ? undefined : this.toTaskExperienceRecord(row);
+  }
+
+  /** Synchronous durable-idempotency probe used by background task-experience capture. */
+  hasTaskExperience(childSessionId: string, runId: string): boolean {
+    const ledger = this.ledger;
+    if (ledger === undefined) return false;
+    try {
+      return ledger.getTaskExperienceByActivation(childSessionId, runId) !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
+  async getTaskExperienceForCaller(id: string, caller: MemoryCaller): Promise<TaskExperienceRecord | undefined> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) return undefined;
+    const resolvedCaller = requireCaller(caller);
+    const row = this.requireLedger().getTaskExperience(id);
+    if (row === undefined) return undefined;
+    const visibleTask = typeof resolvedCaller.taskId === 'string' && resolvedCaller.taskId.length > 0 && row.task_id === resolvedCaller.taskId;
+    const visibleProject = typeof resolvedCaller.projectId === 'string' && resolvedCaller.projectId.length > 0
+      && row.project_id !== null && row.project_id === resolvedCaller.projectId;
+    if (!visibleTask && !visibleProject) return undefined;
+    return this.toTaskExperienceRecord(row);
+  }
+
+  /** Persist one activation's task experience atomically and idempotently by (childSessionId, runId). */
+  async recordTaskExperience(input: TaskExperienceRecordInput): Promise<{ inserted: boolean; record?: TaskExperienceRecord }> {
+    if (input === null || typeof input !== 'object') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'task experience input is required');
+    }
+    if (typeof input.childSessionId !== 'string' || input.childSessionId.length === 0
+      || typeof input.runId !== 'string' || input.runId.length === 0
+      || typeof input.taskId !== 'string' || input.taskId.length === 0) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'task experience requires taskId, childSessionId and runId');
+    }
+    if (input.outcome !== 'success' && input.outcome !== 'negative_candidate') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'outcome must be success or negative_candidate');
+    }
+    if (input.lineage === null || typeof input.lineage !== 'object') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'task experience lineage is required');
+    }
+    const ledger = this.requireLedger();
+    const existingRow = ledger.getTaskExperienceByActivation(input.childSessionId, input.runId);
+    if (existingRow !== undefined) {
+      return { inserted: false, record: this.toTaskExperienceRecord(existingRow) };
+    }
+    const now = nowIso(this.clock);
+    const recordedAt = typeof input.recordedAt === 'string' && Number.isFinite(Date.parse(input.recordedAt)) ? input.recordedAt : now;
+    const startedAt = typeof input.startedAt === 'string' && Number.isFinite(Date.parse(input.startedAt)) ? input.startedAt : recordedAt;
+    const endedAt = typeof input.endedAt === 'string' && Number.isFinite(Date.parse(input.endedAt)) ? input.endedAt : recordedAt;
+    const negative = input.outcome === 'negative_candidate';
+    const stopReason = boundedText(typeof input.stopReason === 'string' && input.stopReason.length > 0 ? input.stopReason : 'unknown', 80) || 'unknown';
+    let summary = typeof input.resultSummary === 'string' && !containsSecretLikeText(input.resultSummary)
+      ? boundedText(input.resultSummary, this.config.maxExcerptChars)
+      : '';
+    if (summary.length === 0) {
+      summary = negative
+        ? `Activation ended with stopReason ${stopReason}; minimal negative candidate only.`
+        : 'Activation completed without a captured final assistant message.';
+    }
+    const findings = negative ? [] : safeBoundedStringList(input.validatedFindings, 8, 240);
+    const failureModes = negative
+      ? [stopReason]
+      : safeBoundedStringList(input.failureModes, 8, 200);
+    const lessons = negative ? [] : safeBoundedStringList(input.lessons, 8, 200);
+    const evidenceRefs: TaskExperienceEvidenceRef[] = [];
+    if (Array.isArray(input.evidenceRefs)) {
+      for (const ref of input.evidenceRefs) {
+        if (evidenceRefs.length >= (negative ? 1 : 12)) break;
+        if (ref === null || typeof ref !== 'object') continue;
+        if (typeof ref.sessionId !== 'string' || typeof ref.seq !== 'number'
+          || typeof ref.eventType !== 'string' || typeof ref.sourceKind !== 'string'
+          || typeof ref.sourceRef !== 'string' || typeof ref.time !== 'number') continue;
+        evidenceRefs.push({
+          sessionId: ref.sessionId,
+          seq: ref.seq,
+          eventType: ref.eventType,
+          sourceKind: ref.sourceKind,
+          sourceRef: ref.sourceRef,
+          excerpt: typeof ref.excerpt === 'string' && !containsSecretLikeText(ref.excerpt)
+            ? boundedText(ref.excerpt, 240) : '',
+          time: ref.time,
+          ...(typeof ref.messageId === 'string' ? { messageId: ref.messageId } : {}),
+        });
+      }
+    }
+    const lineage: TaskExperienceLineage = {
+      taskId: input.taskId,
+      rootSessionId: typeof input.lineage.rootSessionId === 'string' && input.lineage.rootSessionId.length > 0
+        ? input.lineage.rootSessionId : input.taskId,
+      rootTurn: typeof input.lineage.rootTurn === 'number' && Number.isInteger(input.lineage.rootTurn) ? input.lineage.rootTurn : 0,
+      parentSessionId: typeof input.lineage.parentSessionId === 'string' ? input.lineage.parentSessionId : '',
+      childSessionId: input.childSessionId,
+      runId: input.runId,
+      provider: input.provider,
+      depth: typeof input.lineage.depth === 'number' && input.lineage.depth >= 1 ? input.lineage.depth : 1,
+      ancestorRunIds: Array.isArray(input.lineage.ancestorRunIds)
+        ? input.lineage.ancestorRunIds.filter((entry): entry is string => typeof entry === 'string').slice(0, 32)
+        : [],
+      activationIndex: typeof input.lineage.activationIndex === 'number' && input.lineage.activationIndex >= 1
+        ? input.lineage.activationIndex : 1,
+    };
+    const row: TaskExperienceRow = {
+      id: `texp_${randomUUID()}`,
+      record_type: TASK_EXPERIENCE_RECORD_TYPE,
+      layer: TASK_EXPERIENCE_LAYER,
+      status: 'candidate',
+      task_id: input.taskId,
+      project_id: typeof input.projectId === 'string' && input.projectId.length > 0 ? input.projectId : null,
+      child_session_id: input.childSessionId,
+      run_id: input.runId,
+      provider: typeof input.provider === 'string' ? input.provider : '',
+      parent_session_id: lineage.parentSessionId,
+      root_session_id: lineage.rootSessionId,
+      root_turn: lineage.rootTurn,
+      depth: lineage.depth,
+      stop_reason: stopReason,
+      outcome: input.outcome,
+      result_summary: summary,
+      validated_findings_json: JSON.stringify(findings),
+      failure_modes_json: JSON.stringify(failureModes),
+      lessons_json: JSON.stringify(lessons),
+      evidence_refs_json: JSON.stringify(evidenceRefs),
+      lineage_json: JSON.stringify(lineage),
+      promotion_method: null,
+      promoted_commitment_id: null,
+      promoted_at: null,
+      started_at: startedAt,
+      ended_at: endedAt,
+      recorded_at: recordedAt,
+      updated_at: recordedAt,
+    };
+    let inserted = false;
+    ledger.transaction(() => {
+      inserted = ledger.insertTaskExperience(row);
+    });
+    if (!inserted) {
+      const raced = ledger.getTaskExperienceByActivation(input.childSessionId, input.runId);
+      return { inserted: false, ...(raced === undefined ? {} : { record: this.toTaskExperienceRecord(raced) }) };
+    }
+    return { inserted: true, record: this.toTaskExperienceRecord(row) };
+  }
+
+  private searchTaskExperienceRecords(
+    query: string,
+    predicate: (record: TaskExperienceRecord) => boolean,
+    limit: number,
+  ): { readonly items: TaskExperienceRecord[]; readonly total: number } {
+    const ledger = this.requireLedger();
+    const trimmed = query.trim();
+    const lowerQuery = trimmed.toLowerCase();
+    const terms = queryTerms(trimmed);
+    const scored: { record: TaskExperienceRecord; score: number }[] = [];
+    for (const row of ledger.listTaskExperiences()) {
+      const record = this.toTaskExperienceRecord(row);
+      if (!predicate(record)) continue;
+      const haystack = taskExperienceHaystack(record);
+      let score = haystack.includes(lowerQuery) ? 100 : 0;
+      for (const term of terms) {
+        if (haystack.includes(term)) score += 2;
+      }
+      if (score <= 0) continue;
+      scored.push({ record, score });
+    }
+    scored.sort((left, right) => right.score - left.score
+      || right.record.recordedAt.localeCompare(left.record.recordedAt)
+      || left.record.id.localeCompare(right.record.id));
+    return { items: scored.slice(0, limit).map(({ record }) => record), total: scored.length };
+  }
+
+  async searchTaskExperiences(query: string, options: TaskExperienceSearchOptions = {}): Promise<TaskExperienceSearchResult> {
+    if (typeof query !== 'string' || query.trim().length === 0 || query.length > 500) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'query must be a non-empty string of at most 500 characters');
+    }
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'task experience search options must be an object');
+    }
+    if (options.statuses !== undefined) {
+      if (!Array.isArray(options.statuses) || options.statuses.some((status) => !isTaskExperienceStatus(status))) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'statuses must contain only candidate, promoted, or rejected');
+      }
+    }
+    let limit = this.config.searchLimit;
+    if (options.limit !== undefined) {
+      if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 20) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
+      }
+      limit = options.limit;
+    }
+    const statuses = options.statuses === undefined ? undefined : new Set(options.statuses);
+    const { items, total } = this.searchTaskExperienceRecords(query, (record) => {
+      if (typeof options.taskId === 'string' && record.taskId !== options.taskId) return false;
+      if (typeof options.projectId === 'string' && record.projectId !== options.projectId) return false;
+      if (typeof options.childSessionId === 'string' && record.childSessionId !== options.childSessionId) return false;
+      if (typeof options.runId === 'string' && record.runId !== options.runId) return false;
+      if (statuses !== undefined && !statuses.has(record.status)) return false;
+      return true;
+    }, limit);
+    return { items, total, notice: TASK_EXPERIENCE_NOTICE, label: TASK_EXPERIENCE_LABEL };
+  }
+
+  async searchTaskExperiencesForCaller(
+    query: string,
+    caller: MemoryCaller,
+    options: TaskExperienceCallerSearchOptions = {},
+  ): Promise<TaskExperienceSearchResult> {
+    if (typeof query !== 'string' || query.trim().length === 0 || query.length > 500) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'query must be a non-empty string of at most 500 characters');
+    }
+    const resolvedCaller = requireCaller(caller);
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'task experience search options must be an object');
+    }
+    const scope = options.scope ?? 'all';
+    if (scope !== 'task' && scope !== 'project' && scope !== 'all') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'scope must be task, project, or all');
+    }
+    let limit = this.config.searchLimit;
+    if (options.limit !== undefined) {
+      if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 20) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'limit must be an integer from 1 to 20');
+      }
+      limit = options.limit;
+    }
+    const allowedTask = typeof resolvedCaller.taskId === 'string' && resolvedCaller.taskId.length > 0 ? resolvedCaller.taskId : undefined;
+    const allowedProject = typeof resolvedCaller.projectId === 'string' && resolvedCaller.projectId.length > 0 ? resolvedCaller.projectId : undefined;
+    const predicate = (record: TaskExperienceRecord): boolean => {
+      if (scope === 'task') return allowedTask !== undefined && record.taskId === allowedTask;
+      if (scope === 'project') return allowedProject !== undefined && record.projectId === allowedProject;
+      return (allowedTask !== undefined && record.taskId === allowedTask)
+        || (allowedProject !== undefined && record.projectId === allowedProject);
+    };
+    if ((scope === 'task' && allowedTask === undefined)
+      || (scope === 'project' && allowedProject === undefined)
+      || (scope === 'all' && allowedTask === undefined && allowedProject === undefined)) {
+      return { items: [], total: 0, notice: TASK_EXPERIENCE_NOTICE, label: TASK_EXPERIENCE_LABEL };
+    }
+    const { items, total } = this.searchTaskExperienceRecords(query, predicate, limit);
+    return { items, total, notice: TASK_EXPERIENCE_NOTICE, label: TASK_EXPERIENCE_LABEL };
+  }
+
+  /**
+   * Explicit promotion gate for a task experience. A task experience never becomes active on its
+   * own: either a verified rule or explicit user confirmation is required to create the separate
+   * project/task commitment.
+   */
+  async promoteTaskExperience(
+    input: TaskExperiencePromotionInput,
+    caller: MemoryCaller,
+  ): Promise<TaskExperiencePromotionResult> {
+    if (input === null || typeof input !== 'object') {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'promotion input is required' };
+    }
+    if (typeof input.id !== 'string' || input.id.length === 0 || input.id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'task experience id must be a non-empty bounded string' };
+    }
+    if (!isMemoryKind(input.kind)) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'kind must be one of fact, decision, preference, constraint' };
+    }
+    let resolvedCaller: MemoryCaller;
+    try {
+      resolvedCaller = requireCaller(caller);
+    } catch (error) {
+      return { ok: false, code: error instanceof MemoryError ? error.code : 'MEMORY_CONTEXT_UNAVAILABLE', reason: 'caller identity is required for promotion' };
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getTaskExperience(input.id);
+    if (row === undefined) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'task experience not found' };
+    const visible = (typeof resolvedCaller.taskId === 'string' && resolvedCaller.taskId.length > 0 && row.task_id === resolvedCaller.taskId)
+      || (typeof resolvedCaller.projectId === 'string' && resolvedCaller.projectId.length > 0
+        && row.project_id !== null && row.project_id === resolvedCaller.projectId);
+    if (!visible) return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'task experience not found' };
+    if (row.status === 'promoted' && row.promoted_commitment_id !== null) {
+      const existing = ledger.getCommitment(row.promoted_commitment_id);
+      if (existing !== undefined) {
+        return { ok: true, record: this.toRecord(ledger, existing, ledger.listRevisions(existing.id)), taskExperience: this.toTaskExperienceRecord(row) };
+      }
+    }
+    if (row.status === 'rejected') {
+      return { ok: false, code: 'MEMORY_INVALID_TRANSITION', reason: 'cannot promote a rejected task experience' };
+    }
+    const confirmed = input.userConfirmed === true;
+    const ruleId = input.rule !== undefined && typeof input.rule.id === 'string' && input.rule.id.length > 0
+      && input.rule.verified === true ? input.rule.id : undefined;
+    if (!confirmed && ruleId === undefined) {
+      return {
+        ok: false,
+        code: 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION',
+        reason: 'task experience promotion requires a verified rule or explicit user confirmation',
+      };
+    }
+    const content = (typeof input.content === 'string' ? input.content : row.result_summary).trim();
+    if (content.length === 0 || content.length > MAX_MEMORY_CONTENT_CHARS) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'promotion content must be a non-empty bounded string' };
+    }
+    if (containsSecretLikeText(content)) {
+      return { ok: false, code: 'MEMORY_CONTENT_BLOCKED', reason: 'content looks like a credential or secret and is not stored' };
+    }
+    const targetType = input.scope === 'task' ? 'task' : 'project';
+    let targetScope: MemoryScope;
+    try {
+      targetScope = resolveRequestedScope(targetType, resolvedCaller);
+    } catch (error) {
+      return { ok: false, code: error instanceof MemoryError ? error.code : 'MEMORY_SCOPE_UNAVAILABLE', reason: error instanceof MemoryError ? error.message : 'scope unavailable' };
+    }
+    const now = nowIso(this.clock);
+    const evidenceId = `ev_${randomUUID()}`;
+    const method = confirmed ? 'user_confirmation' : `rule:${ruleId}`;
+    const bounded = boundedText(content, this.config.maxExcerptChars);
+    let commitmentId = '';
+    ledger.transaction(() => {
+      ledger.insertEvidence({
+        id: evidenceId,
+        scope_type: targetScope.type,
+        scope_id: targetScope.id,
+        source_kind: 'task_experience_promoted',
+        source_session_id: row.child_session_id,
+        source_event_seq: null,
+        source_message_id: null,
+        source_ref: `task-experience:${row.id}`,
+        excerpt: bounded,
+        content_hash: hashText(bounded),
+        occurred_at: row.ended_at,
+        recorded_at: now,
+        source_trust: confirmed ? 'user_confirmed_task_experience' : `rule:${ruleId}`,
+        sensitivity: 'normal',
+        retention_status: 'active',
+        created_at: now,
+      });
+      const commitment = this.createCommitment({
+        kind: input.kind as MemoryKind,
+        content: bounded,
+        scope: targetScope,
+        evidenceId,
+        sourceTrust: confirmed ? 'user_confirmed_task_experience' : `rule:${ruleId}`,
+        status: 'active',
+        reason: confirmed ? 'task_experience_promoted_by_user' : `task_experience_promoted_by_rule:${ruleId}`,
+        now,
+        userConfirmed: confirmed,
+        sensitivity: 'normal',
+        retentionStatus: 'active',
+        retentionPolicy: 'indefinite',
+        actor: confirmed ? 'user' : 'rule',
+        decisionCode: 'task_experience_promoted',
+        details: { taskExperienceId: row.id, promotionMethod: method, ...(ruleId === undefined ? {} : { ruleId }) },
+      });
+      commitmentId = commitment.id;
+      ledger.updateTaskExperiencePromotion(row.id, 'promoted', commitmentId, method, now);
+    });
+    const commitmentRow = ledger.getCommitment(commitmentId);
+    const updatedExperience = ledger.getTaskExperience(row.id);
+    if (commitmentRow === undefined || updatedExperience === undefined) {
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'promoted task experience was not persisted');
+    }
+    return {
+      ok: true,
+      record: this.toRecord(ledger, commitmentRow, ledger.listRevisions(commitmentRow.id)),
+      taskExperience: this.toTaskExperienceRecord(updatedExperience),
+    };
   }
 
   /** Versioned controlled predicate policy registry (public contract, read-only). */
