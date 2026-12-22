@@ -112,7 +112,7 @@
 | 向量按模型/维度/文本版本/生成批次标记；过滤其他空间 | `vec0 KNN...`（metadata 字段与同批 generation）、`switching embedding model...`（同维度换模型旧向量被排除且 stale；不同维度新 vec0 表；generation 变化） |
 | 切换模型全量重算并标记 stale，可恢复 | `switching embedding model...`（model-a→model-b→model-c dim4→`recomputeVectors()`）、`model switch with a failing embedder...`（切换至失败 provider：旧向量不参与、FTS 仍可用且卡片 stale；同模型恢复后待处理完成、stale 消失） |
 | 派生 FTS/向量/图索引可从权威账本重建；失败不损坏账本 | `rebuild restores FTS, vector and graph indexes...`（DROP/清空三路派生索引后全量恢复、账本计数/证据/修订一致；embedding 抛错 + trigger 阻断图插入时 `ledgerIntact=true`、旧图边回滚保留、恢复后重建成功） |
-| 公共契约观察测试 | 所有上述测试均经 `mountMemory` 的 `service` 公共方法（`rememberCandidate`、`search`、`searchForOwnerConsole`、`reject`、`confirm`、`ingestTurn`、`relate`、`setEmbeddingProvider`、`recomputeVectors`、`rebuildRetrievalIndex`、`listVectorMetadata`、`getRetrievalStatus`、`getStatus`）；仅用临时 SQLite 连接做夹具损坏/账本快照对比，不导入私有模块、不查内部向量表做断言核心行为 |
+| 公共契约观察测试 | 所有上述测试均经 `mountMemory` 的 `service` 公共方法（`rememberCandidate`、`search`、`searchForOwnerConsole`、`reject`、`confirm`、`ingestTurn`、`relate`、`setEmbeddingProvider`、`recomputeVectors`、`rebuildRetrievalIndex`、`listVectorMetadata`、`getRetrievalStatus`、`getStatus`）；仅用临时 SQLite 连接做夹具损坏、账本快照对比与真实 vec0/FTS 表存在性/BigInt 机制断言；不导入私有模块、不依赖内部表验证排序/融合核心行为 |
 
 ## 10. 风险与限制
 

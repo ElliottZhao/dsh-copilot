@@ -196,6 +196,8 @@ test('switching embedding model marks old vectors stale, never mixes spaces and 
     assert.equal(entriesB.filter((entry) => entry.model === 'model-b').every((entry) => entry.generation === statusB.vectors.active.generation), true);
     const afterSwitch = await service.search({ query: 'spaceprobe', scope: 'user', limit: 10 }, caller);
     assert.deepEqual(afterSwitch.items.map((item) => item.id), [b.record.id, a.record.id], 'old model-a nearest vector must not win');
+    const ownerConsole = await service.searchForOwnerConsole({ query: 'spaceprobe', limit: 10 });
+    assert.equal(ownerConsole.items[0].id, b.record.id, 'owner console search reuses the same hybrid vector space filter');
 
     // Different dimension: a new vec0 table is used; old-dimension metadata stays stale and is never queried.
     const providerC = makeMapProvider('model-c', 4, {
