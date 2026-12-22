@@ -70,6 +70,7 @@ import { SKILL_PROVIDER_NAME } from './skill-files.ts';
 
 import { ExternalInferenceMonitor } from './external-inference.ts';
 import type { BackgroundLlmRuntime } from './background-llm.ts';
+import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
 import {
   getPredicatePolicy,
   listPredicatePolicies,
@@ -564,6 +565,7 @@ export class MemoryService {
       retention: {
         candidateRetentionDays: config.candidateRetentionDays,
         evidenceRetentionDays: config.evidenceRetentionDays,
+        consolidationArtifactRetention: config.consolidationArtifactRetention,
       },
       retrieval,
       externalEmbedding: getExternalEmbeddingStatus(this),
@@ -695,12 +697,14 @@ export class MemoryService {
     const ledger = this.requireLedger();
     const now = nowIso(this.clock);
     const id = this.newId('cons');
+    const retention = this.config.consolidationArtifactRetention;
     ledger.transaction(() => {
       ledger.markConsolidationArtifactsStale(sessionId, 'superseded', now);
       ledger.insertConsolidationArtifact({
         id, session_id: sessionId, status: 'fresh', summary, generator_version: generatorVersion,
         input_refs_json: JSON.stringify(refs), stale_reason: null, created_at: now, updated_at: now,
       });
+      ledger.pruneConsolidationArtifacts(retention, MAX_CONSOLIDATION_ARTIFACTS);
     });
     const row = ledger.getConsolidationArtifact(id);
     return row === undefined ? undefined : this.toConsolidationArtifact(row);

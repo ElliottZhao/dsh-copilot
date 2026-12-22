@@ -99,11 +99,12 @@ test('F2 consolidation persists bounded staleable derived artifacts, uses LLM ou
     assert.equal(deterministic.summary.includes('artifact raw memory marker'), false);
     assert.equal(deterministic.summary.length <= 2000, true);
 
-    // A memory write invalidates fresh derived artifacts; a new compaction rebuilds from current inputs.
+    // A new commitment that is not referenced by the fresh artifact leaves it fresh; its next compaction
+    // incorporates both inputs and supersedes the previous fresh artifact.
     const second = await service.rememberCandidate({ kind: 'fact', content: 'artifact change invalidation marker', scope: 'user' }, caller);
     assert.equal(second.accepted, true);
     assert.deepEqual(service.getStatus().consolidation.artifacts, {
-      total: 2, fresh: 0, stale: 2, latestAt: deterministic.updatedAt,
+      total: 2, fresh: 1, stale: 1, latestAt: deterministic.updatedAt,
     });
     mode.value = 'ok';
     const callsBeforeRebuild = calls.length;

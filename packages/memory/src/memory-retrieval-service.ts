@@ -299,7 +299,7 @@ export async function search(host: MemoryServiceHost,
         provider: host.rerankProvider,
       });
       const degraded = [...new Set([...outcome.degraded, ...reranked.degraded])];
-      return buildSearchResult(host, 
+      return buildSearchResult(host,
         ledger, reranked.hits.slice(0, limit).map(({ row }) => row), outcome.total, limit, outcome.staleIds,
         { reranked: reranked.reranked, degraded },
       );

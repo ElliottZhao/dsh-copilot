@@ -31,6 +31,7 @@ import {
 
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { appendRevision } from './commitment-records.ts';
+import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -85,6 +86,9 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
         expiredEvidence.push(evidence.id);
       }
     }
+    // Derived consolidation artifacts are rebuildable views: apply the current bounded retention
+    // even when the config was lowered without a following compaction.
+    ledger.pruneConsolidationArtifacts(host.config.consolidationArtifactRetention, MAX_CONSOLIDATION_ARTIFACTS);
   });
   return {
     ranAt,

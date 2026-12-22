@@ -1,6 +1,48 @@
 /** Compaction / surface-replace signals: consolidation, expiry and derived-invalidation checks only. */
 import { isReplaceSurface, type SessionEventLike } from './capture.ts';
 
+const COPY_TOKEN_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}]+/gu;
+const MIN_SHORT_COPY_CHARS = 8;
+
+function normalizeCopyTokens(text: string): string {
+  const tokens: string[] = [];
+  for (const match of text.normalize('NFKC').toLowerCase().matchAll(COPY_TOKEN_PATTERN)) {
+    if (match[0].length > 0) tokens.push(match[0]);
+  }
+  return tokens.join(' ');
+}
+
+/**
+ * Reject an LLM consolidation summary that reproduces a remembered excerpt verbatim. Matching is
+ * normalized (NFKC, case-folded, punctuation/whitespace collapsed, CJK split per character):
+ * - long excerpts (>=16 normalized chars) reject normalized substring copies (legacy behavior);
+ * - short excerpts (8..15 normalized chars) reject a whole single token or a contiguous phrase of
+ *   at least two tokens, but not a lone generic short word or separated tokens in a reworded summary.
+ */
+export function copiesRawExcerpt(candidate: string, excerpts: readonly string[]): boolean {
+  const normalizedCandidate = normalizeCopyTokens(candidate);
+  if (normalizedCandidate.length === 0) return false;
+  const candidateTokens = new Set(normalizedCandidate.split(' '));
+  const paddedCandidate = ` ${normalizedCandidate} `;
+  for (const excerpt of excerpts) {
+    if (typeof excerpt !== 'string') continue;
+    const normalizedExcerpt = normalizeCopyTokens(excerpt);
+    if (normalizedExcerpt.length === 0) continue;
+    if (normalizedExcerpt.length >= 16) {
+      if (normalizedCandidate.includes(normalizedExcerpt)) return true;
+      continue;
+    }
+    if (normalizedExcerpt.length < MIN_SHORT_COPY_CHARS) continue;
+    const excerptTokens = normalizedExcerpt.split(' ');
+    if (excerptTokens.length === 1) {
+      if (candidateTokens.has(normalizedExcerpt)) return true;
+    } else if (paddedCandidate.includes(` ${normalizedExcerpt} `)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface ConsolidationSignal {
   readonly sessionId: string;
   readonly seq: number;

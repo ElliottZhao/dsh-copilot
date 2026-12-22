@@ -47,13 +47,15 @@
 ## 主要文件/文档
 
 - 代码：`packages/memory/src/{contracts,ledger,filters,retrieval,service,lifecycle,policy,background-llm,external-embeddings,external-rerank,external-request,external-runtime,skill-review,portability,deletion,tools,capture,extraction,task-experience,internal-bridge,deadline,recall,capture-scheduler,subagent-coordinator,capture-recovery,session-store,scope,scope-authorization,service-utils,memory-service-host,commitment-records,memory-governance,memory-retrieval-service,memory-task-experience-service,memory-skill-service,memory-portability-service,memory-retention-service,memory-turn-ingest}.ts`、`packages/memory/client.js`、`packages/memory/package.json`、`packages/memory/tsconfig.json`。
-- 测试/支撑：`packages/memory/test/review-fixes.test.mjs`、`packages/memory/test/external-runtime.test.mjs`、`packages/memory/test/lifecycle-refactor.test.mjs`、`packages/memory/test/service-decomposition.test.mjs`、更新既有测试、`test-support/db-faults.mjs`、eval scenarios/benchmark/report。- 文档：ADR-0002/0005、design consensus、`README.md`、ticket-2/6/7/9/10/11/12/13/15 notes 与本记录；证据 JSON：`ticket-15-real-dsh-report.json`、`ticket-15-real-network-benchmark.json`、`ticket-2-real-visibility-evidence.json`、`ticket-7-host-error-evidence.json`。
+- 测试/支撑：`packages/memory/test/review-fixes.test.mjs`、`packages/memory/test/external-runtime.test.mjs`、`packages/memory/test/lifecycle-refactor.test.mjs`、`packages/memory/test/service-decomposition.test.mjs`、更新既有测试、`test-support/db-faults.mjs`、eval scenarios/benchmark/report。
+- 文档：ADR-0002/0005、design consensus、`README.md`、ticket-2/6/7/9/10/11/12/13/15 notes 与本记录；证据 JSON：`ticket-15-real-dsh-report.json`、`ticket-15-real-network-benchmark.json`、`ticket-2-real-visibility-evidence.json`、`ticket-7-host-error-evidence.json`。
 
 ## 已知限制/风险
 
 - 真实 DSH 模型评测：本地 Magpie 网关/2 个固定编码任务/单次运行；memory 臂一个任务仍失败，不能把样本内 `net-benefit-positive` 外推为通用保证。
 - 真实网络标定：3 轮 9 样本、固定合成探针、单网络/时段；只测延迟不测模型质量/限流长期波动。
-- 维护性大重构：J1/J6 已由 `followup-refactor-service` 完成；J3 已由 `followup-refactor-external` 完成；J4/J8 已由 `followup-refactor-lifecycle` 完成；其它硬性/低成本项已修复。- `node:sqlite` 是正式运行时要求；`better-sqlite3` 后备已由 ADR 正式移出 v1，不兼容环境明确降级。
+- 维护性大重构：J1/J6 已由 `followup-refactor-service` 完成；J3 已由 `followup-refactor-external` 完成；J4/J8 已由 `followup-refactor-lifecycle` 完成；其它硬性/低成本项已修复。
+- `node:sqlite` 是正式运行时要求；`better-sqlite3` 后备已由 ADR 正式移出 v1，不兼容环境明确降级。
 - 剩余 mechanics-only 例外：`retention-deletion-export.test.mjs`/`conflict-temporality.test.mjs` 为可控时钟直接构造 `MemoryLedger`/`MemoryService`，其 raw DB setup/故障注入仍属 DB mechanics 测试；所有连接创建与 handle 获取已集中到 `test-support/db-faults.mjs`，`internal-bridge.ts` 不进入包公开导出。`eval/scenarios/deletion.mjs` 的 raw table 扫描是删除真值的内容无关验证（非单元测试、非公共运行时 handle），保留并显式标注。
 
 ## 合并后 follow-up（aff4f8d 之后）
@@ -88,3 +90,15 @@
 - 回归测试：新增 `packages/memory/test/lifecycle-refactor.test.mjs`：deep rerank 中途 abort 返回原融合顺序且 `degraded` 含 `rerank-aborted`；`BackgroundLlmRuntime` 对进行中/预取消 signal 报 `llm-aborted`（非 `llm-timeout`）且中止宿主流。
 - 验证（合并集成 tip `0f64ea2` 后）：`pnpm typecheck` exit 0、`pnpm build` exit 0、`pnpm test` 134/134 通过（含既有 127 项、J3 新增 5 项、本 follow-up 新增 2 项）；`git diff --check` 与 `git status` 干净。
 - 风险：纯抽取但 `lifecycle` 状态分散到协作对象，后续修改需遵循各自接口；公开行为由既有测试 + 新增 2 项测试覆盖；未做 J1/J3/J6。
+
+## Follow-up：consolidation 隐私与有界化加固（`followup-consolidation-hardening`）
+
+- 分支/工作树：`followup-consolidation-hardening`（worktree `.agents/worktrees/followup-consolidation-hardening`），起点 `feat/dsh-copilot-memory-v1` @ `289bf51`；未推送、未合并集成分支、未关闭 issue。
+- 有界保留（无新 schema 迁移，仍为 v8）：新增非敏感 volatile Config `consolidationArtifactRetention`（默认 8，解析夹取 1..100），`getStatus().retention.consolidationArtifactRetention` 可观察；`recordConsolidationArtifact` 在同一事务插入后按 `created_at DESC, rowid DESC` 保留每会话最近 N 条并执行全局硬上限 200 条，`runRetention()` 也应用同一裁剪（调低配置后无需等待下一次 compaction）。最新 fresh 派生摘要仍可由 `listConsolidationArtifacts()` 读取并在下一次 compaction 重建；硬删除仍清空全部派生 artifact。
+- stale 精确化：`appendRevision` 改用 `markConsolidationArtifactsStaleForInput(row.id, 'inputs-changed', at)`，仅使 `input_refs_json` 中含该承诺 id 的 fresh artifact stale；无重叠 inputRefs 的其它会话或空引用 artifact 保持 fresh；同会话新 artifact 仍以 `superseded` 取代旧 fresh。
+- 短摘录防复制：新增 `consolidation.ts` 的 `copiesRawExcerpt`（NFKC + 小写 + 标点/空白归一 + CJK 逐字分词）。归一化长度 ≥16 沿用归一化子串拒绝；8..15 的短摘录拒绝整 token 或连续多 token 短语复制；通用短词或分散 token 的合法改写不误伤。LLM 输出校验、确定性回退与 generatorVersion 契约不变。
+- 删除真值扫描：`retention-deletion-export.test.mjs` 的 `rawApplicationTablesContaining` 改为从 `sqlite_master` 动态列出非 `sqlite_%` 表（自动包含 `consolidation_artifacts`）；测试预置含目标标记的派生摘要，验证硬删除后 `listConsolidationArtifacts()` 为空且原始应用表行均无残留。
+- 清理：移除 J1 遗留的 4 处行尾空格（`commitment-records.ts:515`、`memory-governance.ts:515,574`、`memory-retrieval-service.ts:302`）；拆分本文件两处粘连 bullet。
+- 测试：新增 `packages/memory/test/consolidation-hardening.test.mjs` 4 项（每会话有界保留且最新 fresh 可读/可重建；配置夹取与全表硬上限；跨会话 stale 精确范围；LLM 短摘录归一化复制拒绝与合法改写过测）；修改 `retention-deletion-export.test.mjs`、`review-fixes.test.mjs` 以覆盖派生表原始扫描与新的 scoped stale 语义。
+- 验证（合并最新集成分支 tip 后）：`pnpm typecheck`、`pnpm build`、`pnpm test` 142/142 通过；`git diff --check` 干净。
+- 风险：全局上限 200 为固定硬界限（配置仅控每会话条数）；裁剪后旧派生仅存元数据被移除，但可重建且不影响权威承诺；短摘录 8 字阈值以下不作为“有意义重叠”判定，属保守防泄露与避免误拒合法摘要之间的取舍。
