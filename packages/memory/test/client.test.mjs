@@ -37,6 +37,7 @@ test('browser client registers one settings.section page and mounts only its own
   let slotRegistration;
   let slotDisposerCalls = 0;
   let localeRegistrations = 0;
+  let dictionaries;
   let injectCount = 0;
   const ctx = {
     locale: {
@@ -46,8 +47,10 @@ test('browser client registers one settings.section page and mounts only its own
         assert.equal(ns, 'dsh-copilot-memory');
         assert.equal(typeof dictionaries.en.nav, 'string');
         assert.equal(typeof dictionaries.zh.nav, 'string');
+        this.registered = dictionaries;
         return () => {};
       },
+      registered: undefined,
     },
     remote: {
       $mount(contribution) {
@@ -75,6 +78,7 @@ test('browser client registers one settings.section page and mounts only its own
   };
   module.apply(ctx);
   await new Promise((resolve) => setImmediate(resolve));
+  dictionaries = ctx.locale.registered;
 
   assert.equal(injectCount, 1);
   assert.equal(localeRegistrations, 1);
@@ -89,7 +93,8 @@ test('browser client registers one settings.section page and mounts only its own
   assert.equal(mountCalls[0].package, 'dsh-copilot-memory');
   const descriptors = mountCalls[0].descriptors;
   assert.deepEqual(Array.from(descriptors, (descriptor) => descriptor.namespace + '/' + descriptor.method), [
-    'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/confirmMemory',
+    'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/listReviewQueue', 'copilotMemory/getMemory',
+    'copilotMemory/confirmMemory', 'copilotMemory/rejectMemory', 'copilotMemory/correctMemory',
   ]);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.service, 'copilotMemory');
@@ -101,7 +106,16 @@ test('browser client registers one settings.section page and mounts only its own
     }
   }
   assert.deepEqual(Array.from(descriptors[1].parameters, (parameter) => parameter.wire), ['limit']);
-  assert.deepEqual(Array.from(descriptors[2].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[2].parameters, (parameter) => parameter.wire), ['limit']);
+  assert.deepEqual(Array.from(descriptors[3].parameters, (parameter) => parameter.wire), ['id']);
+  assert.deepEqual(Array.from(descriptors[4].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[5].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[6].parameters, (parameter) => parameter.wire), ['id', 'content', 'reason']);
+  for (const locale of ['en', 'zh']) {
+    for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading']) {
+      assert.equal(typeof dictionaries[locale][key], 'string', `missing ${locale} locale key ${key}`);
+    }
+  }
 
   for (const effect of effects) if (typeof effect.dispose === 'function') await effect.dispose();
   assert.equal(remoteDisposed, true, 'unmount disposes the custom Remote namespace');

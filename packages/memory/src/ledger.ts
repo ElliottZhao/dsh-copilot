@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MemoryKind, MemoryStatus } from './contracts.ts';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 interface Migration {
   readonly version: number;
@@ -119,6 +119,30 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_evidence_scope ON evidence(scope_type, scope_id);
     `,
   },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE commitments ADD COLUMN predicate TEXT;
+      ALTER TABLE commitments ADD COLUMN policy_id TEXT;
+      ALTER TABLE commitments ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'normal';
+      ALTER TABLE commitments ADD COLUMN retention_status TEXT NOT NULL DEFAULT 'active';
+      ALTER TABLE commitments ADD COLUMN retention_policy TEXT;
+      ALTER TABLE commitments ADD COLUMN derivation_json TEXT;
+      ALTER TABLE commitment_revisions ADD COLUMN policy_id TEXT;
+      ALTER TABLE commitment_revisions ADD COLUMN decision_code TEXT;
+      ALTER TABLE commitment_revisions ADD COLUMN details_json TEXT;
+      CREATE TABLE commitment_evidence (
+        commitment_id TEXT NOT NULL REFERENCES commitments(id),
+        evidence_id TEXT NOT NULL REFERENCES evidence(id),
+        relation TEXT NOT NULL,
+        linked_at TEXT NOT NULL,
+        PRIMARY KEY (commitment_id, evidence_id)
+      );
+      INSERT INTO commitment_evidence(commitment_id, evidence_id, relation, linked_at)
+        SELECT id, evidence_id, 'primary', recorded_at FROM commitments WHERE evidence_id IS NOT NULL;
+      CREATE INDEX idx_commitment_evidence_evidence ON commitment_evidence(evidence_id);
+    `,
+  },
 ];
 
 export interface EvidenceRow {
@@ -165,6 +189,12 @@ export interface CommitmentRow {
   readonly supersedes_id: string | null;
   readonly superseded_by_id: string | null;
   readonly reason: string | null;
+  readonly predicate: string | null;
+  readonly policy_id: string | null;
+  readonly sensitivity: string;
+  readonly retention_status: string;
+  readonly retention_policy: string | null;
+  readonly derivation_json: string | null;
 }
 
 export interface RevisionRow {
@@ -179,6 +209,9 @@ export interface RevisionRow {
   readonly generator_version: string;
   readonly at: string;
   readonly snapshot_json: string;
+  readonly policy_id: string | null;
+  readonly decision_code: string | null;
+  readonly details_json: string | null;
 }
 
 export interface SkillRow {
@@ -275,13 +308,16 @@ export class MemoryLedger {
         id, kind, status, scope_type, scope_id, content, excerpt, content_hash, evidence_id,
         source_trust, policy_version, generator_version, confidence, entrenchment, salience,
         user_confirmed, valid_from, valid_to, asserted_at, recorded_at, updated_at,
-        supersedes_id, superseded_by_id, reason
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        supersedes_id, superseded_by_id, reason, predicate, policy_id, sensitivity,
+        retention_status, retention_policy, derivation_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.id, row.kind, row.status, row.scope_type, row.scope_id, row.content, row.excerpt, row.content_hash,
       row.evidence_id, row.source_trust, row.policy_version, row.generator_version, row.confidence,
       row.entrenchment, row.salience, row.user_confirmed, row.valid_from, row.valid_to, row.asserted_at,
       row.recorded_at, row.updated_at, row.supersedes_id, row.superseded_by_id, row.reason,
+      row.predicate, row.policy_id, row.sensitivity, row.retention_status, row.retention_policy,
+      row.derivation_json,
     );
   }
 
@@ -303,6 +339,28 @@ export class MemoryLedger {
     ).run(status, updatedAt, userConfirmed ? 1 : 0, id);
   }
 
+  markCommitmentSuperseded(id: string, supersededById: string, updatedAt: string): void {
+    this.db.prepare(
+      'UPDATE commitments SET status = ?, superseded_by_id = ?, updated_at = ? WHERE id = ?',
+    ).run('superseded', supersededById, updatedAt, id);
+  }
+
+  insertCommitmentEvidence(commitmentId: string, evidenceId: string, relation: string, linkedAt: string): void {
+    this.db.prepare(`
+      INSERT OR IGNORE INTO commitment_evidence(commitment_id, evidence_id, relation, linked_at)
+      VALUES (?, ?, ?, ?)
+    `).run(commitmentId, evidenceId, relation, linkedAt);
+  }
+
+  listCommitmentEvidence(commitmentId: string): (EvidenceRow & { relation: string })[] {
+    return this.db.prepare(`
+      SELECT e.*, ce.relation AS relation
+      FROM commitment_evidence ce JOIN evidence e ON e.id = ce.evidence_id
+      WHERE ce.commitment_id = ?
+      ORDER BY CASE ce.relation WHEN 'primary' THEN 0 ELSE 1 END, ce.linked_at ASC, e.id ASC
+    `).all(commitmentId) as unknown as (EvidenceRow & { relation: string })[];
+  }
+
   listRevisions(commitmentId: string): RevisionRow[] {
     return this.db.prepare(
       'SELECT * FROM commitment_revisions WHERE commitment_id = ? ORDER BY revision ASC',
@@ -313,11 +371,12 @@ export class MemoryLedger {
     this.db.prepare(`
       INSERT INTO commitment_revisions(
         commitment_id, revision, from_status, to_status, reason, actor, policy_version,
-        generator_version, at, snapshot_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        generator_version, at, snapshot_json, policy_id, decision_code, details_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.commitment_id, row.revision, row.from_status, row.to_status, row.reason, row.actor,
       row.policy_version, row.generator_version, row.at, row.snapshot_json,
+      row.policy_id, row.decision_code, row.details_json,
     );
   }
 

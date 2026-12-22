@@ -14,6 +14,40 @@ export const MEMORY_STATUSES = [
 ] as const;
 export type MemoryStatus = (typeof MEMORY_STATUSES)[number];
 
+export const MEMORY_SENSITIVITIES = ['normal', 'private', 'secret'] as const;
+export type MemorySensitivity = (typeof MEMORY_SENSITIVITIES)[number];
+
+export const PREDICATE_CARDINALITIES = ['functional', 'multi'] as const;
+export type PredicateCardinality = (typeof PREDICATE_CARDINALITIES)[number];
+
+export const PREDICATE_TIME_SEMANTICS = ['state', 'event', 'interval', 'atemporal'] as const;
+export type PredicateTimeSemantics = (typeof PREDICATE_TIME_SEMANTICS)[number];
+
+export const PREDICATE_CONFLICT_POLICIES = ['authoritative-update', 'user-correction', 'dispute', 'append'] as const;
+export type PredicateConflictPolicy = (typeof PREDICATE_CONFLICT_POLICIES)[number];
+
+export const PREDICATE_RETENTION_POLICIES = ['indefinite', 'candidate-14d', 'evidence-30d', 'session'] as const;
+export type PredicateRetentionPolicy = (typeof PREDICATE_RETENTION_POLICIES)[number];
+
+export const PREDICATE_AUTO_ACTIVATION = ['explicit-low-risk-user-direct', 'never'] as const;
+export type PredicateAutoActivation = (typeof PREDICATE_AUTO_ACTIVATION)[number];
+
+/** Versioned controlled predicate policy. Records pin the version they were decided with. */
+export interface PredicatePolicy {
+  readonly predicate: string;
+  readonly version: string;
+  readonly description: string;
+  readonly cardinality: PredicateCardinality;
+  readonly timeSemantics: PredicateTimeSemantics;
+  readonly conflictPolicy: PredicateConflictPolicy;
+  readonly retentionPolicy: PredicateRetentionPolicy;
+  readonly allowInference: boolean;
+  readonly sensitivity: MemorySensitivity;
+  readonly applicableKinds: readonly MemoryKind[];
+  readonly autoActivation: PredicateAutoActivation;
+  readonly lowRisk: boolean;
+}
+
 export const MEMORY_SCOPE_TYPES = ['user', 'project', 'session', 'task'] as const;
 export type MemoryScopeType = (typeof MEMORY_SCOPE_TYPES)[number];
 
@@ -54,6 +88,9 @@ export interface MemoryEvidenceRef {
   readonly recordedAt: string;
   readonly occurredAt?: string | undefined;
   readonly excerpt: string;
+  readonly contentHash: string;
+  readonly sensitivity: MemorySensitivity;
+  readonly retentionStatus: string;
 }
 
 export interface MemoryFlags {
@@ -74,6 +111,21 @@ export interface MemoryRevision {
   readonly policyVersion: string;
   readonly generatorVersion: string;
   readonly at: string;
+  readonly policyId?: string | undefined;
+  readonly decisionCode?: string | undefined;
+  readonly details?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/** One audit row in a revision chain, including the commitment it belongs to. */
+export interface MemoryAuditEntry extends MemoryRevision {
+  readonly commitmentId: string;
+}
+
+export interface MemoryDerivation {
+  readonly origin: string;
+  readonly generatorVersion: string;
+  readonly premiseIds: readonly string[];
+  readonly inference: boolean;
 }
 
 /** One commitment/evidence card as exposed through tools, the settings page and ctx.copilotMemory. */
@@ -85,6 +137,7 @@ export interface MemoryRecord {
   readonly excerpt: string;
   readonly scope: MemoryScope & { readonly label: string };
   readonly evidence?: MemoryEvidenceRef | undefined;
+  readonly evidenceRefs?: readonly MemoryEvidenceRef[] | undefined;
   readonly sourceTrust: string;
   readonly confidence?: number | undefined;
   readonly entrenchment?: number | undefined;
@@ -99,6 +152,14 @@ export interface MemoryRecord {
   readonly supersededById?: string | undefined;
   readonly reason?: string | undefined;
   readonly policyVersion: string;
+  readonly policyId?: string | undefined;
+  readonly predicate?: string | undefined;
+  readonly sensitivity: MemorySensitivity;
+  readonly retentionStatus: string;
+  readonly retentionPolicy?: string | undefined;
+  readonly derivation?: MemoryDerivation | undefined;
+  /** True only for an unexpired active commitment; candidates and disputes are never a basis. */
+  readonly actionable: boolean;
   readonly generatorVersion: string;
   readonly flags: MemoryFlags;
   readonly revisions?: readonly MemoryRevision[] | undefined;
@@ -142,6 +203,7 @@ export interface RememberResult {
   readonly reason?: string | undefined;
   readonly code?: string | undefined;
   readonly conflict?: MemoryScopeConflict | undefined;
+  readonly activation?: AutoActivationDecision | undefined;
 }
 
 export interface MemoryMutationResult {
@@ -150,6 +212,75 @@ export interface MemoryMutationResult {
   readonly code?: string | undefined;
   readonly reason?: string | undefined;
   readonly conflict?: MemoryScopeConflict | undefined;
+  readonly previousRecord?: MemoryRecord | undefined;
+}
+
+export interface AutoActivationReason {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface AutoActivationDecision {
+  readonly requested: boolean;
+  readonly outcome: 'not_requested' | 'activated' | 'blocked';
+  readonly activated: boolean;
+  readonly code?: string | undefined;
+  readonly reason: string;
+  readonly reasons: readonly AutoActivationReason[];
+  readonly predicate?: string | undefined;
+  readonly policyVersion?: string | undefined;
+}
+
+/** A source snippet supplied with a proposal. Existing evidence can be referenced by id. */
+export interface CommitmentEvidenceInput {
+  readonly id?: string | undefined;
+  readonly sourceKind?: string | undefined;
+  readonly sourceRef?: string | undefined;
+  readonly excerpt?: string | undefined;
+  readonly occurredAt?: string | undefined;
+  readonly sourceTrust?: string | undefined;
+  readonly sensitivity?: MemorySensitivity | undefined;
+  readonly retentionStatus?: string | undefined;
+}
+
+export interface MemoryDerivationInput {
+  readonly generatorVersion?: string | undefined;
+  readonly premiseIds?: readonly string[] | undefined;
+  readonly origin?: string | undefined;
+  readonly inference?: boolean | undefined;
+}
+
+/** Policy-gated proposal: defaults to candidate; auto-activation is attempted only when requested. */
+export interface CommitmentProposal extends RememberInput {
+  readonly predicate?: string | undefined;
+  readonly policyVersion?: string | undefined;
+  readonly origin?: string | undefined;
+  readonly sourceTrust?: string | undefined;
+  readonly sensitivity?: MemorySensitivity | undefined;
+  readonly evidence?: CommitmentEvidenceInput | readonly CommitmentEvidenceInput[] | undefined;
+  readonly derivation?: MemoryDerivationInput | undefined;
+  readonly confidence?: number | undefined;
+  readonly entrenchment?: number | undefined;
+  readonly salience?: number | undefined;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly attemptAutoActivate?: boolean | undefined;
+}
+
+export interface MemoryCorrectionInput {
+  readonly content: string;
+  readonly reason?: string | undefined;
+  readonly kind?: MemoryKind | undefined;
+  readonly predicate?: string | undefined;
+  readonly policyVersion?: string | undefined;
+  readonly sensitivity?: MemorySensitivity | undefined;
+  readonly sourceTrust?: string | undefined;
+  readonly confidence?: number | undefined;
+  readonly entrenchment?: number | undefined;
+  readonly salience?: number | undefined;
+  readonly evidence?: CommitmentEvidenceInput | undefined;
+  readonly generatorVersion?: string | undefined;
 }
 
 export interface MemoryReviewQuery {

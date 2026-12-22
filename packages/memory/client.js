@@ -36,8 +36,8 @@ window.__ModuleLoader__.load({
       credentialSaved: 'Credential stored. The value was not echoed or written to plugin configuration.',
       credentialCleared: 'Stored credential cleared.',
       credentialSaveFailed: 'The Host refused or failed the credential change.',
-      memoryHeading: 'Memory review',
-      memoryHint: 'Candidates are unconfirmed claims. Only active memories can be used as confirmed knowledge; confirming here records your review in the ledger audit trail.',
+      memoryHeading: 'Memory review queue',
+      memoryHint: 'Candidates and disputed claims need your review. Only active memories can be used as confirmed knowledge; confirming, rejecting or correcting here records your review in the immutable ledger audit trail.',
       memoryLoading: 'Loading memories…',
       memoryEmpty: 'No saved memories yet. Direct user statements captured after a completed turn or submitted with memory_remember appear here.',
       memoryRemoteUnavailable: 'The memory review service is not available yet. Reopen this page or restart the Host if the plugin was just enabled.',
@@ -63,6 +63,37 @@ window.__ModuleLoader__.load({
       memoryConfirm: 'Confirm',
       memoryConfirming: 'Confirming…',
       memoryConfirmFailed: 'Confirmation failed. Refresh and try again.',
+      memoryReject: 'Reject',
+      memoryRejecting: 'Rejecting…',
+      memoryRejectFailed: 'Rejection failed. Refresh and try again.',
+      memoryCorrect: 'Correct',
+      memoryCorrectSave: 'Save correction',
+      memoryCorrectCancel: 'Cancel',
+      memoryCorrecting: 'Saving correction…',
+      memoryCorrectFailed: 'Correction failed. Refresh and try again.',
+      memoryCorrectPlaceholder: 'Write the corrected statement',
+      memoryReasonLabel: 'Reason (optional)',
+      memoryReasonPlaceholder: 'Why is this wrong or being corrected?',
+      memoryActionDone: 'Review action saved.',
+      memoryTrustHeading: 'Trust dimensions',
+      memoryTrustSource: 'sourceTrust: {value}',
+      memoryTrustConfidence: 'confidence: {value}',
+      memoryTrustEntrenchment: 'entrenchment: {value}',
+      memoryTrustSalience: 'salience: {value}',
+      memoryTrustNone: '—',
+      memoryPolicy: 'Predicate: {predicate} · policy {policy} · generator {generator}',
+      memoryPolicyNone: 'No controlled predicate',
+      memoryEvidenceHeading: 'Source evidence',
+      memoryEvidenceSource: 'evidence: {kind} · {ref}',
+      memoryEvidenceExcerpt: 'excerpt: {excerpt}',
+      memoryEvidenceTimes: 'occurred: {occurred} · recorded: {recorded}',
+      memoryEvidenceTrust: 'evidence trust: {trust} · sensitivity: {sensitivity} · retention: {retention}',
+      memorySensitivityNormal: 'normal',
+      memorySensitivityPrivate: 'private',
+      memorySensitivitySecret: 'secret',
+      memoryRevisionsHeading: 'Audit history',
+      memoryRevisionLine: '#{revision} {from} → {to} · {reason} · {actor} · policy {policy} · generator {generator} · {at}',
+      memoryRetentionActive: 'active',
       loadMore: 'Showing up to {limit} most recently updated memories.',
     };
     var zh = {
@@ -95,8 +126,8 @@ window.__ModuleLoader__.load({
       credentialSaved: '凭据已保存。明文未被回显，也未写入插件配置。',
       credentialCleared: '已清除保存的凭据。',
       credentialSaveFailed: '宿主拒绝或未能完成凭据变更。',
-      memoryHeading: '记忆审阅',
-      memoryHint: '候选是尚未确认的主张。只有生效（active）记忆可作为已确认知识；在此确认会把你的审阅写入账本审计记录。',
+      memoryHeading: '记忆审阅队列',
+      memoryHint: '候选与有争议的主张需要你审阅。只有生效（active）记忆可作为已确认知识；在此确认、拒绝或纠正会把你的审阅写入不可变账本审计记录。',
       memoryLoading: '正在加载记忆…',
       memoryEmpty: '还没有已保存的记忆。成功 turn 后捕获的直接用户陈述或用 memory_remember 提交的候选会出现在这里。',
       memoryRemoteUnavailable: '记忆审阅服务暂不可用。如果刚启用插件，请重新打开页面或重启 Host。',
@@ -122,6 +153,37 @@ window.__ModuleLoader__.load({
       memoryConfirm: '确认',
       memoryConfirming: '确认中…',
       memoryConfirmFailed: '确认失败，请刷新后重试。',
+      memoryReject: '拒绝',
+      memoryRejecting: '拒绝中…',
+      memoryRejectFailed: '拒绝失败，请刷新后重试。',
+      memoryCorrect: '纠正',
+      memoryCorrectSave: '保存纠正',
+      memoryCorrectCancel: '取消',
+      memoryCorrecting: '正在保存纠正…',
+      memoryCorrectFailed: '纠正失败，请刷新后重试。',
+      memoryCorrectPlaceholder: '输入纠正后的内容',
+      memoryReasonLabel: '理由（可选）',
+      memoryReasonPlaceholder: '为什么这条记忆不正确或需要纠正？',
+      memoryActionDone: '审阅操作已保存。',
+      memoryTrustHeading: '可信度维度',
+      memoryTrustSource: '来源可信度：{value}',
+      memoryTrustConfidence: '置信度：{value}',
+      memoryTrustEntrenchment: '根深蒂固度：{value}',
+      memoryTrustSalience: '显著度：{value}',
+      memoryTrustNone: '—',
+      memoryPolicy: '谓词：{predicate} · 策略 {policy} · 生成器 {generator}',
+      memoryPolicyNone: '无受控谓词',
+      memoryEvidenceHeading: '来源证据',
+      memoryEvidenceSource: '证据：{kind} · {ref}',
+      memoryEvidenceExcerpt: '摘录：{excerpt}',
+      memoryEvidenceTimes: '发生：{occurred} · 捕获：{recorded}',
+      memoryEvidenceTrust: '证据可信度：{trust} · 敏感级：{sensitivity} · 保留状态：{retention}',
+      memorySensitivityNormal: '普通',
+      memorySensitivityPrivate: '私密',
+      memorySensitivitySecret: '秘密',
+      memoryRevisionsHeading: '审计历史',
+      memoryRevisionLine: '#{revision} {from} → {to} · {reason} · {actor} · 策略 {policy} · 生成器 {generator} · {at}',
+      memoryRetentionActive: '有效',
       loadMore: '最多显示 {limit} 条最近更新的记忆。',
     };
     function strictCodec(typeSymbol) {
@@ -143,7 +205,11 @@ window.__ModuleLoader__.load({
     var DESCRIPTORS = [
       endpoint('status', []),
       endpoint('listMemories', [['limit', 'number']]),
+      endpoint('listReviewQueue', [['limit', 'number']]),
+      endpoint('getMemory', [['id', 'string']]),
       endpoint('confirmMemory', [['id', 'string'], ['reason', 'string']]),
+      endpoint('rejectMemory', [['id', 'string'], ['reason', 'string']]),
+      endpoint('correctMemory', [['id', 'string'], ['content', 'string'], ['reason', 'string']]),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -213,12 +279,27 @@ window.__ModuleLoader__.load({
         var listState = React.useState({ loading: true, error: '', records: [] });
         var list = listState[0];
         var setList = listState[1];
-        var confirmIdState = React.useState('');
-        var confirmingId = confirmIdState[0];
-        var setConfirmingId = confirmIdState[1];
-        var confirmErrorState = React.useState('');
-        var confirmError = confirmErrorState[0];
-        var setConfirmError = confirmErrorState[1];
+        var busyIdState = React.useState('');
+        var busyId = busyIdState[0];
+        var setBusyId = busyIdState[1];
+        var busyActionState = React.useState('');
+        var busyAction = busyActionState[0];
+        var setBusyAction = busyActionState[1];
+        var actionErrorState = React.useState('');
+        var actionError = actionErrorState[0];
+        var setActionError = actionErrorState[1];
+        var actionMessageState = React.useState('');
+        var actionMessage = actionMessageState[0];
+        var setActionMessage = actionMessageState[1];
+        var correctingIdState = React.useState('');
+        var correctingId = correctingIdState[0];
+        var setCorrectingId = correctingIdState[1];
+        var correctTextState = React.useState('');
+        var correctText = correctTextState[0];
+        var setCorrectText = correctTextState[1];
+        var correctReasonState = React.useState('');
+        var correctReason = correctReasonState[0];
+        var setCorrectReason = correctReasonState[1];
         function reloadCredential() {
           var credentials = getService('credentials');
           if (!credentials || typeof credentials.describe !== 'function') {
@@ -317,20 +398,64 @@ window.__ModuleLoader__.load({
             setCredentialMessage(t('credentialSaveFailed'));
           });
         }
+        function beginAction(id, action) {
+          setActionError('');
+          setActionMessage('');
+          setBusyId(id);
+          setBusyAction(action);
+        }
+        function endAction() { setBusyId(''); setBusyAction(''); }
+        function afterAction() {
+          setActionMessage(t('memoryActionDone'));
+          return Promise.all([reloadList(), reloadStatus()]);
+        }
         function confirmMemory(id) {
-          if (confirmingId.length > 0) return;
+          if (busyId.length > 0) return;
           var service = getService('copilotMemory');
-          if (!service || typeof service.confirmMemory !== 'function') { setConfirmError(t('memoryRemoteUnavailable')); return; }
-          setConfirmError('');
-          setConfirmingId(id);
+          if (!service || typeof service.confirmMemory !== 'function') { setActionError(t('memoryRemoteUnavailable')); return; }
+          beginAction(id, 'confirm');
           Promise.resolve(service.confirmMemory(id, 'confirmed via settings page')).then(function (result) {
-            setConfirmingId('');
+            endAction();
+            if (result && result.ok === true && result.value && result.value.ok === true) return afterAction();
+            setActionError(t('memoryConfirmFailed'));
+          }, function () { endAction(); setActionError(t('memoryConfirmFailed')); });
+        }
+        function rejectMemory(id) {
+          if (busyId.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.rejectMemory !== 'function') { setActionError(t('memoryRemoteUnavailable')); return; }
+          beginAction(id, 'reject');
+          Promise.resolve(service.rejectMemory(id, 'rejected via settings page')).then(function (result) {
+            endAction();
+            if (result && result.ok === true && result.value && result.value.ok === true) return afterAction();
+            setActionError(t('memoryRejectFailed'));
+          }, function () { endAction(); setActionError(t('memoryRejectFailed')); });
+        }
+        function startCorrect(record) {
+          setActionError('');
+          setActionMessage('');
+          setCorrectingId(record.id);
+          setCorrectText(record.content || '');
+          setCorrectReason('');
+        }
+        function cancelCorrect() {
+          setCorrectingId('');
+          setCorrectText('');
+          setCorrectReason('');
+        }
+        function submitCorrect(id) {
+          if (busyId.length > 0 || correctingId !== id || correctText.trim().length === 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.correctMemory !== 'function') { setActionError(t('memoryRemoteUnavailable')); return; }
+          beginAction(id, 'correct');
+          Promise.resolve(service.correctMemory(id, correctText, correctReason.trim().length > 0 ? correctReason : 'corrected via settings page')).then(function (result) {
+            endAction();
             if (result && result.ok === true && result.value && result.value.ok === true) {
-              setConfirmError('');
-              return Promise.all([reloadList(), reloadStatus()]);
+              cancelCorrect();
+              return afterAction();
             }
-            setConfirmError(t('memoryConfirmFailed'));
-          }, function () { setConfirmingId(''); setConfirmError(t('memoryConfirmFailed')); });
+            setActionError(t('memoryCorrectFailed'));
+          }, function () { endAction(); setActionError(t('memoryCorrectFailed')); });
         }
         function statusTextLabel(value) {
           var key = 'memoryStatus' + value.charAt(0).toUpperCase() + value.slice(1);
@@ -386,21 +511,84 @@ window.__ModuleLoader__.load({
           if (credentialMessage.length > 0) children.push(h('p', { key: 'message', style: style.ok, role: 'status' }, credentialMessage));
           return h('section', { style: style.section, 'aria-label': t('credentialHeading') }, children);
         }
+        function formatTrust(value) {
+          return value === null || value === undefined ? t('memoryTrustNone') : String(value);
+        }
+        function sensitivityLabel(value) {
+          if (value === 'private') return t('memorySensitivityPrivate');
+          if (value === 'secret') return t('memorySensitivitySecret');
+          return t('memorySensitivityNormal');
+        }
         function renderMemoryItem(record) {
           var rows = [];
+          var ev = record.evidence || {};
+          var busy = busyId === record.id;
           rows.push(h('div', { key: 'tags', style: style.row }, [
             h('span', { key: 'status', style: style.tag }, statusTextLabel(record.status)),
             h('span', { key: 'kind', style: style.tag }, kindLabel(record.kind)),
             h('span', { key: 'confirmed', style: style.tag }, record.userConfirmed ? t('memoryConfirmed') : t('memoryUnconfirmed')),
           ]));
           rows.push(h('p', { key: 'content', style: style.content }, record.content));
-          rows.push(h('p', { key: 'source', style: style.meta }, t('memorySource', { source: record.evidence && record.evidence.sourceRef ? record.evidence.sourceRef : '-', trust: record.sourceTrust })));
+          rows.push(h('p', { key: 'evidence-heading', style: style.meta }, t('memoryEvidenceHeading')));
+          rows.push(h('p', { key: 'source', style: style.meta }, t('memoryEvidenceSource', { kind: ev.sourceKind || '-', ref: ev.sourceRef || '-' })));
+          if (ev.excerpt) rows.push(h('p', { key: 'excerpt', style: style.meta }, t('memoryEvidenceExcerpt', { excerpt: ev.excerpt })));
+          rows.push(h('p', { key: 'times', style: style.meta }, t('memoryEvidenceTimes', { occurred: ev.occurredAt || '-', recorded: ev.recordedAt || record.recordedAt || '-' })));
+          rows.push(h('p', { key: 'evidence-trust', style: style.meta }, t('memoryEvidenceTrust', {
+            trust: ev.sourceTrust || record.sourceTrust || '-',
+            sensitivity: sensitivityLabel(ev.sensitivity || record.sensitivity),
+            retention: ev.retentionStatus || record.retentionStatus || '-',
+          })));
           rows.push(h('p', { key: 'scope', style: style.meta }, t('memoryScope', { scope: record.scope && record.scope.label ? record.scope.label : '-' }) + ' · ' + t('memoryRecorded', { time: record.recordedAt })));
+          rows.push(h('p', { key: 'trust', style: style.meta }, [
+            t('memoryTrustSource', { value: record.sourceTrust || '-' }),
+            t('memoryTrustConfidence', { value: formatTrust(record.confidence) }),
+            t('memoryTrustEntrenchment', { value: formatTrust(record.entrenchment) }),
+            t('memoryTrustSalience', { value: formatTrust(record.salience) }),
+          ].join(' · ')));
+          rows.push(h('p', { key: 'policy', style: style.meta }, record.predicate
+            ? t('memoryPolicy', { predicate: record.predicate, policy: record.policyVersion || '-', generator: record.generatorVersion || '-' })
+            : t('memoryPolicyNone') + ' · ' + t('memoryPolicy', { predicate: '-', policy: record.policyVersion || '-', generator: record.generatorVersion || '-' })));
+          if (Array.isArray(record.revisions) && record.revisions.length > 0) {
+            rows.push(h('p', { key: 'revisions-heading', style: style.meta }, t('memoryRevisionsHeading')));
+            rows.push(h('div', { key: 'revisions', style: { display: 'grid', gap: '2px' } }, record.revisions.map(function (rev) {
+              return h('p', { key: 'rev-' + rev.revision, style: style.meta }, t('memoryRevisionLine', {
+                revision: rev.revision,
+                from: rev.fromStatus === null || rev.fromStatus === undefined ? 'new' : rev.fromStatus,
+                to: rev.toStatus,
+                reason: rev.reason,
+                actor: rev.actor,
+                policy: rev.policyVersion,
+                generator: rev.generatorVersion,
+                at: rev.at,
+              }));
+            })));
+          }
           if (record.status === 'candidate' || record.status === 'disputed') {
             rows.push(h('div', { key: 'actions', style: style.row }, [
-              h('button', {
-                key: 'confirm', type: 'button', style: style.button, disabled: confirmingId.length > 0, onClick: function () { confirmMemory(record.id); },
-              }, confirmingId === record.id ? t('memoryConfirming') : t('memoryConfirm')),
+              h('button', { key: 'confirm', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { confirmMemory(record.id); } },
+                busy && busyAction === 'confirm' ? t('memoryConfirming') : t('memoryConfirm')),
+              h('button', { key: 'reject', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { rejectMemory(record.id); } },
+                busy && busyAction === 'reject' ? t('memoryRejecting') : t('memoryReject')),
+              h('button', { key: 'correct', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { startCorrect(record); } },
+                t('memoryCorrect')),
+            ]));
+          }
+          if (correctingId === record.id) {
+            rows.push(h('div', { key: 'correct-editor', style: { display: 'grid', gap: '6px' } }, [
+              h('textarea', {
+                key: 'correct-text', value: correctText, rows: 3, 'aria-label': t('memoryCorrectPlaceholder'), placeholder: t('memoryCorrectPlaceholder'),
+                style: Object.assign({}, style.input, { height: 'auto', padding: '6px 10px', font: 'inherit' }),
+                onChange: function (event) { setCorrectText(event.target.value); },
+              }),
+              h('input', {
+                key: 'correct-reason', type: 'text', value: correctReason, 'aria-label': t('memoryReasonLabel'), placeholder: t('memoryReasonPlaceholder'), style: style.input,
+                onChange: function (event) { setCorrectReason(event.target.value); },
+              }),
+              h('div', { key: 'correct-actions', style: style.row }, [
+                h('button', { key: 'save', type: 'button', style: style.button, disabled: busyId.length > 0 || correctText.trim().length === 0, onClick: function () { submitCorrect(record.id); } },
+                  busy && busyAction === 'correct' ? t('memoryCorrecting') : t('memoryCorrectSave')),
+                h('button', { key: 'cancel', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: cancelCorrect }, t('memoryCorrectCancel')),
+              ]),
             ]));
           }
           return h('article', { key: record.id, style: style.item, 'data-memory-id': record.id, 'data-memory-status': record.status }, rows);
@@ -425,7 +613,8 @@ window.__ModuleLoader__.load({
             children.push(h('div', { key: 'items', style: { display: 'grid', gap: '8px' } }, list.records.map(renderMemoryItem)));
             children.push(h('p', { key: 'limit', style: style.hint }, t('loadMore', { limit: 50 })));
           }
-          if (confirmError.length > 0) children.push(h('p', { key: 'confirm-error', style: style.error, role: 'alert' }, confirmError));
+          if (actionError.length > 0) children.push(h('p', { key: 'action-error', style: style.error, role: 'alert' }, actionError));
+          if (actionMessage.length > 0) children.push(h('p', { key: 'action-message', style: style.ok, role: 'status' }, actionMessage));
           return h('section', { style: style.section, 'aria-label': t('memoryHeading') }, children);
         }
         return h('div', { style: style.root, 'data-plugin': 'dsh-copilot-memory' }, [

@@ -71,9 +71,17 @@ const CARD_SCHEMA = {
     sourceRef: { type: 'string' },
     sourceTrust: { type: 'string' },
     userConfirmed: { type: 'boolean' },
+    actionable: { type: 'boolean' },
+    predicate: { type: 'string' },
+    policyVersion: { type: 'string' },
+    sensitivity: { type: 'string' },
+    retentionStatus: { type: 'string' },
     flags: FLAGS_SCHEMA,
   },
-  required: ['id', 'kind', 'status', 'scope', 'excerpt', 'recordedAt', 'sourceRef', 'sourceTrust', 'userConfirmed', 'flags'],
+  required: [
+    'id', 'kind', 'status', 'scope', 'excerpt', 'recordedAt', 'sourceRef', 'sourceTrust', 'userConfirmed',
+    'actionable', 'predicate', 'policyVersion', 'sensitivity', 'retentionStatus', 'flags',
+  ],
 } as const;
 
 function flagsOf(record: MemoryRecord): Record<string, boolean> {
@@ -97,6 +105,11 @@ function cardValue(record: MemoryRecord): Record<string, unknown> {
     sourceRef: record.evidence?.sourceRef ?? '',
     sourceTrust: record.sourceTrust,
     userConfirmed: record.userConfirmed,
+    actionable: record.actionable,
+    predicate: record.predicate ?? '',
+    policyVersion: record.policyVersion,
+    sensitivity: record.sensitivity,
+    retentionStatus: record.retentionStatus,
     flags: flagsOf(record),
   };
 }
@@ -104,9 +117,10 @@ function cardValue(record: MemoryRecord): Record<string, unknown> {
 function cardLine(card: Record<string, unknown>): string {
   const status = String(card.status ?? '');
   const marker = status === 'active' ? 'active' : status === 'candidate' ? 'candidate (not confirmed)' : status;
+  const actionable = card.actionable === true ? 'actionable' : 'not actionable';
   const confirmed = card.userConfirmed === true ? 'user-confirmed' : 'unconfirmed';
   const source = String(card.sourceRef ?? 'manual') || 'manual';
-  return `- [${String(card.id)}] ${String(card.kind)} · ${marker} · scope ${String(card.scope)} · ${confirmed} · source ${source} · recorded ${String(card.recordedAt)}\n  ${boundedText(String(card.excerpt ?? ''), 240)}`;
+  return `- [${String(card.id)}] ${String(card.kind)} · ${marker} · ${actionable} · scope ${String(card.scope)} · ${confirmed} · source ${source} · recorded ${String(card.recordedAt)}\n  ${boundedText(String(card.excerpt ?? ''), 240)}`;
 }
 
 function renderCards(value: { notice: string; cards: readonly Record<string, unknown>[]; total: number; truncated: boolean }): ContentBlock[] {
@@ -303,6 +317,15 @@ export function createMemoryTools(
               validTo: { type: 'string' },
               policyVersion: { type: 'string' },
               generatorVersion: { type: 'string' },
+              policyId: { type: 'string' },
+              predicate: { type: 'string' },
+              sensitivity: { type: 'string' },
+              retentionStatus: { type: 'string' },
+              retentionPolicy: { type: 'string' },
+              actionable: { type: 'boolean' },
+              confidence: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+              entrenchment: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+              salience: { oneOf: [{ type: 'number' }, { type: 'null' }] },
               flags: FLAGS_SCHEMA,
               evidence: {
                 type: 'object',
@@ -316,8 +339,11 @@ export function createMemoryTools(
                   recordedAt: { type: 'string' },
                   occurredAt: { type: 'string' },
                   excerpt: { type: 'string' },
+                  contentHash: { type: 'string' },
+                  sensitivity: { type: 'string' },
+                  retentionStatus: { type: 'string' },
                 },
-                required: ['id', 'sourceKind', 'sourceRef', 'sourceTrust', 'recordedAt', 'occurredAt', 'excerpt'],
+                required: ['id', 'sourceKind', 'sourceRef', 'sourceTrust', 'recordedAt', 'occurredAt', 'excerpt', 'contentHash', 'sensitivity', 'retentionStatus'],
               },
               revisions: {
                 type: 'array',
@@ -331,15 +357,20 @@ export function createMemoryTools(
                     reason: { type: 'string' },
                     actor: { type: 'string' },
                     at: { type: 'string' },
+                    policyVersion: { type: 'string' },
+                    generatorVersion: { type: 'string' },
+                    policyId: { type: 'string' },
+                    decisionCode: { type: 'string' },
                   },
-                  required: ['revision', 'fromStatus', 'toStatus', 'reason', 'actor', 'at'],
+                  required: ['revision', 'fromStatus', 'toStatus', 'reason', 'actor', 'at', 'policyVersion', 'generatorVersion', 'policyId', 'decisionCode'],
                 },
               },
             },
             required: [
               'id', 'kind', 'status', 'scope', 'content', 'excerpt', 'sourceRef', 'sourceTrust',
               'userConfirmed', 'recordedAt', 'assertedAt', 'updatedAt', 'validFrom', 'validTo',
-              'policyVersion', 'generatorVersion', 'flags', 'evidence', 'revisions',
+              'policyVersion', 'generatorVersion', 'policyId', 'predicate', 'sensitivity', 'retentionStatus',
+              'retentionPolicy', 'actionable', 'confidence', 'entrenchment', 'salience', 'flags', 'evidence', 'revisions',
             ],
           },
         },
@@ -387,6 +418,15 @@ export function createMemoryTools(
           validTo: record.validTo ?? '',
           policyVersion: record.policyVersion,
           generatorVersion: record.generatorVersion,
+          policyId: record.policyId ?? '',
+          predicate: record.predicate ?? '',
+          sensitivity: record.sensitivity,
+          retentionStatus: record.retentionStatus,
+          retentionPolicy: record.retentionPolicy ?? '',
+          actionable: record.actionable,
+          confidence: record.confidence ?? null,
+          entrenchment: record.entrenchment ?? null,
+          salience: record.salience ?? null,
           evidence: {
             id: record.evidence?.id ?? '',
             scope: record.evidence === undefined ? '' : `${record.evidence.scope.type}:${record.evidence.scope.id}`,
@@ -396,6 +436,9 @@ export function createMemoryTools(
             recordedAt: record.evidence?.recordedAt ?? '',
             occurredAt: record.evidence?.occurredAt ?? '',
             excerpt: record.evidence?.excerpt ?? '',
+            contentHash: record.evidence?.contentHash ?? '',
+            sensitivity: record.evidence?.sensitivity ?? 'normal',
+            retentionStatus: record.evidence?.retentionStatus ?? 'active',
           },
           revisions: (record.revisions ?? []).map((rev: MemoryRevision) => ({
             revision: rev.revision,
@@ -404,6 +447,10 @@ export function createMemoryTools(
             reason: rev.reason,
             actor: rev.actor,
             at: rev.at,
+            policyVersion: rev.policyVersion,
+            generatorVersion: rev.generatorVersion,
+            policyId: rev.policyId ?? '',
+            decisionCode: rev.decisionCode ?? '',
           })),
         };
         return { notice: MEMORY_NOTICE, found: true, card };
