@@ -1,7 +1,7 @@
 # Follow-up：存储、WAL、物理删除、规模压力与 SQLite 运行时加固
 
 - 分支/工作树：`followup-storage-hardening` / `.agents/worktrees/followup-storage-hardening`。
-- 起点：`feat/dsh-copilot-memory-v1` @ `04af78b`；收尾前合并集成分支最新 tip `ce3bf3a`（merge commit `c0b456b`），实现提交 `6b80404`。
+- 起点：`feat/dsh-copilot-memory-v1` @ `04af78b`；实现提交 `6b80404`、文档提交 `e07694b`；收尾先合并 `ce3bf3a`（merge `c0b456b`），随后再次合并已推进的最新 tip `aa6f1fb`（merge `529777e`）。
 - 范围：工单 #15 §7 第 3–6 项（规模、并发、WAL/物理擦除、Windows `sqlite-vec` DLL 锁、`better-sqlite3` 后备再评估）。不改 schema（仍为 v8），不改默认 `recallBudgetMs`/`deepSearchBudgetMs`，不推送、不合并集成分支、不关闭 issue。
 
 ## 1. 结论摘要
@@ -60,11 +60,11 @@
 - 新增 `packages/memory/eval/benchmark-storage.mjs`；根 `pnpm bench:memory:storage -- ...` 或 `packages/memory` `pnpm benchmark:storage -- ...`。
 - 默认：`--commitments 2000 --dimension 1024 --relations 6000 --queries 24 --warmup 4`；可调 `--json --report <path>`。
 - 流程：逐条 `rememberCandidate`→`confirm`→`relate` 显式图→固定 provider 初始向量同步→全量 `rebuildRetrievalIndex()`→4 预热+24 查询（本地词法/混合向量）→`exportMemories()`→显式维护压缩→关闭→新 home `importMemories()`→一致性→冷重开并设置同空间 provider→一致性。向量/模型为本地确定性 JS 计算，全程离线守卫且离线断言 `networkAttempts=0`；报告只含数值/固定标签/稳定码，`privacy.contentFree=true`。
-- 基线无回归依据：所有既有 153 项测试保持通过，合并后总计 162/162 通过；基准/计时只做记录，不作为 CI 硬阈值（CLI 仅以正确性/离线/内容无关 gate 退出码）。
+- 基线无回归依据：所有既有测试保持通过，合并最新 tip 后总计 163/163（含本 follow-up 9 项）；基准/计时只做记录，不作为 CI 硬阈值（CLI 仅以正确性/离线/内容无关 gate 退出码）。
 
-## 3. 实测规模结果（合并 `ce3bf3a` 后，win32-x64，Node v26.14.0）
+## 3. 实测规模结果（win32-x64，Node v26.14.0；在 `c0b456b` 上采集，随后合并 `aa6f1fb` 并重跑全部测试）
 
-完整 JSON 报告：`docs/implementation/storage-scale-benchmark-report.json`。主机在两次运行间有负载差异；以下为合并后最终一次报告。
+完整 JSON 报告：`docs/implementation/storage-scale-benchmark-report.json`。主机在两次运行间有负载差异；以下为合并 `ce3bf3a` 后的最终一次报告。后续 `aa6f1fb` 只改 portability 稀疏数组校验/证据/测试，不改存储、基准或报告采点；合并后全套测试与离线评测已重新通过。
 
 | 阶段/指标 | 实测 |
 | --- | --- |
@@ -94,12 +94,12 @@
 - 并发写：3 个子进程（alpha/beta/gamma）各写 25 条，使用 10s `busy_timeout`，屏障同时开始；全部 committed=25、errors=[]、无重复 id（总计 75 条）；父进程逐 id 可读、逐唯一 token FTS 可搜、显式重建后 FTS 索引 75 且一致性通过；关闭后 raw `integrity_check=ok`、冷重开计数 75、一致性通过。
 - 观察到的边界：每个子进程独立的 `GraphIndex` 是惰性派生视图；跨进程写入后原进程的一致性校验会先报告 graph 缺失/签名漂移，直到 search/rebuild/重开触发 `syncIfNeeded`。测试在核对一致状态前显式调用 `rebuildRetrievalIndex()`，不把“派生图实时跨进程同步”当成已有保证。
 
-## 5. 验证命令与结果（合并 `ce3bf3a` 后）
+## 5. 验证命令与结果（合并最新 tip `aa6f1fb` 后）
 
 ```sh
 pnpm typecheck          # exit 0
 pnpm build              # exit 0
-pnpm test               # 162 tests / 162 pass / 0 fail（含本 follow-up 9 项 + host hardening 5 项）
+pnpm test               # 163 tests / 163 pass / 0 fail（含本 follow-up 9 项 + host hardening 5 项）
 node --test packages/memory/test/storage-hardening.test.mjs   # 9/9 pass
 node packages/memory/eval/verify-dll-lifecycle.mjs --json     # exit 0, ok=true
 node packages/memory/eval/benchmark-storage.mjs --json --report docs/implementation/storage-scale-benchmark-report.json  # exit 0, correctness.ok=true

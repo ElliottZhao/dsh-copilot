@@ -193,7 +193,7 @@ node packages/memory/eval/real-dsh.mjs --run \
 - `node packages/memory/eval/benchmark-real.mjs --rounds 3 --queries 3 --warmup 1 --json --report docs/implementation/ticket-15-real-network-benchmark.json`（同样只向子进程环境注入 `SILICONFLOW_API_KEY`）→ exit 0，真实网络样本见 §4.4。
 - 隔离 profile 冒烟（不接触用户 profile）：`DSH_HOME=<fresh temp> dsh --profile eval-baseline --from-default-profile headless --dump-config` 退出 0；`dsh plugin --profile eval-memory add <本工作树>` 在隔离临时 home 退出 0；真实两臂运行已按 §5.3 完成。
 - 固定真实任务隐藏测试已用隔离参考实现验证可见测试与隐藏测试均可退出 0（验证夹具可解，不作为真实模型结果）。
-- follow-up `followup-storage-hardening`（合并 `ce3bf3a` 后）：`pnpm typecheck`/`pnpm build` exit 0，`pnpm test` **162/162** 通过；`node --test packages/memory/test/storage-hardening.test.mjs` 9/9；`node packages/memory/eval/verify-dll-lifecycle.mjs --json` exit 0/ok=true；`node packages/memory/eval/benchmark-storage.mjs --json --report docs/implementation/storage-scale-benchmark-report.json` exit 0/correctness.ok=true（默认 2000/1024/6000）；`pnpm --filter dsh-copilot-memory eval -- --json` 既有 7 场景保持通过。
+- follow-up `followup-storage-hardening`（最终合并最新 tip `aa6f1fb` 后）：`pnpm typecheck`/`pnpm build` exit 0，`pnpm test` **163/163** 通过；`node --test packages/memory/test/storage-hardening.test.mjs` 9/9；`node packages/memory/eval/verify-dll-lifecycle.mjs --json` exit 0/ok=true；`node packages/memory/eval/benchmark-storage.mjs --json --report docs/implementation/storage-scale-benchmark-report.json` exit 0/correctness.ok=true（默认 2000/1024/6000；报告采集于其前置 `c0b456b`，后续 `aa6f1fb` 仅 portability 稀疏校验/证据/测试）；`pnpm --filter dsh-copilot-memory eval -- --json` 既有 7 场景保持通过。
 
 ## 9. 实现决定与风险
 
