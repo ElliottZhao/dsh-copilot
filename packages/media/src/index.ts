@@ -27,6 +27,7 @@ import { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 import { createSystemHardwareProbe } from './hardware.ts';
 import { authorizationFromExec, createImageCapabilityResolver } from './host.ts';
 import { createManagedSpeechAnalyzer } from './speech.ts';
+import { createManagedDiarizationAnalyzer } from './diarization.ts';
 import { createFfmpegFrameExtractor } from './inspect.ts';
 import type { MediaInspectImageUpload } from './tools.ts';
 
@@ -61,6 +62,8 @@ export { buildFfmpegWindowArgs, buildWhisperCppArgs, createManagedSpeechAnalyzer
 export { FRAME_EXTRACTOR_ID, FRAME_EXTRACTOR_VERSION, buildInspectFfmpegArgs, createFfmpegFrameExtractor, parseFfprobeFrameFacts, parseShowinfoPts, planFrameTargets, readImageDimensions, selectInspectFrames } from './inspect.ts';
 export type { FfmpegFrameExtractorOptions, FfprobeFrameFact, SelectedInspectFrame } from './inspect.ts';
 export type { ParsedWhisperCpp, ToolProcessOptions, ToolProcessResult, WhisperCppSpeechAnalyzerOptions } from './speech.ts';
+export { buildDiarizationFfmpegArgs, createManagedDiarizationAnalyzer, createSherpaOnnxDiarizationAnalyzer, parseDiarizationWorkerOutput } from './diarization.ts';
+export type { DiarizationWorkerJob, SherpaOnnxDiarizationAnalyzerOptions } from './diarization.ts';
 export { createSystemHardwareProbe } from './hardware.ts';
 export { loadBuiltInMediaManifest, parseMediaManifest } from './manifest.ts';
 export { MediaModelManager } from './models.ts';
@@ -119,6 +122,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
     speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
+    diarizationAnalyzer: injected.diarizationAnalyzer ?? createManagedDiarizationAnalyzer(dataDir),
     frameExtractor: injected.frameExtractor ?? createFfmpegFrameExtractor(),
   };
   const service = new MediaService({ dataDir, config: resolvedConfig, dependencies, ...(runtimeOptions.manifest === undefined ? {} : { manifest: runtimeOptions.manifest }) });
