@@ -88,3 +88,12 @@
 - 回归测试：新增 `packages/memory/test/lifecycle-refactor.test.mjs`：deep rerank 中途 abort 返回原融合顺序且 `degraded` 含 `rerank-aborted`；`BackgroundLlmRuntime` 对进行中/预取消 signal 报 `llm-aborted`（非 `llm-timeout`）且中止宿主流。
 - 验证（合并集成 tip `0f64ea2` 后）：`pnpm typecheck` exit 0、`pnpm build` exit 0、`pnpm test` 134/134 通过（含既有 127 项、J3 新增 5 项、本 follow-up 新增 2 项）；`git diff --check` 与 `git status` 干净。
 - 风险：纯抽取但 `lifecycle` 状态分散到协作对象，后续修改需遵循各自接口；公开行为由既有测试 + 新增 2 项测试覆盖；未做 J1/J3/J6。
+
+## Follow-up：memory_get 输出契约与自动召回摘录预算（`followup-recall-get-fix`）
+
+- 起点/集成：从 `feat/dsh-copilot-memory-v1` @ `cb4d758` 创建独立 worktree `.agents/worktrees/followup-recall-get-fix`；验证前合并最新集成 tip `289bf51`（含 J1/J6 服务拆分）。不推送、不合并到集成分支、不关闭 issue。
+- `memory_get` 真实验证失败修复：先以 `@deepseek-ai/dsh-tools@0.3.0-rc.4`（与运行中的 DSH 同版本，新增为 `packages/memory` 的 devDependency）导出的真实 `validateJsonSchemaValue(tool.output.schema, value, 'value')` 复现 `'"value.card.evidenceId" is not a declared property (additionalProperties: false)'`（宿主 `ToolExecutionPipeline.createSuccessResult` 的同一条校验路径）。在 `packages/memory/src/tools.ts` 的 `memory_get` card 输出 schema 中声明并 required `evidenceId`，保留现有返回字段；其余已返回字段均在声明内。
+- 输出契约系统回归：新增 `packages/memory/test/tool-output-schema.test.mjs`，同时执行宿主 `assertSupportedJsonSchema` 与 `validateJsonSchemaValue`，覆盖 `memory_get`（found 卡、null/数值评分、missing、task experience、disputed/adjudications）、`memory_search`（空结果、candidate、active、默认 deep 的 `reranked`/`degraded`、taskExperience）与 `memory_remember`（candidate、service 拒绝、跨作用域 conflict）全部实际输出分支；另注入未声明字段作负对照，证明校验器会拒绝而非恒真。
+- 自动召回截断修复：`packages/memory/src/recall.ts` 不再对每个 excerpt 固定 `boundedText(..., 120)`。在总长 `2400` 内正常路径优先完整呈现已做边界/空白规范化的模型可见 `excerpt`；超预算时按排序优先给 active cards 分配，单个仅部分可容纳时保留头部与尾部（避免 `invalid duration` 等句末精确字面量消失），更低优先级 task experience 只在剩余预算内保留完整块，始终保留闭合标签。只读有界 `excerpt`，不新增 raw content/evidence/secret 字段。
+- 召回回归：新增 `packages/memory/test/recall-card-budget.test.mjs`。直接读取 `eval/fixtures/real-tasks.json` 的 137/159 字符真实 seed，断言关键 literal `invalid pagination`/`invalid duration` 与完整 seed 内容均在卡片中；另经 `mountMemory` + 真实 `agent/pre-step` 确认两 seed 自动注入均保留各自 literal；24+ 长卡片断言总长 ≤2400、保留头尾字面量和闭合标签，且不泄漏合成 raw content/evidence excerpt。
+- 验证（合并 `289bf51` 后）：`pnpm typecheck` exit 0、`pnpm build` exit 0、`pnpm test` **145/145** 通过（138 既有 + 7 新增）、`git diff --check` 通过；修复前真实校验器失败/修复后完整分支全部零 violation。

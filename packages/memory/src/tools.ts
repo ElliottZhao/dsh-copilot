@@ -523,6 +523,7 @@ export function createMemoryTools(
               content: { type: 'string' },
               excerpt: { type: 'string' },
               sourceRef: { type: 'string' },
+              evidenceId: { type: 'string' },
               sourceTrust: { type: 'string' },
               userConfirmed: { type: 'boolean' },
               recordedAt: { type: 'string' },
@@ -586,7 +587,7 @@ export function createMemoryTools(
               },
             },
             required: [
-              'id', 'kind', 'status', 'scope', 'content', 'excerpt', 'sourceRef', 'sourceTrust',
+              'id', 'kind', 'status', 'scope', 'content', 'excerpt', 'sourceRef', 'evidenceId', 'sourceTrust',
               'userConfirmed', 'recordedAt', 'assertedAt', 'updatedAt', 'validFrom', 'validTo',
               'policyVersion', 'generatorVersion', 'policyId', 'predicate', 'sensitivity', 'retentionStatus',
               'retentionPolicy', 'actionable', 'confidence', 'entrenchment', 'salience', 'flags', 'evidence', 'revisions',
