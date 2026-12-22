@@ -1,5 +1,6 @@
 /** MemoryService public contract: scoped evidence/commitments, review, skills and runtime status. */
 import { createHash, randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import {
   MEMORY_KINDS,
   MAX_MEMORY_CONTENT_CHARS,
@@ -48,9 +49,17 @@ import {
   type MemoryScopeType,
   type MemorySearchQuery,
   type MemorySearchResult,
-  type MemorySkillInput,
+  MEMORY_SKILL_STATUSES,
+  type MemorySkillAuditEntry,
+  type MemorySkillConfirmOptions,
+  type MemorySkillDraftInput,
   type MemorySkillRecord,
+  type MemorySkillScope,
+  type MemorySkillScopeType,
+  type MemorySkillSource,
+  type MemorySkillStatus,
   type MemorySkillSummary,
+  type MemorySkillUpdateInput,
   type MemoryStatus,
   type MemoryStatusInfo,
   type MemorySubagentRun,
@@ -85,9 +94,24 @@ import type {
   ExportCopyRow,
   MemoryLedger,
   RevisionRow,
+  SkillAuditRow,
   SkillRow,
   TaskExperienceRow,
 } from './ledger.ts';
+import { SKILL_PROVIDER_NAME } from './skill-files.ts';
+import {
+  confirmMemorySkillRecord,
+  draftMemorySkillRecord,
+  memorySkillAudits,
+  memorySkillRecord,
+  memorySkillRecordByAccessor,
+  memorySkillSummary,
+  rejectMemorySkillRecord,
+  retractMemorySkillRecord,
+  setMemorySkillModelInvocableRecord,
+  updateMemorySkillRecord,
+  type SkillReviewContext,
+} from './skill-review.ts';
 import { buildExportPayload, validateImportPayload } from './portability.ts';
 import { parseCounts, purgeCommitment, type PurgeCommitmentOutcome } from './deletion.ts';
 import { SILICONFLOW_CREDENTIAL_REF } from './external-embeddings.ts';
@@ -119,21 +143,14 @@ import { MAX_GRAPH_DEPTH, RELATION_PATTERN, isEntityNodeId } from './graph-index
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 const GENERATOR_VERSION = 'dsh-copilot-memory/governance-1';
 const POLICY_VERSION = GOVERNANCE_POLICY_VERSION;
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export { SKILL_PROVIDER_NAME };
 
-export const SKILL_PROVIDER_NAME = 'copilot-memory-skills';
+const MEMORY_SKILL_GENERATOR_VERSION = 'dsh-copilot-memory/skill-composer-1';
 
 export { containsSecretLikeText } from './secrets.ts';
 import { containsSecretLikeText } from './secrets.ts';
-
-export function boundedText(text: string, maxChars: number): string {
-  const normalized = text.replace(/\s+/gu, ' ').trim();
-  return normalized.length <= maxChars ? normalized : `${normalized.slice(0, Math.max(0, maxChars - 1))}…`;
-}
-
-function hashText(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
+import { boundedText, hashText } from './safety.ts';
+export { boundedText, hashText };
 
 function nowIso(clock: () => Date): string {
   return clock().toISOString();
@@ -467,6 +484,8 @@ function validateGraphSearchOptions(
 export interface MemoryServiceOptions {
   readonly degraded?: readonly string[];
   readonly clock?: () => Date;
+  /** Plugin-owned writable skills directory; defaults to <ledger dir>/skills. */
+  readonly skillsDir?: string | undefined;
 }
 
 interface IncomingSnapshot {
@@ -578,11 +597,13 @@ export class MemoryService {
   private toolsRegistered = false;
   private skillsProviderRegistered = false;
   private skillProviderName: string | null = null;
+  private readonly skillsDir: string | undefined;
 
   constructor(ledger: MemoryLedger | undefined, config: ResolvedMemoryConfig | (() => ResolvedMemoryConfig), options: MemoryServiceOptions = {}) {
     this.ledger = ledger;
     this.configSource = typeof config === 'function' ? config : () => config;
     this.clock = options.clock ?? (() => new Date());
+    this.skillsDir = options.skillsDir ?? (ledger === undefined ? undefined : join(dirname(ledger.file), 'skills'));
     for (const reason of options.degraded ?? []) this.degraded.add(reason);
     if (ledger === undefined) this.degraded.add('ledger-unavailable');
     let retrieval: RetrievalIndex | undefined;
@@ -706,7 +727,13 @@ export class MemoryService {
         recallEnabled: this.config.recallEnabled,
         captureEnabled: this.config.captureEnabled,
       },
-      skills: { provider: this.skillProviderName, count: ledger?.countSkills() ?? 0 },
+      skills: {
+        provider: this.skillProviderName,
+        count: ledger?.countSkills() ?? 0,
+        ...(ledger === undefined
+          ? { total: 0, candidate: 0, active: 0, rejected: 0, retracted: 0 }
+          : ledger.countSkillsByStatus()),
+      },
       background: { pending: this.bgPending, completed: this.bgCompleted, failed: this.bgFailed },
       subagents: { active: this.subagentRuns.size, completed: this.subagentCompleted.length },
       taskExperiences: ledger === undefined
@@ -3736,70 +3763,77 @@ export class MemoryService {
     return this.correct(id, { content, reason }, this.ownerCallerForRow(row), normalizeScopeType(row.scope_type));
   }
 
-  // ---- memory skills (provider surface; promotion UI arrives in a later ticket) ----
+  // ---- memory skills: review state machine lives in skill-review.ts; host files in plugin data dir ----
 
-  async upsertMemorySkill(input: MemorySkillInput): Promise<MemorySkillSummary> {
-    const name = typeof input?.name === 'string' ? input.name.trim() : '';
-    const description = typeof input?.description === 'string' ? input.description.trim() : '';
-    const content = typeof input?.content === 'string' ? input.content.trim() : '';
-    if (!SKILL_NAME.test(name) || name.length > 80) {
-      throw new MemoryError('MEMORY_SKILL_INVALID', 'skill name must be kebab-case');
+  /** Draft a review candidate from a successful task experience (never publishes a file). */
+  async draftMemorySkillFromTaskExperience(input: MemorySkillDraftInput): Promise<MemorySkillRecord> {
+    if (input === null || typeof input !== 'object') {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'memory skill draft input is required');
     }
-    if (description.length === 0 || description.length > 500) {
-      throw new MemoryError('MEMORY_SKILL_INVALID', 'skill description must be 1-500 characters');
-    }
-    if (content.length === 0 || content.length > 20_000) {
-      throw new MemoryError('MEMORY_SKILL_INVALID', 'skill content must be 1-20000 characters');
-    }
-    if (containsSecretLikeText(content) || containsSecretLikeText(description)) {
-      throw new MemoryError('MEMORY_SKILL_INVALID', 'skill must not contain credentials or secrets');
+    const taskExperienceId = typeof input.taskExperienceId === 'string' ? input.taskExperienceId.trim() : '';
+    if (taskExperienceId.length === 0 || taskExperienceId.length > 128) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'taskExperienceId must be a non-empty bounded string');
     }
     const ledger = this.requireLedger();
-    const now = nowIso(this.clock);
-    const existing = ledger.getSkill(name);
-    ledger.upsertSkill({
-      name,
-      description,
-      content,
-      disable_model_invocation: input.disableModelInvocation === false ? 0 : 1,
-      version: existing?.version ?? 1,
-      created_at: existing?.created_at ?? now,
-      updated_at: now,
-    });
-    this.invalidateSkills?.();
-    const row = ledger.getSkill(name);
-    if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'skill was not persisted');
-    return this.skillSummary(row);
+    const row = ledger.getTaskExperience(taskExperienceId);
+    if (row === undefined) throw new MemoryError('MEMORY_NOT_FOUND', 'task experience not found');
+    return draftMemorySkillRecord(this.skillReviewContext(), this.toTaskExperienceRecord(row), input);
   }
 
-  async removeMemorySkill(name: string): Promise<boolean> {
-    if (typeof name !== 'string' || !SKILL_NAME.test(name)) return false;
-    const ledger = this.requireLedger();
-    const removed = ledger.deleteSkill(name);
-    if (removed) this.invalidateSkills?.();
-    return removed;
+  async confirmMemorySkill(id: string, options: MemorySkillConfirmOptions = {}): Promise<MemorySkillRecord> {
+    return confirmMemorySkillRecord(this.requireSkillReviewContext(), id, options);
+  }
+
+  async updateMemorySkill(id: string, patch: MemorySkillUpdateInput, reason?: string): Promise<MemorySkillRecord> {
+    return updateMemorySkillRecord(this.requireSkillReviewContext(), id, patch, reason);
+  }
+
+  async setMemorySkillModelInvocable(id: string, allowed: boolean, reason?: string): Promise<MemorySkillRecord> {
+    return setMemorySkillModelInvocableRecord(this.requireSkillReviewContext(), id, allowed, reason);
+  }
+
+  async rejectMemorySkill(id: string, reason?: string): Promise<MemorySkillRecord> {
+    return rejectMemorySkillRecord(this.requireSkillReviewContext(), id, reason);
+  }
+
+  async retractMemorySkill(id: string, reason?: string): Promise<MemorySkillRecord> {
+    return retractMemorySkillRecord(this.requireSkillReviewContext(), id, reason);
   }
 
   async listMemorySkills(): Promise<readonly MemorySkillSummary[]> {
     const ledger = this.requireLedger();
-    return ledger.listSkills().map((row) => this.skillSummary(row));
+    return ledger.listSkills().map((row) => memorySkillSummary(row));
   }
 
-  async getMemorySkill(name: string): Promise<MemorySkillRecord | undefined> {
-    if (typeof name !== 'string' || !SKILL_NAME.test(name)) return undefined;
-    const row = this.requireLedger().getSkill(name);
-    if (row === undefined) return undefined;
-    return { ...this.skillSummary(row), content: row.content };
+  async listMemorySkillRecords(limit = 100): Promise<readonly MemorySkillRecord[]> {
+    const ledger = this.requireLedger();
+    const bounded = typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(500, Math.trunc(limit))) : 100;
+    return ledger.listSkills()
+      .map((row) => memorySkillRecord(ledger, row))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.name.localeCompare(right.name))
+      .slice(0, bounded);
   }
 
-  private skillSummary(row: SkillRow): MemorySkillSummary {
+  async getMemorySkill(idOrName: string): Promise<MemorySkillRecord | undefined> {
+    return memorySkillRecordByAccessor(this.requireLedger(), idOrName)?.record;
+  }
+
+  async getMemorySkillAudit(idOrName: string): Promise<readonly MemorySkillAuditEntry[]> {
+    return memorySkillAudits(this.requireLedger(), idOrName);
+  }
+
+  private skillReviewContext(): SkillReviewContext {
+    const ledger = this.requireLedger();
     return {
-      name: row.name,
-      description: row.description,
-      version: row.version,
-      updatedAt: row.updated_at,
-      disableModelInvocation: row.disable_model_invocation === 1,
+      ledger,
+      skillsDir: this.skillsDir,
+      clock: this.clock,
+      invalidate: () => { try { this.invalidateSkills?.(); } catch { /* host registration already disposed */ } },
     };
+  }
+
+  private requireSkillReviewContext(): SkillReviewContext {
+    return this.skillReviewContext();
   }
 
   /** Background capture: persist one completed turn's candidates and evidence atomically and idempotently. */
@@ -4044,6 +4078,53 @@ export class MemoryService {
     return this.retractForOwnerConsole(id, reason);
   }
 
+  // ---- owner-console Remote methods for task-experience and memory-skill review ----
+
+  /** Bounded task-experience queue for the trusted Settings page (no secrets, candidate-labelled). */
+  async listTaskExperiencesForReview(limit: number): Promise<readonly TaskExperienceRecord[]> {
+    const ledger = this.requireLedger();
+    const bounded = typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.trunc(limit))) : 20;
+    return ledger.listTaskExperiences().slice(0, bounded).map((row) => this.toTaskExperienceRecord(row));
+  }
+
+  async listSkillsForReview(limit: number): Promise<readonly MemorySkillRecord[]> {
+    return this.listMemorySkillRecords(limit);
+  }
+
+  async draftSkillFromTaskExperience(taskExperienceId: string, name: string, scopeType: string): Promise<MemorySkillRecord> {
+    let input: MemorySkillDraftInput = { taskExperienceId };
+    if (typeof name === 'string' && name.trim().length > 0) input = { ...input, name: name.trim() };
+    if (typeof scopeType === 'string' && scopeType.trim().length > 0) input = { ...input, scope: scopeType.trim() as MemorySkillScopeType };
+    return this.draftMemorySkillFromTaskExperience(input);
+  }
+
+  async confirmSkill(id: string, reason: string, approveModelInvocation: boolean): Promise<MemorySkillRecord> {
+    return this.confirmMemorySkill(id, {
+      ...(typeof reason === 'string' && reason.length > 0 ? { reason } : {}),
+      approveModelInvocation: approveModelInvocation === true,
+    });
+  }
+
+  async updateSkill(id: string, description: string, content: string, reason: string): Promise<MemorySkillRecord> {
+    return this.updateMemorySkill(id, { description, content, reason });
+  }
+
+  async rejectSkill(id: string, reason: string): Promise<MemorySkillRecord> {
+    return this.rejectMemorySkill(id, reason);
+  }
+
+  async retractSkill(id: string, reason: string): Promise<MemorySkillRecord> {
+    return this.retractMemorySkill(id, reason);
+  }
+
+  async setSkillModelInvocable(id: string, allowed: boolean, reason: string): Promise<MemorySkillRecord> {
+    return this.setMemorySkillModelInvocable(id, allowed, reason);
+  }
+
+  async getSkillAudit(id: string): Promise<readonly MemorySkillAuditEntry[]> {
+    return this.getMemorySkillAudit(id);
+  }
+
   async forgetMemory(id: string, reason: string): Promise<MemoryDeletionResult> {
     return this.forgetForOwnerConsole(id, reason);
   }
@@ -4114,6 +4195,15 @@ Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
       Object.freeze({ method: 'correctMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'retractMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'listTaskExperiencesForReview', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'listSkillsForReview', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'draftSkillFromTaskExperience', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'confirmSkill', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'updateSkill', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'rejectSkill', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'retractSkill', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'setSkillModelInvocable', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'getSkillAudit', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'forgetMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'exportMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'importMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),

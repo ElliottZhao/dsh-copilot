@@ -95,6 +95,9 @@ test('browser client registers one settings.section page and mounts only its own
     'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/listReviewQueue', 'copilotMemory/getMemory',
     'copilotMemory/confirmMemory', 'copilotMemory/rejectMemory', 'copilotMemory/correctMemory', 'copilotMemory/retractMemory',
     'copilotMemory/searchMemories',
+    'copilotMemory/listTaskExperiencesForReview', 'copilotMemory/listSkillsForReview',
+    'copilotMemory/draftSkillFromTaskExperience', 'copilotMemory/confirmSkill', 'copilotMemory/updateSkill',
+    'copilotMemory/rejectSkill', 'copilotMemory/retractSkill', 'copilotMemory/setSkillModelInvocable', 'copilotMemory/getSkillAudit',
     'copilotMemory/forgetMemory', 'copilotMemory/exportMemoriesForPage', 'copilotMemory/importMemoriesForPage',
     'copilotMemory/listExportCopiesForPage', 'copilotMemory/createExportForPage', 'copilotMemory/createLocalBackupForPage',
     'copilotMemory/deleteExportCopyForPage', 'copilotMemory/getExportCopyForPage', 'copilotMemory/runRetentionForPage',
@@ -117,8 +120,20 @@ test('browser client registers one settings.section page and mounts only its own
   assert.deepEqual(Array.from(descriptors[6].parameters, (parameter) => parameter.wire), ['id', 'content', 'reason']);
   assert.deepEqual(Array.from(descriptors[7].parameters, (parameter) => parameter.wire), ['id', 'reason']);
   assert.deepEqual(Array.from(descriptors[8].parameters, (parameter) => parameter.wire), ['query', 'kind', 'scope', 'includeHistory', 'limit']);
+  assert.deepEqual(Array.from(descriptors[9].parameters, (parameter) => parameter.wire), ['limit']);
+  assert.deepEqual(Array.from(descriptors[10].parameters, (parameter) => parameter.wire), ['limit']);
+  assert.deepEqual(Array.from(descriptors[11].parameters, (parameter) => parameter.wire), ['taskExperienceId', 'name', 'scopeType']);
+  assert.deepEqual(Array.from(descriptors[12].parameters, (parameter) => parameter.wire), ['id', 'reason', 'approveModelInvocation']);
+  assert.deepEqual(Array.from(descriptors[13].parameters, (parameter) => parameter.wire), ['id', 'description', 'content', 'reason']);
+  assert.deepEqual(Array.from(descriptors[14].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[15].parameters, (parameter) => parameter.wire), ['id', 'reason']);
+  assert.deepEqual(Array.from(descriptors[16].parameters, (parameter) => parameter.wire), ['id', 'allowed', 'reason']);
+  assert.deepEqual(Array.from(descriptors[17].parameters, (parameter) => parameter.wire), ['id']);
   for (const language of ['en', 'zh']) {
-    for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading', 'searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory', 'memoryForget', 'memoryHardDeleteConfirm', 'memoryHardDeleteWarning', 'hostLogNotice', 'dataHeading', 'exportCreate', 'exportHint', 'backupCreate', 'importButton', 'retentionRun']) {
+    for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading', 'searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory',
+      'skillHeading', 'skillHint', 'skillDraft', 'skillConfirm', 'skillReject', 'skillRetract', 'skillApproveModel', 'skillRevokeModel', 'skillEdit', 'skillSaveEdit', 'skillAuditHeading',
+      'experienceHeading', 'experienceHint', 'experienceSummary', 'experienceMeta', 'experienceCounts',
+      'memoryForget', 'memoryHardDeleteConfirm', 'memoryHardDeleteWarning', 'hostLogNotice', 'dataHeading', 'exportCreate', 'exportHint', 'backupCreate', 'importButton', 'retentionRun']) {
       assert.equal(typeof localeDictionaries[language][key], 'string', language + ' dictionary must define ' + key);
     }
   }
@@ -300,6 +315,139 @@ test('native settings page shows disputed adjudication details and retract is op
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, [['mem_disputed_1', 'retracted via settings page']]);
+});
+
+test('native settings page drafts from task experience, confirms user-only, approves model policy, edits and retracts a memory skill', async () => {
+  const definition = loadClient();
+  const calls = [];
+  const now = '2026-12-22T05:00:00.000Z';
+  let skill = {
+    id: 'skl_1', name: 'task-demo-playbook', description: 'Generated draft description.',
+    content: 'Generated draft body with a checklist.', status: 'candidate', version: 0, revision: 1,
+    scope: { type: 'project', id: 'git-demo', label: 'project:git-demo' },
+    source: { kind: 'task_experience', taskExperienceId: 'texp_1', generatorVersion: 'skill-composer-1' },
+    disableModelInvocation: true, modelInvocable: false, candidate: true, loadable: false,
+    createdAt: now, updatedAt: now, reason: 'drafted_from_task_experience',
+    audit: [{ id: 1, skillId: 'skl_1', revision: 1, version: 0, action: 'drafted', fromStatus: null, toStatus: 'candidate', actor: 'system', reason: 'drafted_from_task_experience', at: now }],
+  };
+  let nextAudit = 2;
+  const audit = (action, fromStatus, toStatus) => {
+    skill.audit = [...skill.audit, { id: nextAudit++, skillId: 'skl_1', revision: skill.revision, version: skill.version, action, fromStatus, toStatus, actor: 'user', reason: 'ui', at: now }];
+  };
+  const experience = {
+    id: 'texp_1', taskId: 'task-1', childSessionId: 'child-1', runId: 'run-1', outcome: 'success', status: 'candidate',
+    resultSummary: 'A completed task summary that stays candidate evidence.', validatedFindings: ['[shell] ok'], failureModes: [],
+    recordedAt: now,
+  };
+  const fakeService = {
+    async status() { return { ok: true, value: { ready: true, counts: { active: 0, candidate: 0, total: 0 }, skills: { provider: 'copilot-memory-skills', count: 0 } } }; },
+    async listTaskExperiencesForReview(limit) { calls.push(['listExperiences', limit]); return { ok: true, value: [experience] }; },
+    async listSkillsForReview(limit) { calls.push(['listSkills', limit]); return { ok: true, value: [skill] }; },
+    async draftSkillFromTaskExperience(taskExperienceId, name, scopeType) {
+      calls.push(['draft', taskExperienceId, name, scopeType]);
+      return { ok: true, value: skill };
+    },
+    async confirmSkill(id, reason, approve) {
+      calls.push(['confirm', id, reason, approve]);
+      skill = { ...skill, status: 'active', version: 1, revision: 2, candidate: false, loadable: true, filePath: 'D:/data/skills/task-demo-playbook/SKILL.md' };
+      audit('confirmed', 'candidate', 'active');
+      return { ok: true, value: skill };
+    },
+    async setSkillModelInvocable(id, allowed, reason) {
+      calls.push(['model', id, allowed, reason]);
+      skill = { ...skill, modelInvocable: allowed, disableModelInvocation: !allowed, version: skill.version + 1, revision: skill.revision + 1 };
+      audit(allowed ? 'model_invocation_approved' : 'model_invocation_revoked', 'active', 'active');
+      return { ok: true, value: skill };
+    },
+    async updateSkill(id, description, content, reason) {
+      calls.push(['update', id, description, content, reason]);
+      skill = { ...skill, description, content, version: skill.version + 1, revision: skill.revision + 1 };
+      audit('updated', 'active', 'active');
+      return { ok: true, value: skill };
+    },
+    async retractSkill(id, reason) {
+      calls.push(['retract', id, reason]);
+      skill = { ...skill, status: 'retracted', filePath: undefined, loadable: false, revision: skill.revision + 1 };
+      audit('retracted', 'active', 'retracted');
+      return { ok: true, value: skill };
+    },
+    async rejectSkill(id, reason) { calls.push(['reject', id, reason]); return { ok: true, value: skill }; },
+  };
+  const flush = async () => { for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const { render, find, text } = renderSearchTree(definition, fakeService);
+  let tree = render();
+  const taskSection = find(tree, (node) => node.props && node.props['data-task-experiences'] === 'true');
+  assert.ok(taskSection, 'task experience review section must render');
+  find(taskSection, (node) => node.type === 'button' && node.children[0] === 'skillRefresh').props.onClick();
+  const skillSection = find(tree, (node) => node.props && node.props['data-memory-skills'] === 'true');
+  assert.ok(skillSection, 'memory skill review section must render');
+  find(skillSection, (node) => node.type === 'button' && node.children[0] === 'skillRefresh').props.onClick();
+  await flush();
+  tree = render();
+  const experienceCard = find(tree, (node) => node.props && node.props['data-task-experience-id'] === 'texp_1');
+  assert.ok(experienceCard, 'task experience must render');
+  const draftButton = find(experienceCard, (node) => node.props && node.props['data-skill-draft'] === 'texp_1');
+  assert.ok(draftButton, 'draft from task experience button must render');
+  draftButton.props.onClick();
+  await flush();
+  assert.deepEqual(calls.find((call) => call[0] === 'draft'), ['draft', 'texp_1', '', '']);
+
+  tree = render();
+  let card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  assert.ok(card, 'skill candidate card must render');
+  assert.equal(card.props['data-skill-status'], 'candidate');
+  assert.match(text(card), /skillStatusCandidate/);
+  assert.match(text(card), /drafted_from_task_experience/);
+  const confirmButton = find(card, (node) => node.props && node.props['data-skill-confirm'] === 'skl_1');
+  assert.ok(confirmButton, 'confirm button must render on a candidate');
+  confirmButton.props.onClick();
+  await flush();
+  assert.deepEqual(calls.find((call) => call[0] === 'confirm'), ['confirm', 'skl_1', 'confirmed via settings page', false]);
+
+  tree = render();
+  card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  assert.equal(card.props['data-skill-status'], 'active');
+  assert.equal(card.props['data-skill-model-invocable'], 'false');
+  const approveButton = find(card, (node) => node.props && node.props['data-skill-approve-model'] === 'skl_1');
+  assert.ok(approveButton, 'model auto-load approval button must render on an active user-only skill');
+  approveButton.props.onClick();
+  await flush();
+  assert.deepEqual(calls.find((call) => call[0] === 'model'), ['model', 'skl_1', true, 'model auto-load approved via settings page']);
+
+  tree = render();
+  card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  assert.equal(card.props['data-skill-model-invocable'], 'true');
+  const editButton = find(card, (node) => node.props && node.props['data-skill-edit'] === 'skl_1');
+  assert.ok(editButton, 'edit button must render');
+  editButton.props.onClick();
+  tree = render();
+  card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  const editContent = find(card, (node) => node.props && node.props['data-skill-edit-content'] === 'skl_1');
+  const editDescription = find(card, (node) => node.props && node.props['data-skill-edit-description'] === 'skl_1');
+  assert.ok(editContent && editDescription, 'edit form fields must render');
+  editDescription.props.onChange({ target: { value: 'Owner-edited description.' } });
+  editContent.props.onChange({ target: { value: 'Owner-edited trusted body.' } });
+  tree = render();
+  card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  const saveEdit = find(card, (node) => node.props && node.props['data-skill-save-edit'] === 'skl_1');
+  assert.ok(saveEdit, 'save edit button must render');
+  saveEdit.props.onClick();
+  await flush();
+  assert.deepEqual(calls.find((call) => call[0] === 'update'), ['update', 'skl_1', 'Owner-edited description.', 'Owner-edited trusted body.', 'edited via settings page']);
+
+  tree = render();
+  card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  assert.match(text(card), /Owner-edited trusted body\./);
+  const retractButton = find(card, (node) => node.props && node.props['data-skill-retract'] === 'skl_1');
+  assert.ok(retractButton, 'retract button must render on an active skill');
+  retractButton.props.onClick();
+  await flush();
+  assert.deepEqual(calls.find((call) => call[0] === 'retract'), ['retract', 'skl_1', 'retracted via settings page']);
+  tree = render();
+  card = find(tree, (node) => node.props && node.props['data-skill-id'] === 'skl_1');
+  assert.equal(card.props['data-skill-status'], 'retracted');
+  assert.match(text(card), /skillStatusRetracted/);
+  assert.equal(find(card, (node) => node.props && node.props['data-skill-retract'] === 'skl_1'), undefined, 'retracted skills expose no load/retract action');
 });
 
 test('native settings page offers forget + hard-delete confirmation, retention, export/backup copies and clearly scopes host Session logs out', async () => {

@@ -305,7 +305,7 @@ test('export/import roundtrip preserves schema version, evidence references and 
     exported = await service.exportMemories();
     assert.equal(exported.format, 'dsh-copilot-memory-export');
     assert.equal(exported.formatVersion, 1);
-    assert.equal(exported.schemaVersion, 5);
+    assert.equal(exported.schemaVersion, 6);
     assert.equal(exported.includesSecrets, false);
     assert.equal(exported.commitments.length, 4);
     const evidenceIds = new Set(exported.evidence.map((entry) => entry.id));
@@ -330,8 +330,8 @@ test('export/import roundtrip preserves schema version, evidence references and 
     assert.equal(imported.ok, true, JSON.stringify(imported.errors));
     assert.equal(imported.code, 'MEMORY_IMPORT_OK');
     assert.deepEqual(imported.imported, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1 });
-    assert.equal(imported.schemaVersion, 5);
-    assert.equal(imported.sourceSchemaVersion, 5);
+    assert.equal(imported.schemaVersion, 6);
+    assert.equal(imported.sourceSchemaVersion, 6);
     const got = await fresh.get(corrected.id, caller, { scope: 'project', includeHistory: true });
     assert.ok(got);
     assert.equal(got.content, 'roundtrip marker first fact corrected');
@@ -442,8 +442,8 @@ test('export excludes secret-sensitive rows and credential-like legacy content b
 
     const exportCopy = await service.createExport();
     const backupCopy = await service.createLocalBackup();
-    assert.equal(exportCopy.schemaVersion, 5);
-    assert.equal(exportCopy.payload.schemaVersion, 5);
+    assert.equal(exportCopy.schemaVersion, 6);
+    assert.equal(exportCopy.payload.schemaVersion, 6);
     assert.match(exportCopy.sha256, /^[0-9a-f]{64}$/);
     assert.ok(exportCopy.size > 0);
     assert.equal(backupCopy.kind, 'backup');
@@ -526,5 +526,3 @@ test('reopened WAL ledger keeps memories, deletion state and audit queryable; de
     try { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* OS cleanup */ }
   }
 });
-
-
