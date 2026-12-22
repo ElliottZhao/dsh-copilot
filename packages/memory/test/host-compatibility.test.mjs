@@ -92,3 +92,68 @@ test('tool error boundary maps hostile thrown values to stable MemoryError codes
     await mounted.dispose();
   } finally { restore(); cleanupHome(home); }
 });
+
+test('sparse task-experience arrays and derivation premiseIds are rejected by import validation without partial writes', async () => {
+  const sourceHome = makeTempHome();
+  const targetHome = makeTempHome();
+  const caller = { userId: 'owner', sessionId: 'portable-sparse' };
+  const now = new Date().toISOString();
+  const restoreSource = withEnv(sourceHome);
+  let exported;
+  try {
+    const source = await mountMemory({ tools: makeFakeTools() });
+    const remembered = await source.service.rememberCandidate({ kind: 'fact', content: 'portable sparse import record', scope: 'user' }, caller);
+    assert.equal(remembered.accepted, true);
+    const experience = await source.service.recordTaskExperience({
+      lineage: { taskId: 'portable:turn:1', rootSessionId: 'portable', rootTurn: 1, parentSessionId: 'portable', childSessionId: 'child-portable', runId: 'run-portable', provider: 'spawn', depth: 1, ancestorRunIds: [], activationIndex: 1 },
+      taskId: 'portable:turn:1', childSessionId: 'child-portable', runId: 'run-portable', provider: 'spawn', stopReason: 'completed', outcome: 'success',
+      resultSummary: 'Portable task experience for sparse validation.', validatedFindings: ['finding one'], failureModes: ['failure one'], lessons: ['lesson one'], evidenceRefs: [],
+      startedAt: now, endedAt: now,
+    });
+    assert.ok(experience.record);
+    const draft = await source.service.draftMemorySkillFromTaskExperience({ taskExperienceId: experience.record.id, name: 'portable-sparse-skill', scope: 'user' });
+    assert.ok(draft.id);
+    exported = await source.service.exportMemories();
+    assert.equal(exported.commitments.length, 1);
+    assert.equal(exported.taskExperiences.length, 1);
+    assert.equal(exported.memorySkills.length, 1);
+    await source.dispose();
+  } finally { restoreSource(); }
+  const restoreTarget = withEnv(targetHome);
+  try {
+    const target = await mountMemory({ tools: makeFakeTools() });
+    const cases = [];
+    const withDerivation = structuredClone(exported);
+    withDerivation.commitments[0].derivation = { origin: 'portable-test', generatorVersion: 'v1', premiseIds: new Array(1), inference: false };
+    cases.push({ payload: withDerivation, path: '$.commitments[0].derivation.premiseIds', code: 'bad-derivation' });
+    for (const field of ['validatedFindings', 'failureModes', 'lessons']) {
+      const payload = structuredClone(exported);
+      payload.taskExperiences[0][field] = new Array(1);
+      cases.push({ payload, path: '$.taskExperiences[0].' + field, code: 'bad-array' });
+    }
+    for (const field of ['commitments', 'evidence', 'taskExperiences', 'memorySkills']) {
+      const payload = structuredClone(exported);
+      payload[field] = new Array(1);
+      cases.push({ payload, path: '$.' + field + '[0]', code: 'not-an-object' });
+    }
+    const sparseLinks = structuredClone(exported);
+    sparseLinks.commitments[0].evidenceLinks = new Array(1);
+    cases.push({ payload: sparseLinks, path: '$.commitments[0].evidenceLinks[0]', code: 'bad-evidence-link' });
+    const sparseAudit = structuredClone(exported);
+    sparseAudit.memorySkills[0].audit = new Array(1);
+    cases.push({ payload: sparseAudit, path: '$.memorySkills[0].audit', code: 'bad-array' });
+    for (const entry of cases) {
+      const result = await target.service.importMemories(entry.payload);
+      assert.equal(result.ok, false, entry.path + ' must be rejected');
+      assert.equal(result.code, 'MEMORY_IMPORT_INVALID');
+      assert.ok(result.errors.some((error) => error.code === entry.code && error.path === entry.path), entry.path + ': ' + JSON.stringify(result.errors));
+      assert.equal((await target.service.listMemories(100)).length, 0, entry.path + ' must not partially import commitments');
+      assert.equal((await target.service.listTaskExperiencesForReview(100)).length, 0, entry.path + ' must not partially import task experiences');
+    }
+    const valid = await target.service.importMemories(structuredClone(exported));
+    assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+    assert.equal((await target.service.listMemories(100)).length, 1);
+    assert.equal((await target.service.listTaskExperiencesForReview(100)).length, 1);
+    await target.dispose();
+  } finally { restoreTarget(); cleanupHome(sourceHome); cleanupHome(targetHome); }
+});
