@@ -128,6 +128,7 @@ import { buildExportPayload, validateImportPayload } from './portability.ts';
 import { parseCounts, purgeCommitment, type PurgeCommitmentOutcome } from './deletion.ts';
 import { SILICONFLOW_CREDENTIAL_REF } from './external-embeddings.ts';
 import { ExternalInferenceMonitor } from './external-inference.ts';
+import { createDeadlineSignal, raceWithDeadline } from './deadline.ts';
 import type { BackgroundLlmRuntime } from './background-llm.ts';
 import {
   GOVERNANCE_POLICY_ID,
@@ -589,39 +590,6 @@ function isoOrUndefined(value: unknown): string | undefined {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : undefined;
 }
 
-interface ExternalDeadline {
-  readonly signal: AbortSignal | undefined;
-  readonly deadlineAt: number | undefined;
-  abort(): void;
-  dispose(): void;
-}
-
-function createExternalDeadline(parentSignal: AbortSignal | undefined, budgetMs: number | undefined): ExternalDeadline {
-  if (parentSignal === undefined && budgetMs === undefined) {
-    return { signal: undefined, deadlineAt: undefined, abort: () => {}, dispose: () => {} };
-  }
-  const controller = new AbortController();
-  const abort = (): void => { try { controller.abort(); } catch { /* already aborted */ } };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (parentSignal !== undefined) {
-    if (parentSignal.aborted) abort();
-    else parentSignal.addEventListener('abort', abort, { once: true });
-  }
-  if (budgetMs !== undefined) {
-    timer = setTimeout(abort, Math.max(1, budgetMs));
-    timer.unref?.();
-  }
-  return {
-    signal: controller.signal,
-    deadlineAt: budgetMs === undefined ? undefined : Date.now() + Math.max(1, budgetMs),
-    abort,
-    dispose: () => {
-      if (timer !== undefined) clearTimeout(timer);
-      if (parentSignal !== undefined) parentSignal.removeEventListener('abort', abort);
-    },
-  };
-}
-
 function externalErrorCode(error: unknown): string {
   if (error instanceof Error) {
     const code = (error as { code?: unknown }).code;
@@ -636,24 +604,12 @@ function externalErrorCode(error: unknown): string {
 async function raceExternalCall<T>(work: Promise<T>, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
   if (signal?.aborted === true) throw new Error('deep-search-budget-exceeded');
   if (timeoutMs <= 0) throw new Error('deep-search-budget-exceeded');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => { reject(new Error('rerank-timeout')); }, timeoutMs);
-        if (signal !== undefined) {
-          onAbort = () => { reject(new Error('rerank-aborted')); };
-          signal.addEventListener('abort', onAbort, { once: true });
-          if (signal.aborted) onAbort();
-        }
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort);
-  }
+  return raceWithDeadline(work, {
+    timeoutMs,
+    ...(signal === undefined ? {} : { signal }),
+    timeoutError: () => new Error('rerank-timeout'),
+    abortError: () => new Error('rerank-aborted'),
+  });
 }
 
 export class MemoryService {
@@ -2843,7 +2799,7 @@ export class MemoryService {
     const nowIso = query.asOf ?? this.clock().toISOString();
     if (retrieval !== undefined) {
       const deep = query.deep === true;
-      const deadline = createExternalDeadline(query.signal, deep ? this.config.deepSearchBudgetMs : undefined);
+      const deadline = createDeadlineSignal(query.signal, deep ? this.config.deepSearchBudgetMs : undefined);
       try {
         const outcome = await retrieval.search({
           query: query.query,
