@@ -1577,6 +1577,8 @@ export interface MemoryConfig {
   readonly reflectionBackoffMs?: number | undefined;
   /** No-host-idle approximation: quiet period before an idle reflection trigger, ms. 0 disables. Default 900000. */
   readonly reflectionIdleMs?: number | undefined;
+  /** Default zero-question policy. true (default) means no question is ever shown. Only owner/admin settings may set false (the one optional ClarificationGate). */
+  readonly neverAsk?: boolean | undefined;
   /** Optional low-budget explicit/automatic reflection injection at pre-step. Default false (never every turn by default). */
   readonly reflectionAutoInject?: boolean | undefined;
   /** Minimum turn interval between automatic low-budget reflect injections when reflectionAutoInject=true. Default 4. */
@@ -1649,6 +1651,7 @@ export interface ResolvedMemoryConfig {
   readonly reflectionTimeoutMs: number;
   readonly reflectionBackoffMs: number;
   readonly reflectionIdleMs: number;
+  readonly neverAsk: boolean;
   readonly reflectionAutoInject: boolean;
   readonly reflectionAutoInjectEveryTurns: number;
   readonly decisionModelEnabled: boolean;
@@ -1708,6 +1711,7 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   reflectionTimeoutMs: 15_000,
   reflectionBackoffMs: 1_000,
   reflectionIdleMs: 900_000,
+  neverAsk: true,
   reflectionAutoInject: false,
   reflectionAutoInjectEveryTurns: 4,
   decisionModelEnabled: true,
@@ -1743,6 +1747,7 @@ export type MemoryErrorCode =
   | 'MEMORY_SKILL_INVALID'
   | 'MEMORY_SKILL_IO_FAILED'
   | 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'
+  | 'MEMORY_POLICY_ENGINE_ONLY'
   | 'MEMORY_CONTENT_BLOCKED';
 
 /**
@@ -1829,6 +1834,7 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     reflectionTimeoutMs: int(raw.reflectionTimeoutMs, DEFAULT_MEMORY_CONFIG.reflectionTimeoutMs, 10, 120_000),
     reflectionBackoffMs: int(raw.reflectionBackoffMs, DEFAULT_MEMORY_CONFIG.reflectionBackoffMs, 0, 60_000),
     reflectionIdleMs: int(raw.reflectionIdleMs, DEFAULT_MEMORY_CONFIG.reflectionIdleMs, 0, 86_400_000),
+    neverAsk: bool(raw.neverAsk, DEFAULT_MEMORY_CONFIG.neverAsk),
     reflectionAutoInject: bool(raw.reflectionAutoInject, DEFAULT_MEMORY_CONFIG.reflectionAutoInject),
     reflectionAutoInjectEveryTurns: int(raw.reflectionAutoInjectEveryTurns, DEFAULT_MEMORY_CONFIG.reflectionAutoInjectEveryTurns, 1, 100),
     decisionModelEnabled: bool(raw.decisionModelEnabled, DEFAULT_MEMORY_CONFIG.decisionModelEnabled),
@@ -1897,6 +1903,7 @@ export const Config: Schema<MemoryConfig> = Schema.object({
   reflectionTimeoutMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.reflectionTimeoutMs).volatile(),
   reflectionBackoffMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.reflectionBackoffMs).volatile(),
   reflectionIdleMs: Schema.number().default(DEFAULT_MEMORY_CONFIG.reflectionIdleMs).volatile(),
+  neverAsk: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.neverAsk).volatile(),
   reflectionAutoInject: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.reflectionAutoInject).volatile(),
   reflectionAutoInjectEveryTurns: Schema.number().default(DEFAULT_MEMORY_CONFIG.reflectionAutoInjectEveryTurns).volatile(),
   decisionModelEnabled: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.decisionModelEnabled).volatile(),

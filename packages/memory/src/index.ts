@@ -68,6 +68,8 @@ export * from './decision-contracts.ts';
 export * from './decision-model.ts';
 export * from './recall-credit-contracts.ts';
 export * from './reflection-contracts.ts';
+export * from './promotion-policy-contracts.ts';
+export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
   dirichletPosteriorSummary, effectQualificationReason, estimandInterpretation, normalizeVerification,

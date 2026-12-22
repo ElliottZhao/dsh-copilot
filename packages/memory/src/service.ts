@@ -48,6 +48,7 @@ import {
   type MemoryRetentionReport,
   type MemorySensitivity,
   type MemoryScopeFilter,
+  type MemoryScopeInput,
   type MemorySearchQuery,
   type MemorySearchResult,
   type MemorySkillAuditEntry,
@@ -251,6 +252,20 @@ import {
   judgeDecision,
   listDecisionRuns,
 } from './decision-service.ts';
+import type {
+  AutonomyState, AutonomyStateInput, ClarificationGate, ClarificationGateFilter, ClarificationGateRequest,
+  ClarificationGateRequestResult, ClarificationGateResponseInput, LegacyPolicyAudit, LegacyPolicyMigrationReport,
+  PolicyDecision, PolicyDecisionFilter, PolicyEvidenceFilter, PolicyState, PromotionEvidenceRecord,
+  VerificationEvidenceInput, VerificationEvidenceResult, ZeroQuestionPolicy,
+} from './promotion-policy-contracts.ts';
+import {
+  getAutonomyState, getPolicyState, listLegacyPolicyAudits, listPolicyDecisions, listPolicyEvidence,
+  migrateLegacyPolicyState, recordVerificationEvidence, reportAutonomyState,
+} from './promotion-policy-service.ts';
+import {
+  clarificationGateAllowsIrreversibleAction, closeClarificationGate, expireClarificationGates, getClarificationGate,
+  getZeroQuestionPolicy, listClarificationGates, requestClarificationGate, respondClarificationGate,
+} from './clarification-gate-service.ts';
 import {
   getCalibrationState,
   listCalibrationStates,
@@ -1632,6 +1647,24 @@ export class MemoryService {
   async forgetMemoryRecord(ref: string, reason: string, caller: MemoryCaller, scope?: MemoryScopeFilter): Promise<MemoryRecordDeletionResult> {
     return forgetMemoryRecord(this, ref, reason, caller, scope);
   }
+
+  // ---- promotion policy engine, autonomy budget and ClarificationGate (Spec #37 T06) ----
+  recordVerificationEvidence(input: VerificationEvidenceInput): VerificationEvidenceResult { return recordVerificationEvidence(this, input); }
+  listPolicyDecisions(filter: PolicyDecisionFilter = {}): readonly PolicyDecision[] { return listPolicyDecisions(this, filter); }
+  listPolicyEvidence(filter: PolicyEvidenceFilter = {}): readonly PromotionEvidenceRecord[] { return listPolicyEvidence(this, filter); }
+  getPolicyState(memoryVersionId: string): PolicyState | undefined { return getPolicyState(this, memoryVersionId); }
+  reportAutonomyState(input: AutonomyStateInput): AutonomyState { return reportAutonomyState(this, input); }
+  getAutonomyState(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }): AutonomyState { return getAutonomyState(this, scope); }
+  getZeroQuestionPolicy(): ZeroQuestionPolicy { return getZeroQuestionPolicy(this); }
+  requestClarificationGate(input: ClarificationGateRequest): ClarificationGateRequestResult { return requestClarificationGate(this, input); }
+  respondClarificationGate(id: string, response: ClarificationGateResponseInput): ClarificationGate { return respondClarificationGate(this, id, response); }
+  expireClarificationGates(): readonly ClarificationGate[] { return expireClarificationGates(this); }
+  closeClarificationGate(id: string): ClarificationGate { return closeClarificationGate(this, id); }
+  getClarificationGate(id: string): ClarificationGate | undefined { return getClarificationGate(this, id); }
+  listClarificationGates(filter: ClarificationGateFilter = {}): readonly ClarificationGate[] { return listClarificationGates(this, filter); }
+  clarificationGateAllowsIrreversibleAction(gate: ClarificationGate): boolean { return clarificationGateAllowsIrreversibleAction(gate); }
+  migrateLegacyPolicyState(): LegacyPolicyMigrationReport { return migrateLegacyPolicyState(this); }
+  listLegacyPolicyAudits(filter: { readonly legacyStatus?: string | undefined } = {}): readonly LegacyPolicyAudit[] { return listLegacyPolicyAudits(this, filter); }
 
   async status(): Promise<MemoryStatusInfo> {
     return this.getStatus();
