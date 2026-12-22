@@ -81,11 +81,11 @@ test('a commitment change stales only fresh artifacts whose inputRefs overlap th
     const beta = await service.rememberCandidate({ kind: 'fact', content: 'staleness scope beta marker', scope: 'user' }, caller);
     const alphaArtifact = await service.recordConsolidationArtifact({
       sessionId: 's-alpha', summary: 'Derived alpha summary.', generatorVersion: 'test-1',
-      inputRefs: [{ id: alpha.record.id, updatedAt: '2026-01-01T00:00:00.000Z' }],
+      inputRefs: [{ id: alpha.record.id, updatedAt: alpha.record.updatedAt }],
     });
     const betaArtifact = await service.recordConsolidationArtifact({
       sessionId: 's-beta', summary: 'Derived beta summary.', generatorVersion: 'test-1',
-      inputRefs: [{ id: beta.record.id, updatedAt: '2026-01-01T00:00:00.000Z' }],
+      inputRefs: [{ id: beta.record.id, updatedAt: beta.record.updatedAt }],
     });
     const emptyArtifact = await service.recordConsolidationArtifact({
       sessionId: 's-empty', summary: 'Derived session overview without commitment references.', generatorVersion: 'test-1',

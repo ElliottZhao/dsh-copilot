@@ -8,7 +8,7 @@
 ## 1. 模块边界与最小改动
 
 - 检索逻辑集中在新的 `packages/memory/src/retrieval.ts`：分词、FTS5 索引维护、硬过滤 SQL、BM25/词法重排、token 估算。
-- `ledger.ts` 仅增加一个内部 `database()` 访问器；**没有提升 schema version**（保持 v2）。FTS5 表是派生索引，打开账本时以 `CREATE VIRTUAL TABLE IF NOT EXISTS` 幂等建立，可随时由权威 `commitments` 重建。
+- `ledger-database.ts`（final-fixes 起）以非导出的 WeakMap `getLedgerDatabase(ledger)` 给内部派生索引模块提供 SQLite handle；`MemoryLedger.database()` 已从运行期公共类移除（当时“仅增加内部 database()”的历史描述作废）。**没有提升 schema version**（保持 v2）。FTS5 表是派生索引，打开账本时以 `CREATE VIRTUAL TABLE IF NOT EXISTS` 幂等建立，可随时由权威 `commitments` 重建。
 - `service.ts` 在构造时创建 `RetrievalIndex` 并 `syncIfNeeded()`；每次 `createCommitment` 后同步索引；`search` 改走 FTS5，`rebuildRetrievalIndex()` 提供重建入口；FTS5 不可用时保留线性子串回退并标记 `fts-unavailable`。
 - 其它改动仅限：证据卡字段/预算（`contracts.ts`、`tools.ts`）、`get` 始终返回修订历史、owner 控制台搜索 RPC（`searchMemories`）、设置页搜索 UI（`client.js`）、召回卡补充 metadata（`lifecycle.ts`）。
 - 合并提示：`ledger.ts`/`service.ts`/`tools.ts`/`client.js` 是并发工单也会改动的文件；合并冲突时以本说明的语义为准：FTS5 表由 `retrieval.ts` 幂等创建，不要放进迁移版本号；search 的硬过滤必须保持在排序之前。

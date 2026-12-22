@@ -6,6 +6,7 @@ import type { MemoryService } from './service.ts';
 import type { CaptureScheduler } from './capture-scheduler.ts';
 import type { SessionStore } from './session-store.ts';
 import type { RecallInjector, RecallPreStepPayload } from './recall.ts';
+import { captureErrorCode } from './service-utils.ts';
 
 export interface PendingSubagentRun {
   readonly runId: string;
@@ -518,13 +519,4 @@ export function createSubagentCoordinator(deps: SubagentCoordinatorDeps): Subage
       completedTaskExperienceKeys.clear();
     },
   };
-}
-
-function captureErrorCode(error: unknown): string {
-  if (error !== null && typeof error === 'object') {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/u.test(code)) return code;
-  }
-  const name = error instanceof Error && /^[A-Za-z0-9_]{1,64}$/u.test(error.name) ? error.name : 'Error';
-  return `MEMORY_CAPTURE_FAILED_${name.toUpperCase()}`;
 }

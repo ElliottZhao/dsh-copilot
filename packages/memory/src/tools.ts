@@ -7,6 +7,7 @@ import {
   MEMORY_SENSITIVITIES,
   MEMORY_STATUSES,
   MemoryError,
+  scopeLabel,
   type MemoryErrorCode,
   TASK_EXPERIENCE_NOTICE,
   type MemoryCaller,
@@ -725,7 +726,7 @@ export function createMemoryTools(
           salience: record.salience ?? null,
           evidence: {
             id: record.evidence?.id ?? '',
-            scope: record.evidence === undefined ? '' : `${record.evidence.scope.type}:${record.evidence.scope.id}`,
+            scope: record.evidence === undefined ? '' : scopeLabel(record.evidence.scope),
             sourceKind: record.evidence?.sourceKind ?? '',
             sourceRef: record.evidence?.sourceRef ?? '',
             sourceTrust: record.evidence?.sourceTrust ?? '',

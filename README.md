@@ -56,7 +56,7 @@ pnpm eval:memory:real # 真实 DSH 两臂对比 harness：默认 preflight；--r
 pnpm start       # 运行编译后的 dist/index.js（需先 build）
 ```
 
-- 评测与预算标定（工单 #15）：固定离线夹具、多轮离线基准（默认保留可配置 800ms/3000ms fail-open 预算）、真实 DSH 两臂对比 harness（当前环境缺少真实模型凭据，报告中明确 blocked，不伪造结果）与未验证限制见 [docs/implementation/ticket-15-eval-calibration.md](docs/implementation/ticket-15-eval-calibration.md)。
+- 评测与预算标定（工单 #15）：固定离线夹具、多轮离线基准（默认保留可配置 800ms/3000ms fail-open 预算）。`eval/real-dsh.mjs` / `eval/benchmark-real.mjs` 在没有隔离凭据时默认 preflight/blocked、不伪造结果；follow-up 已在隔离真实 DSH/Magpie 上用单模型完成 4 个固定任务 × 3 trials × 2 arms 的 24-run 对比（memory 12/12、baseline 0/12、recall 注入 12/12）和 120 样本/操作的合成网络延迟基准（全部成功）；这些是构建 `fe3c324` 的样本内结果（最终 `b94bdb9` 仅补 2-run smoke + memory_get probe），`generalNetBenefitEstablished=false`，不能外推为最终修订或通用净收益承诺。数据、限制与后续修订映射见 [docs/implementation/ticket-15-eval-calibration.md](docs/implementation/ticket-15-eval-calibration.md) 及 [docs/implementation/ticket-15-eval-build-map.json](docs/implementation/ticket-15-eval-build-map.json)。
 
 - 存储加固与规模证据（`followup-storage-hardening`）：`secure_delete=ON` + 512 页 WAL 自动 checkpoint、硬删除/保留期后的有界 checkpoint（250 ms 忙等待）、显式 `runStorageMaintenance({compact:true})` VACUUM、真实多进程/锁竞争测试、Windows `vec0.dll` 加载/升级锁探针、可选 `better-sqlite3` 运行时后备，以及 2000 承诺/1024 维向量/6000 关系的规模报告；设计、数字与限制见 [docs/implementation/followup-storage-hardening.md](docs/implementation/followup-storage-hardening.md)。
 

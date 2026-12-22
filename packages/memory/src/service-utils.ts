@@ -24,6 +24,16 @@ export function nowIso(clock: () => Date): string {
   return clock().toISOString();
 }
 
+/** Stable diagnostic code for a failed background capture job (never the raw error message). */
+export function captureErrorCode(error: unknown): string {
+  if (error !== null && typeof error === 'object') {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/u.test(code)) return code;
+  }
+  const name = error instanceof Error && /^[A-Za-z0-9_]{1,64}$/u.test(error.name) ? error.name : 'Error';
+  return `MEMORY_CAPTURE_FAILED_${name.toUpperCase()}`;
+}
+
 export function isMemoryKind(value: unknown): value is MemoryKind {
   return typeof value === 'string' && (MEMORY_KINDS as readonly string[]).includes(value);
 }

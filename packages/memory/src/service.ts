@@ -254,6 +254,8 @@ export class MemoryService {
   private retrievalSyncTask: Promise<void> | undefined;
   private retrievalSyncController: AbortController | undefined;
   private retrievalSyncToken: object | undefined;
+  /** Monotonic hard-delete fence; background artifact writers reject work planned before a delete. */
+  private deletionEpoch = 0;
   private backgroundDrain: (() => Promise<void>) | undefined;
   private readonly subagentRuns = new Map<string, MemorySubagentRun>();
   private readonly subagentCompleted: MemorySubagentRun[] = [];
@@ -501,7 +503,7 @@ export class MemoryService {
           this.retrievalSyncTask = undefined;
           this.retrievalSyncToken = undefined;
         }
-        if (this.retrievalSyncRequested && !controller.signal.aborted && this.ledger !== undefined && !this.ledger.isClosed) {
+        if (this.retrievalSyncRequested && this.ledger !== undefined && !this.ledger.isClosed) {
           this.scheduleRetrievalSync();
         }
       }
@@ -516,6 +518,23 @@ export class MemoryService {
       await current;
       if (this.retrievalSyncTask === current) break;
     }
+  }
+
+  /** @internal Monotonic hard-delete fence observed by in-flight background derivations. */
+  getDeletionEpoch(): number {
+    return this.deletionEpoch;
+  }
+
+  /**
+   * @internal Fence background vector work on a hard delete. The current pass is aborted so later
+   * batches are not sent; any already in-flight result is re-validated inside the vector write
+   * transaction. Surviving pending rows are rescheduled as a fresh pass.
+   */
+  fenceRetrievalSync(): void {
+    this.deletionEpoch += 1;
+    if (this.retrievalSyncTask === undefined) return;
+    this.retrievalSyncRequested = true;
+    try { this.retrievalSyncController?.abort(new Error('memory vector sync fenced by hard delete')); } catch { /* already aborted */ }
   }
 
   getStatus(): MemoryStatusInfo {
@@ -681,6 +700,7 @@ export class MemoryService {
     readonly summary?: string | undefined;
     readonly generatorVersion?: string | undefined;
     readonly inputRefs?: readonly MemoryConsolidationInputRef[] | undefined;
+    readonly deletionEpoch?: number | undefined;
   }): Promise<MemoryConsolidationArtifact | undefined> {
     if (input === null || typeof input !== 'object') return undefined;
     const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
@@ -707,6 +727,20 @@ export class MemoryService {
     const id = this.newId('cons');
     const retention = this.config.consolidationArtifactRetention;
     ledger.transaction(() => {
+      // Fence a consolidation that was planned before a hard delete or input revision. Its
+      // summary may synthesize text derived from now-deleted or changed inputs, so it is dropped
+      // rather than recorded as fresh; the next compaction can derive a new artifact.
+      if (input.deletionEpoch !== undefined && input.deletionEpoch !== this.deletionEpoch) return;
+      for (const ref of refs) {
+        const current = ledger.getCommitment(ref.id);
+        if (current === undefined || current.updated_at !== ref.updatedAt) return;
+        if (current.status !== 'active' && current.status !== 'candidate') return;
+        if (current.sensitivity === 'secret' || containsSecretLikeText(current.content) || containsSecretLikeText(current.excerpt)) return;
+        if (current.evidence_id !== null) {
+          const evidence = ledger.getEvidence(current.evidence_id);
+          if (evidence?.sensitivity === 'secret') return;
+        }
+      }
       ledger.markConsolidationArtifactsStale(sessionId, 'superseded', now);
       ledger.insertConsolidationArtifact({
         id, session_id: sessionId, status: 'fresh', summary, generator_version: generatorVersion,
@@ -726,12 +760,6 @@ export class MemoryService {
   /** @internal Host-wiring hook for the optional rerank provider runtime. */
   setExternalRerankRuntime(runtime: { readonly refresh: () => Promise<void>; readonly idle: () => Promise<void> } | undefined): void {
     this.externalRerankRuntime = runtime;
-  }
-
-  /** @internal Reconcile external providers with current config and credential availability. */
-  async refreshExternalEmbeddings(): Promise<void> {
-    if (this.externalEmbeddingRuntime !== undefined) await this.externalEmbeddingRuntime.refresh();
-    if (this.externalRerankRuntime !== undefined) await this.externalRerankRuntime.refresh();
   }
 
   /** @internal Wait for provider reconciliation and the coalesced background vector sync started so far. */

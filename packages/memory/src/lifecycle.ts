@@ -86,6 +86,7 @@ export function attachLifecycle(
     hasScopedChildListener: (sessionId) => coordinator?.hasScopedChildListener(sessionId) === true,
     pendingSubagentRunId: (sessionId) => coordinator?.pendingRunIdForChild(sessionId),
   });
+  let recovery: ReturnType<typeof createCaptureRecovery> | undefined;
   const scheduler = createCaptureScheduler({
     service,
     runtime,
@@ -93,12 +94,18 @@ export function attachLifecycle(
     backgroundLlm,
     isDisposed,
     ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
+    retryRecoverable: () => {
+      if (disposed) return;
+      // Defer retries so a successful live capture never waits for recovery work; the scheduler
+      // owns tracking and dispose cancellation, and recoverPersistedJobs shares one in-flight pass.
+      scheduler.defer(() => recovery?.retryRecoverableJobs() ?? Promise.resolve());
+    },
   });
   coordinator = createSubagentCoordinator({
     service, runtime, store, scheduler, recall, hostService, isDisposed,
   });
   const subagents = coordinator;
-  const recovery = createCaptureRecovery({
+  recovery = createCaptureRecovery({
     service, store, scheduler, coordinator: subagents, hostService, isDisposed,
   });
 

@@ -18,6 +18,8 @@ export interface CaptureRecoveryDeps {
 export interface CaptureRecovery {
   /** Replay recoverable durable jobs, then reconcile completed turns missing from the ledger. */
   startupRecovery(): Promise<void>;
+  /** Retry durable pending/failed jobs (attempts < 20) after a later live capture succeeds. */
+  retryRecoverableJobs(): Promise<void>;
 }
 
 const MAX_RECOVERY_JOBS = 20;
@@ -142,11 +144,24 @@ export function createCaptureRecovery(deps: CaptureRecoveryDeps): CaptureRecover
     }
   };
 
+  let persistedRecovery: Promise<void> | undefined;
+  const recoverPersisted = (): Promise<void> => {
+    if (persistedRecovery !== undefined) return persistedRecovery;
+    const run = (async () => {
+      if (deps.isDisposed() || !service.config.captureEnabled) return;
+      const existing = new Set(service.listRecoverableCaptureJobs().map((row) => row.jobKey));
+      await recoverPersistedJobs(existing);
+    })().finally(() => {
+      if (persistedRecovery === run) persistedRecovery = undefined;
+    });
+    persistedRecovery = run;
+    return run;
+  };
   const startupRecovery = async (): Promise<void> => {
     const existing = new Set(service.listRecoverableCaptureJobs().map((row) => row.jobKey));
-    await recoverPersistedJobs(existing);
+    await recoverPersisted();
     await reconcileCompletedTurnsFromSessionLogs(existing);
   };
 
-  return { startupRecovery };
+  return { startupRecovery, retryRecoverableJobs: recoverPersisted };
 }

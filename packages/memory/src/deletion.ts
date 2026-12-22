@@ -4,6 +4,7 @@ import type { MemoryDeletionCounts, MemoryExportPayload } from './contracts.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
 import { rewriteExportPayloadForDeletion } from './portability.ts';
 import type { RetrievalIndex } from './retrieval.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
 
 export interface PurgeCommitmentOptions {
   readonly actor: string;
@@ -48,7 +49,7 @@ export function purgeCommitment(
   row: CommitmentRow,
   options: PurgeCommitmentOptions,
 ): PurgeCommitmentOutcome {
-  const db = ledger.database();
+  const db = getLedgerDatabase(ledger);
   const warnings: string[] = [];
   let counts: MemoryDeletionCounts = {
     commitments: 0, evidence: 0, revisions: 0, commitmentEvidence: 0, otherRevisionsRemoved: 0,
@@ -151,6 +152,11 @@ export function purgeCommitment(
       evidence += Number(db.prepare('DELETE FROM evidence WHERE id = ?').run(evidenceId).changes);
     }
     try { db.prepare('UPDATE task_experiences SET promoted_commitment_id = NULL WHERE promoted_commitment_id = ?').run(row.id); } catch { /* optional table */ }
+
+    // The purge removed derived graph edges and invalidated graph_meta; refresh the derived
+    // views now that the authoritative rows are gone so a read-only consistency check directly
+    // after a committed delete does not report stale graph state (or rebuild deleted rows).
+    try { retrieval?.syncIfNeeded(); } catch { warnings.push('derived-resync-failed'); }
 
     // Rewrite/delete every plugin-owned export and backup copy that mentioned the deleted memory.
     let exportCopiesRewritten = 0;

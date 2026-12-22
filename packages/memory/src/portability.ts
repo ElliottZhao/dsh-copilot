@@ -31,6 +31,13 @@ import { RELATION_PATTERN } from './graph-index.ts';
 import type { EvidenceRow, MemoryLedger, RevisionRow } from './ledger.ts';
 import { containsSecretLikeText } from './secrets.ts';
 import { memorySkillRecord } from './skill-review.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
+
+const MEMORY_SKILL_AUDIT_ACTIONS: readonly string[] = [
+  'drafted', 'confirmed', 'updated', 'model_invocation_approved', 'model_invocation_revoked',
+  'rejected', 'retracted', 'migrated_legacy_candidate',
+];
+const MEMORY_SKILL_SOURCE_KINDS: readonly string[] = ['task_experience', 'owner_authored', 'legacy_migration'];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -116,7 +123,7 @@ function parseJsonLineage(value: string, fallback: TaskExperienceLineage): TaskE
 
 /** Build a self-consistent export of commitments, evidence, revisions and relations minus secrets. */
 export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): MemoryExportPayload {
-  const db = ledger.database();
+  const db = getLedgerDatabase(ledger);
   const commitmentRows = ledger.listCommitments();
   const evidenceRows = db.prepare('SELECT * FROM evidence ORDER BY id ASC').all() as unknown as EvidenceRow[];
   const linkRows = db.prepare(
@@ -653,9 +660,71 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
       if (typeof entry[field] !== 'number' || !Number.isInteger(entry[field]) || (entry[field] as number) < 0) fail(path + '.' + field, 'bad-number', field + ' must be a non-negative integer');
     }
     if (typeof entry.disableModelInvocation !== 'boolean') fail(path + '.disableModelInvocation', 'bad-boolean', 'disableModelInvocation must be a boolean');
-    if (!isPlainObject(entry.scope) || typeof entry.scope.type !== 'string' || typeof entry.scope.id !== 'string' || typeof entry.scope.label !== 'string') fail(path + '.scope', 'bad-scope', 'memory skill scope is invalid');
-    if (!isPlainObject(entry.source) || typeof entry.source.kind !== 'string' || typeof entry.source.generatorVersion !== 'string') fail(path + '.source', 'bad-source', 'memory skill source is invalid');
-    if (!Array.isArray(entry.audit) || Array.from(entry.audit).some((audit) => !isPlainObject(audit))) fail(path + '.audit', 'bad-array', 'memory skill audit must be an array of objects');
+    const scope = entry.scope;
+    if (!isPlainObject(scope) || typeof scope.type !== 'string' || !['user', 'project', 'task'].includes(scope.type)
+      || typeof scope.id !== 'string' || scope.id.length === 0 || scope.id.length > 512
+      || typeof scope.label !== 'string' || scope.label.length === 0 || scope.label.length > 500) {
+      fail(path + '.scope', 'bad-scope', 'memory skill scope is invalid');
+    }
+    const source = entry.source;
+    if (!isPlainObject(source) || typeof source.kind !== 'string' || !MEMORY_SKILL_SOURCE_KINDS.includes(source.kind)
+      || typeof source.generatorVersion !== 'string' || source.generatorVersion.length === 0 || source.generatorVersion.length > 500) {
+      fail(path + '.source', 'bad-source', 'memory skill source is invalid');
+    } else {
+      for (const field of ['taskExperienceId', 'taskId', 'projectId', 'sessionId', 'runId']) {
+        const value = source[field];
+        if (value !== undefined && value !== null && (typeof value !== 'string' || value.length > 512)) {
+          fail(path + '.source.' + field, 'bad-field', 'source field ' + field + ' must be a bounded string');
+        }
+      }
+      if (source.evidenceRefs !== undefined && (!Array.isArray(source.evidenceRefs)
+        || Array.from(source.evidenceRefs).some((value) => typeof value !== 'string' || value.length > 512))) {
+        fail(path + '.source.evidenceRefs', 'bad-array', 'source evidenceRefs must be an array of bounded strings');
+      }
+    }
+    for (const field of ['confirmedAt', 'rejectedAt', 'retractedAt']) {
+      const value = entry[field];
+      if (value !== undefined && value !== null && isoDate(value) === undefined) {
+        fail(path + '.' + field, 'bad-timestamp', field + ' must be an ISO timestamp');
+      }
+    }
+    if (entry.reason !== undefined && entry.reason !== null && (typeof entry.reason !== 'string' || entry.reason.length > 4_000)) {
+      fail(path + '.reason', 'bad-field', 'memory skill reason must be a bounded string');
+    }
+    if (!Array.isArray(entry.audit) || Array.from(entry.audit).some((audit) => !isPlainObject(audit))) {
+      fail(path + '.audit', 'bad-array', 'memory skill audit must be an array of objects');
+    } else {
+      Array.from(entry.audit).forEach((audit, auditIndex) => {
+        if (!isPlainObject(audit)) return;
+        const auditPath = path + '.audit[' + auditIndex + ']';
+        const revision = audit.revision;
+        if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+          fail(auditPath + '.revision', 'bad-number', 'revision must be a positive integer');
+        }
+        const version = audit.version;
+        if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
+          fail(auditPath + '.version', 'bad-number', 'version must be a non-negative integer');
+        }
+        if (typeof audit.action !== 'string' || !MEMORY_SKILL_AUDIT_ACTIONS.includes(audit.action)) {
+          fail(auditPath + '.action', 'bad-action', 'memory skill audit action is invalid');
+        }
+        if (audit.fromStatus !== null && (typeof audit.fromStatus !== 'string' || !(MEMORY_SKILL_STATUSES as readonly string[]).includes(audit.fromStatus))) {
+          fail(auditPath + '.fromStatus', 'bad-status', 'memory skill audit fromStatus is invalid');
+        }
+        if (typeof audit.toStatus !== 'string' || !(MEMORY_SKILL_STATUSES as readonly string[]).includes(audit.toStatus)) {
+          fail(auditPath + '.toStatus', 'bad-status', 'memory skill audit toStatus is invalid');
+        }
+        if (audit.actor !== 'user' && audit.actor !== 'system') {
+          fail(auditPath + '.actor', 'bad-actor', 'memory skill audit actor is invalid');
+        }
+        if (typeof audit.reason !== 'string' || audit.reason.length === 0 || audit.reason.length > 4_000) {
+          fail(auditPath + '.reason', 'bad-field', 'memory skill audit reason must be a non-empty bounded string');
+        }
+        if (isoDate(audit.at) === undefined) {
+          fail(auditPath + '.at', 'bad-timestamp', 'memory skill audit at must be an ISO timestamp');
+        }
+      });
+    }
     if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'memory skill timestamps must be ISO timestamps');
     if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
   });

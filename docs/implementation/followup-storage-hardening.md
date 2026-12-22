@@ -116,3 +116,7 @@ pnpm --filter dsh-copilot-memory eval -- --json                 # 既有离线�
 6. **DLL 生命周期**：见 §2.3；只验证当前 0.1.9 Windows x64 on Node 26.14.0。未验证版本间 ABI 升级、旧维度 vec0 表磁盘回收策略变化、POSIX 语义或同一进程多版本共存。`better-sqlite3` 原生二进制同样受原生加载/平台 ABI 约束，但本次未单独测其升级锁。
 7. **后备限制**：`better-sqlite3` 是 optional native dependency；目标平台无可用预编译/编译工具链时可能安装跳过。若 `node:sqlite` 存在但自身打开/扩展加载失败，代码不会回退（有意的 fail-closed）；若两者都缺失则插件只能降级不可写。Node 版本下限仍为 >=22.18；未在 Node 20/24 Electron 完整宿主、Linux/macOS 或其它架构实测后备。
 8. **安全/隐私报告**：基准和生命周期报告内容无关/无路径，仅覆盖合成固定数据；不影响宿主日志、备份或操作者自行保存的 stdout/report。
+
+## final-fixes 补充（2026-12-22）
+
+- `followup-final-fixes` 在硬删除路径上补了并发 fence：`forget`/`forgetForOwnerConsole` 在 purge 前 abort 进行中的向量同步，向量批次与写事务逐项复核当前行/policy；删除后若后台 embedding 或 consolidation 迟到完成，不会写回已删内容的向量或派生 artifact。详见 `review-fixes.md` 的 R1 状态与 `test/followup-final-fixes.test.mjs`。

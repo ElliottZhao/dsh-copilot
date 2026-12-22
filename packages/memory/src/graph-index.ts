@@ -4,6 +4,7 @@ import type { SqliteDatabase } from './sqlite-backend.ts';
 import type { MemoryRelation } from './contracts.ts';
 import type { MemoryLedger } from './ledger.ts';
 import { safeErrorCode } from './diagnostics.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
 
 export const DEFAULT_GRAPH_DEPTH = 2;
 export const MAX_GRAPH_DEPTH = 3;
@@ -66,7 +67,7 @@ export class GraphIndex {
 
   constructor(ledger: MemoryLedger, options: { readonly claimKey?: ((content: string) => ClaimKeyLike | undefined) | undefined; readonly idGenerator?: ((prefix?: string) => string) | undefined } = {}) {
     this.ledger = ledger;
-    this.db = ledger.database();
+    this.db = getLedgerDatabase(ledger);
     this.claimKey = options.claimKey;
     this.idGenerator = options.idGenerator ?? (() => randomUUID());
     try {

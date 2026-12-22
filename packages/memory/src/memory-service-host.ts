@@ -19,6 +19,8 @@ export interface MemoryServiceHost {
   newId(prefix: string): string;
   requireLedger(): MemoryLedger;
   scheduleRetrievalSync(): void;
+  getDeletionEpoch(): number;
+  fenceRetrievalSync(): void;
   addDegraded(reason: string): void;
   recordExternalInference(event: ExternalInferenceEvent): void;
   getRetrievalStatus(): MemoryRetrievalStatus;
