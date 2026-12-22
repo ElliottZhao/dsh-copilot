@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { MemoryError, type MemoryCaller } from './contracts.ts';
+import type { SessionEventLike } from './capture.ts';
 
 export interface SessionLike {
   readonly id?: string;
@@ -13,6 +14,12 @@ export interface SessionLike {
     readonly isSeeded?: boolean;
     readonly delegationDepth?: number;
   };
+  /** First live (non-inherited) sequence in a restored/forked session, when the Host exposes it. */
+  readonly firstLiveSeq?: number;
+  /** Precise Session snapshot read; preferred over event replay for background capture. */
+  readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly SessionEventLike[]>;
+  requestHeader?(): { readonly config?: { readonly provider?: unknown; readonly model?: unknown } } | undefined;
+  requestContext?(): { readonly provider?: unknown; readonly model?: unknown } | undefined;
 }
 
 /** Minimal Agent shape consumed from tool execution and pre-step payloads. */
