@@ -1,0 +1,196 @@
+/** Transactional hard delete cascade: ledger rows, revisions, evidence, indexes and plugin-owned copies. */
+import { createHash, randomUUID } from 'node:crypto';
+import type { MemoryDeletionCounts, MemoryExportPayload } from './contracts.ts';
+import type { CommitmentRow, MemoryLedger } from './ledger.ts';
+import { rewriteExportPayloadForDeletion } from './portability.ts';
+import type { RetrievalIndex } from './retrieval.ts';
+
+export interface PurgeCommitmentOptions {
+  readonly actor: string;
+  readonly reasonCode: string;
+  readonly now: string;
+}
+
+export interface PurgeCommitmentOutcome {
+  readonly auditId: string;
+  readonly counts: MemoryDeletionCounts;
+  readonly warnings: string[];
+  readonly deletedEvidenceIds: string[];
+}
+
+function parseCounts(value: string): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [key, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof entry === 'number' && Number.isFinite(entry)) out[key] = entry;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export { parseCounts };
+
+/**
+ * Delete one commitment and everything the plugin owns for it in ONE transaction: evidence rows that
+ * no surviving commitment references, revision snapshots, FTS5 rows, vec0 rows + vector metadata,
+ * typed graph edges, explicit relations, related audit references and plugin-owned export/backup
+ * copies. Only a numeric, contentless deletion audit row is left behind.
+ */
+export function purgeCommitment(
+  ledger: MemoryLedger,
+  retrieval: RetrievalIndex | undefined,
+  row: CommitmentRow,
+  options: PurgeCommitmentOptions,
+): PurgeCommitmentOutcome {
+  const db = ledger.database();
+  const warnings: string[] = [];
+  let counts: MemoryDeletionCounts = {
+    commitments: 0, evidence: 0, revisions: 0, commitmentEvidence: 0, otherRevisionsRemoved: 0,
+    clearedReferences: 0, fts: 0, vectorEntries: 0, vectorRows: 0, graphEdges: 0, relations: 0,
+    exportCopiesRewritten: 0, exportCopiesDeleted: 0,
+  };
+  const deletedEvidenceIds: string[] = [];
+  const auditId = 'del_' + randomUUID();
+  ledger.transaction(() => {
+    const linked = new Set<string>();
+    if (row.evidence_id !== null) linked.add(row.evidence_id);
+    const linkedRows = db.prepare('SELECT evidence_id FROM commitment_evidence WHERE commitment_id = ?')
+      .all(row.id) as unknown as { evidence_id: string }[];
+    for (const entry of linkedRows) linked.add(entry.evidence_id);
+
+    // Evidence is deleted only when no surviving commitment still references it.
+    const referencedElsewhere = new Set<string>();
+    const directRefs = db.prepare('SELECT evidence_id FROM commitments WHERE id <> ? AND evidence_id IS NOT NULL')
+      .all(row.id) as unknown as { evidence_id: string }[];
+    for (const entry of directRefs) referencedElsewhere.add(entry.evidence_id);
+    const linkRefs = db.prepare('SELECT evidence_id FROM commitment_evidence WHERE commitment_id <> ?')
+      .all(row.id) as unknown as { evidence_id: string }[];
+    for (const entry of linkRefs) referencedElsewhere.add(entry.evidence_id);
+    for (const evidenceId of linked) {
+      if (!referencedElsewhere.has(evidenceId)) deletedEvidenceIds.push(evidenceId);
+    }
+    const deletedEvidenceSet = new Set(deletedEvidenceIds);
+
+    // Other commitments must not keep dangling supersedes links or premise references to the deleted id.
+    let clearedReferences = Number(db.prepare('UPDATE commitments SET supersedes_id = NULL WHERE supersedes_id = ?').run(row.id).changes);
+    clearedReferences += Number(db.prepare('UPDATE commitments SET superseded_by_id = NULL WHERE superseded_by_id = ?').run(row.id).changes);
+    for (const other of ledger.listCommitments()) {
+      if (other.id === row.id) continue;
+      if (other.derivation_json !== null) {
+        try {
+          const parsed: unknown = JSON.parse(other.derivation_json);
+          if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const record = parsed as Record<string, unknown>;
+            if (Array.isArray(record.premiseIds)) {
+              const next = record.premiseIds.filter((id): id is string => typeof id === 'string' && id !== row.id && !deletedEvidenceSet.has(id));
+              if (next.length !== record.premiseIds.length) {
+                db.prepare('UPDATE commitments SET derivation_json = ? WHERE id = ?')
+                  .run(JSON.stringify({ ...record, premiseIds: next }), other.id);
+                clearedReferences += record.premiseIds.length - next.length;
+              }
+            }
+          }
+        } catch { /* keep the original malformed derivation untouched */ }
+      }
+    }
+
+    // Other commitments' revision snapshots/details can embed the deleted record through conflict
+    // adjudications; remove those revisions so no copy of the deleted content remains in the ledger.
+    let otherRevisionsRemoved = 0;
+    const otherRevisions = db.prepare(
+      'SELECT id, snapshot_json, details_json FROM commitment_revisions WHERE commitment_id <> ?',
+    ).all(row.id) as unknown as { id: number; snapshot_json: string; details_json: string | null }[];
+    const evidenceFragments = deletedEvidenceIds;
+    for (const revision of otherRevisions) {
+      const serialized = String(revision.snapshot_json ?? '') + '\n' + String(revision.details_json ?? '');
+      if (serialized.includes(row.id) || evidenceFragments.some((id) => serialized.includes(id))) {
+        db.prepare('DELETE FROM commitment_revisions WHERE id = ?').run(revision.id);
+        otherRevisionsRemoved += 1;
+      }
+    }
+
+    // Derived indexes inside the same transaction (nested ledger.transaction calls become savepoints).
+    let fts = 0;
+    let vectorEntries = 0;
+    let vectorRows = 0;
+    let graphEdges = 0;
+    let relations = 0;
+    if (retrieval !== undefined) {
+      const derived = retrieval.purgeCommitment(row.id, deletedEvidenceIds);
+      fts = derived.fts;
+      vectorEntries = derived.vectorEntries;
+      vectorRows = derived.vectorRows;
+      graphEdges = derived.graphEdges;
+      relations = derived.relations;
+      warnings.push(...derived.warnings);
+    } else {
+      try { fts = Number(db.prepare('DELETE FROM commitment_fts WHERE commitment_id = ?').run(row.id).changes); } catch { warnings.push('fts-purge-unavailable'); }
+      try { vectorEntries = Number(db.prepare('DELETE FROM vector_entries WHERE commitment_id = ?').run(row.id).changes); } catch { /* derived table absent */ }
+      try {
+        graphEdges = Number(db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(row.id, row.id).changes);
+        relations = Number(db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(row.id, row.id).changes);
+      } catch { warnings.push('graph-purge-unavailable'); }
+    }
+
+    const commitmentEvidence = Number(db.prepare('DELETE FROM commitment_evidence WHERE commitment_id = ?').run(row.id).changes);
+    const revisions = Number(db.prepare('DELETE FROM commitment_revisions WHERE commitment_id = ?').run(row.id).changes);
+    const commitments = Number(db.prepare('DELETE FROM commitments WHERE id = ?').run(row.id).changes);
+    let evidence = 0;
+    for (const evidenceId of deletedEvidenceIds) {
+      // Defensive: remove any lingering link rows before the evidence row.
+      db.prepare('DELETE FROM commitment_evidence WHERE evidence_id = ?').run(evidenceId);
+      evidence += Number(db.prepare('DELETE FROM evidence WHERE id = ?').run(evidenceId).changes);
+    }
+    try { db.prepare('UPDATE task_experiences SET promoted_commitment_id = NULL WHERE promoted_commitment_id = ?').run(row.id); } catch { /* optional table */ }
+
+    // Rewrite/delete every plugin-owned export and backup copy that mentioned the deleted memory.
+    let exportCopiesRewritten = 0;
+    let exportCopiesDeleted = 0;
+    for (const copy of ledger.listExportCopies()) {
+      let parsed: MemoryExportPayload;
+      try {
+        parsed = JSON.parse(copy.payload_json) as MemoryExportPayload;
+      } catch {
+        ledger.deleteExportCopy(copy.id);
+        exportCopiesDeleted += 1;
+        continue;
+      }
+      let result: { payload: MemoryExportPayload; changed: boolean };
+      try {
+        result = rewriteExportPayloadForDeletion(parsed, row.id, deletedEvidenceIds);
+      } catch {
+        ledger.deleteExportCopy(copy.id);
+        exportCopiesDeleted += 1;
+        continue;
+      }
+      if (!result.changed) continue;
+      const payloadJson = JSON.stringify(result.payload);
+      const sha256 = createHash('sha256').update(payloadJson).digest('hex');
+      const size = Buffer.byteLength(payloadJson, 'utf8');
+      ledger.updateExportCopy(copy.id, sha256, size, JSON.stringify(result.payload.summary), payloadJson);
+      exportCopiesRewritten += 1;
+    }
+
+    counts = {
+      commitments, evidence, revisions, commitmentEvidence, otherRevisionsRemoved, clearedReferences,
+      fts, vectorEntries, vectorRows, graphEdges, relations, exportCopiesRewritten, exportCopiesDeleted,
+    };
+
+    ledger.insertDeletionAudit({
+      id: auditId,
+      commitment_id: row.id,
+      scope_type: row.scope_type,
+      scope_id: row.scope_id,
+      actor: options.actor,
+      reason_code: options.reasonCode,
+      outcome: 'deleted',
+      deleted_at: options.now,
+      counts_json: JSON.stringify(counts),
+    });
+  });
+  return { auditId, counts, warnings, deletedEvidenceIds };
+}

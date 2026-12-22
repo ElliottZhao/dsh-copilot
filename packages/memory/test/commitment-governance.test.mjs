@@ -479,7 +479,7 @@ test('trusted review service and RPC methods list candidates and confirm/reject/
     const descriptor = service['@deepseek-ai/dsh-typert-protocol/remote-methods'];
     assert.ok(descriptor, 'Typert remote descriptor marker must be present');
     const methods = Array.from(descriptor.methods, (entry) => entry.method);
-    for (const method of ['status', 'listMemories', 'listReviewQueue', 'getMemory', 'confirmMemory', 'rejectMemory', 'correctMemory']) {
+    for (const method of ['status', 'listMemories', 'listReviewQueue', 'getMemory', 'confirmMemory', 'rejectMemory', 'correctMemory', 'forgetMemory', 'exportMemoriesForPage', 'importMemoriesForPage', 'listExportCopiesForPage', 'createExportForPage', 'createLocalBackupForPage', 'deleteExportCopyForPage', 'getExportCopyForPage', 'runRetentionForPage', 'listDeletionAuditForPage']) {
       assert.ok(methods.includes(method), 'missing remote method ' + method);
     }
   });

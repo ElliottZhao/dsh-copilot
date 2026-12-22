@@ -19,8 +19,15 @@ import {
   type MemoryAuditEntry,
   type MemoryCorrectionInput,
   type MemoryDerivation,
+  type MemoryDeletionAuditEntry,
+  type MemoryDeletionResult,
   type MemoryEvidenceRef,
+  type MemoryExportCopy,
+  type MemoryExportCopyKind,
+  type MemoryExportCopySummary,
+  type MemoryExportPayload,
   type MemoryFlags,
+  type MemoryImportResult,
   type MemoryKind,
   type MemoryConflictAdjudication,
   type MemoryConflictParty,
@@ -31,6 +38,7 @@ import {
   type MemoryRelation,
   type MemoryRelationInput,
   type MemoryRetrievalStatus,
+  type MemoryRetentionReport,
   type MemoryRevision,
   type MemorySensitivity,
   type MemoryScope,
@@ -70,7 +78,18 @@ import {
   type ResolvedMemoryConfig,
   type RetrievalRebuildReport,
 } from './contracts.ts';
-import type { CommitmentRow, EvidenceRow, MemoryLedger, RevisionRow, SkillRow, TaskExperienceRow } from './ledger.ts';
+import type {
+  CommitmentRow,
+  DeletionAuditRow,
+  EvidenceRow,
+  ExportCopyRow,
+  MemoryLedger,
+  RevisionRow,
+  SkillRow,
+  TaskExperienceRow,
+} from './ledger.ts';
+import { buildExportPayload, validateImportPayload } from './portability.ts';
+import { parseCounts, purgeCommitment, type PurgeCommitmentOutcome } from './deletion.ts';
 import { SILICONFLOW_CREDENTIAL_REF } from './external-embeddings.ts';
 import {
   GOVERNANCE_POLICY_ID,
@@ -698,6 +717,10 @@ export class MemoryService {
         derivedInvalidations: this.derivedInvalidations,
         lastAt: this.consolidationLastAt,
         expiredObserved: this.expiredObserved,
+      },
+      retention: {
+        candidateRetentionDays: this.config.candidateRetentionDays,
+        evidenceRetentionDays: this.config.evidenceRetentionDays,
       },
       retrieval: this.getRetrievalStatus(),
       externalEmbedding: this.getExternalEmbeddingStatus(),
@@ -2703,6 +2726,384 @@ export class MemoryService {
     return this.transitionScoped(id, reason, caller, scope, 'archived');
   }
 
+  /**
+   * Apply the configurable retention policy with the injected clock: unconfirmed candidates expire
+   * after `candidateRetentionDays` (validity closed + retention_status expired + audit revision) and
+   * evidence excerpts are cleared after `evidenceRetentionDays` (metadata/hash survive). Active
+   * commitments never get a fixed TTL from this sweep.
+   */
+  async runRetention(): Promise<MemoryRetentionReport> {
+    const ledger = this.requireLedger();
+    const now = this.clock();
+    const nowMs = now.getTime();
+    const ranAt = now.toISOString();
+    const candidateRetentionDays = this.config.candidateRetentionDays;
+    const evidenceRetentionDays = this.config.evidenceRetentionDays;
+    const expiredCandidates: string[] = [];
+    const expiredEvidence: string[] = [];
+    const DAY_MS = 86_400_000;
+    ledger.transaction(() => {
+      if (candidateRetentionDays > 0) {
+        const cutoff = nowMs - candidateRetentionDays * DAY_MS;
+        for (const row of ledger.listCommitments()) {
+          if (row.status !== 'candidate' || row.user_confirmed === 1) continue;
+          if (row.retention_status === 'expired') continue;
+          const recorded = Date.parse(row.recorded_at);
+          if (!Number.isFinite(recorded) || recorded > cutoff) continue;
+          const dueIso = new Date(recorded + candidateRetentionDays * DAY_MS).toISOString();
+          let closingIso = dueIso;
+          if (row.valid_to !== null) {
+            const existing = Date.parse(row.valid_to);
+            if (Number.isFinite(existing) && existing < Date.parse(dueIso)) closingIso = row.valid_to;
+          }
+          ledger.database().prepare(
+            "UPDATE commitments SET valid_to = ?, retention_status = 'expired', updated_at = ? WHERE id = ?",
+          ).run(closingIso, ranAt, row.id);
+          this.appendRevision(ledger, row, 'candidate', 'candidate', 'retention_candidate_expired', 'system', ranAt, {
+            decisionCode: 'candidate_expired',
+            details: { retention: 'candidate-ttl', retentionDays: candidateRetentionDays, expiredAt: dueIso },
+          });
+          expiredCandidates.push(row.id);
+        }
+      }
+      if (evidenceRetentionDays > 0) {
+        const cutoff = nowMs - evidenceRetentionDays * DAY_MS;
+        const evidenceRows = ledger.database().prepare(
+          "SELECT * FROM evidence WHERE retention_status = 'active' AND excerpt <> ''",
+        ).all() as unknown as EvidenceRow[];
+        for (const evidence of evidenceRows) {
+          const recorded = Date.parse(evidence.recorded_at);
+          if (!Number.isFinite(recorded) || recorded > cutoff) continue;
+          const dueIso = new Date(recorded + evidenceRetentionDays * DAY_MS).toISOString();
+          ledger.database().prepare("UPDATE evidence SET excerpt = '', retention_status = 'expired' WHERE id = ?").run(evidence.id);
+          const linked = ledger.database().prepare(`
+            SELECT DISTINCT c.* FROM commitments c
+            LEFT JOIN commitment_evidence ce ON ce.commitment_id = c.id
+            WHERE c.evidence_id = ? OR ce.evidence_id = ?
+          `).all(evidence.id, evidence.id) as unknown as CommitmentRow[];
+          for (const row of linked) {
+            const status = normalizeStatus(row.status);
+            this.appendRevision(ledger, row, status, status, 'evidence_retention_expired', 'system', ranAt, {
+              decisionCode: 'evidence_retention_expired',
+              details: { evidenceId: evidence.id, retentionDays: evidenceRetentionDays, expiredAt: dueIso },
+            });
+          }
+          expiredEvidence.push(evidence.id);
+        }
+      }
+    });
+    return {
+      ranAt,
+      candidateRetentionDays,
+      evidenceRetentionDays,
+      expiredCandidateCount: expiredCandidates.length,
+      expiredEvidenceCount: expiredEvidence.length,
+      expiredCandidates,
+      expiredEvidence,
+    };
+  }
+
+  // ---- hard delete (forget) and contentless audit ----
+
+  private toDeletionAuditEntry(row: DeletionAuditRow): MemoryDeletionAuditEntry {
+    return {
+      id: row.id,
+      commitmentId: row.commitment_id,
+      scope: { type: normalizeScopeType(row.scope_type), id: row.scope_id },
+      actor: row.actor,
+      reasonCode: row.reason_code,
+      outcome: row.outcome,
+      deletedAt: row.deleted_at,
+      counts: parseCounts(row.counts_json),
+    };
+  }
+
+  private deletionAlreadyGone(id: string, ledger: MemoryLedger): MemoryDeletionResult {
+    const auditRow = ledger.getDeletionAudit(id);
+    if (auditRow !== undefined) {
+      return { ok: true, commitmentId: id, deleted: false, alreadyDeleted: true, audit: this.toDeletionAuditEntry(auditRow) };
+    }
+    return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found', commitmentId: id, deleted: false };
+  }
+
+  private deletionOutcome(ledger: MemoryLedger, id: string, outcome: PurgeCommitmentOutcome): MemoryDeletionResult {
+    const auditRow = ledger.getDeletionAudit(id);
+    return {
+      ok: true,
+      commitmentId: id,
+      deleted: true,
+      counts: outcome.counts,
+      ...(auditRow === undefined ? {} : { audit: this.toDeletionAuditEntry(auditRow) }),
+      ...(outcome.warnings.length > 0 ? { warnings: outcome.warnings } : {}),
+    };
+  }
+
+  /**
+   * Scoped forget: the same transactional hard-delete cascade as the owner console, limited to a
+   * commitment visible in the caller's host-resolved scope. Idempotent once the audit row exists.
+   */
+  async forget(
+    id: string,
+    reason: string,
+    caller: MemoryCaller,
+    scope: MemoryScopeFilter,
+  ): Promise<MemoryDeletionResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string', deleted: false };
+    }
+    let scopeKeys: Set<string>;
+    try {
+      scopeKeys = new Set(resolveScopeFilter(scope, caller).map(scopeLabel));
+    } catch (error) {
+      if (error instanceof MemoryError) return { ok: false, code: error.code, reason: error.message, commitmentId: id, deleted: false };
+      throw error;
+    }
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) {
+      const auditRow = ledger.getDeletionAudit(id);
+      if (auditRow === undefined) return this.deletionAlreadyGone(id, ledger);
+      const key = `${auditRow.scope_type}:${auditRow.scope_id}`;
+      if (!scopeKeys.has(key) || !visibleScopeKeys(caller).has(key)) {
+        return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found', commitmentId: id, deleted: false };
+      }
+      return { ok: true, commitmentId: id, deleted: false, alreadyDeleted: true, audit: this.toDeletionAuditEntry(auditRow) };
+    }
+    const rowKey = `${row.scope_type}:${row.scope_id}`;
+    if (!scopeKeys.has(rowKey) || !visibleScopeKeys(caller).has(rowKey)) {
+      return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory not found', commitmentId: id, deleted: false };
+    }
+    void reason; // free-text reasons are intentionally not persisted in the contentless audit
+    const outcome = purgeCommitment(ledger, this.retrieval, row, {
+      actor: 'user', reasonCode: 'scoped_hard_delete', now: nowIso(this.clock),
+    });
+    return this.deletionOutcome(ledger, id, outcome);
+  }
+
+  /** Trusted local owner console hard delete (Settings page). Idempotent and contentless in audit. */
+  async forgetForOwnerConsole(id: string, reason?: string): Promise<MemoryDeletionResult> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+      return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string', deleted: false };
+    }
+    void reason; // never persisted: the audit stores only ids, timestamps and numeric counters
+    const ledger = this.requireLedger();
+    const row = ledger.getCommitment(id);
+    if (row === undefined) return this.deletionAlreadyGone(id, ledger);
+    const outcome = purgeCommitment(ledger, this.retrieval, row, {
+      actor: 'owner', reasonCode: 'owner_console_hard_delete', now: nowIso(this.clock),
+    });
+    return this.deletionOutcome(ledger, id, outcome);
+  }
+
+  /** Contentless deletion audit, newest first. Contains ids, scope, actor, fixed reason code and numeric counts only. */
+  async listDeletionAudit(limit = 100): Promise<readonly MemoryDeletionAuditEntry[]> {
+    const ledger = this.requireLedger();
+    const bounded = Number.isInteger(limit) ? Math.min(200, Math.max(1, limit)) : 100;
+    return ledger.listDeletionAudit(bounded).map((row) => this.toDeletionAuditEntry(row));
+  }
+
+  async getDeletionAudit(commitmentId: string): Promise<MemoryDeletionAuditEntry | undefined> {
+    if (typeof commitmentId !== 'string' || commitmentId.length === 0 || commitmentId.length > 128) return undefined;
+    const row = this.requireLedger().getDeletionAudit(commitmentId);
+    return row === undefined ? undefined : this.toDeletionAuditEntry(row);
+  }
+
+  // ---- export / import / plugin-owned export & local backup copies ----
+
+  private exportCopySummary(row: ExportCopyRow): MemoryExportCopySummary {
+    const fallback = { commitments: 0, evidence: 0, revisions: 0, relations: 0, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 };
+    let summary = fallback;
+    try {
+      const parsed: unknown = JSON.parse(row.summary_json);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        summary = {
+          commitments: typeof record.commitments === 'number' ? record.commitments : 0,
+          evidence: typeof record.evidence === 'number' ? record.evidence : 0,
+          revisions: typeof record.revisions === 'number' ? record.revisions : 0,
+          relations: typeof record.relations === 'number' ? record.relations : 0,
+          excludedSecretSensitivity: typeof record.excludedSecretSensitivity === 'number' ? record.excludedSecretSensitivity : 0,
+          excludedSecretLikeContent: typeof record.excludedSecretLikeContent === 'number' ? record.excludedSecretLikeContent : 0,
+        };
+      }
+    } catch { /* keep fallback summary */ }
+    return {
+      id: row.id,
+      kind: row.kind === 'backup' ? 'backup' : 'export',
+      createdAt: row.created_at,
+      schemaVersion: Number(row.schema_version),
+      sha256: row.sha256,
+      size: Number(row.size),
+      summary,
+    };
+  }
+
+  private exportCopy(row: ExportCopyRow): MemoryExportCopy {
+    let payload: MemoryExportPayload;
+    try {
+      payload = JSON.parse(row.payload_json) as MemoryExportPayload;
+    } catch {
+      throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'stored export copy is unreadable');
+    }
+    return { ...this.exportCopySummary(row), payload };
+  }
+
+  private storeExportCopy(kind: MemoryExportCopyKind): MemoryExportCopy {
+    const ledger = this.requireLedger();
+    const createdAt = nowIso(this.clock);
+    const payload = buildExportPayload(ledger, createdAt);
+    const payloadJson = JSON.stringify(payload);
+    const id = `${kind === 'backup' ? 'bkp' : 'exp'}_${randomUUID()}`;
+    ledger.insertExportCopy({
+      id,
+      kind,
+      schema_version: payload.schemaVersion,
+      created_at: createdAt,
+      sha256: createHash('sha256').update(payloadJson).digest('hex'),
+      size: Buffer.byteLength(payloadJson, 'utf8'),
+      summary_json: JSON.stringify(payload.summary),
+      payload_json: payloadJson,
+    });
+    const row = ledger.getExportCopy(id);
+    if (row === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'export copy was not persisted');
+    return this.exportCopy(row);
+  }
+
+  /** Pure export of the current ledger (all statuses, history included, never secrets, never stored). */
+  async exportMemories(): Promise<MemoryExportPayload> {
+    const ledger = this.requireLedger();
+    return buildExportPayload(ledger, nowIso(this.clock));
+  }
+
+  /** Persist a plugin-owned export copy. Any later hard delete rewrites this copy to remove the target. */
+  async createExport(): Promise<MemoryExportCopy> {
+    return this.storeExportCopy('export');
+  }
+
+  /** Persist a local backup snapshot of the ledger. It is stored in the plugin data directory and rewritable on delete. */
+  async createLocalBackup(): Promise<MemoryExportCopy> {
+    return this.storeExportCopy('backup');
+  }
+
+  async listExportCopies(): Promise<readonly MemoryExportCopySummary[]> {
+    return this.requireLedger().listExportCopies().map((row) => this.exportCopySummary(row));
+  }
+
+  async getExportCopy(id: string): Promise<MemoryExportCopy | undefined> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) return undefined;
+    const row = this.requireLedger().getExportCopy(id);
+    return row === undefined ? undefined : this.exportCopy(row);
+  }
+
+  async deleteExportCopy(id: string): Promise<boolean> {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) return false;
+    return this.requireLedger().deleteExportCopy(id);
+  }
+
+  /** Validate and import a previously exported payload all-or-nothing; never accepts secrets. */
+  async importMemories(payload: unknown): Promise<MemoryImportResult> {
+    const ledger = this.requireLedger();
+    const db = ledger.database();
+    const ids = (sql: string): Set<string> => {
+      try { return new Set((db.prepare(sql).all() as unknown as { id: string }[]).map((row) => row.id)); } catch { return new Set(); }
+    };
+    const existing = {
+      commitmentIds: new Set(ledger.listCommitments().map((row) => row.id)),
+      evidenceIds: ids('SELECT id FROM evidence'),
+      relationIds: ids('SELECT id FROM memory_relations'),
+    };
+    const validation = validateImportPayload(payload, existing, ledger.schemaVersion);
+    if (!validation.ok) return { ok: false, code: validation.code, errors: validation.errors };
+    const data = validation.data.payload;
+    let imported = { commitments: 0, evidence: 0, revisions: 0, relations: 0 };
+    ledger.transaction(() => {
+      // Forward references in supersedes chains are validated above; let the whole import settle before FK checks.
+      db.exec('PRAGMA defer_foreign_keys = ON');
+      const insertEvidence = db.prepare(
+        'INSERT INTO evidence(id, scope_type, scope_id, source_kind, source_session_id, source_event_seq, source_message_id, source_ref, excerpt, content_hash, occurred_at, recorded_at, source_trust, sensitivity, retention_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (const entry of data.evidence) {
+        insertEvidence.run(
+          entry.id, entry.scope.type, entry.scope.id, entry.sourceKind, entry.sourceSessionId ?? null,
+          entry.sourceEventSeq ?? null, entry.sourceMessageId ?? null, entry.sourceRef, entry.excerpt,
+          entry.contentHash, entry.occurredAt ?? null, entry.recordedAt, entry.sourceTrust, entry.sensitivity,
+          entry.retentionStatus, entry.createdAt,
+        );
+      }
+      const insertCommitment = db.prepare(
+        'INSERT INTO commitments(id, kind, status, scope_type, scope_id, content, excerpt, content_hash, evidence_id, source_trust, policy_version, generator_version, confidence, entrenchment, salience, user_confirmed, valid_from, valid_to, asserted_at, recorded_at, updated_at, supersedes_id, superseded_by_id, reason, predicate, policy_id, sensitivity, retention_status, retention_policy, derivation_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (const entry of data.commitments) {
+        insertCommitment.run(
+          entry.id, entry.kind, entry.status, entry.scope.type, entry.scope.id, entry.content, entry.excerpt,
+          entry.contentHash, entry.evidenceId ?? null, entry.sourceTrust, entry.policyVersion, entry.generatorVersion,
+          entry.confidence ?? null, entry.entrenchment ?? null, entry.salience ?? null, entry.userConfirmed ? 1 : 0,
+          entry.validFrom ?? null, entry.validTo ?? null, entry.assertedAt, entry.recordedAt, entry.updatedAt,
+          entry.supersedesId ?? null, entry.supersededById ?? null, entry.reason ?? null, entry.predicate ?? null,
+          entry.policyId ?? null, entry.sensitivity, entry.retentionStatus, entry.retentionPolicy ?? null,
+          entry.derivation === undefined ? null : JSON.stringify(entry.derivation),
+        );
+      }
+      for (const entry of data.commitments) {
+        for (const link of entry.evidenceLinks) {
+          ledger.insertCommitmentEvidence(entry.id, link.evidenceId, link.relation, link.linkedAt);
+        }
+      }
+      for (const entry of data.revisions) {
+        ledger.insertRevision({
+          commitment_id: entry.commitmentId,
+          revision: entry.revision,
+          from_status: entry.fromStatus,
+          to_status: entry.toStatus,
+          reason: entry.reason,
+          actor: entry.actor,
+          policy_version: entry.policyVersion,
+          generator_version: entry.generatorVersion,
+          at: entry.at,
+          snapshot_json: entry.snapshot === undefined ? '{}' : JSON.stringify(entry.snapshot),
+          policy_id: entry.policyId ?? null,
+          decision_code: entry.decisionCode ?? null,
+          details_json: entry.details === undefined ? null : JSON.stringify(entry.details),
+        });
+      }
+      const insertRelation = db.prepare(
+        'INSERT INTO memory_relations(id, from_id, relation, to_id, weight, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      );
+      for (const entry of data.relations) {
+        insertRelation.run(entry.id, entry.fromId, entry.relation, entry.toId, entry.weight, entry.createdAt);
+      }
+      imported = {
+        commitments: data.commitments.length,
+        evidence: data.evidence.length,
+        revisions: data.revisions.length,
+        relations: data.relations.length,
+      };
+    });
+    try { this.retrieval?.syncIfNeeded(); } catch { this.addDegraded('fts-unavailable'); }
+    await this.syncRetrievalAfterWrite();
+    return {
+      ok: true,
+      code: 'MEMORY_IMPORT_OK',
+      imported,
+      schemaVersion: ledger.schemaVersion,
+      sourceSchemaVersion: validation.data.sourceSchemaVersion,
+    };
+  }
+
+  /** JSON-string entry used by the Settings page Remote descriptor. Validation errors never echo content. */
+  async importMemoriesJson(json: string): Promise<MemoryImportResult> {
+    if (typeof json !== 'string' || json.length === 0 || json.length > 50_000_000) {
+      return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors: [{ path: '$', code: 'invalid-json', message: 'import payload must be a bounded JSON string' }] };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors: [{ path: '$', code: 'invalid-json', message: 'import payload is not valid JSON' }] };
+    }
+    return this.importMemories(parsed);
+  }
+
   /** Read the immutable state-transition audit, optionally following the supersedes chain. */
   async getAudit(
     id: string,
@@ -3643,6 +4044,46 @@ export class MemoryService {
     return this.retractForOwnerConsole(id, reason);
   }
 
+  async forgetMemory(id: string, reason: string): Promise<MemoryDeletionResult> {
+    return this.forgetForOwnerConsole(id, reason);
+  }
+
+  async exportMemoriesForPage(): Promise<MemoryExportPayload> {
+    return this.exportMemories();
+  }
+
+  async importMemoriesForPage(json: string): Promise<MemoryImportResult> {
+    return this.importMemoriesJson(json);
+  }
+
+  async listExportCopiesForPage(): Promise<readonly MemoryExportCopySummary[]> {
+    return this.listExportCopies();
+  }
+
+  async createExportForPage(): Promise<MemoryExportCopy> {
+    return this.createExport();
+  }
+
+  async createLocalBackupForPage(): Promise<MemoryExportCopy> {
+    return this.createLocalBackup();
+  }
+
+  async deleteExportCopyForPage(id: string): Promise<boolean> {
+    return this.deleteExportCopy(id);
+  }
+
+  async getExportCopyForPage(id: string): Promise<MemoryExportCopy | undefined> {
+    return this.getExportCopy(id);
+  }
+
+  async runRetentionForPage(): Promise<MemoryRetentionReport> {
+    return this.runRetention();
+  }
+
+  async listDeletionAuditForPage(limit: number): Promise<readonly MemoryDeletionAuditEntry[]> {
+    return this.listDeletionAudit(limit);
+  }
+
   /** Internal helper used by background extraction. */
   get currentTime(): string {
     return nowIso(this.clock);
@@ -3673,6 +4114,16 @@ Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
       Object.freeze({ method: 'correctMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'retractMemory', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'forgetMemory', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'exportMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'importMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'listExportCopiesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'createExportForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'createLocalBackupForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'deleteExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'getExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'runRetentionForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'listDeletionAuditForPage', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),
 });

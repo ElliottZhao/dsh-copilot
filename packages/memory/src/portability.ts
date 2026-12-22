@@ -1,0 +1,532 @@
+/** Content-only export/import of the authoritative ledger, with secret exclusion and validation. */
+import {
+  MEMORY_EXPORT_FORMAT,
+  MEMORY_EXPORT_FORMAT_VERSION,
+  MEMORY_KINDS,
+  MEMORY_SENSITIVITIES,
+  MEMORY_SCOPE_TYPES,
+  MEMORY_STATUSES,
+  type MemoryDerivation,
+  type MemoryExportCommitment,
+  type MemoryExportEvidence,
+  type MemoryExportEvidenceLink,
+  type MemoryExportPayload,
+  type MemoryExportRelation,
+  type MemoryExportRevision,
+  type MemoryImportError,
+  type MemoryKind,
+  type MemoryScope,
+  type MemorySensitivity,
+  type MemoryStatus,
+} from './contracts.ts';
+import { RELATION_PATTERN } from './graph-index.ts';
+import type { EvidenceRow, MemoryLedger, RevisionRow } from './ledger.ts';
+import { containsSecretLikeText } from './secrets.ts';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseJsonObject(value: string | null | undefined): Record<string, unknown> | undefined {
+  if (typeof value !== 'string' || value.length === 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isPlainObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isScope(value: unknown): value is MemoryScope {
+  return isPlainObject(value)
+    && typeof value.type === 'string' && (MEMORY_SCOPE_TYPES as readonly string[]).includes(value.type)
+    && typeof value.id === 'string' && value.id.length > 0;
+}
+
+function isoDate(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || Number.isNaN(Date.parse(value))) return undefined;
+  if (value.length > 64) return undefined;
+  return value;
+}
+
+function safeString(value: unknown, max = 4_000): string | undefined {
+  return typeof value === 'string' && value.length <= max ? value : undefined;
+}
+
+/** Build a self-consistent export of commitments, evidence, revisions and relations minus secrets. */
+export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): MemoryExportPayload {
+  const db = ledger.database();
+  const commitmentRows = ledger.listCommitments();
+  const evidenceRows = db.prepare('SELECT * FROM evidence ORDER BY id ASC').all() as unknown as EvidenceRow[];
+  const linkRows = db.prepare(
+    'SELECT commitment_id, evidence_id, relation, linked_at FROM commitment_evidence ORDER BY commitment_id ASC, evidence_id ASC',
+  ).all() as unknown as { commitment_id: string; evidence_id: string; relation: string; linked_at: string }[];
+  const revisionRows = db.prepare('SELECT * FROM commitment_revisions ORDER BY commitment_id ASC, revision ASC').all() as unknown as RevisionRow[];
+  const relationRows = db.prepare(
+    'SELECT id, from_id, relation, to_id, weight, created_at FROM memory_relations ORDER BY created_at ASC, id ASC',
+  ).all() as unknown as { id: string; from_id: string; relation: string; to_id: string; weight: number; created_at: string }[];
+
+  const linksByCommitment = new Map<string, { evidenceId: string; relation: string; linkedAt: string }[]>();
+  for (const link of linkRows) {
+    const list = linksByCommitment.get(link.commitment_id) ?? [];
+    list.push({ evidenceId: link.evidence_id, relation: link.relation, linkedAt: link.linked_at });
+    linksByCommitment.set(link.commitment_id, list);
+  }
+  const revisionsByCommitment = new Map<string, RevisionRow[]>();
+  for (const revision of revisionRows) {
+    const list = revisionsByCommitment.get(revision.commitment_id) ?? [];
+    list.push(revision);
+    revisionsByCommitment.set(revision.commitment_id, list);
+  }
+
+  let excludedSecretSensitivity = 0;
+  let excludedSecretLikeContent = 0;
+
+  // Secret sensitivity and credential-like text are never exported (defense in depth for legacy rows).
+  const secretEvidenceIds = new Set<string>();
+  for (const evidence of evidenceRows) {
+    if (evidence.sensitivity === 'secret') { secretEvidenceIds.add(evidence.id); excludedSecretSensitivity += 1; continue; }
+    if (containsSecretLikeText(evidence.excerpt) || containsSecretLikeText(evidence.source_ref)) {
+      secretEvidenceIds.add(evidence.id);
+      excludedSecretLikeContent += 1;
+    }
+  }
+
+  const excludedCommitmentIds = new Set<string>();
+  for (const row of commitmentRows) {
+    let excluded = false;
+    if (row.sensitivity === 'secret' || (row.evidence_id !== null && secretEvidenceIds.has(row.evidence_id))) {
+      excluded = true;
+      excludedSecretSensitivity += 1;
+    } else if ((linksByCommitment.get(row.id) ?? []).some((link) => secretEvidenceIds.has(link.evidenceId))) {
+      excluded = true;
+      excludedSecretSensitivity += 1;
+    } else if (containsSecretLikeText(row.content) || containsSecretLikeText(row.excerpt) || containsSecretLikeText(row.reason ?? '')) {
+      excluded = true;
+      excludedSecretLikeContent += 1;
+    } else {
+      const revisions = revisionsByCommitment.get(row.id) ?? [];
+      for (const revision of revisions) {
+        if (containsSecretLikeText(revision.reason)
+          || containsSecretLikeText(revision.snapshot_json ?? '')
+          || containsSecretLikeText(revision.details_json ?? '')) {
+          excluded = true;
+          excludedSecretLikeContent += 1;
+          break;
+        }
+      }
+    }
+    if (excluded) excludedCommitmentIds.add(row.id);
+  }
+
+  const includedCommitmentIds = new Set(commitmentRows.filter((row) => !excludedCommitmentIds.has(row.id)).map((row) => row.id));
+  const includedEvidenceIds = new Set(evidenceRows.filter((row) => !secretEvidenceIds.has(row.id)).map((row) => row.id));
+
+  const evidence: MemoryExportEvidence[] = [];
+  for (const row of evidenceRows) {
+    if (secretEvidenceIds.has(row.id)) continue;
+    evidence.push({
+      id: row.id,
+      scope: { type: row.scope_type as MemoryScope['type'], id: row.scope_id },
+      sourceKind: row.source_kind,
+      sourceSessionId: row.source_session_id ?? undefined,
+      sourceEventSeq: row.source_event_seq ?? undefined,
+      sourceMessageId: row.source_message_id ?? undefined,
+      sourceRef: row.source_ref,
+      excerpt: row.excerpt,
+      contentHash: row.content_hash,
+      occurredAt: row.occurred_at ?? undefined,
+      recordedAt: row.recorded_at,
+      sourceTrust: row.source_trust,
+      sensitivity: row.sensitivity as MemorySensitivity,
+      retentionStatus: row.retention_status,
+      createdAt: row.created_at,
+    });
+  }
+
+  const commitments: MemoryExportCommitment[] = [];
+  for (const row of commitmentRows) {
+    if (!includedCommitmentIds.has(row.id)) continue;
+    const links: MemoryExportEvidenceLink[] = (linksByCommitment.get(row.id) ?? [])
+      .filter((link) => includedEvidenceIds.has(link.evidenceId))
+      .map((link) => ({ evidenceId: link.evidenceId, relation: link.relation, linkedAt: link.linkedAt }));
+    const rawDerivation = parseJsonObject(row.derivation_json);
+    const derivation: MemoryDerivation | undefined = rawDerivation === undefined ? undefined : {
+      origin: typeof rawDerivation.origin === 'string' ? rawDerivation.origin : 'unknown',
+      generatorVersion: typeof rawDerivation.generatorVersion === 'string' ? rawDerivation.generatorVersion : row.generator_version,
+      premiseIds: Array.isArray(rawDerivation.premiseIds)
+        ? rawDerivation.premiseIds.filter((value): value is string => typeof value === 'string' && includedCommitmentIds.has(value))
+        : [],
+      inference: rawDerivation.inference === true,
+    };
+    commitments.push({
+      id: row.id,
+      kind: row.kind as MemoryKind,
+      status: row.status as MemoryStatus,
+      scope: { type: row.scope_type as MemoryScope['type'], id: row.scope_id },
+      content: row.content,
+      excerpt: row.excerpt,
+      contentHash: row.content_hash,
+      evidenceId: row.evidence_id !== null && includedEvidenceIds.has(row.evidence_id) ? row.evidence_id : undefined,
+      sourceTrust: row.source_trust,
+      policyVersion: row.policy_version,
+      generatorVersion: row.generator_version,
+      confidence: row.confidence ?? undefined,
+      entrenchment: row.entrenchment ?? undefined,
+      salience: row.salience ?? undefined,
+      userConfirmed: row.user_confirmed === 1,
+      validFrom: row.valid_from ?? undefined,
+      validTo: row.valid_to ?? undefined,
+      assertedAt: row.asserted_at,
+      recordedAt: row.recorded_at,
+      updatedAt: row.updated_at,
+      supersedesId: row.supersedes_id !== null && includedCommitmentIds.has(row.supersedes_id) ? row.supersedes_id : undefined,
+      supersededById: row.superseded_by_id !== null && includedCommitmentIds.has(row.superseded_by_id) ? row.superseded_by_id : undefined,
+      reason: row.reason ?? undefined,
+      predicate: row.predicate ?? undefined,
+      policyId: row.policy_id ?? undefined,
+      sensitivity: row.sensitivity as MemorySensitivity,
+      retentionStatus: row.retention_status,
+      retentionPolicy: row.retention_policy ?? undefined,
+      derivation,
+      evidenceLinks: links,
+    });
+  }
+
+  const revisions: MemoryExportRevision[] = [];
+  for (const row of revisionRows) {
+    if (!includedCommitmentIds.has(row.commitment_id)) continue;
+    revisions.push({
+      commitmentId: row.commitment_id,
+      revision: row.revision,
+      fromStatus: row.from_status === null ? null : row.from_status as MemoryStatus,
+      toStatus: row.to_status as MemoryStatus,
+      reason: row.reason,
+      actor: row.actor,
+      policyVersion: row.policy_version,
+      generatorVersion: row.generator_version,
+      at: row.at,
+      policyId: row.policy_id ?? undefined,
+      decisionCode: row.decision_code ?? undefined,
+      snapshot: parseJsonObject(row.snapshot_json),
+      details: parseJsonObject(row.details_json),
+    });
+  }
+
+  const relations: MemoryExportRelation[] = [];
+  for (const row of relationRows) {
+    const fromOk = row.from_id.startsWith('entity:') || includedCommitmentIds.has(row.from_id)
+      || (row.from_id.startsWith('evidence:') && includedEvidenceIds.has(row.from_id.slice('evidence:'.length)));
+    const toOk = row.to_id.startsWith('entity:') || includedCommitmentIds.has(row.to_id)
+      || (row.to_id.startsWith('evidence:') && includedEvidenceIds.has(row.to_id.slice('evidence:'.length)));
+    if (!fromOk || !toOk) continue;
+    relations.push({
+      id: row.id, fromId: row.from_id, relation: row.relation, toId: row.to_id,
+      weight: Number(row.weight), createdAt: row.created_at,
+    });
+  }
+
+  return {
+    format: MEMORY_EXPORT_FORMAT,
+    formatVersion: MEMORY_EXPORT_FORMAT_VERSION,
+    schemaVersion: ledger.schemaVersion,
+    exportedAt,
+    includesSecrets: false,
+    commitments,
+    evidence,
+    revisions,
+    relations,
+    summary: {
+      commitments: commitments.length,
+      evidence: evidence.length,
+      revisions: revisions.length,
+      relations: relations.length,
+      excludedSecretSensitivity,
+      excludedSecretLikeContent,
+    },
+  };
+}
+
+export interface ImportExistingIds {
+  readonly commitmentIds: ReadonlySet<string>;
+  readonly evidenceIds: ReadonlySet<string>;
+  readonly relationIds: ReadonlySet<string>;
+}
+
+export interface ValidatedImport {
+  readonly payload: MemoryExportPayload;
+  readonly sourceSchemaVersion: number;
+}
+
+export type ImportValidation =
+  | { readonly ok: true; readonly data: ValidatedImport }
+  | { readonly ok: false; readonly code: string; readonly errors: readonly MemoryImportError[] };
+
+/** Validate an untrusted import payload. Returns stable codes and paths without echoing content. */
+export function validateImportPayload(input: unknown, existing: ImportExistingIds, currentSchemaVersion: number): ImportValidation {
+  const errors: MemoryImportError[] = [];
+  const fail = (path: string, code: string, message: string): void => {
+    if (errors.length < 50) errors.push({ path, code, message });
+  };
+  if (!isPlainObject(input)) {
+    return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors: [{ path: '$', code: 'not-an-object', message: 'import payload must be an object' }] };
+  }
+  if (input.format !== MEMORY_EXPORT_FORMAT) fail('$.format', 'bad-format', 'unsupported memory export format');
+  if (input.formatVersion !== MEMORY_EXPORT_FORMAT_VERSION) fail('$.formatVersion', 'bad-format-version', 'unsupported memory export format version');
+  const schemaVersion = input.schemaVersion;
+  if (typeof schemaVersion !== 'number' || !Number.isInteger(schemaVersion) || schemaVersion < 1) {
+    fail('$.schemaVersion', 'bad-schema-version', 'schemaVersion must be a positive integer');
+  } else if (schemaVersion > currentSchemaVersion) {
+    fail('$.schemaVersion', 'unsupported-schema-version', 'export schemaVersion is newer than this ledger supports');
+  }
+  if (input.includesSecrets !== false) fail('$.includesSecrets', 'secrets-not-allowed', 'imports must not claim or carry secrets');
+  const exportedAt = isoDate(input.exportedAt);
+  if (exportedAt === undefined) fail('$.exportedAt', 'bad-timestamp', 'exportedAt must be an ISO timestamp');
+  if (!Array.isArray(input.commitments)) fail('$.commitments', 'bad-array', 'commitments must be an array');
+  if (!Array.isArray(input.evidence)) fail('$.evidence', 'bad-array', 'evidence must be an array');
+  if (!Array.isArray(input.revisions)) fail('$.revisions', 'bad-array', 'revisions must be an array');
+  if (!Array.isArray(input.relations)) fail('$.relations', 'bad-array', 'relations must be an array');
+  if (typeof schemaVersion === 'number' && Number.isInteger(schemaVersion) && schemaVersion > currentSchemaVersion) {
+    return { ok: false, code: 'MEMORY_IMPORT_VERSION_UNSUPPORTED', errors };
+  }
+  if (errors.length > 0) return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors };
+
+  const rawCommitments = input.commitments as unknown[];
+  const rawEvidence = input.evidence as unknown[];
+  const rawRevisions = input.revisions as unknown[];
+  const rawRelations = input.relations as unknown[];
+  if (rawCommitments.length > 20_000 || rawEvidence.length > 50_000 || rawRevisions.length > 200_000 || rawRelations.length > 50_000) {
+    return {
+      ok: false,
+      code: 'MEMORY_IMPORT_INVALID',
+      errors: [{ path: '$', code: 'too-large', message: 'import payload exceeds bounded collection sizes' }],
+    };
+  }
+
+  const commitmentIds = new Set<string>();
+  const evidenceIds = new Set<string>();
+  const relationIds = new Set<string>();
+
+  rawEvidence.forEach((entry, index) => {
+    const path = '$.evidence[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'evidence entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'evidence id must be a non-empty bounded string');
+    else if (evidenceIds.has(entry.id) || existing.evidenceIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'evidence id is duplicated or already exists');
+    else evidenceIds.add(entry.id);
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'scope is invalid');
+    if (typeof entry.sourceKind !== 'string' || entry.sourceKind.length === 0 || entry.sourceKind.length > 128) fail(path + '.sourceKind', 'bad-source-kind', 'sourceKind is invalid');
+    if (typeof entry.sourceRef !== 'string' || entry.sourceRef.length === 0 || entry.sourceRef.length > 1_000) fail(path + '.sourceRef', 'bad-source-ref', 'sourceRef is invalid');
+    if (typeof entry.excerpt !== 'string' || entry.excerpt.length > 100_000) fail(path + '.excerpt', 'bad-excerpt', 'excerpt must be a bounded string');
+    if (typeof entry.contentHash !== 'string' || entry.contentHash.length === 0 || entry.contentHash.length > 256) fail(path + '.contentHash', 'bad-content-hash', 'contentHash is invalid');
+    if (isoDate(entry.recordedAt) === undefined) fail(path + '.recordedAt', 'bad-timestamp', 'recordedAt must be an ISO timestamp');
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'createdAt must be an ISO timestamp');
+    if (entry.occurredAt !== undefined && entry.occurredAt !== null && isoDate(entry.occurredAt) === undefined) fail(path + '.occurredAt', 'bad-timestamp', 'occurredAt must be an ISO timestamp');
+    if (typeof entry.sourceTrust !== 'string' || entry.sourceTrust.length === 0 || entry.sourceTrust.length > 128) fail(path + '.sourceTrust', 'bad-source-trust', 'sourceTrust is invalid');
+    if (typeof entry.sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(entry.sensitivity)) fail(path + '.sensitivity', 'bad-sensitivity', 'sensitivity is invalid');
+    else if (entry.sensitivity === 'secret') fail(path + '.sensitivity', 'secret-content', 'secret sensitivity is never importable');
+    if (entry.sourceSessionId !== undefined && entry.sourceSessionId !== null && typeof entry.sourceSessionId !== 'string') fail(path + '.sourceSessionId', 'bad-source-session', 'sourceSessionId must be a string');
+    if (entry.sourceEventSeq !== undefined && entry.sourceEventSeq !== null && !Number.isInteger(entry.sourceEventSeq)) fail(path + '.sourceEventSeq', 'bad-source-seq', 'sourceEventSeq must be an integer');
+    if (entry.sourceMessageId !== undefined && entry.sourceMessageId !== null && typeof entry.sourceMessageId !== 'string') fail(path + '.sourceMessageId', 'bad-source-message', 'sourceMessageId must be a string');
+    if (typeof entry.retentionStatus !== 'string' || entry.retentionStatus.length === 0 || entry.retentionStatus.length > 64) fail(path + '.retentionStatus', 'bad-retention-status', 'retentionStatus is invalid');
+    if ((typeof entry.excerpt === 'string' && containsSecretLikeText(entry.excerpt))
+      || (typeof entry.sourceRef === 'string' && containsSecretLikeText(entry.sourceRef))) {
+      fail(path, 'secret-content', 'credential-like content is never importable');
+    }
+  });
+
+  rawCommitments.forEach((entry, index) => {
+    const path = '$.commitments[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'commitment entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'commitment id must be a non-empty bounded string');
+    else if (commitmentIds.has(entry.id) || existing.commitmentIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'commitment id is duplicated or already exists');
+    else commitmentIds.add(entry.id);
+    if (typeof entry.kind !== 'string' || !(MEMORY_KINDS as readonly string[]).includes(entry.kind)) fail(path + '.kind', 'bad-kind', 'kind is invalid');
+    if (typeof entry.status !== 'string' || !(MEMORY_STATUSES as readonly string[]).includes(entry.status)) fail(path + '.status', 'bad-status', 'status is invalid');
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'scope is invalid');
+    if (typeof entry.content !== 'string' || entry.content.trim().length === 0 || entry.content.length > 100_000) fail(path + '.content', 'bad-content', 'content must be a non-empty bounded string');
+    if (typeof entry.excerpt !== 'string' || entry.excerpt.length > 100_000) fail(path + '.excerpt', 'bad-excerpt', 'excerpt must be a bounded string');
+    if (typeof entry.contentHash !== 'string' || entry.contentHash.length === 0 || entry.contentHash.length > 256) fail(path + '.contentHash', 'bad-content-hash', 'contentHash is invalid');
+    if (typeof entry.sourceTrust !== 'string' || entry.sourceTrust.length === 0 || entry.sourceTrust.length > 128) fail(path + '.sourceTrust', 'bad-source-trust', 'sourceTrust is invalid');
+    if (typeof entry.policyVersion !== 'string' || entry.policyVersion.length === 0 || entry.policyVersion.length > 128) fail(path + '.policyVersion', 'bad-policy-version', 'policyVersion is invalid');
+    if (typeof entry.generatorVersion !== 'string' || entry.generatorVersion.length === 0 || entry.generatorVersion.length > 128) fail(path + '.generatorVersion', 'bad-generator-version', 'generatorVersion is invalid');
+    for (const optionalNumber of ['confidence', 'entrenchment', 'salience']) {
+      const value = entry[optionalNumber];
+      if (value !== undefined && value !== null && (typeof value !== 'number' || !Number.isFinite(value))) fail(path + '.' + optionalNumber, 'bad-number', optionalNumber + ' must be a finite number');
+    }
+    if (typeof entry.userConfirmed !== 'boolean') fail(path + '.userConfirmed', 'bad-boolean', 'userConfirmed must be a boolean');
+    for (const field of ['assertedAt', 'recordedAt', 'updatedAt']) {
+      if (isoDate(entry[field]) === undefined) fail(path + '.' + field, 'bad-timestamp', field + ' must be an ISO timestamp');
+    }
+    for (const field of ['validFrom', 'validTo']) {
+      if (entry[field] !== undefined && entry[field] !== null && isoDate(entry[field]) === undefined) fail(path + '.' + field, 'bad-timestamp', field + ' must be an ISO timestamp');
+    }
+    if (typeof entry.sensitivity !== 'string' || !(MEMORY_SENSITIVITIES as readonly string[]).includes(entry.sensitivity)) fail(path + '.sensitivity', 'bad-sensitivity', 'sensitivity is invalid');
+    else if (entry.sensitivity === 'secret') fail(path + '.sensitivity', 'secret-content', 'secret sensitivity is never importable');
+    if (typeof entry.retentionStatus !== 'string' || entry.retentionStatus.length === 0 || entry.retentionStatus.length > 64) fail(path + '.retentionStatus', 'bad-retention-status', 'retentionStatus is invalid');
+    for (const field of ['reason', 'predicate', 'policyId', 'retentionPolicy', 'supersedesId', 'supersededById', 'evidenceId']) {
+      const value = entry[field];
+      if (value !== undefined && value !== null && (typeof value !== 'string' || value.length > 4_000)) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    }
+    if (entry.derivation !== undefined && entry.derivation !== null) {
+      if (!isPlainObject(entry.derivation)) fail(path + '.derivation', 'bad-derivation', 'derivation must be an object');
+      else {
+        if (typeof entry.derivation.origin !== 'string' || typeof entry.derivation.generatorVersion !== 'string') fail(path + '.derivation', 'bad-derivation', 'derivation origin/generatorVersion must be strings');
+        if (!Array.isArray(entry.derivation.premiseIds) || entry.derivation.premiseIds.some((value) => typeof value !== 'string')) fail(path + '.derivation.premiseIds', 'bad-derivation', 'derivation premiseIds must be strings');
+        if (typeof entry.derivation.inference !== 'boolean') fail(path + '.derivation.inference', 'bad-derivation', 'derivation inference must be a boolean');
+      }
+    }
+    if (!Array.isArray(entry.evidenceLinks)) fail(path + '.evidenceLinks', 'bad-evidence-links', 'evidenceLinks must be an array');
+    else {
+      entry.evidenceLinks.forEach((link, linkIndex) => {
+        const linkPath = path + '.evidenceLinks[' + linkIndex + ']';
+        if (!isPlainObject(link) || typeof link.evidenceId !== 'string' || link.evidenceId.length === 0
+          || typeof link.relation !== 'string' || link.relation.length === 0 || link.relation.length > 128
+          || isoDate(link.linkedAt) === undefined) {
+          fail(linkPath, 'bad-evidence-link', 'evidence link requires evidenceId, relation and linkedAt');
+        }
+      });
+    }
+    if (typeof entry.content === 'string' && containsSecretLikeText(entry.content)) fail(path + '.content', 'secret-content', 'credential-like content is never importable');
+    if (typeof entry.excerpt === 'string' && containsSecretLikeText(entry.excerpt)) fail(path + '.excerpt', 'secret-content', 'credential-like content is never importable');
+    if (typeof entry.reason === 'string' && containsSecretLikeText(entry.reason)) fail(path + '.reason', 'secret-content', 'credential-like content is never importable');
+  });
+
+  // Reference validation happens after ids are collected.
+  rawCommitments.forEach((entry, index) => {
+    if (!isPlainObject(entry)) return;
+    const path = '$.commitments[' + index + ']';
+    const existsEvidence = (id: string): boolean => evidenceIds.has(id) || existing.evidenceIds.has(id);
+    if (typeof entry.evidenceId === 'string' && entry.evidenceId.length > 0 && !existsEvidence(entry.evidenceId)) {
+      fail(path + '.evidenceId', 'dangling-evidence-reference', 'evidenceId does not resolve to exported or existing evidence');
+    }
+    if (Array.isArray(entry.evidenceLinks)) {
+      for (const [linkIndex, link] of entry.evidenceLinks.entries()) {
+        if (isPlainObject(link) && typeof link.evidenceId === 'string' && !existsEvidence(link.evidenceId)) {
+          fail(path + '.evidenceLinks[' + linkIndex + '].evidenceId', 'dangling-evidence-reference', 'evidence link does not resolve to exported or existing evidence');
+        }
+      }
+    }
+    const existsCommitment = (id: string): boolean => commitmentIds.has(id) || existing.commitmentIds.has(id);
+    if (typeof entry.supersedesId === 'string' && entry.supersedesId.length > 0 && !existsCommitment(entry.supersedesId)) {
+      fail(path + '.supersedesId', 'dangling-commitment-reference', 'supersedesId does not resolve to an exported or existing commitment');
+    }
+    if (typeof entry.supersededById === 'string' && entry.supersededById.length > 0 && !existsCommitment(entry.supersededById)) {
+      fail(path + '.supersededById', 'dangling-commitment-reference', 'supersededById does not resolve to an exported or existing commitment');
+    }
+  });
+
+  const revisionsByCommitment = new Map<string, Set<number>>();
+  rawRevisions.forEach((entry, index) => {
+    const path = '$.revisions[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'revision entry must be an object'); return; }
+    if (typeof entry.commitmentId !== 'string' || entry.commitmentId.length === 0) fail(path + '.commitmentId', 'bad-commitment-reference', 'commitmentId is required');
+    else if (!commitmentIds.has(entry.commitmentId)) fail(path + '.commitmentId', 'dangling-commitment-reference', 'revision commitmentId does not resolve to an exported commitment');
+    if (!Number.isInteger(entry.revision) || (entry.revision as number) < 1) fail(path + '.revision', 'bad-revision-number', 'revision must be a positive integer');
+    else if (typeof entry.commitmentId === 'string') {
+      const seen = revisionsByCommitment.get(entry.commitmentId) ?? new Set<number>();
+      if (seen.has(entry.revision as number)) fail(path + '.revision', 'duplicate-revision', 'revision number is duplicated for this commitment');
+      seen.add(entry.revision as number);
+      revisionsByCommitment.set(entry.commitmentId, seen);
+    }
+    if (entry.fromStatus !== null && (typeof entry.fromStatus !== 'string' || !(MEMORY_STATUSES as readonly string[]).includes(entry.fromStatus))) fail(path + '.fromStatus', 'bad-status', 'fromStatus is invalid');
+    if (typeof entry.toStatus !== 'string' || !(MEMORY_STATUSES as readonly string[]).includes(entry.toStatus)) fail(path + '.toStatus', 'bad-status', 'toStatus is invalid');
+    for (const field of ['reason', 'actor', 'policyVersion', 'generatorVersion']) {
+      if (typeof entry[field] !== 'string' || (entry[field] as string).length > 100_000) fail(path + '.' + field, 'bad-field', field + ' must be a string');
+    }
+    if (isoDate(entry.at) === undefined) fail(path + '.at', 'bad-timestamp', 'at must be an ISO timestamp');
+    for (const field of ['policyId', 'decisionCode']) {
+      if (entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== 'string') fail(path + '.' + field, 'bad-field', field + ' must be a string');
+    }
+    for (const field of ['snapshot', 'details']) {
+      if (entry[field] !== undefined && entry[field] !== null && !isPlainObject(entry[field])) fail(path + '.' + field, 'bad-json-object', field + ' must be an object');
+    }
+    const serialized = JSON.stringify([entry.snapshot ?? null, entry.details ?? null]);
+    if ((typeof entry.reason === 'string' && containsSecretLikeText(entry.reason)) || containsSecretLikeText(serialized)) {
+      fail(path, 'secret-content', 'credential-like content is never importable');
+    }
+  });
+
+  rawRelations.forEach((entry, index) => {
+    const path = '$.relations[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'relation entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'relation id must be a non-empty bounded string');
+    else if (relationIds.has(entry.id) || existing.relationIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'relation id is duplicated or already exists');
+    else relationIds.add(entry.id);
+    if (typeof entry.fromId !== 'string' || entry.fromId.length === 0 || entry.fromId.length > 512) fail(path + '.fromId', 'bad-endpoint', 'fromId is invalid');
+    if (typeof entry.toId !== 'string' || entry.toId.length === 0 || entry.toId.length > 512) fail(path + '.toId', 'bad-endpoint', 'toId is invalid');
+    if (typeof entry.relation !== 'string' || !RELATION_PATTERN.test(entry.relation)) fail(path + '.relation', 'bad-relation', 'relation label is invalid');
+    if (typeof entry.weight !== 'number' || !Number.isFinite(entry.weight)) fail(path + '.weight', 'bad-weight', 'weight must be a finite number');
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'createdAt must be an ISO timestamp');
+    const endpointOk = (id: unknown): boolean => {
+      if (typeof id !== 'string') return false;
+      if (id.startsWith('entity:')) return true;
+      if (commitmentIds.has(id) || existing.commitmentIds.has(id) || evidenceIds.has(id) || existing.evidenceIds.has(id)) return true;
+      if (id.startsWith('evidence:')) {
+        const evidenceId = id.slice('evidence:'.length);
+        return evidenceIds.has(evidenceId) || existing.evidenceIds.has(evidenceId);
+      }
+      return false;
+    };
+    if (typeof entry.fromId === 'string' && !endpointOk(entry.fromId)) fail(path + '.fromId', 'dangling-endpoint', 'fromId does not resolve to an exported or existing record');
+    if (typeof entry.toId === 'string' && !endpointOk(entry.toId)) fail(path + '.toId', 'dangling-endpoint', 'toId does not resolve to an exported or existing record');
+  });
+
+  if (errors.length > 0) return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors };
+  return { ok: true, data: { payload: input as unknown as MemoryExportPayload, sourceSchemaVersion: schemaVersion as number } };
+}
+
+/** Rewrite one plugin-owned export/backup copy so a hard-deleted memory has no residual copy content. */
+export function rewriteExportPayloadForDeletion(
+  payload: MemoryExportPayload,
+  commitmentId: string,
+  deletedEvidenceIds: readonly string[],
+): { readonly payload: MemoryExportPayload; readonly changed: boolean } {
+  const removedEvidence = new Set(deletedEvidenceIds);
+  let changed = false;
+  const commitments: MemoryExportCommitment[] = [];
+  for (const commitment of payload.commitments) {
+    if (commitment.id === commitmentId) { changed = true; continue; }
+    let next = commitment;
+    if (next.supersedesId === commitmentId) { next = { ...next, supersedesId: undefined }; changed = true; }
+    if (next.supersededById === commitmentId) { next = { ...next, supersededById: undefined }; changed = true; }
+    if (next.evidenceId !== undefined && removedEvidence.has(next.evidenceId)) { next = { ...next, evidenceId: undefined }; changed = true; }
+    if (next.evidenceLinks.some((link) => removedEvidence.has(link.evidenceId))) {
+      next = { ...next, evidenceLinks: next.evidenceLinks.filter((link) => !removedEvidence.has(link.evidenceId)) };
+      changed = true;
+    }
+    if (next.derivation !== undefined) {
+      const premiseIds = next.derivation.premiseIds.filter((id) => id !== commitmentId && !removedEvidence.has(id));
+      if (premiseIds.length !== next.derivation.premiseIds.length) {
+        next = { ...next, derivation: { ...next.derivation, premiseIds } };
+        changed = true;
+      }
+    }
+    commitments.push(next);
+  }
+  const evidence = payload.evidence.filter((entry) => !removedEvidence.has(entry.id));
+  if (evidence.length !== payload.evidence.length) changed = true;
+  const evidenceFragments = [...removedEvidence].filter((id) => id.length > 0);
+  const revisions: MemoryExportRevision[] = [];
+  for (const revision of payload.revisions) {
+    if (revision.commitmentId === commitmentId) { changed = true; continue; }
+    const serialized = JSON.stringify([revision.snapshot ?? null, revision.details ?? null]);
+    if (serialized.includes(commitmentId) || evidenceFragments.some((id) => serialized.includes(id))) { changed = true; continue; }
+    revisions.push(revision);
+  }
+  const relations = payload.relations.filter((relation) => {
+    if (relation.fromId === commitmentId || relation.toId === commitmentId) return false;
+    if (evidenceFragments.some((id) => relation.fromId === 'evidence:' + id || relation.toId === 'evidence:' + id)) return false;
+    return true;
+  });
+  if (relations.length !== payload.relations.length) changed = true;
+  if (!changed) return { payload, changed: false };
+  const summary = {
+    ...payload.summary,
+    commitments: commitments.length,
+    evidence: evidence.length,
+    revisions: revisions.length,
+    relations: relations.length,
+  };
+  return { payload: { ...payload, commitments, evidence, revisions, relations, summary }, changed: true };
+}
+

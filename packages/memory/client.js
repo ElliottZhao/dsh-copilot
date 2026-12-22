@@ -145,6 +145,49 @@ window.__ModuleLoader__.load({
       searchSensitivity: 'Sensitivity: {sensitivity}',
       searchEvidence: 'Evidence: {id} · {source}',
       searchOpen: 'open',
+      searchOpen: 'open',
+      memoryForget: 'Forget',
+      memoryForgetting: 'Deleting…',
+      memoryForgetFailed: 'Permanent deletion failed. Refresh and try again.',
+      memoryForgetDone: 'Memory permanently deleted from the plugin ledger, indexes and plugin-owned copies.',
+      memoryHardDeleteWarning: 'Permanent deletion removes this memory, its evidence excerpts, revision history, indexes and plugin-owned export/backup copies. It cannot be undone. DSH host Session logs and host telemetry are NOT changed or deleted by this plugin.',
+      memoryHardDeleteConfirm: 'Permanently delete',
+      memoryHardDeleteCancel: 'Cancel',
+      dataHeading: 'Retention, deletion and export',
+      hostLogNotice: 'Deletion scope: forgetting a memory only affects data owned by this plugin (SQLite ledger, FTS5/vector/graph indexes and plugin export/backup copies). DSH host Session logs — the original conversation transcripts — and host telemetry are outside this plugin deletion capability and remain unchanged.',
+      statusRetention: 'Retention: unconfirmed candidates {candidate} days · evidence excerpts {evidence} days · active commitments have no fixed TTL',
+      retentionRun: 'Run retention now',
+      retentionRunning: 'Running retention…',
+      retentionDone: 'Retention sweep finished: {candidates} candidate(s) expired, {evidence} evidence excerpt(s) cleared.',
+      retentionFailed: 'Retention sweep failed.',
+      exportHint: 'Exports are JSON snapshots of the plugin-owned ledger with schema version, evidence references and revision chains. Secrets and credentials are excluded by default. Copies listed below live in the plugin data directory and are rewritten when a memory is permanently deleted.',
+      exportCreate: 'Export memories',
+      exportCreating: 'Exporting…',
+      exportDone: 'Export copy created: {id}',
+      exportFailed: 'Export failed.',
+      backupCreate: 'Create local backup',
+      backupCreating: 'Creating backup…',
+      backupDone: 'Local backup created: {id}',
+      backupFailed: 'Local backup failed.',
+      importLabel: 'Paste an exported JSON payload',
+      importButton: 'Import JSON',
+      importing: 'Importing…',
+      importDone: 'Imported {commitments} commitments, {evidence} evidence rows and {revisions} revisions.',
+      importInvalid: 'Import rejected: {code}',
+      importFailed: 'Import failed.',
+      copiesHeading: 'Plugin export and backup copies',
+      copiesLoading: 'Loading copies…',
+      copiesEmpty: 'No export or backup copies yet.',
+      copiesFailed: 'Could not load export copies.',
+      copyLine: '{kind} · {id} · schema {schema} · {size} bytes · {createdAt}',
+      copyDownload: 'Download',
+      copyDelete: 'Delete copy',
+      copyDeleted: 'Copy deleted.',
+      copyActionFailed: 'Copy action failed.',
+      auditHeading: 'Minimal deletion audit',
+      auditLoading: 'Loading deletion audit…',
+      auditEmpty: 'No permanent deletions recorded.',
+      auditLine: '{at} · {id} · {actor} · {outcome}',
     };
     var zh = {
       nav: '副驾驶记忆',
@@ -285,6 +328,49 @@ window.__ModuleLoader__.load({
       searchSensitivity: '敏感级：{sensitivity}',
       searchEvidence: '证据：{id} · {source}',
       searchOpen: '开放',
+      searchOpen: '开放',
+      memoryForget: '遗忘',
+      memoryForgetting: '正在删除…',
+      memoryForgetFailed: '彻底删除失败，请刷新后重试。',
+      memoryForgetDone: '已从插件账本、索引与插件副本中彻底删除该记忆。',
+      memoryHardDeleteWarning: '彻底删除会移除这条记忆及其证据摘录、修订历史、索引与插件自有的导出/备份副本，无法撤销。DSH 宿主 Session 日志与宿主遥测不会被本插件修改或删除。',
+      memoryHardDeleteConfirm: '彻底删除',
+      memoryHardDeleteCancel: '取消',
+      dataHeading: '保留、删除与导出',
+      hostLogNotice: '删除范围：遗忘只清除本插件自有数据（SQLite 账本、FTS5/向量/图索引与插件导出/备份副本）。DSH 宿主 Session 日志（原始会话记录）与宿主遥测不在本插件删除能力内，不会被修改。',
+      statusRetention: '保留期：未确认候选 {candidate} 天 · 证据摘录 {evidence} 天 · active 承诺没有固定 TTL',
+      retentionRun: '立即执行保留期清理',
+      retentionRunning: '正在执行保留期清理…',
+      retentionDone: '保留期清理完成：{candidates} 条候选过期，清除 {evidence} 条证据摘录。',
+      retentionFailed: '保留期清理失败。',
+      exportHint: '导出是插件自有账本的 JSON 快照，包含 schema 版本、证据引用与修订关系；默认不含秘密或凭据。下列副本保存在插件数据目录，彻底删除记忆时会同步重写以移除相关内容。',
+      exportCreate: '导出记忆',
+      exportCreating: '正在导出…',
+      exportDone: '已创建导出副本：{id}',
+      exportFailed: '导出失败。',
+      backupCreate: '创建本地备份',
+      backupCreating: '正在创建备份…',
+      backupDone: '已创建本地备份：{id}',
+      backupFailed: '本地备份失败。',
+      importLabel: '粘贴导出的 JSON 内容',
+      importButton: '导入 JSON',
+      importing: '正在导入…',
+      importDone: '已导入 {commitments} 条承诺、{evidence} 条证据与 {revisions} 条修订。',
+      importInvalid: '导入被拒绝：{code}',
+      importFailed: '导入失败。',
+      copiesHeading: '插件导出与备份副本',
+      copiesLoading: '正在加载副本…',
+      copiesEmpty: '还没有导出或备份副本。',
+      copiesFailed: '无法加载导出副本。',
+      copyLine: '{kind} · {id} · schema {schema} · {size} 字节 · {createdAt}',
+      copyDownload: '下载',
+      copyDelete: '删除副本',
+      copyDeleted: '副本已删除。',
+      copyActionFailed: '副本操作失败。',
+      auditHeading: '最小删除审计',
+      auditLoading: '正在加载删除审计…',
+      auditEmpty: '还没有彻底删除记录。',
+      auditLine: '{at} · {id} · {actor} · {outcome}',
     };
     function strictCodec(typeSymbol) {
       return { mode: 'strict', typeSymbol: typeSymbol, create: function () { return { parse: function (value) { return value; } }; } };
@@ -312,6 +398,16 @@ window.__ModuleLoader__.load({
       endpoint('correctMemory', [['id', 'string'], ['content', 'string'], ['reason', 'string']]),
       endpoint('retractMemory', [['id', 'string'], ['reason', 'string']]),
       endpoint('searchMemories', [['query', 'string'], ['kind', 'string'], ['scope', 'string'], ['includeHistory', 'boolean'], ['limit', 'number']]),
+      endpoint('forgetMemory', [['id', 'string'], ['reason', 'string']]),
+      endpoint('exportMemoriesForPage', []),
+      endpoint('importMemoriesForPage', [['json', 'string']]),
+      endpoint('listExportCopiesForPage', []),
+      endpoint('createExportForPage', []),
+      endpoint('createLocalBackupForPage', []),
+      endpoint('deleteExportCopyForPage', [['id', 'string']]),
+      endpoint('getExportCopyForPage', [['id', 'string']]),
+      endpoint('runRetentionForPage', []),
+      endpoint('listDeletionAuditForPage', [['limit', 'number']]),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -417,6 +513,27 @@ window.__ModuleLoader__.load({
         var searchState = React.useState({ loading: false, error: '', result: null });
         var search = searchState[0];
         var setSearch = searchState[1];
+        var forgetIdState = React.useState('');
+        var forgetId = forgetIdState[0];
+        var setForgetId = forgetIdState[1];
+        var copiesState = React.useState({ loading: true, error: '', items: [] });
+        var copies = copiesState[0];
+        var setCopies = copiesState[1];
+        var auditState = React.useState({ loading: true, error: '', items: [] });
+        var audit = auditState[0];
+        var setAudit = auditState[1];
+        var dataMessageState = React.useState('');
+        var dataMessage = dataMessageState[0];
+        var setDataMessage = dataMessageState[1];
+        var dataErrorState = React.useState('');
+        var dataError = dataErrorState[0];
+        var setDataError = dataErrorState[1];
+        var dataBusyState = React.useState('');
+        var dataBusy = dataBusyState[0];
+        var setDataBusy = dataBusyState[1];
+        var importTextState = React.useState('');
+        var importText = importTextState[0];
+        var setImportText = importTextState[1];
         function reloadCredential() {
           var credentials = getService('credentials');
           if (!credentials || typeof credentials.describe !== 'function') {
@@ -462,6 +579,8 @@ window.__ModuleLoader__.load({
           reloadCredential();
           reloadStatus();
           reloadList();
+          reloadCopies();
+          reloadAudit();
           var disposeCredentialEvent;
           try {
             if (ctx.remote && typeof ctx.remote.$on === 'function') {
@@ -522,9 +641,40 @@ window.__ModuleLoader__.load({
           setBusyAction(action);
         }
         function endAction() { setBusyId(''); setBusyAction(''); }
-        function afterAction() {
-          setActionMessage(t('memoryActionDone'));
-          return Promise.all([reloadList(), reloadStatus()]);
+        function afterAction(messageKey) {
+          setActionMessage(t(messageKey || 'memoryActionDone'));
+          return Promise.all([reloadList(), reloadStatus(), reloadAudit(), reloadCopies()]);
+        }
+
+        function reloadCopies() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listExportCopiesForPage !== 'function') {
+            setCopies({ loading: false, error: 'unavailable', items: [] });
+            return Promise.resolve();
+          }
+          setCopies(function (previous) { return { loading: true, error: '', items: previous.items }; });
+          return Promise.resolve(service.listExportCopiesForPage()).then(function (result) {
+            if (result && result.ok === true) {
+              setCopies({ loading: false, error: '', items: Array.isArray(result.value) ? result.value : [] });
+            } else {
+              setCopies({ loading: false, error: 'failed', items: [] });
+            }
+          }, function () { setCopies({ loading: false, error: 'failed', items: [] }); });
+        }
+        function reloadAudit() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listDeletionAuditForPage !== 'function') {
+            setAudit({ loading: false, error: 'unavailable', items: [] });
+            return Promise.resolve();
+          }
+          setAudit(function (previous) { return { loading: true, error: '', items: previous.items }; });
+          return Promise.resolve(service.listDeletionAuditForPage(20)).then(function (result) {
+            if (result && result.ok === true) {
+              setAudit({ loading: false, error: '', items: Array.isArray(result.value) ? result.value : [] });
+            } else {
+              setAudit({ loading: false, error: 'failed', items: [] });
+            }
+          }, function () { setAudit({ loading: false, error: 'failed', items: [] }); });
         }
         function confirmMemory(id) {
           if (busyId.length > 0) return;
@@ -558,6 +708,126 @@ window.__ModuleLoader__.load({
             if (result && result.ok === true && result.value && result.value.ok === true) return afterAction();
             setActionError(t('memoryRetractFailed'));
           }, function () { endAction(); setActionError(t('memoryRetractFailed')); });
+        }
+        function requestForget(id) {
+          if (busyId.length > 0) return;
+          setActionError('');
+          setActionMessage('');
+          setForgetId(id);
+        }
+        function cancelForget() { setForgetId(''); }
+        function confirmForget(id) {
+          if (busyId.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.forgetMemory !== 'function') { setActionError(t('memoryRemoteUnavailable')); return; }
+          beginAction(id, 'forget');
+          Promise.resolve(service.forgetMemory(id, 'forgotten via settings page')).then(function (result) {
+            endAction();
+            if (result && result.ok === true && result.value && result.value.ok === true) {
+              setForgetId('');
+              return afterAction('memoryForgetDone');
+            }
+            setActionError(t('memoryForgetFailed'));
+          }, function () { endAction(); setActionError(t('memoryForgetFailed')); });
+        }
+        function downloadJson(filename, payload) {
+          try {
+            if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function'
+              || typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.body) return false;
+            var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            var url = URL.createObjectURL(blob);
+            var anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = filename;
+            anchor.rel = 'noopener';
+            document.body.appendChild(anchor);
+            anchor.click();
+            document.body.removeChild(anchor);
+            try { setTimeout(function () { URL.revokeObjectURL(url); }, 1000); } catch (_) {}
+            return true;
+          } catch (_) { return false; }
+        }
+        function runRetention() {
+          if (dataBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.runRetentionForPage !== 'function') { setDataError(t('memoryRemoteUnavailable')); return; }
+          setDataBusy('retention'); setDataError(''); setDataMessage('');
+          Promise.resolve(service.runRetentionForPage()).then(function (result) {
+            setDataBusy('');
+            if (result && result.ok === true && result.value) {
+              setDataMessage(t('retentionDone', { candidates: result.value.expiredCandidateCount, evidence: result.value.expiredEvidenceCount }));
+              return Promise.all([reloadList(), reloadStatus(), reloadAudit()]);
+            }
+            setDataError(t('retentionFailed'));
+          }, function () { setDataBusy(''); setDataError(t('retentionFailed')); });
+        }
+        function createExportCopy() {
+          if (dataBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.createExportForPage !== 'function') { setDataError(t('memoryRemoteUnavailable')); return; }
+          setDataBusy('export'); setDataError(''); setDataMessage('');
+          Promise.resolve(service.createExportForPage()).then(function (result) {
+            setDataBusy('');
+            if (result && result.ok === true && result.value) {
+              var copy = result.value;
+              downloadJson('dsh-copilot-memory-export-' + copy.id + '.json', copy.payload);
+              setDataMessage(t('exportDone', { id: copy.id }));
+              return reloadCopies();
+            }
+            setDataError(t('exportFailed'));
+          }, function () { setDataBusy(''); setDataError(t('exportFailed')); });
+        }
+        function createBackupCopy() {
+          if (dataBusy.length > 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.createLocalBackupForPage !== 'function') { setDataError(t('memoryRemoteUnavailable')); return; }
+          setDataBusy('backup'); setDataError(''); setDataMessage('');
+          Promise.resolve(service.createLocalBackupForPage()).then(function (result) {
+            setDataBusy('');
+            if (result && result.ok === true && result.value) {
+              setDataMessage(t('backupDone', { id: result.value.id }));
+              return reloadCopies();
+            }
+            setDataError(t('backupFailed'));
+          }, function () { setDataBusy(''); setDataError(t('backupFailed')); });
+        }
+        function downloadStoredCopy(id) {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.getExportCopyForPage !== 'function') { setDataError(t('memoryRemoteUnavailable')); return; }
+          Promise.resolve(service.getExportCopyForPage(id)).then(function (result) {
+            if (result && result.ok === true && result.value && result.value.payload) {
+              downloadJson('dsh-copilot-memory-' + result.value.kind + '-' + result.value.id + '.json', result.value.payload);
+            } else {
+              setDataError(t('copyActionFailed'));
+            }
+          }, function () { setDataError(t('copyActionFailed')); });
+        }
+        function deleteStoredCopy(id) {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.deleteExportCopyForPage !== 'function') { setDataError(t('memoryRemoteUnavailable')); return; }
+          Promise.resolve(service.deleteExportCopyForPage(id)).then(function (result) {
+            if (result && result.ok === true) {
+              setDataError(''); setDataMessage(t('copyDeleted'));
+              return reloadCopies();
+            }
+            setDataError(t('copyActionFailed'));
+          }, function () { setDataError(t('copyActionFailed')); });
+        }
+        function importJson() {
+          if (dataBusy.length > 0 || String(importText || '').trim().length === 0) return;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.importMemoriesForPage !== 'function') { setDataError(t('memoryRemoteUnavailable')); return; }
+          setDataBusy('import'); setDataError(''); setDataMessage('');
+          Promise.resolve(service.importMemoriesForPage(importText)).then(function (result) {
+            setDataBusy('');
+            if (result && result.ok === true && result.value && result.value.ok === true) {
+              setImportText('');
+              setDataMessage(t('importDone', result.value.imported || { commitments: 0, evidence: 0, revisions: 0 }));
+              return Promise.all([reloadList(), reloadStatus(), reloadAudit(), reloadCopies()]);
+            }
+            var code = result && result.ok === true && result.value && result.value.code ? result.value.code : 'MEMORY_IMPORT_INVALID';
+            setDataError(t('importInvalid', { code: code }));
+          }, function () { setDataBusy(''); setDataError(t('importFailed')); });
         }
         function startCorrect(record) {
           setActionError('');
@@ -703,6 +973,9 @@ window.__ModuleLoader__.load({
             h('p', { key: 'counts', style: style.hint }, t('statusCounts', status.counts || { active: 0, candidate: 0, total: 0 })),
             h('p', { key: 'skills', style: style.hint }, t('statusSkills', { provider: (status.skills && status.skills.provider) || t('statusNoProvider'), count: (status.skills && status.skills.count) || 0 })),
           ];
+          if (status.retention) {
+            children.push(h('p', { key: 'retention', style: style.hint, 'data-memory-retention-status': 'true' }, t('statusRetention', { candidate: status.retention.candidateRetentionDays, evidence: status.retention.evidenceRetentionDays })));
+          }
           if (status.degraded && status.degraded.length > 0) {
             children.push(h('p', { key: 'degraded', style: style.error }, t('statusDegradedReasons', { reasons: status.degraded.join(', ') })));
           }
@@ -878,6 +1151,28 @@ window.__ModuleLoader__.load({
                 busy && busyAction === 'retract' ? t('memoryRetracting') : t('memoryRetract')),
             ]));
           }
+          rows.push(h('div', { key: 'forget-actions', style: style.row }, [
+            h('button', {
+              key: 'forget', type: 'button',
+              style: Object.assign({}, style.button, { color: 'var(--dsw-alias-state-error-primary)' }),
+              disabled: busyId.length > 0 || correctingId === record.id,
+              'data-memory-forget': record.id,
+              onClick: function () { requestForget(record.id); },
+            }, t('memoryForget')),
+          ]));
+          if (forgetId === record.id) {
+            rows.push(h('div', { key: 'forget-confirm', style: style.item, 'data-memory-forget-confirm': record.id }, [
+              h('p', { key: 'warning', style: style.error }, t('memoryHardDeleteWarning')),
+              h('div', { key: 'buttons', style: style.row }, [
+                h('button', {
+                  key: 'confirm', type: 'button', style: style.button, disabled: busyId.length > 0,
+                  'data-memory-hard-delete-confirm': record.id,
+                  onClick: function () { confirmForget(record.id); },
+                }, busy && busyAction === 'forget' ? t('memoryForgetting') : t('memoryHardDeleteConfirm')),
+                h('button', { key: 'cancel', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: cancelForget }, t('memoryHardDeleteCancel')),
+              ]),
+            ]));
+          }
           if (correctingId === record.id) {
             rows.push(h('div', { key: 'correct-editor', style: { display: 'grid', gap: '6px' } }, [
               h('textarea', {
@@ -922,6 +1217,56 @@ window.__ModuleLoader__.load({
           if (actionMessage.length > 0) children.push(h('p', { key: 'action-message', style: style.ok, role: 'status' }, actionMessage));
           return h('section', { style: style.section, 'aria-label': t('memoryHeading') }, children);
         }
+        function renderDataControls() {
+          var children = [
+            h('h2', { key: 'heading', style: style.heading }, t('dataHeading')),
+            h('p', { key: 'host-log', style: style.error, 'data-memory-host-log-notice': 'true' }, t('hostLogNotice')),
+          ];
+          if (status && status.retention) {
+            children.push(h('p', { key: 'retention', style: style.meta, 'data-memory-retention': 'true' }, t('statusRetention', { candidate: status.retention.candidateRetentionDays, evidence: status.retention.evidenceRetentionDays })));
+          }
+          children.push(h('p', { key: 'hint', style: style.hint }, t('exportHint')));
+          children.push(h('div', { key: 'actions', style: style.row }, [
+            h('button', { key: 'retention', type: 'button', style: style.button, disabled: dataBusy.length > 0, 'data-memory-run-retention': 'true', onClick: runRetention }, dataBusy === 'retention' ? t('retentionRunning') : t('retentionRun')),
+            h('button', { key: 'export', type: 'button', style: style.button, disabled: dataBusy.length > 0, 'data-memory-export': 'true', onClick: createExportCopy }, dataBusy === 'export' ? t('exportCreating') : t('exportCreate')),
+            h('button', { key: 'backup', type: 'button', style: style.button, disabled: dataBusy.length > 0, 'data-memory-backup': 'true', onClick: createBackupCopy }, dataBusy === 'backup' ? t('backupCreating') : t('backupCreate')),
+          ]));
+          if (dataError.length > 0) children.push(h('p', { key: 'data-error', style: style.error, role: 'alert' }, dataError));
+          if (dataMessage.length > 0) children.push(h('p', { key: 'data-message', style: style.ok, role: 'status', 'data-memory-data-message': 'true' }, dataMessage));
+          children.push(h('div', { key: 'import', style: { display: 'grid', gap: '6px' } }, [
+            h('textarea', {
+              key: 'import-text', value: importText, rows: 3, 'aria-label': t('importLabel'), placeholder: t('importLabel'),
+              'data-memory-import-input': 'true',
+              style: Object.assign({}, style.input, { height: 'auto', padding: '6px 10px', font: 'inherit' }),
+              onChange: function (event) { setImportText(event.target.value); },
+            }),
+            h('div', { key: 'import-actions', style: style.row }, [
+              h('button', { key: 'import-button', type: 'button', style: style.button, disabled: dataBusy.length > 0 || String(importText || '').trim().length === 0, 'data-memory-import-button': 'true', onClick: importJson }, dataBusy === 'import' ? t('importing') : t('importButton')),
+            ]),
+          ]));
+          children.push(h('h3', { key: 'copies-heading', style: style.heading }, t('copiesHeading')));
+          if (copies.error === 'unavailable') children.push(h('p', { key: 'cu', style: style.hint }, t('memoryRemoteUnavailable')));
+          else if (copies.error) children.push(h('p', { key: 'ce', style: style.error }, t('copiesFailed')));
+          else if (copies.loading && copies.items.length === 0) children.push(h('p', { key: 'cl', style: style.hint }, t('copiesLoading')));
+          else if (copies.items.length === 0) children.push(h('p', { key: 'cempty', style: style.hint }, t('copiesEmpty')));
+          else children.push(h('div', { key: 'clist', style: { display: 'grid', gap: '6px' } }, copies.items.map(function (copy) {
+            return h('div', { key: copy.id, style: style.item, 'data-memory-copy': copy.id, 'data-memory-copy-kind': copy.kind }, [
+              h('p', { key: 'line', style: style.meta }, t('copyLine', { kind: copy.kind, id: copy.id, schema: copy.schemaVersion, size: copy.size, createdAt: copy.createdAt })),
+              h('div', { key: 'buttons', style: style.row }, [
+                h('button', { key: 'download', type: 'button', style: style.button, 'data-memory-copy-download': copy.id, onClick: function () { downloadStoredCopy(copy.id); } }, t('copyDownload')),
+                h('button', { key: 'delete', type: 'button', style: style.button, 'data-memory-copy-delete': copy.id, onClick: function () { deleteStoredCopy(copy.id); } }, t('copyDelete')),
+              ]),
+            ]);
+          })));
+          children.push(h('h3', { key: 'audit-heading', style: style.heading }, t('auditHeading')));
+          if (audit.error) children.push(h('p', { key: 'ae', style: style.hint }, t('memoryRemoteUnavailable')));
+          else if (audit.loading && audit.items.length === 0) children.push(h('p', { key: 'al', style: style.hint }, t('auditLoading')));
+          else if (audit.items.length === 0) children.push(h('p', { key: 'aempty', style: style.hint }, t('auditEmpty')));
+          else children.push(h('div', { key: 'alist', style: { display: 'grid', gap: '4px' } }, audit.items.map(function (entry) {
+            return h('p', { key: entry.id, style: style.meta, 'data-memory-audit': entry.commitmentId }, t('auditLine', { at: entry.deletedAt, id: entry.commitmentId, actor: entry.actor, outcome: entry.outcome }));
+          })));
+          return h('section', { key: 'data-controls', style: style.section, 'aria-label': t('dataHeading'), 'data-memory-data-controls': 'true' }, children);
+        }
         return h('div', { style: style.root, 'data-plugin': 'dsh-copilot-memory' }, [
           h('div', { key: 'intro', style: { display: 'grid', gap: '4px' } }, [
             h('h1', { key: 'title', style: { margin: 0, fontSize: '16px', fontWeight: 600, lineHeight: 1.5 } }, t('title')),
@@ -939,6 +1284,7 @@ window.__ModuleLoader__.load({
           h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
           h('div', { key: 'search', style: { display: 'contents' } }, renderSearch()),
           h('div', { key: 'memory', style: { display: 'contents' } }, renderMemory()),
+          h('div', { key: 'data', style: { display: 'contents' } }, renderDataControls()),
         ]);
       }
       ctx.slots.inject('settings.section', function () {

@@ -163,6 +163,9 @@ export class GraphIndex {
   /** Store an explicit typed relation and its derived edge atomically. */
   addRelation(input: { fromId: string; relation: string; toId: string; weight: number }, now: string): MemoryRelation {
     if (!this.ready) throw new Error(this.loadError ?? 'graph index unavailable');
+    // Bring derived edges up to date before pinning the new signature, otherwise newly written
+    // commitments would never receive their derived edges until some unrelated rebuild.
+    this.syncIfNeeded();
     let result: MemoryRelation | undefined;
     this.ledger.transaction(() => {
       const existing = this.db.prepare(
@@ -210,6 +213,26 @@ export class GraphIndex {
       this.db.prepare("INSERT INTO graph_meta(key, value) VALUES ('signature', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         .run(this.signature());
     });
+  }
+
+  /** Hard-delete helper: remove incident derived edges, explicit relations and evidence edges. */
+  purgeCommitment(commitmentId: string, evidenceIds: readonly string[] = []): { edges: number; relations: number; warnings: string[] } {
+    const warnings: string[] = [];
+    let edges = 0;
+    let relations = 0;
+    try {
+      edges += Number(this.db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(commitmentId, commitmentId).changes);
+      relations += Number(this.db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(commitmentId, commitmentId).changes);
+      for (const evidenceId of evidenceIds) {
+        const node = 'evidence:' + evidenceId;
+        edges += Number(this.db.prepare('DELETE FROM graph_edges WHERE src_id = ? OR dst_id = ?').run(node, node).changes);
+        relations += Number(this.db.prepare('DELETE FROM memory_relations WHERE from_id = ? OR to_id = ?').run(node, node).changes);
+      }
+      this.db.prepare("DELETE FROM graph_meta WHERE key = 'signature'").run();
+    } catch {
+      warnings.push('graph-purge-failed');
+    }
+    return { edges, relations, warnings };
   }
 
   /** Bounded breadth-first expansion with relation filter, depth budget and visited-set cycle detection. */

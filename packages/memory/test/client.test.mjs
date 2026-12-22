@@ -95,6 +95,10 @@ test('browser client registers one settings.section page and mounts only its own
     'copilotMemory/status', 'copilotMemory/listMemories', 'copilotMemory/listReviewQueue', 'copilotMemory/getMemory',
     'copilotMemory/confirmMemory', 'copilotMemory/rejectMemory', 'copilotMemory/correctMemory', 'copilotMemory/retractMemory',
     'copilotMemory/searchMemories',
+    'copilotMemory/forgetMemory', 'copilotMemory/exportMemoriesForPage', 'copilotMemory/importMemoriesForPage',
+    'copilotMemory/listExportCopiesForPage', 'copilotMemory/createExportForPage', 'copilotMemory/createLocalBackupForPage',
+    'copilotMemory/deleteExportCopyForPage', 'copilotMemory/getExportCopyForPage', 'copilotMemory/runRetentionForPage',
+    'copilotMemory/listDeletionAuditForPage',
   ]);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.service, 'copilotMemory');
@@ -114,7 +118,7 @@ test('browser client registers one settings.section page and mounts only its own
   assert.deepEqual(Array.from(descriptors[7].parameters, (parameter) => parameter.wire), ['id', 'reason']);
   assert.deepEqual(Array.from(descriptors[8].parameters, (parameter) => parameter.wire), ['query', 'kind', 'scope', 'includeHistory', 'limit']);
   for (const language of ['en', 'zh']) {
-    for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading', 'searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory']) {
+    for (const key of ['memoryConfirm', 'memoryReject', 'memoryCorrect', 'memoryEvidenceHeading', 'memoryTrustHeading', 'memoryRevisionsHeading', 'searchHeading', 'searchPlaceholder', 'searchButton', 'searchEmpty', 'searchFailed', 'searchNotice', 'searchHistory', 'memoryForget', 'memoryHardDeleteConfirm', 'memoryHardDeleteWarning', 'hostLogNotice', 'dataHeading', 'exportCreate', 'exportHint', 'backupCreate', 'importButton', 'retentionRun']) {
       assert.equal(typeof localeDictionaries[language][key], 'string', language + ' dictionary must define ' + key);
     }
   }
@@ -296,4 +300,135 @@ test('native settings page shows disputed adjudication details and retract is op
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, [['mem_disputed_1', 'retracted via settings page']]);
+});
+
+test('native settings page offers forget + hard-delete confirmation, retention, export/backup copies and clearly scopes host Session logs out', async () => {
+  const definition = loadClient();
+  const code = readFileSync(join(root, 'client.js'), 'utf8');
+  assert.match(code, /hostLogNotice: '[^']*DSH host Session logs[^']*outside this plugin deletion capability/);
+  assert.match(code, /hostLogNotice: '[^']*DSH 宿主 Session 日志[^']*不在本插件删除能力内/);
+  const calls = [];
+  const T = '2026-03-01T00:00:00.000Z';
+  const record = {
+    id: 'mem_forget_1', kind: 'fact', status: 'active', scope: { label: 'user:owner' },
+    content: 'forget marker ui target', excerpt: 'forget marker ui target',
+    assertedAt: T, recordedAt: T, validFrom: T, sourceTrust: 'user_direct', sensitivity: 'normal', userConfirmed: true,
+    flags: { candidate: false, disputed: false, stale: false, expired: false, historical: false, notYetValid: false },
+    evidence: { id: 'ev_ui_1', sourceKind: 'user_statement', sourceRef: 'session:s1#seq:1', sourceTrust: 'user_direct', occurredAt: T, recordedAt: T, excerpt: 'forget marker ui target', sensitivity: 'normal', retentionStatus: 'active' },
+    predicate: '', policyVersion: '1', generatorVersion: '1', revisions: [],
+  };
+  let records = [record];
+  let copies = [];
+  const emptyPayload = { format: 'dsh-copilot-memory-export', formatVersion: 1, schemaVersion: 5, exportedAt: T, includesSecrets: false, commitments: [], evidence: [], revisions: [], relations: [], summary: { commitments: 0, evidence: 0, revisions: 0, relations: 0, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 } };
+  const fakeService = {
+    async listMemories() { return { ok: true, value: records }; },
+    async status() { return { ok: true, value: { ready: true, schemaVersion: 5, counts: { active: records.length, candidate: 0, total: records.length }, retention: { candidateRetentionDays: 14, evidenceRetentionDays: 30 } } }; },
+    async listExportCopiesForPage() { return { ok: true, value: copies }; },
+    async listDeletionAuditForPage(limit) {
+      calls.push(['audit', limit]);
+      return { ok: true, value: records.length === 0 ? [{ id: 'del_ui_1', commitmentId: 'mem_forget_1', actor: 'owner', outcome: 'deleted', deletedAt: T, reasonCode: 'owner_console_hard_delete', scope: { type: 'user', id: 'owner' }, counts: {} }] : [] };
+    },
+    async forgetMemory(id, reason) { calls.push(['forget', id, reason]); records = []; return { ok: true, value: { ok: true, deleted: true, alreadyDeleted: false, commitmentId: id } }; },
+    async createExportForPage() {
+      calls.push(['export']);
+      const copy = { id: 'exp_ui_1', kind: 'export', createdAt: T, schemaVersion: 5, sha256: 'a'.repeat(64), size: 123, summary: emptyPayload.summary, payload: emptyPayload };
+      copies = [copy];
+      return { ok: true, value: copy };
+    },
+    async createLocalBackupForPage() {
+      calls.push(['backup']);
+      const copy = { id: 'bkp_ui_1', kind: 'backup', createdAt: T, schemaVersion: 5, sha256: 'b'.repeat(64), size: 124, summary: emptyPayload.summary, payload: emptyPayload };
+      copies = [copy, ...copies];
+      return { ok: true, value: copy };
+    },
+    async deleteExportCopyForPage(id) { calls.push(['deleteCopy', id]); copies = copies.filter((copy) => copy.id !== id); return { ok: true, value: true }; },
+    async getExportCopyForPage(id) { calls.push(['getCopy', id]); return { ok: true, value: copies.find((copy) => copy.id === id) }; },
+    async runRetentionForPage() { calls.push(['retention']); return { ok: true, value: { expiredCandidateCount: 0, expiredEvidenceCount: 1 } }; },
+    async importMemoriesForPage(json) { calls.push(['import', json]); return { ok: true, value: { ok: true, code: 'MEMORY_IMPORT_OK', imported: { commitments: 0, evidence: 0, revisions: 0 } } }; },
+  };
+  const { render, find, text } = renderSearchTree(definition, fakeService);
+  const flush = async () => { await new Promise((resolve) => setImmediate(resolve)); await new Promise((resolve) => setImmediate(resolve)); };
+  let tree = render();
+  const refresh = find(tree, (node) => node.type === 'button' && Array.isArray(node.children) && node.children[0] === 'memoryRefresh');
+  assert.ok(refresh, 'review queue refresh button must render');
+  refresh.props.onClick();
+  await flush();
+  tree = render();
+
+  const notice = find(tree, (node) => node.props && node.props['data-memory-host-log-notice'] === 'true');
+  assert.ok(notice, 'host Session log deletion-scope notice must render');
+  assert.equal(text(notice), 'hostLogNotice');
+  const retentionLine = find(tree, (node) => node.props && node.props['data-memory-retention'] === 'true');
+  assert.ok(retentionLine, 'configured retention days must render');
+  assert.match(text(retentionLine), /statusRetention/);
+  assert.ok(find(tree, (node) => node.props && node.props['data-memory-run-retention'] === 'true'));
+  assert.ok(find(tree, (node) => node.props && node.props['data-memory-export'] === 'true'));
+  assert.ok(find(tree, (node) => node.props && node.props['data-memory-backup'] === 'true'));
+  assert.ok(find(tree, (node) => node.props && node.props['data-memory-import-button'] === 'true'));
+
+  const forgetButton = find(tree, (node) => node.props && node.props['data-memory-forget'] === 'mem_forget_1');
+  assert.ok(forgetButton, 'every record must expose a forget entry');
+  assert.equal(forgetButton.children[0], 'memoryForget');
+  forgetButton.props.onClick();
+  tree = render();
+  const warning = find(tree, (node) => node.props && node.props['data-memory-forget-confirm'] === 'mem_forget_1');
+  assert.ok(warning, 'forget must require explicit hard-delete confirmation');
+  assert.match(text(warning), /memoryHardDeleteWarning/);
+  const confirmButton = find(tree, (node) => node.props && node.props['data-memory-hard-delete-confirm'] === 'mem_forget_1');
+  assert.ok(confirmButton, 'hard-delete confirmation entry must render');
+  assert.equal(confirmButton.children[0], 'memoryHardDeleteConfirm');
+  confirmButton.props.onClick();
+  await flush();
+  await flush();
+  tree = render();
+  assert.deepEqual(calls.filter((call) => call[0] === 'forget'), [['forget', 'mem_forget_1', 'forgotten via settings page']]);
+  assert.equal(find(tree, (node) => node.props && node.props['data-memory-id'] === 'mem_forget_1'), undefined, 'forgotten record is removed after reload');
+  const actionMessage = find(tree, (node) => node.type === 'p' && text(node).includes('memoryForgetDone'));
+  assert.ok(actionMessage, 'forget result message must render');
+  const auditRow = find(tree, (node) => node.props && node.props['data-memory-audit'] === 'mem_forget_1');
+  assert.ok(auditRow, 'minimal deletion audit entry must render');
+
+  const exportButton = find(tree, (node) => node.props && node.props['data-memory-export'] === 'true');
+  exportButton.props.onClick();
+  await flush();
+  await flush();
+  tree = render();
+  assert.ok(calls.some((call) => call[0] === 'export'));
+  assert.ok(find(tree, (node) => node.props && node.props['data-memory-copy'] === 'exp_ui_1'), 'created export copy must be listed');
+  const backupButton = find(tree, (node) => node.props && node.props['data-memory-backup'] === 'true');
+  backupButton.props.onClick();
+  await flush();
+  await flush();
+  tree = render();
+  assert.ok(calls.some((call) => call[0] === 'backup'));
+  assert.ok(find(tree, (node) => node.props && node.props['data-memory-copy'] === 'bkp_ui_1'), 'created local backup must be listed');
+  const deleteCopyButton = find(tree, (node) => node.props && node.props['data-memory-copy-delete'] === 'exp_ui_1');
+  assert.ok(deleteCopyButton, 'export copy delete entry must render');
+  deleteCopyButton.props.onClick();
+  await flush();
+  tree = render();
+  assert.ok(calls.some((call) => call[0] === 'deleteCopy' && call[1] === 'exp_ui_1'));
+  assert.equal(find(tree, (node) => node.props && node.props['data-memory-copy'] === 'exp_ui_1'), undefined, 'deleted copy is no longer listed');
+
+  const retentionButton = find(tree, (node) => node.props && node.props['data-memory-run-retention'] === 'true');
+  retentionButton.props.onClick();
+  await flush();
+  await flush();
+  tree = render();
+  assert.ok(calls.some((call) => call[0] === 'retention'));
+  assert.match(text(find(tree, (node) => node.props && node.props['data-memory-data-message'] === 'true')), /retentionDone/);
+
+  const importInput = find(tree, (node) => node.props && node.props['data-memory-import-input'] === 'true');
+  assert.ok(importInput, 'import JSON entry must render');
+  importInput.props.onChange({ target: { value: '{"format":"dsh-copilot-memory-export"}' } });
+  tree = render();
+  const importButton = find(tree, (node) => node.props && node.props['data-memory-import-button'] === 'true');
+  assert.ok(importButton);
+  assert.equal(importButton.props.disabled, false);
+  importButton.props.onClick();
+  await flush();
+  await flush();
+  tree = render();
+  assert.ok(calls.some((call) => call[0] === 'import' && call[1] === '{"format":"dsh-copilot-memory-export"}'));
+  assert.match(text(find(tree, (node) => node.props && node.props['data-memory-data-message'] === 'true')), /importDone/);
 });
