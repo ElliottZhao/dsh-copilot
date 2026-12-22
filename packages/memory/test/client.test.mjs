@@ -101,7 +101,7 @@ test('browser client registers one settings.section page and mounts only its own
     'copilotMemory/forgetMemory', 'copilotMemory/exportMemoriesForPage', 'copilotMemory/importMemoriesForPage',
     'copilotMemory/listExportCopiesForPage', 'copilotMemory/createExportForPage', 'copilotMemory/createLocalBackupForPage',
     'copilotMemory/deleteExportCopyForPage', 'copilotMemory/getExportCopyForPage', 'copilotMemory/runRetentionForPage',
-    'copilotMemory/listDeletionAuditForPage',
+    'copilotMemory/listDeletionAuditForPage', 'copilotMemory/rebuildRetrievalIndexForPage', 'copilotMemory/verifyRetrievalConsistencyForPage',
   ]);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.service, 'copilotMemory');
@@ -162,9 +162,11 @@ test('browser client avoids crashing when optional remote mounting is missing', 
   });
   assert.equal(registered, true);
 });
-function renderSearchTree(definition, fakeService) {
+function renderSearchTree(definition, fakeService, options = {}) {
   const states = [];
   let cursor = 0;
+  let effectsRan = false;
+  const extraServices = options.services || {};
   const fakeReact = {
     createElement(type, props, ...children) { return { type, props: props || {}, children }; },
     useState(initial) {
@@ -174,7 +176,12 @@ function renderSearchTree(definition, fakeService) {
       const set = (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; };
       return [states[index], set];
     },
-    useEffect() {},
+    useEffect(effect) {
+      if (options.runEffects && !effectsRan) {
+        effectsRan = true;
+        effect();
+      }
+    },
   };
   const module = definition.factory((name) => {
     if (name === 'react') return fakeReact;
@@ -189,8 +196,12 @@ function renderSearchTree(definition, fakeService) {
       register(options, Component) { slotRegistration = { options, Component }; return () => {}; },
     },
     effect(fn) { return fn(); },
-    get(key) { return key === 'remote.copilotMemory' ? fakeService : undefined; },
+    get(key) {
+      if (Object.prototype.hasOwnProperty.call(extraServices, key)) return extraServices[key];
+      return key === 'remote.copilotMemory' ? fakeService : undefined;
+    },
   };
+  if (options.configForms) ctx.configForms = options.configForms;
   module.apply(ctx);
   const render = () => { cursor = 0; return slotRegistration.Component({ t: (key, values) => key + (values ? ' ' + Object.keys(values).map((name) => String(values[name])).join(' ') : '') }); };
   const walk = (node, visit) => {
@@ -579,4 +590,111 @@ test('native settings page offers forget + hard-delete confirmation, retention, 
   tree = render();
   assert.ok(calls.some((call) => call[0] === 'import' && call[1] === '{"format":"dsh-copilot-memory-export"}'));
   assert.match(text(find(tree, (node) => node.props && node.props['data-memory-data-message'] === 'true')), /importDone/);
+});
+test('native settings page pauses/resumes automation via live config form and runs index verification and rebuild', async () => {
+  const definition = loadClient();
+  const calls = [];
+  const state = {
+    ready: true, schemaVersion: 6, counts: { active: 1, candidate: 0, total: 1 },
+    features: { toolsRegistered: true, skillsProviderRegistered: true, captureEnabled: true, recallEnabled: true },
+    automation: { captureEnabled: true, recallEnabled: true, capturePaused: false, recallPaused: false },
+    retention: { candidateRetentionDays: 14, evidenceRetentionDays: 30 },
+    storage: { ready: true, closed: false, journalMode: 'wal', wal: true, busyTimeoutMs: 5000, schemaVersion: 6, supportedSchemaVersion: 6, writesCommitted: 2, writesFailed: 0, lastWriteAt: '2026-12-22T00:00:00.000Z', failureCode: null, failureDiagnostic: null },
+    queues: { backgroundPending: 0, backgroundCompleted: 1, backgroundFailed: 0, backgroundQueued: 0, backgroundActive: 0, extractionQueued: 0, extractionActive: 0, taskExperiencePending: 0, consolidationPending: 0, embeddingsPending: 2 },
+    budgets: { recallLimit: 3, recallBudgetMs: 800, extractionTimeoutMs: 15000, extractionMaxTokens: 800, searchLimit: 5, maxExcerptChars: 500, searchCharBudget: 2400, searchTokenBudget: 600, candidateRetentionDays: 14, evidenceRetentionDays: 30, externalMaxConcurrency: 4, deepSearchBudgetMs: 3000, embeddingMaxInputChars: 2000, embeddingTimeoutMs: 8000, embeddingBatchSize: 32, embeddingMaxRetries: 2, rerankTimeoutMs: 2500, rerankMaxRetries: 1, rerankMaxCandidates: 12, rerankMaxDocumentChars: 500, rerankMaxQueryChars: 500, busyTimeoutMs: 5000 },
+    retrieval: {
+      fts: { available: true, indexed: 1 },
+      vectors: { available: true, active: null, fresh: 0, stale: 0, pending: 2 },
+      graph: { available: true, edges: 3 },
+    },
+    skills: { provider: 'copilot-memory-skills', count: 0 },
+  };
+  const verifyReport = {
+    ok: false, checkedAt: '2026-12-22T00:00:00.000Z', issues: ['fts-missing:1'], ledgerIntact: true,
+    fts: { ok: false, expected: 1, indexed: 0, missing: ['mem_1'], extra: [], duplicates: 0 },
+    vectors: { ok: true, available: true, active: null, providerModel: null, providerDimension: null, expected: 0, fresh: 0, stale: 0, pending: 0, hashMismatches: 0, orphanEntries: 0, rowMismatch: 0 },
+    graph: { ok: true, expectedEdges: 3, indexedEdges: 3, missingEdges: 0, extraEdges: 0, signatureOk: true },
+  };
+  const rebuildReport = {
+    fts: { ok: true, indexed: 1 }, graph: { ok: true, edges: 3 },
+    vectors: { ok: true, indexed: 1, skipped: false }, ledgerIntact: true,
+  };
+  const fakeService = {
+    async status() { return { ok: true, value: JSON.parse(JSON.stringify(state)) }; },
+    async verifyRetrievalConsistencyForPage() { calls.push(['verify']); return { ok: true, value: verifyReport }; },
+    async rebuildRetrievalIndexForPage() { calls.push(['rebuild']); return { ok: true, value: rebuildReport }; },
+  };
+  const configForms = {
+    get(entryId) {
+      calls.push(['form', entryId]);
+      return {
+        async set(field, value) {
+          calls.push(['config', field, value]);
+          state.features[field] = value;
+          state.automation[field] = value;
+          state.automation.capturePaused = state.automation.captureEnabled !== true;
+          state.automation.recallPaused = state.automation.recallEnabled !== true;
+          state.features.captureEnabled = state.automation.captureEnabled;
+          state.features.recallEnabled = state.automation.recallEnabled;
+          return true;
+        },
+      };
+    },
+  };
+  const flush = async () => { for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const { render, find, text } = renderSearchTree(definition, fakeService, {
+    runEffects: true,
+    services: { configForms },
+  });
+  let tree = render();
+  await flush();
+  tree = render();
+  const automation = find(tree, (node) => node.props && node.props['data-memory-automation'] === 'true');
+  assert.ok(automation, 'automation controls must render');
+  const statusLine = find(tree, (node) => node.props && node.props['data-memory-automation-status'] === 'true');
+  assert.equal(statusLine.props['data-memory-capture-enabled'], 'true');
+  assert.equal(statusLine.props['data-memory-recall-enabled'], 'true');
+  const pauseCapture = find(tree, (node) => node.props && node.props['data-memory-toggle-capture'] === 'true');
+  assert.ok(pauseCapture);
+  pauseCapture.props.onClick();
+  await flush();
+  tree = render();
+  assert.deepEqual(calls.find((call) => call[0] === 'config'), ['config', 'captureEnabled', false]);
+  assert.equal(find(tree, (node) => node.props && node.props['data-memory-automation-status'] === 'true').props['data-memory-capture-enabled'], 'false');
+  const pauseRecall = find(tree, (node) => node.props && node.props['data-memory-toggle-recall'] === 'true');
+  pauseRecall.props.onClick();
+  await flush();
+  tree = render();
+  assert.deepEqual(calls.filter((call) => call[0] === 'config').pop(), ['config', 'recallEnabled', false]);
+  assert.equal(find(tree, (node) => node.props && node.props['data-memory-automation-status'] === 'true').props['data-memory-recall-enabled'], 'false');
+  const resumeCapture = find(tree, (node) => node.props && node.props['data-memory-toggle-capture'] === 'true');
+  resumeCapture.props.onClick();
+  await flush();
+  tree = render();
+  assert.deepEqual(calls.filter((call) => call[0] === 'config').pop(), ['config', 'captureEnabled', true]);
+  assert.equal(find(tree, (node) => node.props && node.props['data-memory-automation-message'] === 'true') !== undefined, true);
+  assert.equal(find(tree, (node) => node.props && node.props['data-memory-index-status'] === 'true') !== undefined, true);
+  assert.match(text(find(tree, (node) => node.props && node.props['data-memory-index-status'] === 'true')), /1/);
+  assert.match(text(find(tree, (node) => node.props && node.props['data-memory-queues'] === 'true')), /2/);
+  assert.match(text(find(tree, (node) => node.props && node.props['data-memory-storage-status'] === 'true')), /5000/);
+  assert.match(text(find(tree, (node) => node.props && node.props['data-memory-budgets'] === 'true')), /800/);
+  const verifyButton = find(tree, (node) => node.props && node.props['data-memory-index-verify'] === 'true');
+  assert.ok(verifyButton, 'verify button must render');
+  verifyButton.props.onClick();
+  await flush();
+  tree = render();
+  let report = find(tree, (node) => node.props && node.props['data-memory-index-report'] === 'true');
+  assert.ok(report, 'verification report must render');
+  assert.equal(report.props['data-memory-index-report-kind'], 'verify');
+  assert.equal(report.props['data-memory-index-consistent'], 'false');
+  assert.match(text(report), /fts-missing:1/);
+  const rebuildButton = find(tree, (node) => node.props && node.props['data-memory-index-rebuild'] === 'true');
+  assert.ok(rebuildButton, 'rebuild button must render');
+  rebuildButton.props.onClick();
+  await flush();
+  tree = render();
+  report = find(tree, (node) => node.props && node.props['data-memory-index-report'] === 'true');
+  assert.equal(report.props['data-memory-index-report-kind'], 'rebuild');
+  assert.equal(report.props['data-memory-index-consistent'], 'true');
+  assert.deepEqual(calls.filter((call) => call[0] === 'verify' || call[0] === 'rebuild'), [['verify'], ['rebuild']]);
 });

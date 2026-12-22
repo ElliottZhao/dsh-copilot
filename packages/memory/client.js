@@ -19,6 +19,51 @@ window.__ModuleLoader__.load({
       statusSkills: 'Skill provider: {provider} · {count} skill(s)',
       statusNoProvider: 'not registered',
       statusDegradedReasons: 'Degraded reasons: {reasons}',
+      automationHeading: 'Automatic capture & recall',
+      automationHint: 'Pause or resume automatic capture and automatic recall immediately through live plugin Config. Saved memories remain available to explicit memory tools.',
+      automationCaptureEnabled: 'Automatic capture: enabled',
+      automationCapturePaused: 'Automatic capture: paused',
+      automationRecallEnabled: 'Automatic recall: enabled',
+      automationRecallPaused: 'Automatic recall: paused',
+      automationStatus: '{capture} · {recall}',
+      capturePause: 'Pause auto capture',
+      captureResume: 'Resume auto capture',
+      recallPause: 'Pause auto recall',
+      recallResume: 'Resume auto recall',
+      automationSaving: 'Saving…',
+      automationSaved: 'Automation setting saved and applied live.',
+      automationFailed: 'Could not update the live automation setting.',
+      automationConfigUnavailable: 'Live configuration forms are unavailable in this profile.',
+      opsHeading: 'Indexes, queues and recovery',
+      opsHint: 'Derived FTS5, vec0 vector and typed graph indexes can be rebuilt from the authoritative SQLite ledger and verified read-only. The ledger stays authoritative.',
+      indexStatusLine: 'FTS5: {ftsState} · {ftsIndexed} indexed · vec0: {vecState} fresh {fresh} / pending {pending} / stale {stale} · graph: {graphState} · {graphEdges} edges',
+      indexAvailable: 'available',
+      indexUnavailable: 'unavailable',
+      queueStatusLine: 'Queues: background pending {pending} (active {active}, queued {queued}) · completed {completed} · failed {failed} · task experience pending {taskPending} · consolidation pending {consolidationPending} · embeddings pending {embeddingsPending}',
+      storageStatusLine: 'Ledger: {state} · journal {journal} · busy timeout {busyTimeout} ms · committed writes {writesCommitted} · failed writes {writesFailed}',
+      storageReady: 'ready',
+      storageClosed: 'unavailable',
+      storageFailure: 'Last storage failure: {code} · {diagnostic}',
+      budgetLine: 'Budgets: recall {recallLimit} cards / {recallBudgetMs} ms · deep search {deepSearchBudgetMs} ms · extraction {extractionTimeoutMs} ms / {extractionMaxTokens} tokens · search {searchLimit} cards / {searchCharBudget} chars / {searchTokenBudget} tokens · excerpts {maxExcerptChars} chars',
+      queueBudgetLine: 'Concurrency/limits: external max {externalMaxConcurrency} · embedding timeout {embeddingTimeoutMs} ms / batch {embeddingBatchSize} / retries {embeddingMaxRetries} · rerank timeout {rerankTimeoutMs} ms / candidates {rerankMaxCandidates} · busy timeout {busyTimeoutMs} ms',
+      indexVerify: 'Verify consistency',
+      indexVerifying: 'Verifying…',
+      indexRebuild: 'Rebuild indexes',
+      indexRebuilding: 'Rebuilding…',
+      indexVerifyDone: 'Consistency verification completed.',
+      indexVerifyConsistent: 'Derived indexes are consistent with the ledger.',
+      indexVerifyInconsistent: 'Derived index drift detected.',
+      indexRebuildDone: 'Derived indexes were rebuilt from the ledger.',
+      indexVerifyFailed: 'Consistency verification failed.',
+      indexRebuildFailed: 'Index rebuild failed.',
+      indexUnavailable: 'The index maintenance service is unavailable.',
+      indexReportVerify: 'Consistency: {ok} · issues: {issues} · ledger intact: {intact}',
+      indexReportVerifyDetail: 'FTS {ftsExpected}/{ftsIndexed} (missing {ftsMissing}) · vectors fresh {fresh} / pending {pending} / hash mismatch {hashMismatch} / orphans {orphanEntries} / row mismatch {rowMismatch} · graph {graphExpected}/{graphIndexed} (missing {graphMissing}, extra {graphExtra})',
+      indexReportRebuild: 'Rebuild: FTS {fts} ({ftsIndexed}) · graph {graph} ({graphEdges}) · vectors {vectors} ({vectorsIndexed}) · ledger intact: {ledgerIntact}',
+      indexConsistentYes: 'consistent',
+      indexConsistentNo: 'inconsistent',
+      indexOkYes: 'ok',
+      indexOkNo: 'failed',
       embeddingHeading: 'External embedding (SiliconFlow)',
       embeddingHint: 'Non-sensitive settings come from the plugin config and apply without a restart. The credential is always resolved by reference per operation; failed or disabled calls fall back to local retrieval.',
       embeddingEnabledOn: 'Switch: enabled',
@@ -271,6 +316,51 @@ window.__ModuleLoader__.load({
       statusSkills: '技能提供方：{provider} · {count} 个技能',
       statusNoProvider: '未注册',
       statusDegradedReasons: '降级原因：{reasons}',
+      automationHeading: '自动捕获与自动召回',
+      automationHint: '通过实时插件配置立即暂停或恢复自动捕获与自动召回。已保存的记忆仍可通过显式记忆工具访问。',
+      automationCaptureEnabled: '自动捕获：已开启',
+      automationCapturePaused: '自动捕获：已暂停',
+      automationRecallEnabled: '自动召回：已开启',
+      automationRecallPaused: '自动召回：已暂停',
+      automationStatus: '{capture} · {recall}',
+      capturePause: '暂停自动捕获',
+      captureResume: '恢复自动捕获',
+      recallPause: '暂停自动召回',
+      recallResume: '恢复自动召回',
+      automationSaving: '正在保存…',
+      automationSaved: '自动化设置已保存并实时生效。',
+      automationFailed: '无法更新实时自动化设置。',
+      automationConfigUnavailable: '当前 profile 缺少实时配置表单服务。',
+      opsHeading: '索引、队列与恢复',
+      opsHint: '派生的 FTS5、vec0 向量与有类型图索引可从权威 SQLite 账本重建，并可进行只读一致性校验；权威数据始终保留在账本中。',
+      indexStatusLine: 'FTS5：{ftsState} · 已索引 {ftsIndexed} · vec0：{vecState} · 新鲜 {fresh} / 待处理 {pending} / 过期 {stale} · 图：{graphState} · {graphEdges} 条边',
+      indexAvailable: '可用',
+      indexUnavailable: '不可用',
+      queueStatusLine: '队列：后台待处理 {pending}（进行中 {active}，排队 {queued}）· 已完成 {completed} · 失败 {failed} · 任务经验待处理 {taskPending} · 巩固待处理 {consolidationPending} · embedding 待处理 {embeddingsPending}',
+      storageStatusLine: '账本：{state} · 日志模式 {journal} · busy timeout {busyTimeout} ms · 已提交写入 {writesCommitted} · 失败写入 {writesFailed}',
+      storageReady: '就绪',
+      storageClosed: '不可用',
+      storageFailure: '最近存储故障：{code} · {diagnostic}',
+      budgetLine: '预算：召回 {recallLimit} 条 / {recallBudgetMs} ms · 深查 {deepSearchBudgetMs} ms · 抽取 {extractionTimeoutMs} ms / {extractionMaxTokens} tokens · 搜索 {searchLimit} 条 / {searchCharBudget} 字符 / {searchTokenBudget} tokens · 摘录 {maxExcerptChars} 字符',
+      queueBudgetLine: '并发与限制：外部并发上限 {externalMaxConcurrency} · embedding 超时 {embeddingTimeoutMs} ms / 批大小 {embeddingBatchSize} / 重试 {embeddingMaxRetries} · rerank 超时 {rerankTimeoutMs} ms / 候选 {rerankMaxCandidates} · busy timeout {busyTimeoutMs} ms',
+      indexVerify: '一致性校验',
+      indexVerifying: '正在校验…',
+      indexRebuild: '重建索引',
+      indexRebuilding: '正在重建…',
+      indexVerifyDone: '一致性校验完成。',
+      indexVerifyConsistent: '派生索引与账本一致。',
+      indexVerifyInconsistent: '检测到派生索引漂移。',
+      indexRebuildDone: '已从账本重建派生索引。',
+      indexVerifyFailed: '一致性校验失败。',
+      indexRebuildFailed: '索引重建失败。',
+      indexUnavailable: '索引维护服务不可用。',
+      indexReportVerify: '一致性：{ok} · 问题：{issues} · 账本完整：{intact}',
+      indexReportVerifyDetail: 'FTS {ftsExpected}/{ftsIndexed}（缺失 {ftsMissing}）· 向量 新鲜 {fresh} / 待处理 {pending} / 哈希不匹配 {hashMismatch} / 孤儿元数据 {orphanEntries} / 行不匹配 {rowMismatch} · 图 {graphExpected}/{graphIndexed}（缺失 {graphMissing}，多余 {graphExtra}）',
+      indexReportRebuild: '重建：FTS {fts}（{ftsIndexed}）· 图 {graph}（{graphEdges}）· 向量 {vectors}（{vectorsIndexed}）· 账本完整：{ledgerIntact}',
+      indexConsistentYes: '一致',
+      indexConsistentNo: '不一致',
+      indexOkYes: '成功',
+      indexOkNo: '失败',
       embeddingHeading: '外部向量（SiliconFlow）',
       embeddingHint: '非敏感设置来自插件配置，修改后无需重启即可生效。凭据始终按引用在每次操作时解析；失败或停用时自动回退本地检索。',
       embeddingEnabledOn: '开关：已启用',
@@ -555,6 +645,8 @@ window.__ModuleLoader__.load({
       endpoint('getExportCopyForPage', [['id', 'string']]),
       endpoint('runRetentionForPage', []),
       endpoint('listDeletionAuditForPage', [['limit', 'number']]),
+      endpoint('rebuildRetrievalIndexForPage', []),
+      endpoint('verifyRetrievalConsistencyForPage', []),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -604,6 +696,13 @@ window.__ModuleLoader__.load({
         try { if (ctx.remote && ctx.remote[name]) return ctx.remote[name]; } catch (_) {}
         return undefined;
       }
+      function getMemoryConfigForm() {
+        try {
+          var forms = (typeof ctx.get === 'function' ? ctx.get('configForms') : undefined) || (ctx && ctx.configForms);
+          if (forms && typeof forms.get === 'function') return forms.get('dsh-copilot-memory');
+        } catch (_) {}
+        return undefined;
+      }
       function MemorySettingsPage(props) {
         var t = props && typeof props.t === 'function' ? props.t : boundT;
         var credState = React.useState({ loading: true, configured: false, writable: false, source: '', error: '' });
@@ -621,6 +720,15 @@ window.__ModuleLoader__.load({
         var statusState = React.useState(null);
         var status = statusState[0];
         var setStatus = statusState[1];
+        var automationBusyState = React.useState('');
+        var automationBusy = automationBusyState[0];
+        var setAutomationBusy = automationBusyState[1];
+        var automationMessageState = React.useState('');
+        var automationMessage = automationMessageState[0];
+        var setAutomationMessage = automationMessageState[1];
+        var maintenanceState = React.useState({ busy: '', message: '', error: '', report: null, kind: '' });
+        var maintenance = maintenanceState[0];
+        var setMaintenance = maintenanceState[1];
         var listState = React.useState({ loading: true, error: '', records: [] });
         var list = listState[0];
         var setList = listState[1];
@@ -845,6 +953,63 @@ window.__ModuleLoader__.load({
             else setStatus({ error: 'unavailable' });
           }, function () { setStatus({ error: 'unavailable' }); });
         }
+        function automationEnabled(field) {
+          if (status && status.automation && typeof status.automation[field] === 'boolean') return status.automation[field];
+          if (status && status.features && typeof status.features[field] === 'boolean') return status.features[field];
+          return true;
+        }
+        function updateAutomation(field, next) {
+          if (automationBusy.length > 0) return;
+          var form = getMemoryConfigForm();
+          if (!form || typeof form.set !== 'function') {
+            setAutomationMessage(t('automationConfigUnavailable'));
+            return;
+          }
+          setAutomationBusy(field);
+          setAutomationMessage('');
+          Promise.resolve().then(function () { return form.set(field, next); }).then(function (accepted) {
+            setAutomationBusy('');
+            if (accepted === false) { setAutomationMessage(t('automationFailed')); return; }
+            setAutomationMessage(t('automationSaved'));
+            return reloadStatus();
+          }, function () {
+            setAutomationBusy('');
+            setAutomationMessage(t('automationFailed'));
+          });
+        }
+        function runIndexMaintenance(kind) {
+          if (maintenance.busy.length > 0) return;
+          var method = kind === 'rebuild' ? 'rebuildRetrievalIndexForPage' : 'verifyRetrievalConsistencyForPage';
+          var service = getService('copilotMemory');
+          if (!service || typeof service[method] !== 'function') {
+            setMaintenance({ busy: '', message: '', error: t('indexUnavailable'), report: null, kind: kind });
+            return;
+          }
+          setMaintenance({ busy: kind, message: '', error: '', report: null, kind: kind });
+          Promise.resolve().then(function () { return service[method](); }).then(function (result) {
+            if (result && result.ok === true && result.value && typeof result.value === 'object') {
+              var report = result.value;
+              var message = kind === 'rebuild'
+                ? t('indexRebuildDone')
+                : (report.ok === true ? t('indexVerifyConsistent') : t('indexVerifyInconsistent'));
+              setMaintenance({ busy: '', message: message, error: '', report: report, kind: kind });
+              return reloadStatus();
+            }
+            setMaintenance({
+              busy: '', message: '',
+              error: t(kind === 'rebuild' ? 'indexRebuildFailed' : 'indexVerifyFailed'),
+              report: null, kind: kind,
+            });
+          }, function () {
+            setMaintenance({
+              busy: '', message: '',
+              error: t(kind === 'rebuild' ? 'indexRebuildFailed' : 'indexVerifyFailed'),
+              report: null, kind: kind,
+            });
+          });
+        }
+        function rebuildIndexes() { runIndexMaintenance('rebuild'); }
+        function verifyIndexes() { runIndexMaintenance('verify'); }
         function reloadList() {
           var service = getService('copilotMemory');
           if (!service || typeof service.listMemories !== 'function') {
@@ -1264,10 +1429,156 @@ window.__ModuleLoader__.load({
           if (status.retention) {
             children.push(h('p', { key: 'retention', style: style.hint, 'data-memory-retention-status': 'true' }, t('statusRetention', { candidate: status.retention.candidateRetentionDays, evidence: status.retention.evidenceRetentionDays })));
           }
+          if (status.storage) {
+            var storage = status.storage;
+            children.push(h('p', { key: 'storage', style: style.meta, 'data-memory-storage-status': 'true', 'data-memory-wal': storage.wal ? 'true' : 'false', 'data-memory-busy-timeout': String(storage.busyTimeoutMs === undefined ? '' : storage.busyTimeoutMs) },
+              t('storageStatusLine', {
+                state: storage.ready ? t('storageReady') : t('storageClosed'),
+                journal: storage.journalMode || '-',
+                busyTimeout: storage.busyTimeoutMs === undefined ? '-' : storage.busyTimeoutMs,
+                writesCommitted: storage.writesCommitted || 0,
+                writesFailed: storage.writesFailed || 0,
+              })));
+            if (storage.failureCode) {
+              children.push(h('p', { key: 'storage-failure', style: style.error, 'data-memory-storage-failure': String(storage.failureCode) }, t('storageFailure', { code: storage.failureCode, diagnostic: storage.failureDiagnostic || '-' })));
+            }
+          }
+          if (status.queues) {
+            var q = status.queues;
+            children.push(h('p', { key: 'queues', style: style.meta, 'data-memory-queues': 'true', 'data-memory-background-pending': String(q.backgroundPending || 0), 'data-memory-embeddings-pending': String(q.embeddingsPending || 0) },
+              t('queueStatusLine', {
+                pending: q.backgroundPending || 0, active: q.backgroundActive || 0, queued: q.backgroundQueued || 0,
+                completed: q.backgroundCompleted || 0, failed: q.backgroundFailed || 0,
+                taskPending: q.taskExperiencePending || 0, consolidationPending: q.consolidationPending || 0,
+                embeddingsPending: q.embeddingsPending || 0,
+              })));
+          }
+          if (status.budgets) {
+            var b = status.budgets;
+            children.push(h('p', { key: 'budgets', style: style.meta, 'data-memory-budgets': 'true' },
+              t('budgetLine', {
+                recallLimit: b.recallLimit, recallBudgetMs: b.recallBudgetMs,
+                deepSearchBudgetMs: b.deepSearchBudgetMs,
+                extractionTimeoutMs: b.extractionTimeoutMs, extractionMaxTokens: b.extractionMaxTokens,
+                searchLimit: b.searchLimit, searchCharBudget: b.searchCharBudget, searchTokenBudget: b.searchTokenBudget,
+                maxExcerptChars: b.maxExcerptChars,
+              })));
+            children.push(h('p', { key: 'budget-limits', style: style.meta, 'data-memory-budget-limits': 'true' },
+              t('queueBudgetLine', {
+                externalMaxConcurrency: b.externalMaxConcurrency,
+                embeddingTimeoutMs: b.embeddingTimeoutMs, embeddingBatchSize: b.embeddingBatchSize, embeddingMaxRetries: b.embeddingMaxRetries,
+                rerankTimeoutMs: b.rerankTimeoutMs, rerankMaxCandidates: b.rerankMaxCandidates,
+                busyTimeoutMs: b.busyTimeoutMs,
+              })));
+          }
           if (status.degraded && status.degraded.length > 0) {
             children.push(h('p', { key: 'degraded', style: style.error }, t('statusDegradedReasons', { reasons: status.degraded.join(', ') })));
           }
           return h('div', { style: { display: 'grid', gap: '2px' } }, children);
+        }
+        function renderAutomation() {
+          if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
+          if (status.error === 'unavailable') return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var captureEnabled = automationEnabled('captureEnabled');
+          var recallEnabled = automationEnabled('recallEnabled');
+          var busy = automationBusy.length > 0;
+          var children = [
+            h('p', { key: 'status-line', style: style.meta, 'data-memory-automation-status': 'true', 'data-memory-capture-enabled': captureEnabled ? 'true' : 'false', 'data-memory-recall-enabled': recallEnabled ? 'true' : 'false' },
+              t('automationStatus', {
+                capture: captureEnabled ? t('automationCaptureEnabled') : t('automationCapturePaused'),
+                recall: recallEnabled ? t('automationRecallEnabled') : t('automationRecallPaused'),
+              })),
+            h('div', { key: 'controls', style: style.row }, [
+              h('button', {
+                key: 'capture', type: 'button', style: style.button, disabled: busy,
+                'data-memory-toggle-capture': 'true', 'data-memory-capture-enabled': captureEnabled ? 'true' : 'false',
+                onClick: function () { updateAutomation('captureEnabled', !captureEnabled); },
+              }, automationBusy === 'captureEnabled' ? t('automationSaving') : (captureEnabled ? t('capturePause') : t('captureResume'))),
+              h('button', {
+                key: 'recall', type: 'button', style: style.button, disabled: busy,
+                'data-memory-toggle-recall': 'true', 'data-memory-recall-enabled': recallEnabled ? 'true' : 'false',
+                onClick: function () { updateAutomation('recallEnabled', !recallEnabled); },
+              }, automationBusy === 'recallEnabled' ? t('automationSaving') : (recallEnabled ? t('recallPause') : t('recallResume'))),
+            ]),
+          ];
+          if (automationMessage.length > 0) {
+            children.push(h('p', { key: 'message', style: style.ok, role: 'status', 'data-memory-automation-message': 'true' }, automationMessage));
+          }
+          return h('div', { style: { display: 'grid', gap: '6px' }, 'data-memory-automation': 'true' }, children);
+        }
+        function renderIndexOps() {
+          if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
+          if (status.error === 'unavailable') return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var retrieval = status.retrieval || {};
+          var fts = retrieval.fts || {};
+          var vectors = retrieval.vectors || {};
+          var graph = retrieval.graph || {};
+          var children = [
+            h('p', { key: 'index-status', style: style.meta, 'data-memory-index-status': 'true', 'data-memory-fts-available': fts.available ? 'true' : 'false', 'data-memory-fts-indexed': String(fts.indexed || 0), 'data-memory-vector-available': vectors.available ? 'true' : 'false', 'data-memory-vector-pending': String(vectors.pending || 0), 'data-memory-vector-fresh': String(vectors.fresh || 0), 'data-memory-graph-edges': String(graph.edges || 0) },
+              t('indexStatusLine', {
+                ftsState: fts.available ? t('indexAvailable') : t('indexUnavailable'),
+                ftsIndexed: fts.indexed || 0,
+                vecState: vectors.available ? t('indexAvailable') : t('indexUnavailable'),
+                fresh: vectors.fresh || 0, pending: vectors.pending || 0, stale: vectors.stale || 0,
+                graphState: graph.available ? t('indexAvailable') : t('indexUnavailable'),
+                graphEdges: graph.edges || 0,
+              })),
+            h('div', { key: 'controls', style: style.row }, [
+              h('button', {
+                key: 'verify', type: 'button', style: style.button, disabled: maintenance.busy.length > 0,
+                'data-memory-index-verify': 'true', onClick: verifyIndexes,
+              }, maintenance.busy === 'verify' ? t('indexVerifying') : t('indexVerify')),
+              h('button', {
+                key: 'rebuild', type: 'button', style: style.button, disabled: maintenance.busy.length > 0,
+                'data-memory-index-rebuild': 'true', onClick: rebuildIndexes,
+              }, maintenance.busy === 'rebuild' ? t('indexRebuilding') : t('indexRebuild')),
+            ]),
+          ];
+          if (maintenance.error.length > 0) {
+            children.push(h('p', { key: 'error', style: style.error, role: 'alert', 'data-memory-ops-error': 'true' }, maintenance.error));
+          }
+          if (maintenance.message.length > 0) {
+            children.push(h('p', { key: 'message', style: style.ok, role: 'status', 'data-memory-ops-message': 'true' }, maintenance.message));
+          }
+          if (maintenance.report) {
+            var report = maintenance.report;
+            var reportChildren = [];
+            if (maintenance.kind === 'verify') {
+              var f = report.fts || {};
+              var v = report.vectors || {};
+              var g = report.graph || {};
+              var issues = Array.isArray(report.issues) && report.issues.length > 0 ? report.issues.join(', ') : '-';
+              reportChildren.push(h('p', { key: 'summary', style: style.meta }, t('indexReportVerify', {
+                ok: report.ok === true ? t('indexOkYes') : t('indexOkNo'),
+                issues: issues,
+                intact: report.ledgerIntact === true ? 'yes' : 'no',
+              })));
+              reportChildren.push(h('p', { key: 'detail', style: style.meta }, t('indexReportVerifyDetail', {
+                ftsExpected: f.expected || 0, ftsIndexed: f.indexed || 0, ftsMissing: (f.missing && f.missing.length) || 0,
+                fresh: v.fresh || 0, pending: v.pending || 0, hashMismatch: v.hashMismatches || 0,
+                orphanEntries: v.orphanEntries || 0, rowMismatch: v.rowMismatch || 0,
+                graphExpected: g.expectedEdges || 0, graphIndexed: g.indexedEdges || 0,
+                graphMissing: g.missingEdges || 0, graphExtra: g.extraEdges || 0,
+              })));
+            } else {
+              reportChildren.push(h('p', { key: 'summary', style: style.meta }, t('indexReportRebuild', {
+                fts: (report.fts && report.fts.ok) ? t('indexOkYes') : t('indexOkNo'),
+                ftsIndexed: (report.fts && report.fts.indexed) || 0,
+                graph: (report.graph && report.graph.ok) ? t('indexOkYes') : t('indexOkNo'),
+                graphEdges: (report.graph && report.graph.edges) || 0,
+                vectors: (report.vectors && report.vectors.ok) ? (report.vectors.skipped ? 'skipped' : t('indexOkYes')) : t('indexOkNo'),
+                vectorsIndexed: (report.vectors && report.vectors.indexed) || 0,
+                ledgerIntact: report.ledgerIntact === true ? 'yes' : 'no',
+              })));
+            }
+            children.push(h('div', {
+              key: 'report', style: style.item, 'data-memory-index-report': 'true',
+              'data-memory-index-report-kind': maintenance.kind,
+              'data-memory-index-consistent': (maintenance.kind === 'verify' ? report.ok === true : !!(report.ledgerIntact && report.fts && report.fts.ok && report.graph && report.graph.ok)) ? 'true' : 'false',
+              'data-memory-index-ok': report.ok === true ? 'true' : 'false',
+            }, reportChildren));
+          }
+          return h('div', { style: { display: 'grid', gap: '6px' }, 'data-memory-ops': 'true' }, children);
         }
         function renderCredential() {
           var children = [
@@ -1759,6 +2070,16 @@ window.__ModuleLoader__.load({
           h('section', { key: 'status', style: style.section, 'aria-label': t('statusHeading') }, [
             h('h2', { key: 'heading', style: style.heading }, t('statusHeading')),
             renderStatus(),
+          ]),
+          h('section', { key: 'automation', style: style.section, 'aria-label': t('automationHeading') }, [
+            h('h2', { key: 'heading', style: style.heading }, t('automationHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('automationHint')),
+            renderAutomation(),
+          ]),
+          h('section', { key: 'ops', style: style.section, 'aria-label': t('opsHeading') }, [
+            h('h2', { key: 'heading', style: style.heading }, t('opsHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('opsHint')),
+            renderIndexOps(),
           ]),
           h('section', { key: 'embedding', style: style.section, 'aria-label': t('embeddingHeading') }, [
             h('h2', { key: 'heading', style: style.heading }, t('embeddingHeading')),

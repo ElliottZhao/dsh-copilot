@@ -356,7 +356,7 @@ export function attachLifecycle(
     readonly endSeq: number | undefined;
     readonly snapshot: readonly SessionEventLike[];
   }): Promise<boolean> => {
-    if (disposed || job.session.id === undefined) return false;
+    if (disposed || job.session.id === undefined || !service.config.captureEnabled) return false;
     const sessionId = job.session.id;
     const runKey = `${sessionId}:turn:${job.turn}`;
     // The ledger lookup runs here in the background, never inside the session/event callback.
@@ -411,7 +411,7 @@ export function attachLifecycle(
       clearTimeout(timeout);
       activeControllers.delete(controller);
     }
-    if (disposed) return false;
+    if (disposed || !service.config.captureEnabled) return false;
     await service.ingestTurn({
       runKey,
       sessionId,
@@ -434,23 +434,26 @@ export function attachLifecycle(
   };
 
   const scheduleExtraction = (session: SessionLike, turn: number, endSeq: number | undefined): void => {
-    if (disposed || session.id === undefined || !config.captureEnabled) return;
+    if (disposed || session.id === undefined || !service.config.captureEnabled) return;
     if (isSubagentSession(session)) return;
     const runKey = `${session.id}:turn:${turn}`;
     if (activeRuns.has(runKey) || completedRuns.has(runKey)) return;
     activeRuns.add(runKey);
-    service.noteBackgroundScheduled();
+    service.noteBackgroundScheduled('extraction');
     let settled = false;
+    let started = false;
     const settle = (ok: boolean): void => {
       if (settled) return;
       settled = true;
       activeRuns.delete(runKey);
-      service.noteBackgroundSettled(ok);
+      service.noteBackgroundSettled(ok, 'extraction', started);
     };
     const snapshot = buffers.get(session.id)?.events.slice() ?? [];
     const handle = setImmediate(() => {
       scheduledImmediates.delete(handle);
       if (disposed) { settle(false); return; }
+      started = true;
+      service.noteBackgroundStarted('extraction');
       const task = runExtraction({ session, turn, endSeq, snapshot })
         .then((captured) => {
           if (captured) rememberCompleted(runKey);
@@ -463,19 +466,29 @@ export function attachLifecycle(
   };
 
   const scheduleConsolidation = (sessionId: string, event: SessionEventLike): void => {
-    if (disposed) return;
+    if (disposed || !service.config.captureEnabled) return;
     const signal = readConsolidationSignal(sessionId, event);
     if (signal === undefined) return;
+    service.noteBackgroundScheduled('consolidation');
+    let started = false;
+    let settled = false;
+    const settle = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      service.noteBackgroundSettled(ok, 'consolidation', started);
+    };
     const handle = setImmediate(() => {
       scheduledImmediates.delete(handle);
-      if (disposed) return;
+      if (disposed) { settle(false); return; }
+      started = true;
+      service.noteBackgroundStarted('consolidation');
       const task = Promise.resolve()
         .then(() => { service.noteConsolidationCheck(signal); })
-        .catch(() => { /* consolidation checks are fail-open */ })
+        .then(() => { settle(true); }, () => { settle(false); })
         .finally(() => { pending.delete(task); });
       pending.add(task);
     });
-    scheduledImmediates.set(handle, () => { /* signal task was not scheduled */ });
+    scheduledImmediates.set(handle, () => { settle(false); });
   };
 
   const onSessionEvent = (session: SessionLike | undefined, event: SessionEventLike | undefined): void => {
@@ -521,7 +534,8 @@ export function attachLifecycle(
     const decision = await next();
     try {
       if (disposed || decision === null || typeof decision !== 'object' || decision.kind !== 'enter') return decision;
-      if (!config.recallEnabled) return decision;
+      const liveConfig = service.config;
+      if (!liveConfig.recallEnabled) return decision;
       if (payload.signal?.aborted === true) return decision;
       const session = payload.agent?.session;
       if (session === undefined || typeof session.id !== 'string') return decision;
@@ -569,7 +583,7 @@ export function attachLifecycle(
         }
       }
       const caller = runtime.callerFromSession(session, typeof payload.turn === 'number' ? payload.turn : undefined);
-      const recallBudgetMs = service.config.recallBudgetMs;
+      const recallBudgetMs = liveConfig.recallBudgetMs;
       const recallController = new AbortController();
       const abortRecall = (): void => { try { recallController.abort(); } catch { /* already aborted */ } };
       if (payload.signal !== undefined) {
@@ -586,7 +600,7 @@ export function attachLifecycle(
             service.search({
               query,
               includeHistory: false,
-              limit: config.recallLimit,
+              limit: liveConfig.recallLimit,
               statuses: ['active'],
               scope: visibleScopesFor(caller),
               // Automatic recall is local-first and NEVER calls rerank; the shared deadline aborts
@@ -594,7 +608,7 @@ export function attachLifecycle(
               deep: false,
               signal: recallController.signal,
             }, caller),
-            service.searchTaskExperiencesForCaller(query, caller, { scope: 'task', limit: config.recallLimit })
+            service.searchTaskExperiencesForCaller(query, caller, { scope: 'task', limit: liveConfig.recallLimit })
               .catch(() => ({ items: [] as readonly TaskExperienceRecord[], total: 0, notice: '', label: '' })),
           ]),
           recallBudgetMs,
@@ -604,12 +618,13 @@ export function attachLifecycle(
         clearTimeout(recallTimer);
         if (payload.signal !== undefined) payload.signal.removeEventListener('abort', abortRecall);
       }
-      if (disposed) return decision;
+      if (disposed || !service.config.recallEnabled) return decision;
       // Automatic recall may only inject current, actionable active commitments. Candidates,
       // disputes and non-current validity windows are review material, never recalled as fact.
       // Task experiences (ticket 12) are a separately labelled historical layer, not commitments.
-      const cards = result.items.filter((card) => card.actionable && card.status === 'active').slice(0, config.recallLimit);
-      const taskExperiences = experiences.items.slice(0, config.recallLimit);
+      const recallLimit = service.config.recallLimit;
+      const cards = result.items.filter((card) => card.actionable && card.status === 'active').slice(0, recallLimit);
+      const taskExperiences = experiences.items.slice(0, recallLimit);
       if (cards.length === 0 && taskExperiences.length === 0) return decision;
       const message = {
         id: randomUUID(),
@@ -642,17 +657,18 @@ export function attachLifecycle(
   };
 
   const scheduleTaskExperience = (job: TaskExperienceJob): void => {
-    if (disposed || !config.captureEnabled) return;
+    if (disposed || !service.config.captureEnabled) return;
     const key = `${job.run.childSessionId}:${job.run.runId}`;
     if (activeTaskExperienceKeys.has(key) || completedTaskExperienceKeys.has(key)) return;
     activeTaskExperienceKeys.add(key);
-    service.noteBackgroundScheduled();
+    service.noteBackgroundScheduled('task_experience');
     let settled = false;
+    let started = false;
     const settle = (ok: boolean): void => {
       if (settled) return;
       settled = true;
       activeTaskExperienceKeys.delete(key);
-      service.noteBackgroundSettled(ok);
+      service.noteBackgroundSettled(ok, 'task_experience', started);
       if (ok) {
         completedTaskExperienceKeys.add(key);
         while (completedTaskExperienceKeys.size > MAX_COMPLETED_RUNS) {
@@ -665,6 +681,8 @@ export function attachLifecycle(
     const handle = setImmediate(() => {
       scheduledImmediates.delete(handle);
       if (disposed) { settle(false); return; }
+      started = true;
+      service.noteBackgroundStarted('task_experience');
       const task = runTaskExperience(job)
         .then((captured) => { settle(captured); }, () => { settle(false); })
         .finally(() => { pending.delete(task); });
@@ -675,7 +693,7 @@ export function attachLifecycle(
 
   const runTaskExperience = async (job: TaskExperienceJob): Promise<boolean> => {
     const run = job.run;
-    if (disposed) return false;
+    if (disposed || !service.config.captureEnabled) return false;
     if (service.hasTaskExperience(run.childSessionId, run.runId)) return true;
     const childId = run.childSessionId;
     let events: readonly SessionEventLike[] | undefined;
@@ -740,9 +758,9 @@ export function attachLifecycle(
       },
       startedAt: run.startedAt,
       endedAt: job.endedAt,
-      maxExcerptChars: config.maxExcerptChars,
+      maxExcerptChars: service.config.maxExcerptChars,
     });
-    if (disposed) return false;
+    if (disposed || !service.config.captureEnabled) return false;
     const result = await service.recordTaskExperience(draft);
     const maxSeq = maxCapturedSeq(events, job.endBoundarySeq);
     if (maxSeq !== undefined) lastConsumedSeqByChild.set(childId, Math.max(lastConsumedSeqByChild.get(childId) ?? -1, maxSeq));
@@ -870,7 +888,7 @@ export function attachLifecycle(
       const endedAt = service.currentTime;
       const stopReason = typeof info.stopReason === 'string' ? info.stopReason : 'unknown';
       service.recordSubagentEnd(info.runId, stopReason, endedAt, run.childSessionId);
-      if (!run.local || !config.captureEnabled) return;
+      if (!run.local || !service.config.captureEnabled) return;
       const buffer = buffers.get(run.childSessionId);
       const snapshotSession = run.stashedSnapshot?.session ?? sessionRefs.get(run.childSessionId);
       const snapshotEvents = run.stashedSnapshot?.events ?? (buffer === undefined ? undefined : buffer.events.slice());

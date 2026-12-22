@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { DatabaseSync } from 'node:sqlite';
 import { MemoryError, type MemoryEmbeddingProvider, type MemoryEmbeddingSpace, type MemoryVectorEntry } from './contracts.ts';
+import { safeErrorCode } from './diagnostics.ts';
 import { buildHardFilterSql, type HardFilterInput } from './filters.ts';
 import type { CommitmentRow, MemoryLedger } from './ledger.ts';
 
@@ -69,8 +70,7 @@ function vecTableName(dimension: number): string {
 }
 
 function errorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : 'vector index failure';
-  return message.slice(0, 200);
+  return safeErrorCode(error, 'vector-index-failed');
 }
 
 export function embeddingText(row: Pick<CommitmentRow, 'content'>): string {
@@ -117,28 +117,38 @@ export class VectorIndex {
   constructor(ledger: MemoryLedger) {
     this.ledger = ledger;
     this.db = ledger.database();
+    this.ensureReady();
+  }
+
+  /** Load sqlite-vec and recreate derived metadata tables after an unavailable/corrupted state. */
+  ensureReady(): boolean {
+    if (this.ready) return true;
     try {
       const require = createRequire(import.meta.url);
       const sqliteVec = require('sqlite-vec') as SqliteVecModule;
       if (typeof sqliteVec.load !== 'function') throw new Error('sqlite-vec load() is unavailable');
       sqliteVec.load(this.db);
+      this.db.exec(VECTOR_SCHEMA_SQL);
       this.ready = true;
+      this.loadError = undefined;
+      return true;
     } catch (error) {
       this.ready = false;
       this.loadError = errorMessage(error);
-    }
-    if (this.ready) {
-      try {
-        this.db.exec(VECTOR_SCHEMA_SQL);
-      } catch (error) {
-        this.ready = false;
-        this.loadError = errorMessage(error);
-      }
+      return false;
     }
   }
 
   get available(): boolean { return this.ready; }
   get error(): string | undefined { return this.loadError; }
+
+  /** Number of vec0 rows stored for a dimension (used by read-only consistency verification). */
+  vectorRowCount(dimension: number): number {
+    if (!this.ready) throw new Error(this.loadError ?? 'vector-index-unavailable');
+    const table = vecTableName(dimension);
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n?: number | bigint } | undefined;
+    return Number(row?.n ?? 0);
+  }
 
   private ensureVecTable(dimension: number): string {
     const name = vecTableName(dimension);
@@ -241,6 +251,16 @@ export class VectorIndex {
     this.ensureVecTable(space.dimension);
     this.ledger.transaction(() => {
       const table = vecTableName(space.dimension);
+      // Remove vec0 rows that have no metadata (for example after a crash or a partial old delete)
+      // so a full rebuild cannot leave invisible orphan rows behind.
+      const knownRowids = new Set((this.db.prepare('SELECT rowid FROM vector_entries WHERE dimension = ?').all(space.dimension) as unknown as {
+        rowid: number | bigint;
+      }[]).map((row) => String(row.rowid)));
+      const vecRows = this.db.prepare(`SELECT rowid FROM ${table}`).all() as unknown as { rowid: number | bigint }[];
+      const delOrphan = this.db.prepare(`DELETE FROM ${table} WHERE rowid = ?`);
+      for (const row of vecRows) {
+        if (!knownRowids.has(String(row.rowid))) delOrphan.run(BigInt(row.rowid));
+      }
       const old = this.db.prepare(
         'SELECT rowid FROM vector_entries WHERE model = ? AND dimension = ? AND text_version = ?',
       ).all(space.model, space.dimension, space.textVersion) as unknown as { rowid: number }[];
