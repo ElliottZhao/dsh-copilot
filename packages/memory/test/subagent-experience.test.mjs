@@ -970,3 +970,213 @@ test('memory tools expose task experiences as clearly labelled candidate/history
     cleanupHome(home);
   }
 });
+
+test('overlapping activations on one persistent child are sliced to their own end boundary and never absorb later events', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  try {
+    const repo = join(home, 'repo');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const fullLog = [];
+    const logs = new Map();
+    logs.set('child-race', {
+      snapshot: {
+        session: { id: 'child-race', cwd: repo, origin: 'subagent', parentSession: 'parent-1', delegationDepth: 1 },
+        inheritedEventCount: 0,
+        events: fullLog,
+      },
+    });
+    let releaseFirstRead;
+    const firstReadGate = new Promise((resolve) => { releaseFirstRead = resolve; });
+    let readCount = 0;
+    const sessionQuery = {
+      async readSession(id) {
+        const entry = logs.get(id);
+        if (entry === undefined) throw new Error(`no session ${id}`);
+        readCount += 1;
+        if (readCount === 1) await firstReadGate;
+        return entry.snapshot;
+      },
+    };
+    const first = childTurnEvents({
+      childId: 'child-race', parentSessionId: 'parent-1', turn: 10, seqStart: 0,
+      taskText: 'RACE_A_TASK_MARKER 第一次激活任务输入',
+      replyText: 'RACE_A_REPLY_MARKER 第一次激活完成。',
+      findingText: 'RACE_A_FINDING_MARKER 第一次激活工具结果。',
+    });
+    const second = childTurnEvents({
+      childId: 'child-race', parentSessionId: 'parent-1', turn: 11, seqStart: first.nextSeq,
+      taskText: 'RACE_B_TASK_MARKER 第二次激活任务输入',
+      replyText: 'RACE_B_REPLY_MARKER 第二次激活完成。',
+      findingText: 'RACE_B_FINDING_MARKER 第二次激活工具结果。',
+    });
+    const third = childTurnEvents({
+      childId: 'child-race', parentSessionId: 'parent-1', turn: 12, seqStart: second.nextSeq,
+      taskText: 'RACE_C_TASK_MARKER 第三次激活任务输入',
+      replyText: 'RACE_C_REPLY_MARKER 第三次激活完成。',
+      findingText: 'RACE_C_FINDING_MARKER 第三次激活工具结果。',
+    });
+    const mounted = await mount({ extraServices: { sessionQuery } });
+    const { ctx, service } = mounted;
+    const parentSession = { id: 'parent-1', header: { cwd: repo } };
+    ctx.emit('session/event', parentSession, event(0, 'turn/start', { turn: 1 }));
+    const childSession = {
+      id: 'child-race',
+      header: { cwd: repo, origin: 'subagent', parentSession: 'parent-1', delegationDepth: 1 },
+      get seq() { return fullLog.length; },
+    };
+
+    // Activation A starts, appends its events and ends; its background read is gated.
+    ctx.emit('subagent/start', { runId: 'run-race-a', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true });
+    fullLog.push(...first.events);
+    for (const item of first.events) ctx.emit('session/event', childSession, item);
+    ctx.emit('subagent/end', {
+      runId: 'run-race-a', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true,
+      stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RACE_A_REPLY_MARKER 第一次激活完成。' }],
+    });
+    assert.equal((await service.listTaskExperiences()).length, 0, 'task experience capture stays asynchronous');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(readCount, 1, 'A background capture is waiting on its delayed read');
+
+    // Activation B completes while A's read is still pending; the shared snapshot already holds B.
+    ctx.emit('subagent/start', { runId: 'run-race-b', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true });
+    fullLog.push(...second.events);
+    for (const item of second.events) ctx.emit('session/event', childSession, item);
+    ctx.emit('subagent/end', {
+      runId: 'run-race-b', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true,
+      stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RACE_B_REPLY_MARKER 第二次激活完成。' }],
+    });
+    assert.equal((await service.listTaskExperiences()).length, 0, 'neither activation writes synchronously');
+
+    releaseFirstRead();
+    await service.whenIdle();
+    let records = await service.listTaskExperiences();
+    assert.equal(records.length, 2);
+    const recordA = records.find((entry) => entry.runId === 'run-race-a');
+    const recordB = records.find((entry) => entry.runId === 'run-race-b');
+    assert.ok(recordA);
+    assert.ok(recordB);
+
+    assert.match(recordA.resultSummary, /RACE_A_REPLY_MARKER/);
+    assert.equal(recordA.resultSummary.includes('RACE_B_'), false, 'A must not absorb the next activation summary');
+    assert.ok(recordA.validatedFindings.some((finding) => finding.includes('RACE_A_FINDING_MARKER')));
+    assert.equal(JSON.stringify(recordA).includes('RACE_B_'), false, 'A must not absorb next activation findings, tasks or evidence');
+    for (const ref of recordA.evidenceRefs) {
+      assert.ok(ref.seq >= first.events[0].seq && ref.seq < second.events[0].seq, `A evidence escaped its end boundary: ${ref.seq}`);
+    }
+    assert.equal(recordA.lineage.activationIndex, 1);
+
+    assert.match(recordB.resultSummary, /RACE_B_REPLY_MARKER/);
+    assert.equal(recordB.resultSummary.includes('RACE_A_'), false, 'B must not inherit A summary');
+    assert.ok(recordB.validatedFindings.some((finding) => finding.includes('RACE_B_FINDING_MARKER')));
+    assert.equal(JSON.stringify(recordB).includes('RACE_A_'), false, 'B must not absorb A findings, tasks or evidence');
+    for (const ref of recordB.evidenceRefs) {
+      assert.ok(ref.seq >= second.events[0].seq && ref.seq < third.events[0].seq, `B evidence escaped its activation: ${ref.seq}`);
+    }
+    assert.equal(recordB.lineage.activationIndex, 2);
+
+    // A later activation on the same child is still sliced to its own events.
+    ctx.emit('subagent/start', { runId: 'run-race-c', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true });
+    fullLog.push(...third.events);
+    for (const item of third.events) ctx.emit('session/event', childSession, item);
+    ctx.emit('subagent/end', {
+      runId: 'run-race-c', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-race', local: true,
+      stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'RACE_C_REPLY_MARKER 第三次激活完成。' }],
+    });
+    await service.whenIdle();
+    records = await service.listTaskExperiences();
+    assert.equal(records.length, 3);
+    const recordC = records.find((entry) => entry.runId === 'run-race-c');
+    assert.ok(recordC);
+    assert.match(recordC.resultSummary, /RACE_C_REPLY_MARKER/);
+    assert.ok(recordC.validatedFindings.some((finding) => finding.includes('RACE_C_FINDING_MARKER')));
+    for (const earlier of ['RACE_A_', 'RACE_B_']) {
+      assert.equal(JSON.stringify(recordC).includes(earlier), false, `C must not absorb earlier marker ${earlier}`);
+    }
+    for (const ref of recordC.evidenceRefs) {
+      assert.ok(ref.seq >= third.events[0].seq, `C evidence escaped its start boundary: ${ref.seq}`);
+    }
+    assert.equal(recordC.lineage.activationIndex, 3);
+    assert.deepEqual(await service.getTaskExperience(recordA.id), recordA);
+    assert.deepEqual(await service.getTaskExperience(recordB.id), recordB);
+    await mounted.dispose();
+  } finally {
+    restore();
+    cleanupHome(home);
+  }
+});
+
+test('duplicate completed subagent start/end stays inert and does not inflate the next activation index', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  try {
+    const repo = join(home, 'repo');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const logs = new Map();
+    const fullLog = [];
+    const childId = 'child-index';
+    const first = childTurnEvents({
+      childId, parentSessionId: 'parent-1', turn: 1, seqStart: 0,
+      taskText: 'INDEX_FIRST_TASK_MARKER 第一次激活任务',
+      replyText: 'INDEX_FIRST_REPLY_MARKER 第一次激活完成。',
+      findingText: 'INDEX_FIRST_FINDING_MARKER 第一次激活工具结果。',
+    });
+    logs.set(childId, {
+      snapshot: {
+        session: { id: childId, cwd: repo, origin: 'subagent', parentSession: 'parent-1', delegationDepth: 1 },
+        inheritedEventCount: 0,
+        events: fullLog,
+      },
+    });
+    const mounted = await mount({ extraServices: { sessionQuery: makeSessionQuery(logs) } });
+    const { ctx, service } = mounted;
+    const parentSession = { id: 'parent-1', header: { cwd: repo } };
+    ctx.emit('session/event', parentSession, event(0, 'turn/start', { turn: 1 }));
+    const startInfo = { runId: 'run-index-1', provider: 'spawn', parentSessionId: 'parent-1', id: childId, local: true };
+    const endInfo = { ...startInfo, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'INDEX_FIRST_REPLY_MARKER 第一次激活完成。' }] };
+    ctx.emit('subagent/start', startInfo);
+    fullLog.push(...first.events);
+    ctx.emit('subagent/end', endInfo);
+    await service.whenIdle();
+    let records = await service.listTaskExperiences();
+    assert.equal(records.length, 1);
+    const firstRecord = records[0];
+    assert.equal(firstRecord.lineage.activationIndex, 1);
+
+    // A duplicate start after completion must not resurrect the run or inflate the index.
+    ctx.emit('subagent/start', startInfo);
+    assert.equal(service.getStatus().subagents.active, 0, 'completed activation is not resurrected as active');
+    ctx.emit('subagent/end', endInfo);
+    await service.whenIdle();
+    assert.equal(service.getStatus().subagents.completed, 1, 'duplicate completed end is not recorded twice');
+    records = await service.listTaskExperiences();
+    assert.equal(records.length, 1);
+    assert.deepEqual(records[0], firstRecord);
+
+    // The next distinct activation still gets activationIndex 2 (not 3).
+    const second = childTurnEvents({
+      childId, parentSessionId: 'parent-1', turn: 2, seqStart: first.nextSeq,
+      taskText: 'INDEX_SECOND_TASK_MARKER 第二次激活任务',
+      replyText: 'INDEX_SECOND_REPLY_MARKER 第二次激活完成。',
+      findingText: 'INDEX_SECOND_FINDING_MARKER 第二次激活工具结果。',
+    });
+    fullLog.push(...second.events);
+    ctx.emit('subagent/start', { ...startInfo, runId: 'run-index-2' });
+    ctx.emit('subagent/start', { ...startInfo, runId: 'run-index-2' });
+    ctx.emit('subagent/end', { ...endInfo, runId: 'run-index-2', lastAssistantMessage: [{ type: 'text', text: 'INDEX_SECOND_REPLY_MARKER 第二次激活完成。' }] });
+    await service.whenIdle();
+    records = await service.listTaskExperiences();
+    assert.equal(records.length, 2);
+    const secondRecord = records.find((entry) => entry.runId === 'run-index-2');
+    assert.ok(secondRecord);
+    assert.equal(secondRecord.lineage.activationIndex, 2, 'duplicate completed activation must not consume an activation index');
+    assert.match(secondRecord.resultSummary, /INDEX_SECOND_REPLY_MARKER/);
+    assert.ok(secondRecord.validatedFindings.some((finding) => finding.includes('INDEX_SECOND_FINDING_MARKER')));
+    assert.equal(JSON.stringify(secondRecord).includes('INDEX_FIRST_'), false);
+    assert.deepEqual(await service.getTaskExperience(firstRecord.id), firstRecord);
+    await mounted.dispose();
+  } finally {
+    restore();
+    cleanupHome(home);
+  }
+});

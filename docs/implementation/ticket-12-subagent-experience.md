@@ -137,4 +137,3 @@ SQLite 迁移 v4（在 #4 的 v3 之后）新增 `task_experiences` 表：
 6. **`memory_search` 的新增 `taskExperiences` 是与 commitment `cards` 并列的独立字段**，不混入承诺类型/状态；有 `kind` 过滤时不会返回任务经验。自动召回只取当前 taskId 谱系经验（不自动取项目内其他任务的旧经验），显式 `scope: 'project'` 搜索或 `memory_search` 默认可见范围才按项目复用。
 7. **负例只作最小候选**：不携带部分 success 内容，不可升格；若要提炼失败教训为 active 规则，应由后续 #4/#5 规则或 #13 技能审核路径处理。
 8. **child-scoped 注册清理依赖可释放信号**：正常由配对 `subagent/end`、`session/disposed` 或插件卸载清理；若宿主既不发 end 也不 disposed 且不卸载（不预期），最坏持有到卸载；pending run 仅用于配对，未配对 end 不写账本。
-

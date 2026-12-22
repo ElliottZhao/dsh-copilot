@@ -61,6 +61,7 @@ interface TaskExperienceJob {
   readonly stopReason: string;
   readonly lastAssistantMessage: unknown;
   readonly endedAt: string;
+  readonly endBoundarySeq: number | undefined;
   readonly snapshotEvents: readonly SessionEventLike[] | undefined;
   readonly snapshotSession: SessionLike | undefined;
 }
@@ -106,6 +107,29 @@ const MAX_SEEN_SEQ = 2_000;
 const MAX_TRACKED_SESSIONS = 64;
 const MAX_COMPLETED_RUNS = 1_000;
 const MAX_RECALL_CARD_CHARS = 2_400;
+
+function maxCapturedSeq(events: readonly SessionEventLike[] | undefined, endBoundarySeq: number | undefined): number | undefined {
+  let maxSeq: number | undefined;
+  for (const event of events ?? []) {
+    if (typeof event.seq !== 'number') continue;
+    if (endBoundarySeq !== undefined && event.seq >= endBoundarySeq) continue;
+    if (maxSeq === undefined || event.seq > maxSeq) maxSeq = event.seq;
+  }
+  return maxSeq;
+}
+
+function resolveActivationEndBoundarySeq(
+  session: SessionLike | undefined,
+  snapshotEvents: readonly SessionEventLike[] | undefined,
+  buffer: SessionBuffer | undefined,
+): number | undefined {
+  const candidates: number[] = [];
+  if (typeof session?.seq === 'number' && Number.isFinite(session.seq)) candidates.push(session.seq);
+  if (buffer !== undefined && buffer.maxSeq >= 0) candidates.push(buffer.maxSeq + 1);
+  const snapshotMax = maxCapturedSeq(snapshotEvents, undefined);
+  if (snapshotMax !== undefined) candidates.push(snapshotMax + 1);
+  return candidates.length === 0 ? undefined : Math.max(...candidates);
+}
 
 export interface LifecycleOptions {
   readonly extractor?: MemoryExtractor;
@@ -214,7 +238,9 @@ export function attachLifecycle(
   const pendingRunByChild = new Map<string, string>();
   const childScoped = new Map<string, ChildScopedRegistration>();
   const lastConsumedSeqByChild = new Map<string, number>();
+  const lastEndBoundarySeqByChild = new Map<string, number>();
   const activationCounts = new Map<string, number>();
+  const completedSubagentKeys = new Set<string>();
   const activeTaskExperienceKeys = new Set<string>();
   const completedTaskExperienceKeys = new Set<string>();
   const scheduledImmediates = new Map<ReturnType<typeof setImmediate>, () => void>();
@@ -273,6 +299,15 @@ export function attachLifecycle(
       const oldest = completedRuns.values().next().value;
       if (oldest === undefined) break;
       completedRuns.delete(oldest);
+    }
+  };
+
+  const rememberCompletedSubagent = (activationKey: string): void => {
+    completedSubagentKeys.add(activationKey);
+    while (completedSubagentKeys.size > MAX_COMPLETED_RUNS) {
+      const oldest = completedSubagentKeys.values().next().value;
+      if (oldest === undefined) break;
+      completedSubagentKeys.delete(oldest);
     }
   };
 
@@ -652,6 +687,7 @@ export function attachLifecycle(
       inheritedEventCount,
       firstLiveSeq,
       startBoundarySeq: run.startBoundarySeq,
+      endBoundarySeq: job.endBoundarySeq,
       previousConsumedSeq: run.previousConsumedSeq,
       taskId: run.taskId,
       projectId,
@@ -673,10 +709,7 @@ export function attachLifecycle(
     });
     if (disposed) return false;
     const result = await service.recordTaskExperience(draft);
-    let maxSeq: number | undefined;
-    for (const event of events) {
-      if (typeof event.seq === 'number' && (maxSeq === undefined || event.seq > maxSeq)) maxSeq = event.seq;
-    }
+    const maxSeq = maxCapturedSeq(events, job.endBoundarySeq);
     if (maxSeq !== undefined) lastConsumedSeqByChild.set(childId, Math.max(lastConsumedSeqByChild.get(childId) ?? -1, maxSeq));
     return result.inserted || result.record !== undefined;
   };
@@ -693,7 +726,8 @@ export function attachLifecycle(
       const childId = typeof info.id === 'string' ? info.id : '';
       const parentId = typeof info.parentSessionId === 'string' ? info.parentSessionId : '';
       if (childId.length === 0 || parentId.length === 0) return;
-      if (pendingRuns.has(info.runId)) return;
+      const activationKey = `${childId}:${info.runId}`;
+      if (pendingRuns.has(info.runId) || completedSubagentKeys.has(activationKey)) return;
       const local = info.local === true;
       const provider = typeof info.provider === 'string' ? info.provider : '';
       const agents = hostService('agents') as {
@@ -725,6 +759,7 @@ export function attachLifecycle(
       const firstLiveSeq = typeof session?.firstLiveSeq === 'number' ? session.firstLiveSeq : undefined;
       const previousConsumedSeq = lastConsumedSeqByChild.get(childId);
       const lowerBounds = [inheritedEventCount, firstLiveSeq, previousConsumedSeq === undefined ? undefined : previousConsumedSeq + 1]
+        .concat(lastEndBoundarySeqByChild.get(childId))
         .filter((value): value is number => typeof value === 'number');
       let startBoundarySeq: number | undefined;
       if (typeof session?.seq === 'number') startBoundarySeq = session.seq;
@@ -793,6 +828,7 @@ export function attachLifecycle(
       if (typeof info.id === 'string' && info.id.length > 0 && info.id !== run.childSessionId) return;
       pendingRuns.delete(info.runId);
       if (pendingRunByChild.get(run.childSessionId) === info.runId) pendingRunByChild.delete(run.childSessionId);
+      rememberCompletedSubagent(`${run.childSessionId}:${info.runId}`);
       recalledActivations.delete(`${run.childSessionId}:activation:${info.runId}`);
       runtime.noteSubagentEnd({ runId: info.runId, id: run.childSessionId, local: run.local });
       disposeChildScope(run.childSessionId);
@@ -801,14 +837,20 @@ export function attachLifecycle(
       service.recordSubagentEnd(info.runId, stopReason, endedAt, run.childSessionId);
       if (!run.local || !config.captureEnabled) return;
       const buffer = buffers.get(run.childSessionId);
-      const session = sessionRefs.get(run.childSessionId);
+      const snapshotSession = run.stashedSnapshot?.session ?? sessionRefs.get(run.childSessionId);
+      const snapshotEvents = run.stashedSnapshot?.events ?? (buffer === undefined ? undefined : buffer.events.slice());
+      const endBoundarySeq = resolveActivationEndBoundarySeq(snapshotSession, snapshotEvents, buffer);
+      if (endBoundarySeq !== undefined) {
+        lastEndBoundarySeqByChild.set(run.childSessionId, Math.max(lastEndBoundarySeqByChild.get(run.childSessionId) ?? 0, endBoundarySeq));
+      }
       const job: TaskExperienceJob = {
         run,
         stopReason,
         lastAssistantMessage: info.lastAssistantMessage,
         endedAt,
-        snapshotEvents: run.stashedSnapshot?.events ?? (buffer === undefined ? undefined : buffer.events.slice()),
-        snapshotSession: run.stashedSnapshot?.session ?? session,
+        endBoundarySeq,
+        snapshotEvents,
+        snapshotSession,
       };
       scheduleTaskExperience(job);
     } catch { /* lifecycle observers are fail-open */ }
@@ -882,7 +924,9 @@ export function attachLifecycle(
     pendingRuns.clear();
     pendingRunByChild.clear();
     lastConsumedSeqByChild.clear();
+    lastEndBoundarySeqByChild.clear();
     activationCounts.clear();
+    completedSubagentKeys.clear();
     activeTaskExperienceKeys.clear();
     completedTaskExperienceKeys.clear();
     runtime.clearAll();
