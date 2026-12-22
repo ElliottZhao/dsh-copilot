@@ -20,6 +20,7 @@ import { controlledLowRiskPredicateForUserStatement } from './policy.ts';
 import { raceBackgroundDeadline } from './deadline.ts';
 import type { SessionStore } from './session-store.ts';
 import { captureErrorCode } from './service-utils.ts';
+import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
 
 export type CaptureTaskKind = 'extraction' | 'consolidation' | 'task_experience';
 
@@ -230,9 +231,11 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
       signal: controller.signal,
     };
     let drafts: readonly MemoryCandidateDraft[] = [];
+    let captureInfo: SessionLogCaptureInfo;
     try {
       if (deps.extractor !== undefined) {
         drafts = await raceBackgroundDeadline(deps.extractor.extract(input), liveConfig.extractionTimeoutMs, controller.signal);
+        captureInfo = { extractor: 'custom' };
       } else {
         try {
           drafts = await raceBackgroundDeadline(
@@ -240,9 +243,11 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
             liveConfig.extractionTimeoutMs,
             controller.signal,
           );
+          captureInfo = { extractor: 'host_llm', ...(route === undefined ? {} : { route }) };
         } catch {
           if (deps.isDisposed()) return false;
           drafts = await deterministic.extract(input);
+          captureInfo = { extractor: 'deterministic' };
         }
       }
     } finally {
@@ -257,6 +262,7 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
       taskId,
       cwd,
       projectId,
+      captureInfo,
       candidates: drafts.map((draft) => {
         // Only deterministic policy mapping may request auto-activation, and only for an explicit
         // direct low-risk user statement/instruction. LLM-authored predicates are never trusted.

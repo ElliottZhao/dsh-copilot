@@ -1,6 +1,6 @@
 # ADR-0010：统一记忆信封（Memory Envelope）作为多源摄入契约
 
-- 状态：已接受（待实现）
+- 状态：已接受；第一落地范围已实现并通过验收（#31–#36，2026-12-22）。专用网页/文件/音视频采集器、媒体桥接与自动信封触发抽取/巩固仍属后续，见下文“后续”。
 - 日期：2026-12-22
 - 关联：记忆设计补充访谈 E1–E10；相关 [ADR-0003](0003-scoped-evidence-and-commitment-model.md)、[ADR-0005](0005-lifecycle-capture-recall-deletion.md)、[ADR-0006](0006-host-skills-and-subagent-experience.md)；术语见 [GLOSSARY.md](../../GLOSSARY.md)。
 
@@ -25,7 +25,19 @@
 - 代价：需要维护信封 schema 版本、来源适配器与 locator 规范；对来源变更、删除与访问限制要诚实地呈现“插件删除了什么/没删除什么”。
 - 不采用：所有来源同等可信或自动升格；把完整原件/整份转写复制进 memory；让来源插件直接写记忆账本；把记忆技能自动生成当作知识原料的默认终点。
 
-## 验证/未决
+## 实现记录与验证（2026-12-22，#31–#36 第一落地范围）
 
-- 实现前需定义并版本化信封 JSON schema、`sourceKind` 枚举与 `sourceTrust` 默认映射；用受控场景验证跨源去重、佐证保留、来源删除后的 stale、部分访问失败、超大内容预算截断、作用域升格确认与删除级联。
-- 未验证项：各来源适配器的实际抓取/解析成本、外部网页/音视频导入的权限与法律条款、与媒体子插件桥接时的引用一致性。
+- ✅ **公共契约**：`MemoryService` / `ctx.copilotMemory` 已提供显式 `ingestEnvelope`、`getEnvelope`、`listEnvelopes`、`markEnvelopeStale`、`forgetEnvelope`；输入/返回 DTO 不可变，错误走既有稳定错误码，不可见与不存在同样不泄露存在性。实现位于 `packages/memory/src/memory-envelope-service.ts`、`contracts.ts`。
+- ✅ **信封契约**：`schemaVersion` 固定为 `1`（独立于数据库 schema）；支持 `session_log` / `web_page` / `local_file` / `audio` / `video`；外部四类默认 `external_untrusted`，`session_log` 默认 `session_log` 且块可覆盖；支持记录/发生时间分离、块级 locator/language/时间、派生链、flags、`completeness: complete|partial`、敏感度 `normal|private` 与 secret 模式拒绝；每个非空块产生一条同事务不可变证据（0 块 = 0 证据）。预算复用 `maxExcerptChars`：最多 32 块、单块上界、整封 32× 上界，截断与后续丢块标记 `truncated` 并保留 locator/来源哈希；未提供 `sourceHash` 时按规范化块确定性计算。
+- ✅ **存储与迁移**：实际数据库 schema 版本为 **9**（`CURRENT_SCHEMA_VERSION = 9`）；v8→v9 单事务迁移新增 `memory_envelopes`、`memory_envelope_blocks` 及去重/版本/访问索引，失败回滚并保持旧 `user_version`，插件报 `MEMORY_MIGRATION_FAILED` 并拒绝写入；旧证据/承诺保持可读且不回填为信封。导出/导入格式未新增信封对象，现有格式与兼容校验不变。
+- ✅ **去重、版本与来源变化**：同 scope 内相同 `sourceKind + sourceId + sourceLocator + sourceHash` 的 active 快照复用原信封/证据（`reused: true`）；不同来源同内容保留独立信封/证据佐证；同来源新快照创建新信封、`previousEnvelopeId` 形成版本链并把未 stale 旧版本标 `stale: true, staleReason: 'newer_snapshot'` 且不改写旧内容；`markEnvelopeStale` 幂等保留首次原因；stale/过期后重抓创建新版本而非复活旧条目。
+- ✅ **作用域与确认**：未显式 scope 默认当前 task，其次 session（无临时作用域报 `MEMORY_SCOPE_UNAVAILABLE`）；显式 project/user 必须 `scopeConfirmed: true` 且 id 与宿主解析一致，否则 `MEMORY_PROMOTION_REQUIRES_CONFIRMATION` / `MEMORY_SCOPE_INVALID` 且零写入；读取/列表/状态变更/遗忘均限于调用者可见作用域。
+- ✅ **Session Log 适配器与宿主接线**：`session-log-envelope.ts` 在现有 `ingestTurn` 同一事务中把成功 turn 已产生的证据归为一个 `session_log` 信封（复用既有 evidence，不新增证据/候选，不扩大捕获范围），保留逐块 sourceTrust 与既有自动激活规则；仅成功 turn 且确有证据时创建，重放/重复触发/恢复不重复，不同 turn 互不 stale。`apply(ctx, config)` 的启停/热重载与降级路径保持既有行为；无新增模型工具（仍仅 `memory_search` / `memory_get` / `memory_remember`）、无 `memory_ingest`、无新增 UI、无 Config 字段、无新增外部推理或网络调用，既有工具输出契约/pre-step 召回/技能/任务经验保持不变。
+- ✅ **保留、删除与边界**：信封及块沿用 `evidenceRetentionDays`（0 关闭）；到期清空块内容与证据摘录、置 `retentionStatus: expired`，保留 ID/哈希/locator/派生链等元数据，active 承诺不因信封到期消失但按既有规则标记证据过期；`forget` 硬删除在删除证据时级联删除其块并在无剩余块时删除孤儿信封，共享证据/信封保留；`forgetEnvelope` 若任一证据仍被承诺引用则返回 `MEMORY_CONFLICT` 且零部分删除，否则同一事务清理信封、块、证据、插件自有导出/备份副本与派生巩固 artifact，并返回显式清理计数与边界；不触碰原始文件、Session Log、媒体原件或 DSH 附件。
+- ✅ **验收证据**：固定夹具 `packages/memory/test/memory-envelope-acceptance.test.mjs` 经 `apply(ctx, config, { clock, idGenerator })`/`ctx.copilotMemory` + 真实临时 SQLite 覆盖五类来源、同源复用、跨源同文佐证、版本链/旧版 stale、显式 stale、partial/超预算截断、默认/确认作用域、保留到期、hard delete 级联、`forgetEnvelope` 拒绝与清理、Session Log 幂等/过滤及冷重挂载；离线 `globalThis.fetch` 守卫确认零网络。契约/历史/作用域/保留/适配器回归测试与既有全量 `node:test` 均在 `pnpm typecheck && pnpm build && pnpm test` 下通过；详见 `docs/implementation/ticket-36-envelope-acceptance.md`。
+
+## 后续（不属于第一落地范围）
+
+- 尚未实现：专用网页抓取器、本地文件解析/索引器、音频/视频 ASR/OCR 采集器及其权限/条款；`dsh-copilot-media` 的 memory bridge（媒体仍由媒体上下文拥有，后续以引用/时间区间/哈希转换）。
+- 尚未实现：由信封触发的自动 LLM 候选抽取/巩固调度、世界/价值模型；ADR-0011/0012 及其后续消费方直接使用本范围产生的稳定信封/证据 ID 与 `ingestEnvelope` 公共入口。
+- 未验证/边界：各来源真实抓取的解析成本与法律合规、每来源独立配额/Config/UI、跨进程 HTTP API、多租户、云同步与整库加密；信封不复制完整原件或整段媒体，SQLite 保留边界与插件删除边界同 ADR-0002/0010。

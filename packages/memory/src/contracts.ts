@@ -129,6 +129,157 @@ export interface MemoryEvidenceRef {
   readonly contentHash: string;
   readonly sensitivity: MemorySensitivity;
   readonly retentionStatus: string;
+  /** Present when the evidence row was produced by a Memory Envelope block (reverse link). */
+  readonly envelopeId?: string | undefined;
+  readonly blockId?: string | undefined;
+}
+
+/** Version of the Memory Envelope input/DTO contract (independent from the ledger schema version). */
+export const MEMORY_ENVELOPE_SCHEMA_VERSION = 1 as const;
+export const MEMORY_ENVELOPE_SOURCE_KINDS = ['session_log', 'web_page', 'local_file', 'audio', 'video'] as const;
+export type MemoryEnvelopeSourceKind = (typeof MEMORY_ENVELOPE_SOURCE_KINDS)[number];
+export const MEMORY_ENVELOPE_COMPLETENESS_VALUES = ['complete', 'partial'] as const;
+export type MemoryEnvelopeCompleteness = (typeof MEMORY_ENVELOPE_COMPLETENESS_VALUES)[number];
+export const MEMORY_ENVELOPE_SENSITIVITIES = ['normal', 'private'] as const;
+export type MemoryEnvelopeSensitivity = (typeof MEMORY_ENVELOPE_SENSITIVITIES)[number];
+
+/** One bounded derivation step (ASR/OCR/summary/extraction) that produced a source snapshot. */
+export interface MemoryEnvelopeDerivationStep {
+  readonly stage: string;
+  readonly tool?: string | undefined;
+  readonly model?: string | undefined;
+  readonly version?: string | undefined;
+  readonly paramsHash?: string | undefined;
+}
+
+/** One caller-supplied normalized content block of an envelope snapshot. */
+export interface MemoryEnvelopeBlockInput {
+  readonly content: string;
+  readonly locator?: string | undefined;
+  readonly language?: string | undefined;
+  readonly occurredAt?: string | undefined;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly sourceTrust?: string | undefined;
+}
+
+/** Versioned input accepted by the explicit `ingestEnvelope` contract. It is not a commitment. */
+export interface MemoryEnvelopeInput {
+  readonly schemaVersion: 1;
+  readonly sourceKind: MemoryEnvelopeSourceKind;
+  readonly sourceId: string;
+  readonly sourceLocator: string;
+  readonly sourceHash?: string | undefined;
+  readonly recordedAt?: string | undefined;
+  readonly occurredAt?: string | undefined;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly sourceTrust?: string | undefined;
+  readonly sensitivity?: MemoryEnvelopeSensitivity | undefined;
+  readonly scope?: MemoryScopeInput | undefined;
+  readonly scopeConfirmed?: boolean | undefined;
+  readonly completeness?: MemoryEnvelopeCompleteness | undefined;
+  readonly flags?: readonly string[] | undefined;
+  readonly derivation?: readonly MemoryEnvelopeDerivationStep[] | undefined;
+  readonly chunks: readonly MemoryEnvelopeBlockInput[];
+}
+
+/** Immutable block DTO; a non-empty block is paired one-to-one with an immutable evidence row. */
+export interface MemoryEnvelopeBlock {
+  readonly id: string;
+  readonly ordinal: number;
+  readonly content: string;
+  readonly contentHash: string;
+  readonly locator: string;
+  readonly language?: string | undefined;
+  readonly occurredAt?: string | undefined;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly sourceTrust: string;
+  readonly truncated: boolean;
+  readonly retentionStatus: string;
+  readonly evidenceId: string;
+  readonly createdAt: string;
+}
+
+/** Immutable envelope audit DTO. `stale`/`retentionStatus` are lifecycle metadata only. */
+export interface MemoryEnvelope {
+  readonly id: string;
+  readonly schemaVersion: number;
+  readonly sourceKind: MemoryEnvelopeSourceKind;
+  readonly sourceId: string;
+  readonly sourceLocator: string;
+  readonly sourceHash: string;
+  readonly previousEnvelopeId?: string | undefined;
+  readonly recordedAt: string;
+  readonly occurredAt?: string | undefined;
+  readonly validFrom?: string | undefined;
+  readonly validTo?: string | undefined;
+  readonly sourceTrust: string;
+  readonly sensitivity: MemoryEnvelopeSensitivity;
+  readonly scope: MemoryScope;
+  readonly completeness: MemoryEnvelopeCompleteness;
+  readonly flags: readonly string[];
+  readonly derivation: readonly MemoryEnvelopeDerivationStep[];
+  readonly blocks: readonly MemoryEnvelopeBlock[];
+  readonly evidenceIds: readonly string[];
+  readonly truncated: boolean;
+  readonly stale: boolean;
+  readonly staleReason?: string | undefined;
+  readonly retentionStatus: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface MemoryEnvelopeIngestResult {
+  readonly ok: boolean;
+  readonly envelope?: MemoryEnvelope | undefined;
+  readonly reused?: boolean | undefined;
+  readonly code?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface MemoryEnvelopeStaleResult {
+  readonly ok: boolean;
+  readonly envelope?: MemoryEnvelope | undefined;
+  /** True only when this call changed the envelope from non-stale to stale. */
+  readonly changed?: boolean | undefined;
+  readonly stale?: boolean | undefined;
+  readonly staleReason?: string | undefined;
+  readonly code?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+/** Explicit cleanup boundary returned by a successful `forgetEnvelope` (plugin-owned data only). */
+export const MEMORY_ENVELOPE_FORGET_BOUNDARY = 'Only plugin-owned memory envelope data is removed; original files, Session Log, media originals and DSH attachments are not touched.' as const;
+
+export interface MemoryEnvelopeForgetCounts {
+  readonly envelopes: number;
+  readonly blocks: number;
+  readonly evidence: number;
+  readonly exportCopiesRewritten: number;
+  readonly exportCopiesDeleted: number;
+  readonly consolidationArtifacts: number;
+}
+
+export interface MemoryEnvelopeForgetResult {
+  readonly ok: boolean;
+  readonly code?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly envelopeId?: string | undefined;
+  readonly deleted: boolean;
+  readonly counts?: MemoryEnvelopeForgetCounts | undefined;
+  /** Number of envelope evidence ids still referenced by a commitment when the forget was refused. */
+  readonly referencedEvidenceCount?: number | undefined;
+  readonly warnings?: readonly string[] | undefined;
+  readonly boundary?: string | undefined;
+}
+
+export interface MemoryEnvelopeListOptions {
+  readonly limit?: number | undefined;
+  readonly sourceId?: string | undefined;
+  readonly sourceKind?: MemoryEnvelopeSourceKind | undefined;
+  readonly scope?: MemoryScopeFilter | undefined;
 }
 
 export interface MemoryFlags {
@@ -1060,8 +1211,13 @@ export interface MemoryRetentionReport {
   readonly evidenceRetentionDays: number;
   readonly expiredCandidateCount: number;
   readonly expiredEvidenceCount: number;
+  /** Number of Memory Envelopes whose retention status changed to expired in this sweep. */
+  readonly expiredEnvelopeCount: number;
+  /** Number of envelope blocks whose content was cleared in this sweep. */
+  readonly expiredEnvelopeBlockCount: number;
   readonly expiredCandidates: readonly string[];
   readonly expiredEvidence: readonly string[];
+  readonly expiredEnvelopes: readonly string[];
 }
 
 export const MEMORY_EXPORT_FORMAT = 'dsh-copilot-memory-export' as const;
@@ -1260,6 +1416,10 @@ export interface MemoryDeletionCounts {
   readonly relations: number;
   readonly exportCopiesRewritten: number;
   readonly exportCopiesDeleted: number;
+  /** Envelope blocks cascaded because their evidence was deleted. */
+  readonly envelopeBlocks: number;
+  /** Envelopes removed because they had no remaining blocks. */
+  readonly envelopes: number;
 }
 
 export interface MemoryDeletionAuditEntry {

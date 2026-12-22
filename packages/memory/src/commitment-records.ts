@@ -143,6 +143,7 @@ export interface ConflictResolution {
 export function evidenceRef(host: MemoryServiceHost, row: EvidenceRow | undefined): MemoryEvidenceRef | undefined {
   if (row === undefined) return undefined;
   const scope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
+  const envelopeBlock = host.ledger?.getEnvelopeBlockByEvidence(row.id);
   return {
     id: row.id,
     scope,
@@ -155,6 +156,7 @@ export function evidenceRef(host: MemoryServiceHost, row: EvidenceRow | undefine
     contentHash: row.content_hash,
     sensitivity: normalizeSensitivity(row.sensitivity),
     retentionStatus: row.retention_status,
+    ...(envelopeBlock === undefined ? {} : { envelopeId: envelopeBlock.envelope_id, blockId: envelopeBlock.id }),
   };
 }
 

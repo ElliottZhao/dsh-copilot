@@ -10,6 +10,12 @@ import {
   type MemoryCorrectionInput,
   type MemoryDeletionAuditEntry,
   type MemoryDeletionResult,
+  type MemoryEnvelope,
+  type MemoryEnvelopeForgetResult,
+  type MemoryEnvelopeIngestResult,
+  type MemoryEnvelopeInput,
+  type MemoryEnvelopeListOptions,
+  type MemoryEnvelopeStaleResult,
   type MemoryConsolidationArtifact,
   type MemoryConsolidationInputRef,
   type MemoryEvidenceRef,
@@ -161,6 +167,14 @@ import {
 import {
   ingestTurn,
 } from './memory-turn-ingest.ts';
+import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
+import {
+  forgetEnvelope,
+  getEnvelope,
+  ingestEnvelope,
+  listEnvelopes,
+  markEnvelopeStale,
+} from './memory-envelope-service.ts';
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
 
@@ -1047,6 +1061,38 @@ export class MemoryService {
     return getEvidence(this, evidenceId, caller, options);
   }
 
+  // ---- Memory Envelope: explicit versioned ingest and scoped audit reads (#31) ----
+
+  /** Validate and atomically persist a version-1 envelope, its non-empty blocks and their evidence. */
+  async ingestEnvelope(input: MemoryEnvelopeInput, caller: MemoryCaller): Promise<MemoryEnvelopeIngestResult> {
+    return ingestEnvelope(this, input, caller);
+  }
+
+  /** Read one envelope (blocks and evidence ids) inside the caller's host-visible scope. */
+  async getEnvelope(id: string, caller: MemoryCaller): Promise<MemoryEnvelope | undefined> {
+    return getEnvelope(this, id, caller);
+  }
+
+  /** Bounded newest-first envelope listing for the caller's visible scopes. */
+  async listEnvelopes(caller: MemoryCaller, options: MemoryEnvelopeListOptions = {}): Promise<readonly MemoryEnvelope[]> {
+    return listEnvelopes(this, caller, options);
+  }
+
+  /** Mark one visible envelope stale; repeated calls preserve the first reason and never rewrite content. */
+  async markEnvelopeStale(id: string, reason: string, caller: MemoryCaller): Promise<MemoryEnvelopeStaleResult> {
+    return markEnvelopeStale(this, id, reason, caller);
+  }
+
+  /**
+   * Explicitly forget one visible envelope when no commitment still references its evidence.
+   * Deletes the envelope, its blocks, linked evidence and plugin-owned export/backup copies in one
+   * transaction; referenced envelopes are refused with zero partial deletion and invisible ids
+   * are indistinguishable from missing ones. Original sources are never modified.
+   */
+  async forgetEnvelope(id: string, caller: MemoryCaller): Promise<MemoryEnvelopeForgetResult> {
+    return forgetEnvelope(this, id, caller);
+  }
+
   /**
    * User correction: create a new active commitment in the same scope, link it to the prior evidence
    * and mark the old record superseded. The old row/content/evidence are never physically rewritten.
@@ -1256,6 +1302,7 @@ export class MemoryService {
     readonly taskId?: string | undefined;
     readonly cwd?: string | undefined;
     readonly projectId?: string | undefined;
+    readonly captureInfo?: SessionLogCaptureInfo | undefined;
     readonly candidates: readonly {
       readonly kind: MemoryKind;
       readonly content: string;

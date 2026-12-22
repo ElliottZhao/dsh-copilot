@@ -741,24 +741,24 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
 /** Rewrite one plugin-owned export/backup copy so a hard-deleted memory has no residual copy content. */
 export function rewriteExportPayloadForDeletion(
   payload: MemoryExportPayload,
-  commitmentId: string,
+  commitmentId: string | null,
   deletedEvidenceIds: readonly string[],
 ): { readonly payload: MemoryExportPayload; readonly changed: boolean } {
   const removedEvidence = new Set(deletedEvidenceIds);
   let changed = false;
   const commitments: MemoryExportCommitment[] = [];
   for (const commitment of payload.commitments) {
-    if (commitment.id === commitmentId) { changed = true; continue; }
+    if (commitmentId !== null && commitment.id === commitmentId) { changed = true; continue; }
     let next = commitment;
-    if (next.supersedesId === commitmentId) { next = { ...next, supersedesId: undefined }; changed = true; }
-    if (next.supersededById === commitmentId) { next = { ...next, supersededById: undefined }; changed = true; }
+    if (commitmentId !== null && next.supersedesId === commitmentId) { next = { ...next, supersedesId: undefined }; changed = true; }
+    if (commitmentId !== null && next.supersededById === commitmentId) { next = { ...next, supersededById: undefined }; changed = true; }
     if (next.evidenceId !== undefined && removedEvidence.has(next.evidenceId)) { next = { ...next, evidenceId: undefined }; changed = true; }
     if (next.evidenceLinks.some((link) => removedEvidence.has(link.evidenceId))) {
       next = { ...next, evidenceLinks: next.evidenceLinks.filter((link) => !removedEvidence.has(link.evidenceId)) };
       changed = true;
     }
     if (next.derivation !== undefined) {
-      const premiseIds = next.derivation.premiseIds.filter((id) => id !== commitmentId && !removedEvidence.has(id));
+      const premiseIds = next.derivation.premiseIds.filter((id) => (commitmentId === null || id !== commitmentId) && !removedEvidence.has(id));
       if (premiseIds.length !== next.derivation.premiseIds.length) {
         next = { ...next, derivation: { ...next.derivation, premiseIds } };
         changed = true;
@@ -771,13 +771,13 @@ export function rewriteExportPayloadForDeletion(
   const evidenceFragments = [...removedEvidence].filter((id) => id.length > 0);
   const revisions: MemoryExportRevision[] = [];
   for (const revision of payload.revisions) {
-    if (revision.commitmentId === commitmentId) { changed = true; continue; }
+    if (commitmentId !== null && revision.commitmentId === commitmentId) { changed = true; continue; }
     const serialized = JSON.stringify([revision.snapshot ?? null, revision.details ?? null]);
-    if (serialized.includes(commitmentId) || evidenceFragments.some((id) => serialized.includes(id))) { changed = true; continue; }
+    if ((commitmentId !== null && serialized.includes(commitmentId)) || evidenceFragments.some((id) => serialized.includes(id))) { changed = true; continue; }
     revisions.push(revision);
   }
   const relations = payload.relations.filter((relation) => {
-    if (relation.fromId === commitmentId || relation.toId === commitmentId) return false;
+    if (commitmentId !== null && (relation.fromId === commitmentId || relation.toId === commitmentId)) return false;
     if (evidenceFragments.some((id) => relation.fromId === 'evidence:' + id || relation.toId === 'evidence:' + id)) return false;
     return true;
   });

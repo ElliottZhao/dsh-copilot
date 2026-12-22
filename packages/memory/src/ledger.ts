@@ -6,7 +6,7 @@ import { safeErrorCode } from './diagnostics.ts';
 import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
 import { registerLedgerDatabase } from './ledger-database.ts';
 
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 9;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 /** Bound on automatic WAL growth: 512 pages (~2 MiB at SQLite's default 4 KiB page size). */
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
@@ -351,6 +351,64 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_consolidation_artifacts_status ON consolidation_artifacts(status, updated_at);
     `,
   },
+  {
+    version: 9,
+    name: 'memory-envelopes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS memory_envelopes (
+        id TEXT PRIMARY KEY,
+        schema_version INTEGER NOT NULL,
+        source_kind TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        source_locator TEXT NOT NULL,
+        source_hash TEXT NOT NULL,
+        previous_envelope_id TEXT,
+        recorded_at TEXT NOT NULL,
+        occurred_at TEXT,
+        valid_from TEXT,
+        valid_to TEXT,
+        source_trust TEXT NOT NULL,
+        sensitivity TEXT NOT NULL,
+        scope_type TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        retention_status TEXT NOT NULL DEFAULT 'active',
+        stale INTEGER NOT NULL DEFAULT 0,
+        stale_reason TEXT,
+        completeness TEXT NOT NULL DEFAULT 'complete',
+        flags_json TEXT NOT NULL DEFAULT '[]',
+        derivation_json TEXT NOT NULL DEFAULT '[]',
+        truncated INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_envelopes_scope ON memory_envelopes(scope_type, scope_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_memory_envelopes_source ON memory_envelopes(scope_type, source_kind, source_id);
+      CREATE INDEX IF NOT EXISTS idx_memory_envelopes_snapshot ON memory_envelopes(scope_type, scope_id, source_kind, source_id, source_locator, source_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_envelopes_active_snapshot
+        ON memory_envelopes(scope_type, scope_id, source_kind, source_id, source_locator, source_hash)
+        WHERE stale = 0 AND retention_status = 'active';
+      CREATE TABLE IF NOT EXISTS memory_envelope_blocks (
+        id TEXT PRIMARY KEY,
+        envelope_id TEXT NOT NULL REFERENCES memory_envelopes(id),
+        ordinal INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        locator TEXT NOT NULL,
+        language TEXT,
+        occurred_at TEXT,
+        valid_from TEXT,
+        valid_to TEXT,
+        source_trust TEXT NOT NULL,
+        truncated INTEGER NOT NULL DEFAULT 0,
+        retention_status TEXT NOT NULL DEFAULT 'active',
+        evidence_id TEXT NOT NULL REFERENCES evidence(id),
+        created_at TEXT NOT NULL,
+        UNIQUE(envelope_id, ordinal)
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_envelope_blocks_envelope ON memory_envelope_blocks(envelope_id, ordinal);
+      CREATE INDEX IF NOT EXISTS idx_memory_envelope_blocks_evidence ON memory_envelope_blocks(evidence_id);
+    `,
+  },
 ];
 
 /** Public, ordered migration manifest (versions must be contiguous). */
@@ -375,6 +433,65 @@ export interface EvidenceRow {
   readonly source_trust: string;
   readonly sensitivity: string;
   readonly retention_status: string;
+  readonly created_at: string;
+}
+
+/** Scope-local source identity shared by snapshot dedupe, versioning and stale updates. */
+export interface EnvelopeSourceKey {
+  readonly scopeType: string;
+  readonly scopeId: string;
+  readonly sourceKind: string;
+  readonly sourceId: string;
+}
+
+/** Full snapshot identity used to find a reusable active envelope within one scope. */
+export interface EnvelopeSnapshotKey extends EnvelopeSourceKey {
+  readonly sourceLocator: string;
+  readonly sourceHash: string;
+}
+
+export interface EnvelopeRow {
+  readonly id: string;
+  readonly schema_version: number;
+  readonly source_kind: string;
+  readonly source_id: string;
+  readonly source_locator: string;
+  readonly source_hash: string;
+  readonly previous_envelope_id: string | null;
+  readonly recorded_at: string;
+  readonly occurred_at: string | null;
+  readonly valid_from: string | null;
+  readonly valid_to: string | null;
+  readonly source_trust: string;
+  readonly sensitivity: string;
+  readonly scope_type: string;
+  readonly scope_id: string;
+  readonly retention_status: string;
+  readonly stale: number;
+  readonly stale_reason: string | null;
+  readonly completeness: string;
+  readonly flags_json: string;
+  readonly derivation_json: string;
+  readonly truncated: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface EnvelopeBlockRow {
+  readonly id: string;
+  readonly envelope_id: string;
+  readonly ordinal: number;
+  readonly content: string;
+  readonly content_hash: string;
+  readonly locator: string;
+  readonly language: string | null;
+  readonly occurred_at: string | null;
+  readonly valid_from: string | null;
+  readonly valid_to: string | null;
+  readonly source_trust: string;
+  readonly truncated: number;
+  readonly retention_status: string;
+  readonly evidence_id: string;
   readonly created_at: string;
 }
 
@@ -895,6 +1012,125 @@ export class MemoryLedger {
     return this.db.prepare('SELECT * FROM evidence WHERE id = ?').get(id) as EvidenceRow | undefined;
   }
 
+  insertEnvelope(row: EnvelopeRow): void {
+    this.db.prepare(`
+      INSERT INTO memory_envelopes(
+        id, schema_version, source_kind, source_id, source_locator, source_hash, previous_envelope_id,
+        recorded_at, occurred_at, valid_from, valid_to, source_trust, sensitivity, scope_type, scope_id,
+        retention_status, stale, stale_reason, completeness, flags_json, derivation_json, truncated, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.id, row.schema_version, row.source_kind, row.source_id, row.source_locator, row.source_hash, row.previous_envelope_id,
+      row.recorded_at, row.occurred_at, row.valid_from, row.valid_to, row.source_trust, row.sensitivity, row.scope_type, row.scope_id,
+      row.retention_status, row.stale, row.stale_reason, row.completeness, row.flags_json, row.derivation_json, row.truncated,
+      row.created_at, row.updated_at,
+    );
+  }
+
+  getEnvelope(id: string): EnvelopeRow | undefined {
+    return this.db.prepare('SELECT * FROM memory_envelopes WHERE id = ?').get(id) as EnvelopeRow | undefined;
+  }
+
+  findActiveEnvelopeBySnapshot(filter: EnvelopeSnapshotKey): EnvelopeRow | undefined {
+    return this.db.prepare(`
+      SELECT * FROM memory_envelopes
+      WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ? AND source_locator = ? AND source_hash = ?
+        AND stale = 0 AND retention_status = 'active'
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(
+      filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId, filter.sourceLocator, filter.sourceHash,
+    ) as EnvelopeRow | undefined;
+  }
+
+  getLatestEnvelopeForSource(filter: EnvelopeSourceKey): EnvelopeRow | undefined {
+    return this.db.prepare(`
+      SELECT * FROM memory_envelopes
+      WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ?
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId) as EnvelopeRow | undefined;
+  }
+
+  markSourceEnvelopesStale(filter: EnvelopeSourceKey, reason: string, updatedAt: string): number {
+    const result = this.db.prepare(`
+      UPDATE memory_envelopes SET stale = 1, stale_reason = ?, updated_at = ?
+      WHERE scope_type = ? AND scope_id = ? AND source_kind = ? AND source_id = ? AND stale = 0
+    `).run(reason, updatedAt, filter.scopeType, filter.scopeId, filter.sourceKind, filter.sourceId);
+    return Number(result.changes);
+  }
+
+  markEnvelopeStale(id: string, reason: string, updatedAt: string): boolean {
+    const result = this.db.prepare(
+      'UPDATE memory_envelopes SET stale = 1, stale_reason = ?, updated_at = ? WHERE id = ? AND stale = 0',
+    ).run(reason, updatedAt, id);
+    return Number(result.changes) > 0;
+  }
+
+  listEnvelopes(filter: {
+    readonly scopeKeys: ReadonlySet<string>;
+    readonly sourceId?: string | undefined;
+    readonly sourceKind?: string | undefined;
+    readonly limit: number;
+  }): EnvelopeRow[] {
+    if (filter.scopeKeys.size === 0) return [];
+    const params: unknown[] = [];
+    const scopeClauses: string[] = [];
+    for (const key of filter.scopeKeys) {
+      const separator = key.indexOf(':');
+      if (separator <= 0) continue;
+      scopeClauses.push('(scope_type = ? AND scope_id = ?)');
+      params.push(key.slice(0, separator), key.slice(separator + 1));
+    }
+    if (scopeClauses.length === 0) return [];
+    const clauses: string[] = [`(${scopeClauses.join(' OR ')})`];
+    if (filter.sourceId !== undefined) {
+      clauses.push('source_id = ?');
+      params.push(filter.sourceId);
+    }
+    if (filter.sourceKind !== undefined) {
+      clauses.push('source_kind = ?');
+      params.push(filter.sourceKind);
+    }
+    params.push(filter.limit);
+    return this.db.prepare(`
+      SELECT * FROM memory_envelopes WHERE ${clauses.join(' AND ')}
+      ORDER BY created_at DESC, rowid DESC LIMIT ?
+    `).all(...params) as unknown as EnvelopeRow[];
+  }
+
+  insertEnvelopeBlock(row: EnvelopeBlockRow): void {
+    this.db.prepare(`
+      INSERT INTO memory_envelope_blocks(
+        id, envelope_id, ordinal, content, content_hash, locator, language, occurred_at, valid_from, valid_to,
+        source_trust, truncated, retention_status, evidence_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.id, row.envelope_id, row.ordinal, row.content, row.content_hash, row.locator, row.language, row.occurred_at,
+      row.valid_from, row.valid_to, row.source_trust, row.truncated, row.retention_status, row.evidence_id, row.created_at,
+    );
+  }
+
+  listEnvelopeBlocks(envelopeId: string): EnvelopeBlockRow[] {
+    return this.db.prepare('SELECT * FROM memory_envelope_blocks WHERE envelope_id = ? ORDER BY ordinal ASC').all(envelopeId) as unknown as EnvelopeBlockRow[];
+  }
+
+  getEnvelopeBlockByEvidence(evidenceId: string): EnvelopeBlockRow | undefined {
+    return this.db.prepare('SELECT * FROM memory_envelope_blocks WHERE evidence_id = ?').get(evidenceId) as EnvelopeBlockRow | undefined;
+  }
+
+  listEnvelopeBlocksByEvidence(evidenceId: string): EnvelopeBlockRow[] {
+    return this.db.prepare('SELECT * FROM memory_envelope_blocks WHERE evidence_id = ? ORDER BY envelope_id ASC, ordinal ASC').all(evidenceId) as unknown as EnvelopeBlockRow[];
+  }
+
+  deleteEnvelopeBlock(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM memory_envelope_blocks WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
+  deleteEnvelope(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM memory_envelopes WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
   insertCommitment(row: CommitmentRow): void {
     this.db.prepare(`
       INSERT INTO commitments(
@@ -959,6 +1195,27 @@ export class MemoryLedger {
 
   expireEvidenceExcerpt(id: string): void {
     this.db.prepare("UPDATE evidence SET excerpt = '', retention_status = 'expired' WHERE id = ?").run(id);
+  }
+
+  listActiveEnvelopes(): EnvelopeRow[] {
+    return this.db.prepare(
+      "SELECT * FROM memory_envelopes WHERE retention_status = 'active' ORDER BY created_at ASC, rowid ASC",
+    ).all() as unknown as EnvelopeRow[];
+  }
+
+  /** Clear one block's content and mark it expired; metadata, hash, locator and evidence link survive. */
+  expireEnvelopeBlockContent(id: string): boolean {
+    const result = this.db.prepare(
+      "UPDATE memory_envelope_blocks SET content = '', retention_status = 'expired' WHERE id = ? AND (retention_status <> 'expired' OR content <> '')",
+    ).run(id);
+    return Number(result.changes) > 0;
+  }
+
+  expireEnvelope(id: string, updatedAt: string): boolean {
+    const result = this.db.prepare(
+      "UPDATE memory_envelopes SET retention_status = 'expired', updated_at = ? WHERE id = ? AND retention_status = 'active'",
+    ).run(updatedAt, id);
+    return Number(result.changes) > 0;
   }
 
   listCommitmentsByEvidence(evidenceId: string): CommitmentRow[] {

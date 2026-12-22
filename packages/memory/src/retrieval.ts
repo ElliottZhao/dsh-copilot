@@ -315,6 +315,15 @@ export class RetrievalIndex {
     };
   }
 
+  /**
+   * Hard-delete helper for envelope evidence removed without a commitment. Only evidence-node
+   * graph edges/relations are affected; there is no commitment id sentinel.
+   */
+  purgeEvidence(evidenceIds: readonly string[]): { graphEdges: number; relations: number; warnings: string[] } {
+    const graph = this.graphIndex.purgeEvidence(evidenceIds);
+    return { graphEdges: graph.edges, relations: graph.relations, warnings: [...graph.warnings] };
+  }
+
   private hardFilter(input: HardFilterInput): { clauses: readonly string[]; params: readonly (string | number)[]; empty: boolean } {
     return buildHardFilterSql(input);
   }
