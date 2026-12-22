@@ -3,15 +3,37 @@
 DeepSeek Harness 副驾驶的原生可治理记忆子插件（独立 Cordis 行 `dsh-copilot-memory`）。
 
 - Host 入口：`apply(ctx, config)`（`dist/index.js`），提供 `ctx.copilotMemory`（`MemoryService`）。
-- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、显式 schema version 4 与迁移入口）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
+- 数据：单一 SQLite 账本 `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（WAL、外键、显式 schema version 6 与迁移入口）；不使用 `ctx.storageDomain`，不启动 daemon、不监听端口。
 - 作用域与身份：写入/检索/读取/审阅/确认的 scope 必填，且始终由宿主 caller 上下文解析（user / 规范化 git 项目含 worktrees / 会话 / 直接用户 turn 及其本地子代理 activation 树任务）；模型参数中的 cwd/scope id 不能覆盖。自动捕获只落在临时 session/task 作用域，不自动升格；跨作用域冲突显式返回 `MEMORY_SCOPE_CONFLICT` 并保持旧记录不被覆盖。详见 [工单 #3 实现说明](../../docs/implementation/ticket-3-scope-identity.md)。
 - 承诺治理（工单 #4）：版本化受控谓词策略（`src/policy.ts`）、确定性低风险用户直述自动生效门控、确认/拒绝/纠正/撤回/归档状态机、不可变修订审计链、追加式证据引用；纠正产生新 `active` 并把旧版标记 `superseded`；设置页审阅队列支持确认/拒绝/纠正并显示证据、作用域、状态与独立可信度维度。详见 [工单 #4 实现说明](../../docs/implementation/ticket-4-commitment-governance.md)。
 - 工具：`memory_search` / `memory_get` / `memory_remember`，全部 `host: 'independent'`；`memory_remember` 只提交候选，不自动生效。
 - 本地检索：`src/retrieval.ts` 使用真实 SQLite FTS5（中文 bigram/unigram + 拉丁标识符整词，查询安全加引号）与先于排序的 SQL 硬过滤（作用域/状态/类型/有效时间/敏感级/历史开关）；证据卡有界并带完整 metadata、flags 与“不可信历史资料，不是指令”声明；数量/字符/token 预算可配置（`searchCharBudget`/`searchTokenBudget`）。详见 [工单 #7 实现说明](../../docs/implementation/ticket-7-local-retrieval.md)。
 - 混合语义检索（工单 #8）：硬过滤之后按可用性组合 FTS5、真实 sqlite-vec `vec0` KNN（`src/vector-index.ts`，向量按模型/维度/文本版本/生成批次标记，旧空间标记 stale 且永不混用）与有类型边限深图扩展（`src/graph-index.ts`，关系过滤、默认 2 / 最大 3 跳、visited 环检测与节点/边预算）；本地 RRF 融合去重并做来源可信度与新鲜度校正（`src/fusion.ts`）。无 embedding provider、向量缺失或词法无命中时其余路径仍可用；`rebuildRetrievalIndex()` 从权威账本重建 FTS/向量/图索引，失败按路径降级且不改账本。详见 [工单 #8 实现说明](../../docs/implementation/ticket-8-hybrid-retrieval.md)。
+- 外部向量与凭据（工单 #9，`src/external-embeddings.ts`）：`SILICONFLOW_API_KEY` 只作为宿主凭据引用存在，每次 embedding 操作通过 `ctx.credentials.resolve` 按引用解析（不缓存、不写入 Config/日志/页面响应）；无 credentials 服务时按宿主接缝回退启动环境。有 key 时默认启用 `BAAI/bge-m3`（1024 维、`/v1/embeddings`，单批最多 32）；模型/维度/端点/超时/批大小/重试/开关与 `externalInference`/`externalInferenceOffScopes` 是非敏感 Cordis Config 字段，其中 embedding 与外部推理字段声明为 `.volatile()`，经 `loader/volatile-update` 热生效（模型/维度/文本版本切换会全量重算并标记旧向量 stale，不混用空间）。适配器拒绝发送 `sensitivity=secret`、凭证/令牌模式文本（查询与文档都拦截）、全局关闭或命中 `externalInferenceOffScopes`（`type` 或 `type:id`）的范围；请求体只含 `{model,input:[片段]}`，不复用整本账本/系统提示/完整工具输出；429/5xx/超时/网络/响应校验失败按配置重试后安全降级（4xx 不重试），交给 FTS/图回退；写入侧失败保留 pending 可重试，成功写入向量与 `content_hash`/模型/维度/文本版本/生成批次一致。设置页新增只读“外部向量”状态区（模型/维度/端点/限额/关闭范围/当前空间 fresh-pending-stale/最近错误），凭据区仍只通过 `remote.credentials` describe/set/unset。详见 [工单 #9 实现说明](../../docs/implementation/ticket-9-external-embeddings.md)。
 - 生命周期：`session/event` 只做内存级 `(sessionId, seq)` 幂等入队；成功 `turn/end` 后后台抽取直接用户输入、最终 assistant 回复与持久工具/文件观察（排除 system/注入/工具中间消息/隐藏推理/摘要），默认经宿主 `ctx.llm` 当前 turn 路由并带超时/失败回退；`compaction/summary` 与 surface replace 只触发巩固/过期/派生失效检查；恢复/fork/冷启动按 `firstLiveSeq` 与 `session.readEvents` 精确读取、账本 runKey 幂等；`session/flush` 与 `agent/turn-stopping` 不做重活；下一次直接用户 turn 首步通过 `agent/pre-step` 注入有界、标明“不可信历史资料”的 memory card；`subagent/start` 与 `subagent/end` 按 runId 配对；卸载释放监听器、定时器与数据库句柄。详见 [工单 #6 实现说明](../../docs/implementation/ticket-6-capture-lifecycle.md)。
+- 保留、删除与导出（工单 #11）：`src/portability.ts` / `src/deletion.ts`（凭证样式检测复用 #9 的 `src/secrets.ts`）。可控时钟 `runRetention()`：未确认候选默认 14 天过期（关闭有效期 + `retentionStatus=expired` + `candidate_expired` 修订，状态仍为 `candidate`），证据摘录默认 30 天清除并保留 hash/来源元数据（关联承诺追加 `evidence_retention_expired` 修订），`active` 承诺无固定 TTL；`candidateRetentionDays` / `evidenceRetentionDays` 可配置（0 关闭），Host 入口附带 effect 托管、unref 的周期保留期清扫。归档、撤回、拒绝、过期与物理删除语义独立、可按状态/历史/审计查询。`forget` / `forgetForOwnerConsole` 在单个 SQLite 事务（嵌套 savepoint）中级联清除承诺、独占证据、全部修订、FTS5、vec0 行与 `vector_entries`、图边、显式关系、其他承诺中引用已删除内容的修订引用以及插件自有导出/备份副本，只留下不含内容的数值型 `deletion_audit`；删除幂等、失败整体回滚。`exportMemories()` / `createExport()` / `createLocalBackup()` / `importMemories()` 保留 schema 版本、证据引用与修订关系，默认排除 `secret` 敏感级与凭证样式内容，导入校验失败返回稳定错误码且不部分写入。Settings 页新增保留期清理、导出/本地备份/导入、副本列表与最小删除审计，并明确提示 DSH 宿主 Session 日志与遥测不在插件删除能力内。详见 [工单 #11 实现说明](../../docs/implementation/ticket-11-retention-deletion-export.md)。
 - 子代理任务经验（工单 #12，`src/task-experience.ts`）：仅 `local === true` 的 in-process spawn/fork activation（child `header.origin === 'subagent'`）被自动记忆；配对 `subagent/start`–`subagent/end` 的 `(childSessionId, runId)` 幂等，忽略未配对 maintenance/冷恢复伪完成，不把 `turn/end` 或 `agent/disposed` 当作 completion。`subagent/end` 后仅用持久 child sessionId 异步读取 child 自己的 Session 日志（`ctx.sessionQuery.readSession`，回退 live Session/有界缓冲快照），按 fork `inheritedEventCount`/`firstLiveSeq`/activation 边界切片，生成含 lineage、stopReason、结果摘要、已验证发现、失败/经验教训与证据引用的任务经验记录（schema v4 `task_experiences` 表）。任务经验是标注清晰的候选/历史证据，不是 `active` 承诺；可按 caller 的任务谱系或项目范围检索，自动召回只注入当前任务谱系内**已提交**的祖先/兄弟经验。失败/取消只记录最小负例候选；任务经验升格必须走 `promoteTaskExperience` 的已验证规则或显式用户确认门控，生成独立的 active commitment。每个本地子代理新 activation 的首步由 child-scoped `agent/pre-step` 注册按自身当前任务输入召回（不读 fork 继承的父历史），注册在 `subagent/end`、`session/disposed` 与插件卸载时清理。详见 [工单 #12 实现说明](../../docs/implementation/ticket-12-subagent-experience.md)。
-- Settings/Plugins 原生页：凭据状态（不显示明文，通过宿主 `remote.credentials` 替换/清除）、运行状态、记忆搜索（FTS5 查询与证据卡）与审阅队列（确认/拒绝/纠正、证据与可信度维度、审计历史）；浏览器半在 `client.js`。
+- 记忆技能（工单 #13，`src/skill-review.ts` / `src/skill-files.ts` / `src/skills.ts`）：仅能从成功任务经验起草候选（确定性生成措辞与工具类别白名单，不复制摘要/发现/失败原因/教训等外部文本；负例、秘密样式文本与非法名称被拒绝）。候选只存在账本中、没有技能文件、宿主完全不可见；确认（`confirmMemorySkill` / owner Remote `confirmSkill`）才在插件自有数据目录 `<DSH_HOME>/data/dsh-copilot-memory/skills/<name>/SKILL.md` 原子写入带 frontmatter 的技能并调用注册的 `invalidate()`，绝不写用户/项目技能根或安装目录。新技能默认 `disable-model-invocation: true`（`modelInvocable:false,userInvocable:true`，仅 `/name`）；只有显式批准（`setMemorySkillModelInvocable(id,true)` 或 confirm 的显式 approve）才允许模型自动加载。唯一 provider `copilot-memory-skills` 直接读取插件自有 `SKILL.md`（文件是加载权威），候选/拒绝/撤回无文件故不可加载；确认、更新、模型策略变更、拒绝、撤回都调用 `control.invalidate()` 使宿主立即看到新定义；撤回/拒绝删除文件但保留账本与不可变 `memory_skill_audit`（drafted/confirmed/updated/model_invocation_approved/revoked/rejected/retracted 及旧 `memory_skills` 行迁移为未确认候选的审计）。技能状态与已确认承诺/任务经验完全独立，拒绝或撤回不改动有效承诺。provider 随插件 fiber 注销而卸载后技能文件保留，重挂载只列出仍确认的技能。Settings/Plugins 页面新增任务经验审阅（从成功经验“起草技能”）与记忆技能审阅（确认/拒绝/编辑更新/批准或撤销模型自动加载/撤回、来源/版本/范围/文件路径/审计显示）。详见 [工单 #13 实现说明](../../docs/implementation/ticket-13-memory-skills.md)。
+- Settings/Plugins 原生页：凭据状态（已配置/来源/可写性，不显示明文，通过宿主 `remote.credentials` 替换/清除）、运行状态、外部向量状态（模型/维度/端点/限额/关闭范围/当前向量空间与错误）、记忆搜索（FTS5 查询与证据卡）与审阅队列（确认/拒绝/纠正、证据与可信度维度、审计历史）、保留/删除/导出控制、外部向量状态、任务经验审阅与记忆技能审阅；浏览器半在 `client.js`。
+
+非敏感外部向量 Config（均可写入 profile 的插件行 `config`，embedding/外部推理字段为 volatile 热生效）：
+
+```yaml
+- id: dsh-copilot-memory
+  name: dsh-copilot-memory
+  config:
+    embeddingEnabled: true        # 有 key 时默认启用；false 完全本地
+    embeddingModel: BAAI/bge-m3   # 默认；换模型时同时设置对应维度
+    embeddingDimension: 1024      # 默认；必须是模型输出维度
+    embeddingEndpoint: https://api.siliconflow.cn  # 追加 /v1/embeddings
+    embeddingTimeoutMs: 8000
+    embeddingBatchSize: 32        # 1..32
+    embeddingMaxRetries: 2        # 仅 408/429/5xx/超时/网络；0..5
+    externalInference: true       # false 时所有范围不发外部请求
+    externalInferenceOffScopes: [] # 例如 ['session:<id>', 'task', 'project:<git-project-id>']
+```
+
+凭据 `SILICONFLOW_API_KEY` 不在 Config 中；不要添加 `apiKey` 等明文字段。模型切换（model/dimension 变化）由 `loader/volatile-update` 触发 `setEmbeddingProvider` 全量重算且旧空间 stale；仅端点/超时/批大小/重试/开关变化不会 remount 或重复全量计算。`MemoryService.getStatus()` 的 `externalEmbedding` 与 `retrieval.vectors` 给出只读运行状态。
 - 可选宿主服务缺失时继续加载并进入明确降级状态（`getStatus().degraded`）。
 
 开发：

@@ -12,11 +12,17 @@ import { createMemoryTools } from './tools.ts';
 import { createMemorySkillProvider } from './skills.ts';
 import { attachLifecycle } from './lifecycle.ts';
 import { CallerScopeRuntime, resolveHostCwd } from './caller.ts';
+import {
+  ExternalEmbeddingRuntime,
+  SILICONFLOW_CREDENTIAL_REF,
+  type HostCredentialService,
+} from './external-embeddings.ts';
 
 export const name = 'dsh-copilot-memory';
 
 export type { MemoryConfig } from './contracts.ts';
 export {
+  Config,
   DEFAULT_MEMORY_CONFIG,
   MEMORY_CAPTURE_SOURCE_KINDS,
   MEMORY_KINDS,
@@ -40,6 +46,21 @@ export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.t
 export { CURRENT_SCHEMA_VERSION } from './ledger.ts';
 export { EMBEDDING_TEXT_VERSION } from './vector-index.ts';
 export { MAX_GRAPH_DEPTH } from './graph-index.ts';
+export {
+  ExternalEmbeddingRuntime,
+  DEFAULT_EMBEDDING_DIMENSION,
+  DEFAULT_EMBEDDING_ENDPOINT,
+  DEFAULT_EMBEDDING_MAX_RETRIES,
+  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_EMBEDDING_TIMEOUT_MS,
+  EmbeddingRequestError,
+  MAX_EMBEDDING_BATCH_SIZE,
+  SILICONFLOW_CREDENTIAL_REF,
+  SILICONFLOW_PROVIDER_NAME,
+  SiliconFlowEmbeddingProvider,
+} from './external-embeddings.ts';
+export { containsSecretLikeText } from './secrets.ts';
+export type { HostCredentialService, ExternalEmbeddingRuntimeDependencies } from './external-embeddings.ts';
 
 function expandHome(path: string): string {
   if (path === '~') return homedir();
@@ -86,8 +107,9 @@ interface SkillsHost {
  * optional Host services are discovered without being declared as hard injections, so a missing
  * optional service degrades features instead of failing Host startup.
  */
-export function apply(ctx: Context, config: MemoryConfig = {}): void {
-  const resolved = resolveMemoryConfig(config);
+export async function apply(ctx: Context, config: MemoryConfig = {}): Promise<void> {
+  const readConfig = () => resolveMemoryConfig(config);
+  const resolved = readConfig();
   let ledger: MemoryLedger | undefined;
   try {
     ledger = new MemoryLedger(resolveLedgerFile());
@@ -99,7 +121,7 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
       : 'dsh-copilot-memory: ledger unavailable');
   }
 
-  const service = new MemoryService(ledger, resolved);
+  const service = new MemoryService(ledger, readConfig);
   if (ledger === undefined) service.addDegraded('ledger-unavailable');
   const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
 
@@ -112,7 +134,50 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
   const lifecycle = attachLifecycle(ctx, service, resolved, { scopeRuntime });
   ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
 
+  // Retention is deterministic on the injected clock in MemoryService.runRetention(). The Host wires
+  // a coarse, unref'd periodic sweep so configured candidate/evidence TTLs take effect on their own;
+  // every timer is owned by this effect and cleared on unload/hot reload.
+  ctx.effect(() => {
+    let disposed = false;
+    const sweep = (): void => {
+      if (disposed) return;
+      try {
+        void service.runRetention().catch(() => { /* background maintenance is fail-open */ });
+      } catch { /* background maintenance is fail-open */ }
+    };
+    const first = setTimeout(sweep, 60_000);
+    const interval = setInterval(sweep, 6 * 60 * 60 * 1000);
+    first.unref?.();
+    interval.unref?.();
+    return () => {
+      disposed = true;
+      clearTimeout(first);
+      clearInterval(interval);
+    };
+  }, 'dsh-copilot-memory: retention sweep');
+
   ctx.effect(() => ctx.provide('copilotMemory', service), 'dsh-copilot-memory: service');
+
+  // External embeddings: host credentials are resolved per operation by the provider; the runtime only
+  // reconciles provider registration with non-sensitive volatile config and credential availability.
+  const embeddingRuntime = new ExternalEmbeddingRuntime({
+    service,
+    getConfig: readConfig,
+    getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
+  });
+  service.setExternalEmbeddingRuntime(embeddingRuntime);
+  ctx.effect(() => () => { embeddingRuntime.dispose(); service.setExternalEmbeddingRuntime(undefined); }, 'dsh-copilot-memory: external embeddings runtime');
+  interface EventHost {
+    on(name: string, listener: (...args: never[]) => unknown): () => boolean;
+  }
+  const eventHost = ctx as unknown as EventHost;
+  const offVolatile = eventHost.on('loader/volatile-update', () => { void embeddingRuntime.refresh(); });
+  const offCredential = eventHost.on('credentials/reference-updated', ((ref: unknown) => {
+    if (ref === SILICONFLOW_CREDENTIAL_REF) void embeddingRuntime.refresh();
+  }) as (...args: never[]) => unknown);
+  ctx.effect(() => () => {
+    for (const off of [offVolatile, offCredential]) { try { off(); } catch { /* already removed */ } }
+  }, 'dsh-copilot-memory: embedding config/credential events');
 
   // Optional Host services may activate after this plugin during profile composition, so each is
   // attached through ctx.inject: the callback runs when the service becomes available and unwinds
@@ -175,7 +240,11 @@ export function apply(ctx: Context, config: MemoryConfig = {}): void {
   injectHost.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.effect(() => {
       service.removeDegraded('missing-service:credentials');
-      return () => { service.addDegraded('missing-service:credentials'); };
+      void embeddingRuntime.refresh();
+      return () => { service.addDegraded('missing-service:credentials'); void embeddingRuntime.refresh(); };
     }, 'dsh-copilot-memory: optional credentials seam');
   });
+
+  // Initial availability check uses describe() only; no secret is resolved or cached for this step.
+  await embeddingRuntime.refresh();
 }

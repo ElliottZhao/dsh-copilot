@@ -353,12 +353,12 @@ test('legacy unconfirmed memory_skills rows migrate into the review queue as can
       );
       INSERT INTO memory_skills(name, description, content, disable_model_invocation, version, created_at, updated_at)
       VALUES ('legacy-release-checklist', 'Legacy checklist from the old primitive.', 'Old body text.', 0, 3, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:01.000Z');
-      PRAGMA user_version = 4;
+      PRAGMA user_version = 5;
     `);
     db.close();
     const skills = makeFakeSkills();
     const mounted = await mountMemory({ tools: makeFakeTools(), skills, credentials: makeFakeCredentials() });
-    assert.equal(mounted.service.getStatus().schemaVersion, 5);
+    assert.equal(mounted.service.getStatus().schemaVersion, 6);
     assert.deepEqual(await skills.list(), [], 'legacy rows were never reviewed, so they are not loadable');
     const records = await mounted.service.listMemorySkillRecords();
     assert.equal(records.length, 1);

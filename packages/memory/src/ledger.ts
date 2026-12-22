@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MemoryKind, MemoryStatus } from './contracts.ts';
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 interface Migration {
   readonly version: number;
@@ -184,6 +184,34 @@ const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 5,
+    sql: `
+      CREATE TABLE deletion_audit (
+        id TEXT PRIMARY KEY,
+        commitment_id TEXT NOT NULL UNIQUE,
+        scope_type TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        reason_code TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        counts_json TEXT NOT NULL
+      );
+      CREATE INDEX idx_deletion_audit_deleted_at ON deletion_audit(deleted_at);
+      CREATE TABLE export_copies (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        schema_version INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        summary_json TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX idx_export_copies_created ON export_copies(created_at);
+    `,
+  },
+  {
+    version: 6,
     sql: `
       CREATE TABLE memory_skill_records (
         id TEXT PRIMARY KEY,
@@ -383,10 +411,35 @@ export interface SkillAuditRow {
   readonly snapshot_json: string;
 }
 
+/** Contentless deletion audit row. Never holds excerpts, reasons or other statement text. */
+export interface DeletionAuditRow {
+  readonly id: string;
+  readonly commitment_id: string;
+  readonly scope_type: string;
+  readonly scope_id: string;
+  readonly actor: string;
+  readonly reason_code: string;
+  readonly outcome: string;
+  readonly deleted_at: string;
+  readonly counts_json: string;
+}
+
+export interface ExportCopyRow {
+  readonly id: string;
+  readonly kind: string;
+  readonly schema_version: number;
+  readonly created_at: string;
+  readonly sha256: string;
+  readonly size: number;
+  readonly summary_json: string;
+  readonly payload_json: string;
+}
+
 export class MemoryLedger {
   readonly file: string;
   private readonly db: DatabaseSync;
   schemaVersion: number;
+  private transactionDepth = 0;
 
   constructor(file: string) {
     this.file = file;
@@ -433,7 +486,23 @@ export class MemoryLedger {
   }
 
   transaction<T>(fn: () => T): T {
+    if (this.transactionDepth > 0) {
+      const savepoint = `memory_sp_${this.transactionDepth}`;
+      this.db.exec(`SAVEPOINT ${savepoint}`);
+      this.transactionDepth += 1;
+      try {
+        const result = fn();
+        this.db.exec(`RELEASE ${savepoint}`);
+        return result;
+      } catch (error) {
+        try { this.db.exec(`ROLLBACK TO ${savepoint}`); this.db.exec(`RELEASE ${savepoint}`); } catch { /* already rolled back */ }
+        throw error;
+      } finally {
+        this.transactionDepth -= 1;
+      }
+    }
     this.db.exec('BEGIN IMMEDIATE');
+    this.transactionDepth = 1;
     try {
       const result = fn();
       this.db.exec('COMMIT');
@@ -441,6 +510,8 @@ export class MemoryLedger {
     } catch (error) {
       try { this.db.exec('ROLLBACK'); } catch { /* already rolled back */ }
       throw error;
+    } finally {
+      this.transactionDepth = 0;
     }
   }
 
@@ -705,6 +776,57 @@ export class MemoryLedger {
       if (row.status === 'candidate' || row.status === 'active' || row.status === 'rejected' || row.status === 'retracted') counts[row.status] += row.n;
     }
     return counts;
+  }
+
+  // ---- minimal deletion audit (contentless) ----
+
+  insertDeletionAudit(row: DeletionAuditRow): boolean {
+    const result = this.db.prepare(`
+      INSERT OR IGNORE INTO deletion_audit(
+        id, commitment_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.id, row.commitment_id, row.scope_type, row.scope_id, row.actor, row.reason_code,
+      row.outcome, row.deleted_at, row.counts_json,
+    );
+    return Number(result.changes) > 0;
+  }
+
+  getDeletionAudit(commitmentId: string): DeletionAuditRow | undefined {
+    return this.db.prepare('SELECT * FROM deletion_audit WHERE commitment_id = ?').get(commitmentId) as DeletionAuditRow | undefined;
+  }
+
+  listDeletionAudit(limit: number): DeletionAuditRow[] {
+    return this.db.prepare('SELECT * FROM deletion_audit ORDER BY deleted_at DESC, id ASC LIMIT ?').all(limit) as unknown as DeletionAuditRow[];
+  }
+
+  // ---- plugin-owned export / backup copies ----
+
+  insertExportCopy(row: ExportCopyRow): void {
+    this.db.prepare(`
+      INSERT INTO export_copies(id, kind, schema_version, created_at, sha256, size, summary_json, payload_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(row.id, row.kind, row.schema_version, row.created_at, row.sha256, row.size, row.summary_json, row.payload_json);
+  }
+
+  getExportCopy(id: string): ExportCopyRow | undefined {
+    return this.db.prepare('SELECT * FROM export_copies WHERE id = ?').get(id) as ExportCopyRow | undefined;
+  }
+
+  listExportCopies(): ExportCopyRow[] {
+    return this.db.prepare('SELECT * FROM export_copies ORDER BY created_at DESC, id ASC').all() as unknown as ExportCopyRow[];
+  }
+
+  updateExportCopy(id: string, sha256: string, size: number, summaryJson: string, payloadJson: string): boolean {
+    const result = this.db.prepare(`
+      UPDATE export_copies SET sha256 = ?, size = ?, summary_json = ?, payload_json = ? WHERE id = ?
+    `).run(sha256, size, summaryJson, payloadJson, id);
+    return Number(result.changes) > 0;
+  }
+
+  deleteExportCopy(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM export_copies WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
   }
 }
 
