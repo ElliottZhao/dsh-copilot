@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "kind": "dsh-copilot-memory-real-host-memory-get-probe",
-  "productRevision": "aa6f1fb",
+  "productRevision": "b94bdb9",
   "status": "completed",
   "exitCode": 0,
-  "durationMs": 7619,
+  "durationMs": 6032,
   "newSessionLogs": 1,
   "sessionsParsed": 1,
   "memoryGetCalls": 1,

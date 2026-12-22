@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 2,
+  "kind": "dsh-copilot-memory-real-host-eval",
+  "status": "completed",
+  "blocker": null,
+  "environment": {
+    "dshAvailable": true,
+    "dshVersion": "0.3.0-rc.4",
+    "nodeVersion": "v26.14.0",
+    "platform": "win32",
+    "credentialEnv": "MAGPIE_GATEWAY_KEY",
+    "credentialConfigured": true,
+    "isolatedHomeRequired": true,
+    "buildPresent": true
+  },
+  "model": {
+    "provider": "magpie",
+    "model": "auto/deepseek-v4.1-flash",
+    "credentialEnv": "MAGPIE_GATEWAY_KEY"
+  },
+  "profilePatch": "provided (not copied into reports)",
+  "parameters": {
+    "trials": 1,
+    "tasks": 1,
+    "arms": 2,
+    "plannedRuns": 2
+  },
+  "tasks": [
+    {
+      "id": "real-task-pagination",
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [],
+      "resourceConstraints": null
+    },
+    {
+      "id": "real-task-duration",
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [],
+      "resourceConstraints": null
+    },
+    {
+      "id": "real-task-sliding-max",
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [
+        "--max-old-space-size=96"
+      ],
+      "resourceConstraints": {
+        "heapLimitMb": 96,
+        "timeLimitMs": 2000,
+        "scale": "200000 values, width 50000"
+      }
+    },
+    {
+      "id": "real-task-merge-intervals",
+      "seedMemories": 1,
+      "hiddenTestNodeArgs": [
+        "--max-old-space-size=128"
+      ],
+      "resourceConstraints": {
+        "heapLimitMb": 128,
+        "timeLimitMs": 2000,
+        "scale": "100000 random intervals"
+      }
+    }
+  ],
+  "arms": [
+    "baseline",
+    "memory"
+  ],
+  "limitations": [
+    "Preflight does not call a model. --probe or --run performs real network model calls.",
+    "Real comparison requires a fresh isolated --home (or temp dir) and MAGPIE_GATEWAY_KEY in the launching environment.",
+    "Transcripts are never written to reports; only task ids, arm labels, trial numbers, categories, booleans and numeric timings/counters are retained.",
+    "Each trial uses a fresh task repository; trials and arms share the same isolated DSH_HOME and model gateway.",
+    "Recall evidence is a content-free session-log observation of user/message source kind copilot-memory/form recall; it does not prove the model used the memory.",
+    "Reports give per-trial records and per task/arm aggregates with Wilson 95% intervals. The fixed-task sample is small and does not establish a general net benefit."
+  ],
+  "trials": 1,
+  "taskIds": [
+    "real-task-pagination"
+  ],
+  "results": [
+    {
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "trial": 1,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 21154,
+      "hiddenTestPassed": false,
+      "recall": {
+        "sessionLogsScanned": 1,
+        "matchedSessionLogs": 1,
+        "userMessages": 3,
+        "recallInjected": false,
+        "recallMessageCount": 0,
+        "sessionLogErrors": 0
+      }
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "trial": 1,
+      "category": "completed",
+      "exitCode": 0,
+      "durationMs": 21148,
+      "hiddenTestPassed": true,
+      "recall": {
+        "sessionLogsScanned": 2,
+        "matchedSessionLogs": 1,
+        "userMessages": 4,
+        "recallInjected": true,
+        "recallMessageCount": 1,
+        "sessionLogErrors": 0
+      }
+    }
+  ],
+  "armAggregates": [
+    {
+      "taskId": "real-task-pagination",
+      "arm": "baseline",
+      "trials": 1,
+      "evaluated": 1,
+      "passed": 0,
+      "failed": 1,
+      "passRate": 0,
+      "passRateWilson95": {
+        "low": 0,
+        "high": 0.7935
+      },
+      "categoryCounts": {
+        "completed": 1
+      },
+      "durationMs": {
+        "samples": 1,
+        "totalMs": 21154,
+        "minMs": 21154,
+        "p50Ms": 21154,
+        "meanMs": 21154,
+        "maxMs": 21154
+      },
+      "recallInjectedRuns": 0,
+      "recallMessageCount": 0
+    },
+    {
+      "taskId": "real-task-pagination",
+      "arm": "memory",
+      "trials": 1,
+      "evaluated": 1,
+      "passed": 1,
+      "failed": 0,
+      "passRate": 1,
+      "passRateWilson95": {
+        "low": 0.2065,
+        "high": 1
+      },
+      "categoryCounts": {
+        "completed": 1
+      },
+      "durationMs": {
+        "samples": 1,
+        "totalMs": 21148,
+        "minMs": 21148,
+        "p50Ms": 21148,
+        "meanMs": 21148,
+        "maxMs": 21148
+      },
+      "recallInjectedRuns": 1,
+      "recallMessageCount": 1
+    }
+  ],
+  "comparisons": [
+    {
+      "taskId": "real-task-pagination",
+      "trials": {
+        "baseline": 1,
+        "memory": 1
+      },
+      "baselinePassed": 0,
+      "memoryPassed": 1,
+      "baselineEvaluated": 1,
+      "memoryEvaluated": 1,
+      "baselinePassRate": 0,
+      "memoryPassRate": 1,
+      "passDelta": 1,
+      "passRateDelta": 1,
+      "baseline": {
+        "taskId": "real-task-pagination",
+        "arm": "baseline",
+        "trials": 1,
+        "evaluated": 1,
+        "passed": 0,
+        "failed": 1,
+        "passRate": 0,
+        "passRateWilson95": {
+          "low": 0,
+          "high": 0.7935
+        },
+        "categoryCounts": {
+          "completed": 1
+        },
+        "durationMs": {
+          "samples": 1,
+          "totalMs": 21154,
+          "minMs": 21154,
+          "p50Ms": 21154,
+          "meanMs": 21154,
+          "maxMs": 21154
+        },
+        "recallInjectedRuns": 0,
+        "recallMessageCount": 0
+      },
+      "memory": {
+        "taskId": "real-task-pagination",
+        "arm": "memory",
+        "trials": 1,
+        "evaluated": 1,
+        "passed": 1,
+        "failed": 0,
+        "passRate": 1,
+        "passRateWilson95": {
+          "low": 0.2065,
+          "high": 1
+        },
+        "categoryCounts": {
+          "completed": 1
+        },
+        "durationMs": {
+          "samples": 1,
+          "totalMs": 21148,
+          "minMs": 21148,
+          "p50Ms": 21148,
+          "meanMs": 21148,
+          "maxMs": 21148
+        },
+        "recallInjectedRuns": 1,
+        "recallMessageCount": 1
+      }
+    }
+  ],
+  "summary": {
+    "memoryPassed": 1,
+    "baselinePassed": 0,
+    "memoryTrials": 1,
+    "baselineTrials": 1,
+    "memoryEvaluated": 1,
+    "baselineEvaluated": 1,
+    "memoryPassRate": 1,
+    "baselinePassRate": 0,
+    "memoryDurationMs": 21148,
+    "baselineDurationMs": 21154,
+    "passDelta": 1,
+    "passRateDelta": 1,
+    "meanDurationDeltaMs": -6,
+    "durationDeltaMs": -6,
+    "taskOutcomes": {
+      "memoryHigher": 1,
+      "memoryLower": 0,
+      "tied": 0
+    },
+    "recall": {
+      "memoryInjectedRuns": 1,
+      "memoryTrials": 1,
+      "baselineInjectedRuns": 0,
+      "baselineTrials": 1
+    },
+    "conclusion": "observed-pass-advantage-in-sample",
+    "generalNetBenefitEstablished": false,
+    "claimScope": "sample-only comparison of fixed tasks, one model/provider and a small number of trials; not a general net-benefit claim",
+    "sampleSize": {
+      "tasks": 1,
+      "arms": 2,
+      "trialsPerTaskArm": 1,
+      "plannedRecords": 2,
+      "recordedResults": 2
+    },
+    "uncertainty": {
+      "unit": "task-trial runs; repeated trials reuse the same fixed tasks and model and are not an iid generalization sample",
+      "method": "Wilson score interval per arm (95%) on hidden-test pass counts",
+      "perArmWilson95": {
+        "baseline": {
+          "low": 0,
+          "high": 0.7935
+        },
+        "memory": {
+          "low": 0.2065,
+          "high": 1
+        }
+      },
+      "interpretation": "Small sample and overlapping intervals: descriptive only. Durations are wall-clock single-run samples and are noisy."
+    }
+  },
+  "privacy": {
+    "contentFree": true,
+    "checked": 24
+  }
+}
