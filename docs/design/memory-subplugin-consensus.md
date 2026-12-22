@@ -1,10 +1,10 @@
 # dsh-copilot-memory 设计共识与共享理解
 
 - 日期：2026-12-22
-- 状态：访谈前沿已清空；设计决策已锁定，尚未进入实现。
+- 状态：访谈前沿已清空；设计决策已锁定（含 2026-12-22 记忆信封补充），尚未进入实现。
 - 背景：[记忆子插件前沿研究](../research/memory-subplugin-frontier.md)
 - 术语：[GLOSSARY.md](../../GLOSSARY.md)
-- ADR 索引：[0001](../adr/0001-native-in-process-memory.md)、[0002](../adr/0002-sqlite-single-file-memory-store.md)、[0003](../adr/0003-scoped-evidence-and-commitment-model.md)、[0004](../adr/0004-external-inference-and-credentials.md)、[0005](../adr/0005-lifecycle-capture-recall-deletion.md)、[0006](../adr/0006-host-skills-and-subagent-experience.md)
+- ADR 索引：[0001](../adr/0001-native-in-process-memory.md)、[0002](../adr/0002-sqlite-single-file-memory-store.md)、[0003](../adr/0003-scoped-evidence-and-commitment-model.md)、[0004](../adr/0004-external-inference-and-credentials.md)、[0005](../adr/0005-lifecycle-capture-recall-deletion.md)、[0006](../adr/0006-host-skills-and-subagent-experience.md)、[0010](../adr/0010-unified-memory-envelope.md)
 
 ## 1. 结论
 
@@ -107,6 +107,8 @@ agent/pre-step（主/子代理首步）──► 有界召回 ◄── 混合�
 
 Q33 的 SQLite 单库多模原型已于 2026-12-22 通过机械验证（见 [原型说明](../../packages/memory/prototype/sqlite-multimodal/PROTOTYPE-README.md) 与已更新的 [ADR-0002](../adr/0002-sqlite-single-file-memory-store.md)）。下一步先做 **DSH Plugin Manager 干净安装/工具可见性/技能 provider/凭据设置页** 的最小原生骨架验证，然后按 P0 实现“证据账本 + 承诺候选/审阅 + 混合检索 + 删除闭环 + 原生设置页”的最小记忆闭环；真实 1024 维 BGE、中文分词、并发/锁与 Q23 预算标定在对应 P1/P0 原型中验证。
 
+实现时需同时纳入统一记忆信封输入契约（[ADR-0010](../adr/0010-unified-memory-envelope.md)）：先落地 Memory Envelope schema/校验、Session Log 适配器与显式 ingest 入口，其他来源采集器分阶段接入；本设计补充尚未实现，也未下载任何模型或运行推理。
+
 ## 7. 问答追踪
 
 | 访谈问题 | 主题 | 落点 |
@@ -121,3 +123,16 @@ Q33 的 SQLite 单库多模原型已于 2026-12-22 通过机械验证（见 [原
 | Q18–Q20 | 对象范围、自动修订策略、作用域身份 | ADR-0003 |
 | Q26、Q29–Q31 | 子代理召回、任务经验、记忆技能、外部代理边界 | ADR-0006 |
 | Q32 | 静态保护与备份 | ADR-0003 |
+
+## 8. 补充决策：统一记忆信封（E1–E10，2026-12-22 续）
+
+记忆输入从“仅会话事件自动捕获”扩展为统一的来源摄取契约，详见 [ADR-0010](../adr/0010-unified-memory-envelope.md)。
+
+- **术语**：新增 **记忆信封（Memory Envelope）** 并写入 [GLOSSARY.md](../../GLOSSARY.md)；不新增 Transcript 术语，会话记录继续使用 **会话日志（Session Log）**，音视频转写归 **派生媒体证据**。
+- **职责**：信封 = 来源级、不可变、带 `schemaVersion` 的输入容器（内含规范化 chunk 与可回源 locator）；不是证据、承诺或技能；经摄取可产生 0..N 条 **证据**。
+- **统一与差异**：所有信封进入同一摄取、索引、抽取、巩固、去重、冲突、召回与删除管线；但来源类型、来源信任、派生链、敏感度、作用域与保留策略不统一。外部来源默认只作证据/候选，不自动 active 或生成技能；会话中用户明确陈述按既有规则。
+- **内容边界**：只保存有界规范化块/摘录、来源 locator 与派生链；不复制完整原始文件、整份会话日志或整段媒体；大二进制不进入 memory SQLite；原件留在来源所有者处，凭 locator 回查。
+- **摄入与作用域**：自动捕获仍仅来自 Session Log；网页、本地文件、音频、视频需显式入口（`memory_ingest`/来源适配器/桥接），默认落当前 task/session，升格 project/user 需明确条件或用户确认。信封契约纳入 memory v1 并覆盖五类 `sourceKind`，专用来源采集器分阶段实现。
+- **归属与桥接**：memory 拥有信封 schema、版本、校验与存储；媒体、文件、网页仅是来源适配器。媒体上下文仍拥有媒体证据，桥接以引用、时间区间与哈希转换，避免复制真相或双写。
+- **去重与佐证**：内容哈希 + 来源定位用于去重/复用；不同来源对同一事实的支持保留为多条独立证据/佐证，不因文本相似合并来源或降低可信度；冲突保留争议并沿用既有作用域/信任/时间规则；外部内容按不可信数据防范提示注入。
+- **保留与删除**：信封/摘录沿用证据保留策略（默认约 30 天可配置；active 承诺/已审技能不依赖信封永久存在）；删除 memory 只清除插件自有信封、证据摘录、索引与缓存，不删除 Session Log、原文件、媒体原件或外部网页，界面/记录需说明边界；来源变更后将信封标 stale，重新抓取产生新版本，不改写旧快照。
