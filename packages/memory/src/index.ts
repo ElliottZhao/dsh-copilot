@@ -19,6 +19,8 @@ import {
   type HostCredentialService,
 } from './external-embeddings.ts';
 import { ExternalRerankRuntime } from './external-rerank.ts';
+import { ExternalDecisionModelRuntime } from './decision-model.ts';
+import type { ExternalProviderCostSink } from './external-request.ts';
 
 /** Optional process-local runtime dependencies supplied by deterministic evaluation/tests. */
 export interface MemoryRuntimeOptions {
@@ -42,6 +44,17 @@ export {
   MEMORY_KINDS,
   MEMORY_NOTICE,
   MEMORY_STATUSES,
+  DEFAULT_DECISION_CACHE_MAX_ENTRIES,
+  DEFAULT_DECISION_ENDPOINT,
+  DEFAULT_DECISION_MAX_CALLS_PER_TASK,
+  DEFAULT_DECISION_MAX_QUESTIONS,
+  DEFAULT_DECISION_MAX_RETRIES,
+  DEFAULT_DECISION_MAX_STATE_CHARS,
+  DEFAULT_DECISION_MAX_TOKENS_PER_TASK,
+  DEFAULT_DECISION_MODEL,
+  DEFAULT_DECISION_MODEL_PROVIDER,
+  DEFAULT_DECISION_TIMEOUT_MS,
+  SYSTEMONE_PROVIDER_NAME,
   MemoryError,
   TASK_EXPERIENCE_LABEL,
   TASK_EXPERIENCE_NOTICE,
@@ -51,6 +64,8 @@ export {
 export type * from './contracts.ts';
 export * from './record-contracts.ts';
 export * from './evaluation-contracts.ts';
+export * from './decision-contracts.ts';
+export * from './decision-model.ts';
 export * from './recall-credit-contracts.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
@@ -272,6 +287,16 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
 
   ctx.effect(() => ctx.provide('copilotMemory', service), 'dsh-copilot-memory: service');
 
+  const recordExternalProviderCost: ExternalProviderCostSink = (event) => {
+    try {
+      service.recordInferenceCost({
+        purpose: event.purpose, provider: event.provider, model: event.model,
+        inputTokens: event.inputTokens, outputTokens: event.outputTokens, totalTokens: event.totalTokens,
+        latencyMs: event.latencyMs, outcome: event.outcome, errorCode: event.errorCode,
+      });
+    } catch { /* content-free cost persistence is fail-open */ }
+  };
+
   // External embeddings: host credentials are resolved per operation by the provider; the runtime only
   // reconciles provider registration with non-sensitive volatile config and credential availability.
   const embeddingRuntime = new ExternalEmbeddingRuntime({
@@ -279,6 +304,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     getConfig: readConfig,
     getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
     monitor: service.externalInferenceMonitor,
+    onCost: recordExternalProviderCost,
   });
   service.setExternalEmbeddingRuntime(embeddingRuntime);
   ctx.effect(() => () => { embeddingRuntime.dispose(); service.setExternalEmbeddingRuntime(undefined); }, 'dsh-copilot-memory: external embeddings runtime');
@@ -289,9 +315,19 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     getConfig: readConfig,
     getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
     monitor: service.externalInferenceMonitor,
+    onCost: recordExternalProviderCost,
   });
   service.setExternalRerankRuntime(rerankRuntime);
   ctx.effect(() => () => { rerankRuntime.dispose(); service.setExternalRerankRuntime(undefined); }, 'dsh-copilot-memory: external rerank runtime');
+  // Decision-model layer: built-in SystemOne adapter when configured/selected; custom adapters can be
+  // registered through MemoryService.registerDecisionModel() and are never overwritten by the runtime.
+  const decisionRuntime = new ExternalDecisionModelRuntime({
+    service,
+    getConfig: readConfig,
+    getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
+    monitor: service.externalInferenceMonitor,
+  });
+  ctx.effect(() => () => { decisionRuntime.dispose(); service.setDecisionModelProvider(undefined); }, 'dsh-copilot-memory: decision model runtime');
   interface EventHost {
     on(name: string, listener: (...args: never[]) => unknown): () => boolean;
   }
@@ -300,6 +336,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     try { ledger?.setBusyTimeout(readConfig().busyTimeoutMs); } catch { /* config runtime failure is fail-open */ }
     void embeddingRuntime.refresh();
     void rerankRuntime.refresh();
+    void decisionRuntime.refresh();
   };
   const offVolatile = eventHost.on('loader/volatile-update', () => { refreshExternalProviders(); });
   const offCredential = eventHost.on('credentials/reference-updated', ((ref: unknown) => {
@@ -387,4 +424,5 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
   // Initial availability check uses describe() only; no secret is resolved or cached for this step.
   await embeddingRuntime.refresh();
   await rerankRuntime.refresh();
+  await decisionRuntime.refresh();
 }
