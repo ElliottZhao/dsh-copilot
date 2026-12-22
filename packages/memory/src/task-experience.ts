@@ -18,6 +18,7 @@ export interface TaskExperienceBuildInput {
   readonly inheritedEventCount?: number | undefined;
   readonly firstLiveSeq?: number | undefined;
   readonly startBoundarySeq?: number | undefined;
+  readonly endBoundarySeq?: number | undefined;
   readonly previousConsumedSeq?: number | undefined;
   readonly taskId: string;
   readonly projectId?: string | undefined;
@@ -161,8 +162,11 @@ export function buildTaskExperienceDraft(input: TaskExperienceBuildInput): TaskE
   const firstLive = typeof input.firstLiveSeq === 'number' ? input.firstLiveSeq : 0;
   const previous = typeof input.previousConsumedSeq === 'number' ? input.previousConsumedSeq + 1 : 0;
   const start = typeof input.startBoundarySeq === 'number' ? input.startBoundarySeq : 0;
+  const endBoundary = typeof input.endBoundarySeq === 'number' ? input.endBoundarySeq : undefined;
   const minSeq = Math.max(inherited, firstLive, previous, start);
-  const activationEvents = input.events.filter((event) => typeof event.seq === 'number' && event.seq >= minSeq);
+  const activationEvents = input.events.filter((event) => typeof event.seq === 'number'
+    && event.seq >= minSeq
+    && (endBoundary === undefined || event.seq < endBoundary));
   const taskInputs = taskInputEvents(activationEvents);
   const completed = input.stopReason === 'completed';
   const lineage: TaskExperienceLineage = { ...input.lineage, taskId: input.taskId };
