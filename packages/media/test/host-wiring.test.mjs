@@ -7,7 +7,7 @@ import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai
 import * as mediaPlugin from '../dist/index.js';
 import {
   cleanupDir, withEnv, makeTempDir, makeWavFile, makeIds, makeClock, makeFakeTools, makeFakeAttachments, makeFakeLlm,
-  makeFakeProbe, makeFakeHardware, makeAudioAnalyzer, makeShotAnalyzer, makeHeavyAnalyzer, audioProbeResult, videoProbeResult,
+  makeFakeProbe, makeFakeHardware, makeAudioAnalyzer, makeShotAnalyzer, makeHeavyAnalyzer, makeSpeechAnalyzer, audioProbeResult, videoProbeResult,
   makeSessionEvents, makeExec, mountMedia, listSqliteFiles,
 } from '../test-support/harness.mjs';
 
@@ -52,9 +52,9 @@ test('plugin boots without optional host services: ctx.copilotMedia, one SQLite 
     const status = service.getStatus();
     assert.equal(status.contractVersion, 1);
     assert.equal(status.ready, true);
-    assert.equal(status.schemaVersion, 1);
+    assert.equal(status.schemaVersion, 2);
     assert.equal(status.features.toolsRegistered, false);
-    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: false, read: false, inspect: false, heavyAnalysis: false, runtimeManagement: false });
+    assert.deepEqual(status.features, { toolsRegistered: false, open: true, overview: true, search: false, read: true, inspect: false, heavyAnalysis: false, runtimeManagement: false, speech: false });
     for (const reason of ['missing-service:tools', 'missing-service:attachments', 'missing-service:llm']) assert.equal(status.degraded.includes(reason), true, `expected degraded ${reason}`);
     assert.equal(status.storage.singleFile, true);
     assert.equal(status.storage.journalMode, 'wal');
@@ -109,11 +109,12 @@ test('registers exactly the five media tools with supported schemas, writes only
       assert.doesNotThrow(() => assertSupportedJsonSchema(tool.output.schema), `${tool.name} output schema must be in the DSH subset`);
     }
     assert.equal(tools.get('media_open').isConcurrencySafe({}), false);
-    assert.equal(tools.get('media_overview').isConcurrencySafe({}), true);
+    assert.equal(tools.get('media_overview').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_search').isConcurrencySafe({}), true);
-    assert.equal(tools.get('media_read').isConcurrencySafe({}), true);
+    assert.equal(tools.get('media_read').isConcurrencySafe({}), false);
     assert.equal(tools.get('media_inspect').isConcurrencySafe({}), true);
-    for (const name of ['media_search', 'media_read', 'media_inspect']) assert.match(tools.get(name).description, /NOT IMPLEMENTED/);
+    for (const name of ['media_search', 'media_inspect']) assert.match(tools.get(name).description, /NOT IMPLEMENTED/);
+    assert.doesNotMatch(tools.get('media_read').description, /NOT IMPLEMENTED/);
     const status = service.getStatus();
     assert.equal(status.features.toolsRegistered, true);
     assert.deepEqual(status.degraded, []);
@@ -219,10 +220,9 @@ test('host wiring authorizes current-turn user paths/attachments, maps tools to 
     assert.equal(ranged.structural.total, 1);
     assert.deepEqual(ranged.structural.items[0].interval, { startMs: 2000, endMs: 4000 }, 'range filtering selects overlapping evidence without rewriting its observed interval');
     assertToolOutputConforms(overviewTool, ranged);
-    // Search / read / inspect are real registered tools with structured unimplemented results.
+    // Search / inspect remain real registered tools with structured unimplemented results.
     for (const [name, args] of [
       ['media_search', { mediaId: opened.mediaId, query: 'hello' }],
-      ['media_read', { mediaId: opened.mediaId, startMs: 0, endMs: 1000 }],
       ['media_inspect', { mediaId: opened.mediaId, startMs: 0, endMs: 1000, modalities: ['frames'], fps: 1 }],
     ]) {
       const tool = tools.get(name);
@@ -235,6 +235,22 @@ test('host wiring authorizes current-turn user paths/attachments, maps tools to 
       assert.match(renderText(tool, result, args), /not implemented in this build/i);
       assert.deepEqual(mounted.service.getStatus().counts, before);
     }
+    // media_read is implemented: it delivers time-sorted rows and records normalized requested/delivered.
+    const readBefore = mounted.service.getStatus().counts;
+    const readResult = await tools.get('media_read').execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000 }, exec);
+    assert.equal(readResult.ok, true);
+    assert.equal(readResult.tool, 'media_read');
+    assert.ok(readResult.items.length > 0);
+    assert.equal(readResult.items.every((item) => item.evidenceId && typeof item.text === 'string' && item.provenance.id), true);
+    assertToolOutputConforms(tools.get('media_read'), readResult);
+    const readText = renderText(tools.get('media_read'), readResult, { mediaId: opened.mediaId, startMs: 0, endMs: 1000 });
+    for (const item of readResult.items) assert.ok(readText.includes(item.evidenceId));
+    assert.match(readText, /coverage/i);
+    assert.equal(mounted.service.getStatus().counts.requests, readBefore.requests + 1);
+    assert.equal(mounted.service.getStatus().counts.evidence, readBefore.evidence);
+    const readAgain = await tools.get('media_read').execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000 }, exec);
+    assert.equal(readAgain.reused, true);
+    assertToolOutputConforms(tools.get('media_read'), readAgain);
     // Invalid arguments become structured tool errors (never uncaught).
     const invalidUnknown = await openTool.execute({ path: w.wav, extra: true }, exec);
     assert.equal(invalidUnknown.status, 'error');
@@ -346,13 +362,16 @@ test('Settings RPC is read-only: real hardware from the injected probe, model no
     const before = service.getStatus().counts;
     const status = await service.status();
     assert.equal(status.contractVersion, 1);
-    assert.equal(status.schemaVersion, 1);
+    assert.equal(status.schemaVersion, 2);
     assert.equal(status.ready, true);
     assert.equal(status.models.state, 'not_ready');
     assert.equal(status.models.activeModel, null);
     assert.deepEqual(status.models.installedModels, []);
     assert.match(status.models.message, /No verified local speech or vision model/);
     assert.deepEqual(status.capabilities, { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: false, modelDownload: false });
+    assert.equal(status.speech.configured, false);
+    assert.equal(status.speech.analyzerId, null);
+    assert.ok(status.speech.routes.some((route) => route.status === 'not_shipped'));
     assert.ok(status.hardware);
     assert.equal(status.hardware.gpuStatus, 'available');
     assert.equal(status.hardware.gpus[0].name, 'Fake RTX 4060 Laptop GPU');

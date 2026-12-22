@@ -9,6 +9,8 @@ import {
   type MediaDependencies,
   type MediaOpenResult,
   type MediaOverviewResult,
+  type MediaReadResult,
+  type MediaRequestRecord,
   type MediaRuntimeStatus,
   type MediaServiceStatus,
   type MediaUnavailableResult,
@@ -19,6 +21,7 @@ import { createFfprobeProbe } from './probe.ts';
 import { createFfmpegStructuralAnalyzers } from './analyzers.ts';
 import { createSystemHardwareProbe } from './hardware.ts';
 import { authorizationFromExec, createImageCapabilityResolver } from './host.ts';
+import { createManagedSpeechAnalyzer } from './speech.ts';
 
 export const name = 'dsh-copilot-media';
 
@@ -40,6 +43,8 @@ export { createMediaTools } from './tools.ts';
 export type { MediaToolExecContext, MediaToolHost, ToolDefinitionLike } from './tools.ts';
 export { createFfprobeProbe, normalizeFfprobeJson } from './probe.ts';
 export { createFfmpegStructuralAnalyzers } from './analyzers.ts';
+export { buildFfmpegWindowArgs, buildWhisperCppArgs, createManagedSpeechAnalyzer, createWhisperCppSpeechAnalyzer, parseWhisperCppJson, runToolProcess } from './speech.ts';
+export type { ParsedWhisperCpp, ToolProcessOptions, ToolProcessResult, WhisperCppSpeechAnalyzerOptions } from './speech.ts';
 export { createSystemHardwareProbe } from './hardware.ts';
 export { authorizationFromExec, createImageCapabilityResolver, extractPathCandidates } from './host.ts';
 export { CURRENT_MEDIA_SCHEMA_VERSION, MEDIA_SCHEMA_MIGRATIONS } from './store.ts';
@@ -90,6 +95,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     probe: injected.probe ?? createFfprobeProbe(),
     analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
     hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
+    speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
   };
   const service = new MediaService({ dataDir, config: resolvedConfig, dependencies });
 
@@ -135,4 +141,4 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
   });
 }
 
-export type { MediaOpenResult, MediaOverviewResult, MediaRuntimeStatus, MediaServiceStatus, MediaUnavailableResult };
+export type { MediaOpenResult, MediaOverviewResult, MediaReadResult, MediaRequestRecord, MediaRuntimeStatus, MediaServiceStatus, MediaUnavailableResult };

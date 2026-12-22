@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     var en = {
       nav: 'Copilot media',
       title: 'Copilot media',
-      description: 'Local audio/video evidence for the copilot. media_open only authorizes and lightly probes a user-provided source; media_overview shows streams, light structural observations and per-stream coverage. No speech recognition or heavy model runs in this build.',
+      description: 'Local audio/video evidence for the copilot. media_open only authorizes and lightly probes a user-provided source; media_overview shows streams, structural observations, speech coverage and existing transcripts. Local speech runs only on demand for bounded windows; full-media/high-cost analysis needs explicit confirmation.',
       loading: 'Reading read-only runtime status…',
       unavailable: 'The media status service is not available in this profile. No media content is shown.',
       error: 'Could not read the media runtime status.',
@@ -24,9 +24,12 @@ window.__ModuleLoader__.load({
       modelHeading: 'Local model state',
       modelStateLine: 'State: {state}',
       modelNotReady: 'Models not ready',
-      modelNotReadyHint: 'No local speech or vision model is installed or running. Only light probing and structural overview are available.',
+      modelNotReadyHint: 'Model management is not available in this build. Light probing and structural overview work without a model; a configured local speech analyzer may run only on demand.',
       capabilitiesHeading: 'Capabilities in this build',
       capabilitiesLine: 'Available: light probing, structural overview · Not available: speech recognition, semantic search, frame inspection, model download',
+      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows · Not available: semantic search, frame inspection, model download',
+      speechConfiguredLine: 'Local speech analyzer configured: {analyzer} (model {model}). No cloud audio API is used.',
+      speechUnconfiguredLine: 'No local speech analyzer is configured; speech coverage remains unknown.',
       statusLine: 'Contract v{contract} · schema v{schema} · {ready}',
       ready: 'ready',
       degraded: 'degraded',
@@ -36,7 +39,7 @@ window.__ModuleLoader__.load({
     var zh = {
       nav: '副驾驶媒体',
       title: '副驾驶媒体',
-      description: '副驾驶的本地音视频证据能力。media_open 只授权并轻量探测用户给出的来源；media_overview 展示流、轻量结构观测与逐流覆盖。本构建不运行语音识别或重型模型。',
+      description: '副驾驶的本地音视频证据能力。media_open 只授权并轻量探测用户给出的来源；media_overview 展示流、结构观测、语音覆盖与已有转写。本地语音只在需要时对有限窗口运行；整片或高成本分析需要显式确认。',
       loading: '正在读取只读运行时状态…',
       unavailable: '当前 profile 中媒体状态服务不可用。这里不会显示任何媒体内容。',
       error: '无法读取媒体运行时状态。',
@@ -52,9 +55,12 @@ window.__ModuleLoader__.load({
       modelHeading: '本地模型状态',
       modelStateLine: '状态：{state}',
       modelNotReady: '模型尚未就绪',
-      modelNotReadyHint: '尚未安装或运行本地语音/视觉模型。目前只有轻量探测与结构概览可用。',
+      modelNotReadyHint: '本构建尚不提供模型管理。轻量探测与结构概览无需模型；已配置的本地语音分析器只在需要时运行。',
       capabilitiesHeading: '本构建的能力',
       capabilitiesLine: '可用：轻量探测、结构概览 · 不可用：语音识别、语义检索、抽帧查看、模型下载',
+      capabilitiesLineSpeech: '可用：轻量探测、结构概览、对有限窗口按需本地语音转写 · 不可用：语义检索、抽帧查看、模型下载',
+      speechConfiguredLine: '已配置本地语音分析器：{analyzer}（模型 {model}）。不使用云端音频 API。',
+      speechUnconfiguredLine: '未配置本地语音分析器；语音覆盖保持未知。',
       statusLine: '契约 v{contract} · schema v{schema} · {ready}',
       ready: '就绪',
       degraded: '降级',
@@ -204,7 +210,11 @@ window.__ModuleLoader__.load({
           ]));
           children.push(h('section', { key: 'capabilities', style: style.section, 'aria-label': t('capabilitiesHeading'), 'data-media-capabilities': 'true' }, [
             h('h2', { key: 'heading', style: style.heading }, t('capabilitiesHeading')),
-            h('p', { key: 'line', style: style.line }, t('capabilitiesLine')),
+            h('p', { key: 'line', style: style.line }, t(status.capabilities && status.capabilities.speechRecognition === true ? 'capabilitiesLineSpeech' : 'capabilitiesLine')),
+            h('p', { key: 'speech', style: style.hint, 'data-media-speech-config': status.speech && status.speech.configured === true ? 'configured' : 'unconfigured' },
+              status.speech && status.speech.configured === true
+                ? t('speechConfiguredLine', { analyzer: typeof status.speech.analyzerId === 'string' ? status.speech.analyzerId : 'unknown', model: typeof status.speech.model === 'string' ? status.speech.model : 'unknown' })
+                : t('speechUnconfiguredLine')),
             h('p', { key: 'status', style: style.hint, 'data-media-status-line': 'true' }, t('statusLine', {
               contract: status.contractVersion !== undefined ? status.contractVersion : '-',
               schema: status.schemaVersion !== undefined ? status.schemaVersion : '-',

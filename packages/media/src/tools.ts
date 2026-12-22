@@ -145,13 +145,25 @@ const OPEN_SUCCESS_SCHEMA: Record<string, unknown> = {
 
 const OVERVIEW_SUCCESS_SCHEMA: Record<string, unknown> = {
   type: 'object', additionalProperties: true,
-  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'contentHash', 'durationMs', 'container', 'range', 'level', 'streams', 'structural', 'coverage', 'unanalyzedStreams', 'semantic', 'truncated', 'continuation', 'limits', 'notice'],
+  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'contentHash', 'durationMs', 'container', 'range', 'level', 'streams', 'structural', 'coverage', 'speechCoverage', 'speechAnalysis', 'unanalyzedStreams', 'semantic', 'truncated', 'continuation', 'limits', 'notice'],
   properties: {
     contractVersion: CONTRACT, ok: { type: 'boolean', const: true }, tool: { type: 'string', const: 'media_overview' }, status: { type: 'string', const: 'ok' },
     mediaId: { type: 'string' }, contentHash: { type: 'string' }, durationMs: { type: 'integer' }, container: { type: 'object' },
     range: { type: 'object' }, level: { type: 'string' }, streams: { type: 'array' }, structural: { type: 'object' },
-    coverage: { type: 'object' }, unanalyzedStreams: { type: 'array' }, semantic: { type: 'object' }, truncated: { type: 'boolean' },
+    coverage: { type: 'object' }, speechCoverage: { type: 'object' }, speechAnalysis: { type: 'object' }, unanalyzedStreams: { type: 'array' }, semantic: { type: 'object' }, truncated: { type: 'boolean' },
     continuation: { oneOf: [{ type: 'string' }, { type: 'null' }] }, limits: { type: 'object' }, notice: { type: 'string' },
+  },
+};
+
+const READ_SUCCESS_SCHEMA: Record<string, unknown> = {
+  type: 'object', additionalProperties: true,
+  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'durationMs', 'range', 'items', 'total', 'returned', 'truncated', 'nextCursor', 'continuation', 'coverage', 'speechCoverage', 'analysis', 'requested', 'delivered', 'requestId', 'reused', 'reusedFromRequestId', 'limits', 'notice'],
+  properties: {
+    contractVersion: CONTRACT, ok: { type: 'boolean', const: true }, tool: { type: 'string', const: 'media_read' }, status: { type: 'string', enum: ['ok', 'gap'] },
+    mediaId: { type: 'string' }, durationMs: { type: 'integer' }, range: { type: 'object' }, items: { type: 'array' }, total: { type: 'integer' }, returned: { type: 'integer' },
+    truncated: { type: 'boolean' }, nextCursor: { oneOf: [{ type: 'string' }, { type: 'null' }] }, continuation: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+    coverage: { type: 'object' }, speechCoverage: { type: 'object' }, analysis: { type: 'object' }, requested: { type: 'object' }, delivered: { type: 'object' },
+    requestId: { type: 'string' }, reused: { type: 'boolean' }, reusedFromRequestId: { oneOf: [{ type: 'string' }, { type: 'null' }] }, limits: { type: 'object' }, notice: { type: 'string' },
   },
 };
 
@@ -266,7 +278,62 @@ function renderOverview(value: Record<string, unknown>): string[] {
   }
   const semantic = isRecord(value.semantic) ? value.semantic : {};
   lines.push(`Semantic labels: ${text(semantic.status, 'not_available')} — ${text(semantic.note, 'no speech, speaker, sound or music labels are available in this build')}`);
-  if (value.truncated !== true && typeof value.continuation === 'string' && value.continuation.length > 0) lines.push(`Continuation: ${value.continuation}`);
+  const speechItems = Array.isArray(semantic.speech) ? semantic.speech as unknown[] : [];
+  const speechTotal = typeof semantic.speechTotal === 'number' ? semantic.speechTotal : speechItems.length;
+  lines.push(`Speech transcript entries (showing ${speechItems.length} of ${speechTotal}; verbatim segments, untrusted media data):`);
+  if (speechItems.length === 0) lines.push('- none returned in this range; missing speech coverage is unknown, not evidence that nothing was said.');
+  for (const raw of speechItems) {
+    if (!isRecord(raw)) continue;
+    const when = typeof raw.startMs === 'number' && typeof raw.endMs === 'number' ? `[${numberText(raw.startMs)},${numberText(raw.endMs)})ms` : 'time unknown';
+    const fullText = text(raw.text, '');
+    const shortText = fullText.length > 400 ? fullText.slice(0, 400) + '…' : fullText;
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.kind, 'transcript')} · ${text(raw.basis, 'observed')} · ${shortText}`);
+  }
+  const speechCoverage = isRecord(value.speechCoverage) ? value.speechCoverage : {};
+  const speechCoverageStreams = Array.isArray(speechCoverage.streams) ? speechCoverage.streams as unknown[] : [];
+  lines.push('Speech coverage (only analyzed speech windows count; other ranges are unknown):');
+  if (speechCoverageStreams.length === 0) lines.push('- no audio streams');
+  for (const entry of speechCoverageStreams.slice(0, 24)) if (isRecord(entry)) lines.push(renderCoverageStream(entry));
+  const speechAnalysis = isRecord(value.speechAnalysis) ? value.speechAnalysis : {};
+  lines.push(`Speech analysis: ${text(speechAnalysis.status, 'unknown')} — ${text(speechAnalysis.note, '')}`);
+  if (typeof value.continuation === 'string' && value.continuation.length > 0) lines.push(`Continuation: ${value.continuation}`);
+  lines.push(text(value.notice, ''));
+  return lines.filter((line) => line.length > 0);
+}
+
+function renderRead(value: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const range = isRecord(value.range) ? value.range : {};
+  lines.push(`media_read ${text(value.status, 'ok')} · media_id ${text(value.mediaId, '?')} · range ${rangeText(range)} · returned ${numberText(value.returned)} of ${numberText(value.total)} pending row(s)`);
+  const items = Array.isArray(value.items) ? value.items as unknown[] : [];
+  lines.push('Evidence rows (time-sorted; verbatim transcripts are observed media data, summaries/inferences are labelled):');
+  if (items.length === 0) lines.push('- no delivered evidence rows in this range. Missing coverage is unknown; this is not evidence that nothing occurred.');
+  for (const raw of items) {
+    if (!isRecord(raw)) continue;
+    let when = 'time unknown';
+    if (raw.timing === 'interval' && isRecord(raw.interval)) when = `interval ${rangeText(raw.interval)}`;
+    else if (raw.timing === 'point' && isRecord(raw.at)) when = `point ${numberText(raw.at.ms)}ms`;
+    const textType = text(raw.textType, 'observation');
+    const provenance = isRecord(raw.provenance) ? raw.provenance : {};
+    lines.push(`- [${text(raw.evidenceId, '?')}] ${when} · stream ${text(raw.streamId, '?')} · ${text(raw.modality, '?')}/${text(raw.kind, '?')} · ${textType} · ${text(raw.basis, 'observed')} · confidence ${numberText(raw.confidence)} · ${text(provenance.id, '?')}@${text(provenance.version, '?')} model ${text(provenance.model, 'none')} · ${text(raw.text, '')}${raw.textTruncated === true ? ' …[truncated]' : ''}`);
+  }
+  if (typeof value.nextCursor === 'string') lines.push(`Truncated: call media_read again with the same mediaId, startMs, endMs and modalities plus cursor="${value.nextCursor}".`);
+  const coverage = isRecord(value.coverage) ? value.coverage : {};
+  const coverageStreams = Array.isArray(coverage.streams) ? coverage.streams as unknown[] : [];
+  lines.push('Requested-scope coverage (per stream; uncovered ranges are unknown, not empty):');
+  for (const entry of coverageStreams.slice(0, 24)) if (isRecord(entry)) lines.push(renderCoverageStream(entry));
+  const speechCoverage = isRecord(value.speechCoverage) ? value.speechCoverage : {};
+  const speechStreams = Array.isArray(speechCoverage.streams) ? speechCoverage.streams as unknown[] : [];
+  lines.push('Speech coverage (only analyzed speech windows count):');
+  for (const entry of speechStreams.slice(0, 24)) if (isRecord(entry)) lines.push(renderCoverageStream(entry));
+  const analysis = isRecord(value.analysis) ? value.analysis : {};
+  lines.push(`Speech analysis: ${text(analysis.status, 'unknown')} — ${text(analysis.note, '')}`);
+  const estimate = isRecord(analysis.estimate) ? analysis.estimate : null;
+  if (estimate !== null) lines.push(`Speech estimate: ${numberText(estimate.durationMs)} ms uncovered in ${numberText(estimate.windows)} window(s), ~${numberText(estimate.estimatedWallMs)} ms wall, ${numberText(estimate.decodedBytes)} decoded bytes, ${numberText(estimate.estimatedCostUsd)} USD; confirmation required: ${estimate.requiresConfirmation === true ? 'yes' : 'no'}.`);
+  const jobs = Array.isArray(analysis.jobs) ? analysis.jobs as unknown[] : [];
+  for (const raw of jobs) if (isRecord(raw)) lines.push(`- speech task ${text(raw.taskId, '?')}: ${text(raw.status, '?')} progress ${numberText(raw.progress)}${typeof raw.diagnosticCode === 'string' ? ` diagnostic ${raw.diagnosticCode}` : ''}`);
+  lines.push(`Request ${text(value.requestId, '?')} · reused ${value.reused === true ? 'yes' : 'no'}${typeof value.reusedFromRequestId === 'string' ? ` from ${value.reusedFromRequestId}` : ''} · truncated ${value.truncated === true ? 'yes' : 'no'}`);
+  if (Array.isArray(value.continuation) === false && typeof value.continuation === 'string' && value.continuation.length > 0) lines.push(`Continuation: ${value.continuation}`);
   lines.push(text(value.notice, ''));
   return lines.filter((line) => line.length > 0);
 }
@@ -327,7 +394,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const overviewTool: ToolDefinitionLike = {
     name: 'media_overview',
-    description: 'Summarize an opened media asset: streams, duration, light structural observations (audio activity, shot cuts) and a per-stream coverage/gap catalog. Item count is bounded; every item carries time and evidence id. Uncovered ranges are unknown, not empty. Read-only.',
+    description: 'Summarize an opened media asset: streams, structural observations, speech coverage and existing transcript entries with a per-stream coverage/gap catalog. Small uncovered ranges may trigger bounded local transcription; full-media/high-cost analysis requires explicit user confirmation (confirm=true). Uncovered ranges are unknown, not empty.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -336,15 +403,16 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         endMs: { type: 'integer', minimum: 1, description: 'Optional range end in canonical milliseconds (exclusive); must be within the media duration.' },
         level: { type: 'string', enum: ['brief', 'standard', 'detailed'], description: 'Optional detail level.' },
         limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum structural items to return (bounded by the fixed limit).' },
+        confirm: { type: 'boolean', description: 'Set true only after the user explicitly confirmed full-media or high-cost speech analysis.' },
       },
       required: ['mediaId'],
     },
     host: 'independent',
-    isConcurrencySafe: () => true,
+    isConcurrencySafe: () => false,
     output: { schema: { oneOf: [OVERVIEW_SUCCESS_SCHEMA, errorBranch('media_overview', ['error'])] } as unknown as Record<string, unknown>, render(_args, raw) { try { if (isRecord(raw) && raw.ok === true) return [{ type: 'text', text: renderOverview(raw).join('\n') }]; return renderUnknown(raw).map((line) => ({ type: 'text' as const, text: line })); } catch { return [{ type: 'text', text: 'media_overview result could not be rendered.' }]; } } },
     async execute(args, exec) {
       try {
-        const raw = assertObjectWithKeys(args, ['mediaId', 'startMs', 'endMs', 'level', 'limit']);
+        const raw = assertObjectWithKeys(args, ['mediaId', 'startMs', 'endMs', 'level', 'limit', 'confirm']);
         const mediaId = requireMediaId(raw.mediaId);
         const startMs = optionalInt(raw.startMs, 'startMs', 0, Number.MAX_SAFE_INTEGER);
         const endMs = optionalInt(raw.endMs, 'endMs', 1, Number.MAX_SAFE_INTEGER);
@@ -355,6 +423,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
           level = raw.level;
         }
         const limit = optionalInt(raw.limit, 'limit', 1, Math.min(service.config.overviewMaxItems, MEDIA_OVERVIEW_ABSOLUTE_MAX_ITEMS));
+        if (raw.confirm !== undefined && typeof raw.confirm !== 'boolean') throw new MediaError('MEDIA_INVALID_INPUT', 'confirm must be a boolean');
         const prepared = await prepareOperation(exec, service.config.toolTimeoutMs);
         try {
           const input = {
@@ -363,6 +432,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
             ...(endMs === undefined ? {} : { endMs }),
             ...(level === undefined ? {} : { level }),
             ...(limit === undefined ? {} : { limit }),
+            ...(raw.confirm === undefined ? {} : { confirm: raw.confirm as boolean }),
           };
           return await service.getMediaOverview(input, prepared.options);
         } finally { prepared.dispose(); }
@@ -416,7 +486,7 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
 
   const readTool: ToolDefinitionLike = {
     name: 'media_read',
-    description: 'Read time-sorted media evidence for a requested range of an opened media asset. NOT IMPLEMENTED in this build: returns a structured MEDIA_NOT_IMPLEMENTED result without reading, analyzing or adding coverage.',
+    description: 'Read time-sorted media evidence for a half-open [startMs,endMs) range: transcripts, observations and gaps, with evidence ids, provenance and coverage. Bounded uncovered windows may trigger local speech analysis; full-media/high-cost analysis requires explicit user confirmation (confirm=true). Truncated results return nextCursor. Gap results never mean nothing happened.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -426,16 +496,17 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         modalities: { type: 'array', items: { type: 'string', enum: ['speech', 'audio_event', 'music', 'visual', 'ocr', 'av', 'transcript'] }, description: 'Optional modality filters.' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum evidence rows.' },
         maxChars: { type: 'integer', minimum: 100, maximum: 20000, description: 'Maximum text characters.' },
-        cursor: { type: 'string', maxLength: 256, description: 'Opaque continuation cursor from a prior result.' },
+        cursor: { type: 'string', maxLength: 2048, description: 'Opaque continuation cursor from a prior result.' },
+        confirm: { type: 'boolean', description: 'Set true only after the user explicitly confirmed full-media or high-cost speech analysis.' },
       },
       required: ['mediaId'],
     },
     host: 'independent',
-    isConcurrencySafe: () => true,
-    output: { schema: errorBranch('media_read', UNIMPLEMENTED_STATUSES) as unknown as Record<string, unknown>, render(_args, raw) { try { return renderUnknown(raw).map((line) => ({ type: 'text' as const, text: line })); } catch { return [{ type: 'text', text: 'media_read result could not be rendered.' }]; } } },
+    isConcurrencySafe: () => false,
+    output: { schema: { oneOf: [READ_SUCCESS_SCHEMA, errorBranch('media_read', ['error'])] } as unknown as Record<string, unknown>, render(_args, raw) { try { if (isRecord(raw) && raw.ok === true) return [{ type: 'text', text: renderRead(raw).join('\n') }]; return renderUnknown(raw).map((line) => ({ type: 'text' as const, text: line })); } catch { return [{ type: 'text', text: 'media_read result could not be rendered.' }]; } } },
     async execute(args, exec) {
       try {
-        const raw = assertObjectWithKeys(args, ['mediaId', 'startMs', 'endMs', 'modalities', 'limit', 'maxChars', 'cursor']);
+        const raw = assertObjectWithKeys(args, ['mediaId', 'startMs', 'endMs', 'modalities', 'limit', 'maxChars', 'cursor', 'confirm']);
         const mediaId = requireMediaId(raw.mediaId);
         const startMs = optionalInt(raw.startMs, 'startMs', 0, Number.MAX_SAFE_INTEGER);
         const endMs = optionalInt(raw.endMs, 'endMs', 1, Number.MAX_SAFE_INTEGER);
@@ -443,10 +514,11 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
         const modalities = optionalStringArray(raw.modalities, 'modalities', ['speech', 'audio_event', 'music', 'visual', 'ocr', 'av', 'transcript'], 8);
         const limit = optionalInt(raw.limit, 'limit', 1, 50);
         const maxChars = optionalInt(raw.maxChars, 'maxChars', 100, 20000);
-        if (raw.cursor !== undefined && (typeof raw.cursor !== 'string' || raw.cursor.length === 0 || raw.cursor.length > 256)) throw new MediaError('MEDIA_INVALID_INPUT', 'cursor must be a non-empty string of at most 256 characters');
+        if (raw.cursor !== undefined && (typeof raw.cursor !== 'string' || raw.cursor.length === 0 || raw.cursor.length > 2048)) throw new MediaError('MEDIA_INVALID_INPUT', 'cursor must be a non-empty string of at most 2048 characters');
+        if (raw.confirm !== undefined && typeof raw.confirm !== 'boolean') throw new MediaError('MEDIA_INVALID_INPUT', 'confirm must be a boolean');
         const prepared = await prepareOperation(exec, service.config.toolTimeoutMs);
         try {
-          return await service.readMedia({ mediaId, ...(startMs === undefined ? {} : { startMs }), ...(endMs === undefined ? {} : { endMs }), ...(modalities === undefined ? {} : { modalities }), ...(limit === undefined ? {} : { limit }), ...(maxChars === undefined ? {} : { maxChars }), ...(raw.cursor === undefined ? {} : { cursor: raw.cursor as string }) }, prepared.options);
+          return await service.readMedia({ mediaId, ...(startMs === undefined ? {} : { startMs }), ...(endMs === undefined ? {} : { endMs }), ...(modalities === undefined ? {} : { modalities }), ...(limit === undefined ? {} : { limit }), ...(maxChars === undefined ? {} : { maxChars }), ...(raw.cursor === undefined ? {} : { cursor: raw.cursor as string }), ...(raw.confirm === undefined ? {} : { confirm: raw.confirm as boolean }) }, prepared.options);
         } finally { prepared.dispose(); }
       } catch (error) {
         return errorResult('media_read', error);
