@@ -164,6 +164,15 @@ import {
   updateMemorySkill,
 } from './memory-skill-service.ts';
 import {
+  cascadeNegativeCreditToProceduralSkills, draftAutomatedMemorySkill, forgetMemorySkill as forgetProceduralMemorySkill,
+  getProceduralRuleForSkill, listMemorySkillVersions, listMemorySkillsForCaller, mergeMemorySkills,
+  listMemorySkillDeletionAudit, recordMemorySkillReuse, rollbackMemorySkill, revokeMemorySkill, syncMemorySkillsForRule,
+} from './procedural-skills-service.ts';
+import type {
+  AutomatedMemorySkillDraftInput, AutomatedMemorySkillDraftResult, MemorySkillMergeInput, MemorySkillMergeResult,
+  MemorySkillDeletionAuditEntry, MemorySkillReuseInput, MemorySkillReuseResult, MemorySkillVersion, ProceduralRuleRecord,
+} from './procedural-skills-contracts.ts';
+import {
   createExport,
   createLocalBackup,
   deleteExportCopy,
@@ -666,7 +675,11 @@ export class MemoryService {
   recordCounterfactualRun(input: CounterfactualRunInput): CounterfactualRun { return recordCounterfactualRun(this, input); }
   listCounterfactualRuns(filter: CounterfactualRunFilter = {}): readonly CounterfactualRun[] { return listCounterfactualRuns(this, filter); }
   getMemoryValuePosterior(memoryVersionId: string, options: MemoryValuePosteriorOptions = {}): MemoryValuePosterior { return getMemoryValuePosterior(this, memoryVersionId, options); }
-  settleOutcomeCredit(input: MemoryCreditSettlementInput): MemoryCreditSettlement { return settleOutcomeCredit(this, input); }
+  settleOutcomeCredit(input: MemoryCreditSettlementInput): MemoryCreditSettlement {
+    const settled = settleOutcomeCredit(this, input);
+    cascadeNegativeCreditToProceduralSkills(this, settled);
+    return settled;
+  }
   listMemoryCredits(filter: MemoryCreditFilter = {}): readonly MemoryCreditRecord[] { return listMemoryCredits(this, filter); }
 
   // ---- structured reflection episodes and explicit read-only memory_reflect (Spec #37 T05) ----
@@ -1649,6 +1662,19 @@ export class MemoryService {
     return getMemorySkillAudit(this, idOrName);
   }
 
+  // ---- procedural skills: trusted task experience -> program rule -> trustTier skill (Spec #37 T13) ----
+  async draftAutomatedMemorySkill(input: AutomatedMemorySkillDraftInput): Promise<AutomatedMemorySkillDraftResult> { return draftAutomatedMemorySkill(this, input); }
+  recordMemorySkillReuse(input: MemorySkillReuseInput): MemorySkillReuseResult { return recordMemorySkillReuse(this, input); }
+  async mergeMemorySkills(input: MemorySkillMergeInput): Promise<MemorySkillMergeResult> { return mergeMemorySkills(this, input); }
+  listMemorySkillVersions(skillId: string, limit = 100): readonly MemorySkillVersion[] { return listMemorySkillVersions(this, skillId, limit); }
+  rollbackMemorySkill(idOrName: string, version: number, reason?: string): MemorySkillRecord { return rollbackMemorySkill(this, idOrName, version, reason); }
+  revokeMemorySkill(idOrName: string, reason = 'revoked_by_user'): MemorySkillRecord { return revokeMemorySkill(this, idOrName, reason); }
+  async listMemorySkillsForCaller(caller: MemoryCaller, limit = 100): Promise<readonly MemorySkillSummary[]> { return listMemorySkillsForCaller(this, caller, limit); }
+  getProceduralRuleForSkill(idOrName: string): ProceduralRuleRecord | undefined { return getProceduralRuleForSkill(this, idOrName); }
+  async listProceduralRules(caller: MemoryCaller, limit = 100): Promise<readonly ContextMemoryRecord[]> { return (await listMemoryRecords(this, caller, { recordKind: 'rule', limit })).filter((record) => record.memoryType === 'procedure' || record.memoryType === 'rule'); }
+  async forgetMemorySkill(idOrName: string, reason: string, caller: MemoryCaller): Promise<{ readonly ok: boolean; readonly code?: string; readonly skillId?: string; readonly deleted: boolean }> { return forgetProceduralMemorySkill(this, idOrName, reason, caller); }
+  listMemorySkillDeletionAudit(limit = 100): readonly MemorySkillDeletionAuditEntry[] { return listMemorySkillDeletionAudit(this, limit); }
+
   /** Background capture: persist one completed turn's candidates and evidence atomically and idempotently. */
   async ingestTurn(input: {
     readonly runKey: string;
@@ -1768,7 +1794,11 @@ export class MemoryService {
 
 
   // ---- promotion policy engine, autonomy budget and ClarificationGate (Spec #37 T06) ----
-  recordVerificationEvidence(input: VerificationEvidenceInput): VerificationEvidenceResult { return recordVerificationEvidence(this, input); }
+  recordVerificationEvidence(input: VerificationEvidenceInput): VerificationEvidenceResult {
+    const result = recordVerificationEvidence(this, input);
+    syncMemorySkillsForRule(this, result.record.logicalId);
+    return result;
+  }
   listPolicyDecisions(filter: PolicyDecisionFilter = {}): readonly PolicyDecision[] { return listPolicyDecisions(this, filter); }
   listPolicyEvidence(filter: PolicyEvidenceFilter = {}): readonly PromotionEvidenceRecord[] { return listPolicyEvidence(this, filter); }
   getPolicyState(memoryVersionId: string): PolicyState | undefined { return getPolicyState(this, memoryVersionId); }
@@ -1795,7 +1825,11 @@ export class MemoryService {
   registerValidationContract(input: ValidationContractInput): ValidationContract { return registerValidationContract(this, input); }
   getValidationContract(id: string): ValidationContract | undefined { return getValidationContract(this, id); }
   listValidationContracts(filter: ValidationContractFilter = {}): readonly ValidationContract[] { return listValidationContracts(this, filter); }
-  async runVerification(input: VerificationRunRequest): Promise<VerificationRunResult> { return runVerification(this, input); }
+  async runVerification(input: VerificationRunRequest): Promise<VerificationRunResult> {
+    const result = await runVerification(this, input);
+    if (result.record !== null) syncMemorySkillsForRule(this, result.record.logicalId);
+    return result;
+  }
   listVerificationRuns(filter: VerificationRunFilter = {}): readonly VerificationRun[] { return listVerificationRuns(this, filter); }
   getVerificationRun(id: string): VerificationRun | undefined { return getVerificationRun(this, id); }
   async invalidateVerificationRuns(input: VerificationInvalidationInput): Promise<VerificationInvalidationReport> { return invalidateVerificationRuns(this, input); }

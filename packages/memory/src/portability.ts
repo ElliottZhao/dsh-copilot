@@ -38,6 +38,8 @@ import { RELATION_PATTERN } from './graph-index.ts';
 import type { EvidenceRow, MemoryLedger, RevisionRow } from './ledger.ts';
 import { containsSecretLikeText } from './secrets.ts';
 import { memorySkillRecord } from './skill-review.ts';
+import { getTaskExperienceProvenance, inferTaskExperienceSource, listSkillVersionRows, skillVersionRowToRecord } from './procedural-skills-store.ts';
+import type { MemorySkillVersion } from './procedural-skills-contracts.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import { listRecordVersionRows, recordRowToContextRecord } from './memory-record-store.ts';
 import { MEMORY_RECORD_TYPE_TO_KIND, MEMORY_AUTHORITY_CLASSES, MEMORY_EPISTEMIC_STATUSES, MEMORY_EVIDENCE_TIERS, MEMORY_GOVERNANCE_STATES, MEMORY_VALIDITY_STATES, MEMORY_RECORD_KINDS, MEMORY_RECORD_RETENTION_POLICIES, MEMORY_RECORD_TYPES } from './record-contracts.ts';
@@ -45,6 +47,7 @@ import { MEMORY_RECORD_TYPE_TO_KIND, MEMORY_AUTHORITY_CLASSES, MEMORY_EPISTEMIC_
 const MEMORY_SKILL_AUDIT_ACTIONS: readonly string[] = [
   'drafted', 'confirmed', 'updated', 'model_invocation_approved', 'model_invocation_revoked',
   'rejected', 'retracted', 'migrated_legacy_candidate',
+  'auto_drafted', 'auto_published', 'auto_revoked', 'suspended', 'merged', 'rolled_back', 'trust_tier_changed',
 ];
 const MEMORY_SKILL_SOURCE_KINDS: readonly string[] = ['task_experience', 'owner_authored', 'legacy_migration'];
 
@@ -305,6 +308,10 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
 
   const taskExperiences: MemoryExportTaskExperience[] = [];
   for (const row of ledger.listTaskExperiences()) {
+    const provenance = getTaskExperienceProvenance(ledger, row.id);
+    const sourceKind = provenance?.sourceKind ?? inferTaskExperienceSource(row.provider);
+    const trusted = provenance?.trusted ?? (sourceKind === 'main_agent' || sourceKind === 'local_subagent');
+    const outcomeClass = provenance?.outcomeClass ?? (row.outcome === 'success' ? 'completed_unverified' : 'failed');
     const lineageFallback: TaskExperienceLineage = {
       taskId: row.task_id, rootSessionId: row.root_session_id, rootTurn: row.root_turn,
       parentSessionId: row.parent_session_id, childSessionId: row.child_session_id, runId: row.run_id,
@@ -318,6 +325,10 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
       childSessionId: row.child_session_id,
       runId: row.run_id,
       provider: row.provider,
+      trusted,
+      sourceKind,
+      outcomeClass,
+      verificationRunIds: provenance?.verificationRunIds ?? [],
       parentSessionId: row.parent_session_id,
       rootSessionId: row.root_session_id,
       rootTurn: row.root_turn,
@@ -348,7 +359,12 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
   const memorySkills: MemorySkillRecord[] = [];
   for (const row of ledger.listSkills()) {
     const record = memorySkillRecord(ledger, row);
-    const portable: MemorySkillRecord = { ...record, filePath: undefined };
+    const versionHistory: MemorySkillVersion[] = [];
+    for (const versionRow of listSkillVersionRows(ledger, row.id, 500)) {
+      const version = skillVersionRowToRecord(versionRow);
+      if (!containsSecretLikeText(JSON.stringify(version))) versionHistory.push(version);
+    }
+    const portable: MemorySkillRecord = { ...record, filePath: undefined, ...(versionHistory.length > 0 ? { versionHistory } : {}) };
     if (containsSecretLikeText(JSON.stringify(portable))) {
       excludedSecretLikeContent += 1;
       continue;

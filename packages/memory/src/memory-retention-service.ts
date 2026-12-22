@@ -36,6 +36,7 @@ import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
 import { sweepMemoryRecordRetention } from './memory-record-service.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import { purgeConflictCasesReferencing, sweepOrphanEntities } from './entities-service.ts';
+import { expireProceduralSkills } from './procedural-skills-service.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -126,6 +127,7 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
       sweepOrphanEntities(host, now);
     } catch { /* derived cleanup is fail-open */ }
   });
+  const expiredMemorySkillCount = expireProceduralSkills(host, ranAt, candidateRetentionDays);
   // Expired excerpts are cleared in-page by secure_delete; a bounded checkpoint also drops old
   // WAL frames that still hold the pre-expiry excerpt. Busy readers are reported in storage status.
   ledger.checkpoint('TRUNCATE');
@@ -141,6 +143,7 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     expiredEvidence,
     expiredEnvelopes,
     ...recordSweep,
+    expiredMemorySkillCount,
   };
 }
 

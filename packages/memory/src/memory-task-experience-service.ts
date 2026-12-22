@@ -45,6 +45,9 @@ import {
 } from './service-utils.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { createCommitment, toRecord } from './commitment-records.ts';
+import { getTaskExperienceProvenance, inferTaskExperienceSource, upsertTaskExperienceProvenance } from './procedural-skills-store.ts';
+import type { TaskExperienceSource } from './procedural-skills-contracts.ts';
+import type { TaskOutcomeClass } from './evaluation-contracts.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -53,6 +56,12 @@ export function toTaskExperienceRecord(host: MemoryServiceHost, row: TaskExperie
   const outcome: TaskExperienceOutcome = row.outcome === 'negative_candidate' ? 'negative_candidate' : 'success';
   const lineage = parseTaskExperienceLineage(row.lineage_json, row);
   const promoted = row.promoted_commitment_id !== null;
+  const provenance = host.ledger === undefined ? undefined : getTaskExperienceProvenance(host.ledger, row.id);
+  const fallbackSource = inferTaskExperienceSource(row.provider);
+  const sourceKind: TaskExperienceSource = provenance?.sourceKind ?? fallbackSource;
+  const trusted = provenance?.trusted ?? (sourceKind === 'main_agent' || sourceKind === 'local_subagent');
+  const outcomeClass: TaskOutcomeClass = provenance?.outcomeClass ?? (outcome === 'success' ? 'completed_unverified' : 'failed');
+  const verificationRunIds = provenance?.verificationRunIds ?? [];
   return {
     id: row.id,
     recordType: TASK_EXPERIENCE_RECORD_TYPE,
@@ -73,6 +82,11 @@ export function toTaskExperienceRecord(host: MemoryServiceHost, row: TaskExperie
     failureModes: parseTaskExperienceStringArray(row.failure_modes_json),
     lessons: parseTaskExperienceStringArray(row.lessons_json),
     evidenceRefs: parseTaskExperienceEvidenceRefs(row.evidence_refs_json),
+    trusted,
+    sourceKind,
+    outcomeClass,
+    verificationRunIds,
+    ...(provenance !== undefined && provenance.intent.length > 0 ? { intent: provenance.intent } : {}),
     candidate: status === 'candidate',
     historical: true,
     active: false,
@@ -138,6 +152,19 @@ export async function recordTaskExperience(host: MemoryServiceHost, input: TaskE
   const endedAt = typeof input.endedAt === 'string' && Number.isFinite(Date.parse(input.endedAt)) ? input.endedAt : recordedAt;
   const negative = input.outcome === 'negative_candidate';
   const stopReason = boundedText(typeof input.stopReason === 'string' && input.stopReason.length > 0 ? input.stopReason : 'unknown', 80) || 'unknown';
+  const sourceKind: TaskExperienceSource = input.sourceKind ?? inferTaskExperienceSource(typeof input.provider === 'string' ? input.provider : '');
+  const trusted = sourceKind === 'main_agent' || sourceKind === 'local_subagent';
+  const outcomeClass: TaskOutcomeClass = (() => {
+    const requested = input.outcomeClass;
+    const allowed: readonly TaskOutcomeClass[] = ['verified_success', 'completed_unverified', 'failed', 'cancelled', 'corrected', 'timeout'];
+    if (typeof requested === 'string' && allowed.includes(requested)) return requested;
+    return input.outcome === 'success' ? 'completed_unverified' : 'failed';
+  })();
+  const verificationRunIds: string[] = Array.isArray(input.verificationRunIds)
+    ? input.verificationRunIds.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0 && entry.length <= 128).slice(0, 32)
+    : [];
+  const intent = typeof input.intent === 'string' && !containsSecretLikeText(input.intent)
+    ? boundedText(input.intent.replace(/[\u0000-\u001f]+/gu, ' ').trim(), 300) : '';
   let summary = typeof input.resultSummary === 'string' && !containsSecretLikeText(input.resultSummary)
     ? boundedText(input.resultSummary, host.config.maxExcerptChars)
     : '';
@@ -221,6 +248,11 @@ export async function recordTaskExperience(host: MemoryServiceHost, input: TaskE
   let inserted = false;
   ledger.transaction(() => {
     inserted = ledger.insertTaskExperience(row);
+    if (inserted) {
+      upsertTaskExperienceProvenance(ledger, {
+        taskExperienceId: row.id, sourceKind, trusted, intent, outcomeClass, verificationRunIds, now: recordedAt,
+      });
+    }
   });
   if (!inserted) {
     const raced = ledger.getTaskExperienceByActivation(input.childSessionId, input.runId);

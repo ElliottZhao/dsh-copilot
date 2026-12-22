@@ -1183,6 +1183,10 @@ export async function forgetMemoryRecord(
     return { ok: false, code: 'MEMORY_CASCADE_DELETE_FAILED', reason: 'cascade delete failed: ' + errorCode, logicalId: logicalId as string, deleted: false, warnings: [errorCode] };
   }
   try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* derived calibration rebuild is fail-open */ }
+  try {
+    const { revokeMemorySkillsForDeletedRule } = await import('./procedural-skills-service.ts');
+    await revokeMemorySkillsForDeletedRule(host, logicalId as string);
+  } catch { /* linked-skill revocation is fail-open after the authoritative record delete */ }
   const copies = rewriteExportCopiesForRecord(ledger, logicalId);
   const warnings = [...copies.warnings];
   const checkpoint = ledger.checkpoint('TRUNCATE');

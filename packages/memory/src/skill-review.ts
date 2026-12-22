@@ -28,6 +28,10 @@ import {
   removeMemorySkillFile,
   writeMemorySkillFile,
 } from './skill-files.ts';
+import {
+  getSkillAutomation, insertSkillVersion,
+} from './procedural-skills-store.ts';
+import type { MemorySkillAutomationState, MemorySkillLifecycle, MemorySkillTrustTier } from './procedural-skills-contracts.ts';
 
 export interface SkillReviewContext {
   readonly ledger: MemoryLedger;
@@ -197,7 +201,7 @@ function memorySkillScopeFromRow(row: SkillRow): MemorySkillScope {
 }
 
 function toMemorySkillAudit(row: SkillAuditRow): MemorySkillAuditEntry {
-  const actions: readonly string[] = ['drafted', 'confirmed', 'updated', 'model_invocation_approved', 'model_invocation_revoked', 'rejected', 'retracted', 'migrated_legacy_candidate'];
+  const actions: readonly string[] = ['drafted', 'confirmed', 'updated', 'model_invocation_approved', 'model_invocation_revoked', 'rejected', 'retracted', 'migrated_legacy_candidate', 'auto_drafted', 'auto_published', 'auto_revoked', 'suspended', 'merged', 'rolled_back', 'trust_tier_changed'];
   const action = actions.includes(row.action) ? row.action as MemorySkillAuditEntry['action'] : 'updated';
   const fromStatus = row.from_status !== null && (MEMORY_SKILL_STATUSES as readonly string[]).includes(row.from_status)
     ? row.from_status as MemorySkillStatus : null;
@@ -209,28 +213,48 @@ function toMemorySkillAudit(row: SkillAuditRow): MemorySkillAuditEntry {
   };
 }
 
-export function memorySkillSummary(row: SkillRow): MemorySkillSummary {
+function derivedTrust(row: SkillRow, automation: MemorySkillAutomationState | undefined): { readonly trustTier: MemorySkillTrustTier; readonly lifecycle: MemorySkillLifecycle; readonly autoPublished: boolean; readonly modelInvocable: boolean } {
+  if (automation !== undefined) {
+    const modelInvocable = automation.trustTier === 'established' && automation.lifecycle === 'established' && automation.modelGateVerified && row.disable_model_invocation === 0;
+    return { trustTier: automation.trustTier, lifecycle: automation.lifecycle, autoPublished: automation.autoPublished, modelInvocable };
+  }
+  const active = row.status === 'active';
+  const trustTier: MemorySkillTrustTier = !active ? 'draft' : row.disable_model_invocation === 0 ? 'established' : 'provisional';
+  const lifecycle: MemorySkillLifecycle = active ? trustTier : row.status === 'candidate' ? 'draft' : 'revoked';
+  return { trustTier, lifecycle, autoPublished: false, modelInvocable: !row.disable_model_invocation && lifecycle === 'established' };
+}
+
+export function memorySkillSummary(row: SkillRow, automation?: MemorySkillAutomationState | undefined): MemorySkillSummary {
   const status: MemorySkillStatus = (MEMORY_SKILL_STATUSES as readonly string[]).includes(row.status)
     ? row.status as MemorySkillStatus : 'candidate';
+  const trust = derivedTrust(row, automation);
   const disableModelInvocation = row.disable_model_invocation === 1;
   const optional: {
     filePath?: string; confirmedAt?: string; confirmedBy?: string; rejectedAt?: string; retractedAt?: string; reason?: string;
+    ruleLogicalId?: string; ruleVersionId?: string; automation?: MemorySkillAutomationState;
   } = {};
   if (row.file_path !== null) optional.filePath = row.file_path;
   if (row.confirmed_at !== null) { optional.confirmedAt = row.confirmed_at; optional.confirmedBy = 'user'; }
   if (row.rejected_at !== null) optional.rejectedAt = row.rejected_at;
   if (row.retracted_at !== null) optional.retractedAt = row.retracted_at;
   if (row.reason !== null) optional.reason = row.reason;
+  if (automation !== undefined) {
+    optional.automation = automation;
+    if (automation.ruleLogicalId !== undefined) optional.ruleLogicalId = automation.ruleLogicalId;
+    if (automation.ruleVersionId !== undefined) optional.ruleVersionId = automation.ruleVersionId;
+  }
   return {
     id: row.id, name: row.name, description: row.description, status, version: row.version, revision: row.revision,
     scope: memorySkillScopeFromRow(row), source: parseMemorySkillSource(row),
-    disableModelInvocation, modelInvocable: !disableModelInvocation, createdAt: row.created_at, updatedAt: row.updated_at,
+    disableModelInvocation, modelInvocable: trust.modelInvocable, trustTier: trust.trustTier, lifecycle: trust.lifecycle,
+    autoPublished: trust.autoPublished, createdAt: row.created_at, updatedAt: row.updated_at,
     candidate: status === 'candidate', loadable: status === 'active' && row.file_path !== null, ...optional,
   };
 }
 
 export function memorySkillRecord(ledger: MemoryLedger, row: SkillRow): MemorySkillRecord {
-  return { ...memorySkillSummary(row), content: row.content, audit: ledger.listSkillAudits(row.id).map(toMemorySkillAudit) };
+  const automation = getSkillAutomation(ledger, row.id);
+  return { ...memorySkillSummary(row, automation), content: row.content, audit: ledger.listSkillAudits(row.id).map(toMemorySkillAudit) };
 }
 
 function appendAudit(
@@ -270,6 +294,21 @@ function writeRowFile(ctx: SkillReviewContext, dir: string, row: SkillRow): void
 
 function invalidateCatalog(ctx: SkillReviewContext): void {
   try { ctx.invalidate(); } catch { /* host registration already disposed */ }
+}
+
+function snapshotSkillVersion(ctx: SkillReviewContext, row: SkillRow, reason: string): void {
+  if (row.status !== 'active') return;
+  const automation = getSkillAutomation(ctx.ledger, row.id);
+  const summary = memorySkillSummary(row, automation);
+  insertSkillVersion(ctx.ledger, {
+    id: 'skv_' + (ctx.idGenerator?.('skv') ?? randomUUID()),
+    skillId: row.id, version: row.version, revision: row.revision, description: row.description, content: row.content,
+    modelInvocable: summary.modelInvocable, trustTier: summary.trustTier, lifecycle: summary.lifecycle,
+    reason: boundedText(reason, 200) || 'published', createdBy: 'user', createdAt: row.updated_at,
+    ...(row.source_task_experience_id === null ? {} : { sourceTaskExperienceId: row.source_task_experience_id }),
+    ...(automation?.ruleLogicalId === undefined ? {} : { ruleLogicalId: automation.ruleLogicalId }),
+    ...(automation?.ruleVersionId === undefined ? {} : { ruleVersionId: automation.ruleVersionId }),
+  }, 'user');
 }
 
 export function draftMemorySkillRecord(
@@ -349,6 +388,7 @@ export function confirmMemorySkillRecord(
     ledger.transaction(() => {
       if (!ledger.updateSkill(nextRow)) throw new Error('memory skill row disappeared');
       appendAudit(ledger, nextRow, 'confirmed', 'candidate', reason, 'user', now);
+      snapshotSkillVersion(ctx, nextRow, reason);
     });
   } catch (error) {
     try { removeMemorySkillFile(dir, row.name); } catch { /* best-effort rollback */ }
@@ -396,6 +436,7 @@ export function updateMemorySkillRecord(
     ledger.transaction(() => {
       if (!ledger.updateSkill(nextRow)) throw new Error('memory skill row disappeared');
       appendAudit(ledger, nextRow, 'updated', row.status as MemorySkillStatus, reasonText, 'user', now);
+      snapshotSkillVersion(ctx, nextRow, reasonText);
     });
   } catch (error) {
     if (row.status === 'active') {
@@ -439,6 +480,7 @@ export function setMemorySkillModelInvocableRecord(
     ledger.transaction(() => {
       if (!ledger.updateSkill(nextRow)) throw new Error('memory skill row disappeared');
       appendAudit(ledger, nextRow, allowed ? 'model_invocation_approved' : 'model_invocation_revoked', 'active', reasonText, 'user', now);
+      snapshotSkillVersion(ctx, nextRow, reasonText);
     });
   } catch (error) {
     try { writeRowFile(ctx, dir, row); } catch { /* best-effort rollback */ }

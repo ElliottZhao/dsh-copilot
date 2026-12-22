@@ -1,6 +1,8 @@
 /** Public contracts of the dsh-copilot-memory domain and host services. */
 import type { ScopeKey } from './scope.ts';
 import type { MemoryContentPolicy } from './record-contracts.ts';
+import type { TaskOutcomeClass } from './evaluation-contracts.ts';
+import type { MemorySkillAutomationState, MemorySkillLifecycle, MemorySkillTrustTier, TaskExperienceSource } from './procedural-skills-contracts.ts';
 import Schema from '@deepseek-ai/schemastery';
 import { HarnessError } from '@deepseek-ai/dsh-error';
 import {
@@ -827,6 +829,12 @@ export interface TaskExperienceRecord {
   readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
   readonly candidate: boolean;
   readonly historical: boolean;
+  /** True only for main-agent direct-user tasks and local in-process subagents. */
+  readonly trusted: boolean;
+  readonly sourceKind: TaskExperienceSource;
+  readonly outcomeClass: TaskOutcomeClass;
+  readonly verificationRunIds: readonly string[];
+  readonly intent?: string | undefined;
   /** The task experience itself is never an active commitment; promotion creates a separate commitment. */
   readonly active: false;
   readonly recordedAt: string;
@@ -859,6 +867,11 @@ export interface TaskExperienceRecordInput {
   readonly startedAt: string;
   readonly endedAt: string;
   readonly recordedAt?: string | undefined;
+  /** Trusted origin; omitted callers keep backward-compatible local-subagent inference by provider. */
+  readonly sourceKind?: TaskExperienceSource | undefined;
+  readonly intent?: string | undefined;
+  readonly outcomeClass?: TaskOutcomeClass | undefined;
+  readonly verificationRunIds?: readonly string[] | undefined;
 }
 
 export interface TaskExperienceFilter {
@@ -910,7 +923,14 @@ export type MemorySkillAuditAction =
   | 'model_invocation_revoked'
   | 'rejected'
   | 'retracted'
-  | 'migrated_legacy_candidate';
+  | 'migrated_legacy_candidate'
+  | 'auto_drafted'
+  | 'auto_published'
+  | 'auto_revoked'
+  | 'suspended'
+  | 'merged'
+  | 'rolled_back'
+  | 'trust_tier_changed';
 
 /** Audience/provenance metadata shown alongside a memory skill. It never controls secrets or trust. */
 export interface MemorySkillScope {
@@ -945,6 +965,13 @@ export interface MemorySkillSummary {
   readonly source: MemorySkillSource;
   readonly disableModelInvocation: boolean;
   readonly modelInvocable: boolean;
+  /** Evidence-ladder trust of a memory skill; draft/provisional are never model-invocable. */
+  readonly trustTier: MemorySkillTrustTier;
+  readonly lifecycle: MemorySkillLifecycle;
+  readonly autoPublished: boolean;
+  readonly ruleLogicalId?: string | undefined;
+  readonly ruleVersionId?: string | undefined;
+  readonly automation?: MemorySkillAutomationState | undefined;
   readonly filePath?: string | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -960,6 +987,8 @@ export interface MemorySkillSummary {
 export interface MemorySkillRecord extends MemorySkillSummary {
   readonly content: string;
   readonly audit: readonly MemorySkillAuditEntry[];
+  /** Immutable published version history (export/rollback support); not a separate top-level export key. */
+  readonly versionHistory?: readonly import('./procedural-skills-contracts.ts').MemorySkillVersion[] | undefined;
 }
 
 export interface MemorySkillAuditEntry {
@@ -1269,6 +1298,8 @@ export interface MemoryRetentionReport {
   readonly expiredMemoryRecordCount: number;
   readonly expiredMemoryRecordVersionCount: number;
   readonly expiredTaskStateCount: number;
+  /** Auto-managed procedural skills expired or revoked by the retention sweep. */
+  readonly expiredMemorySkillCount?: number | undefined;
 }
 
 export const MEMORY_EXPORT_FORMAT = 'dsh-copilot-memory-export' as const;
@@ -1381,6 +1412,10 @@ export interface MemoryExportTaskExperience {
   readonly childSessionId: string;
   readonly runId: string;
   readonly provider: string;
+  readonly trusted?: boolean | undefined;
+  readonly sourceKind?: TaskExperienceSource | undefined;
+  readonly outcomeClass?: TaskOutcomeClass | undefined;
+  readonly verificationRunIds?: readonly string[] | undefined;
   readonly parentSessionId: string;
   readonly rootSessionId: string;
   readonly rootTurn: number;

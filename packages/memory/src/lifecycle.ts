@@ -1,7 +1,7 @@
 /** Host lifecycle wiring: event intake listeners, recall pre-step and subagent observers. */
 import type { Context } from '@deepseek-ai/cordis';
 import type { MemoryExtractor, ResolvedMemoryConfig } from './contracts.ts';
-import { CallerScopeRuntime, isSubagentSession, resolveHostCwd, type SessionLike } from './caller.ts';
+import { CallerScopeRuntime, isSubagentSession, resolveHostCwd, resolveProjectId, type SessionLike } from './caller.ts';
 import { isReplaceSurface, type SessionEventLike } from './capture.ts';
 import { BackgroundLlmRuntime, type HostLlmLike } from './background-llm.ts';
 import type { MemoryService } from './service.ts';
@@ -11,6 +11,8 @@ import { createSubagentCoordinator, type SubagentCoordinator } from './subagent-
 import { createCaptureRecovery } from './capture-recovery.ts';
 import { appendBufferedEvent, createSessionStore } from './session-store.ts';
 import { createEvaluationRuntime } from './evaluation-runtime.ts';
+import { buildMainAgentTaskExperienceDraft, mainAgentRunId } from './task-experience.ts';
+import { verifiedRunsForTask } from './procedural-skills-service.ts';
 
 export interface LifecycleOptions {
   readonly extractor?: MemoryExtractor;
@@ -183,6 +185,36 @@ export function attachLifecycle(
     service, runtime, store, scheduler, recall, hostService, isDisposed,
   });
   const subagents = coordinator;
+
+  // Main-agent direct-user turns: a completed turn with at least one host-verified success becomes a
+  // trusted main_agent task experience (never an active commitment). Unverified turns are skipped.
+  const scheduleMainAgentTaskExperience = (session: SessionLike, turn: number, endSeq: number): void => {
+    if (disposed || !service.config.captureEnabled) return;
+    const sessionId = session.id;
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    const taskId = runtime.taskIdForTurn(sessionId, turn);
+    let verificationRunIds: readonly string[] = [];
+    try { verificationRunIds = verifiedRunsForTask(service, taskId); } catch { return; }
+    if (verificationRunIds.length === 0) return;
+    const runId = mainAgentRunId(sessionId, turn);
+    if (service.hasTaskExperience(sessionId, runId)) return;
+    const snapshot = store.bufferedEvents(sessionId) ?? [];
+    const verified = verificationRunIds;
+    scheduler.defer(async () => {
+      if (disposed || !service.config.captureEnabled) return;
+      try {
+        const cwd = runtime.resolveCwd(session);
+        const projectId = resolveProjectId(cwd);
+        const draft = buildMainAgentTaskExperienceDraft({
+          sessionId, taskId, turn, events: snapshot, endSeq, completedAt: service.currentTime,
+          verificationRunIds: verified, ...(projectId === undefined ? {} : { projectId }),
+          maxExcerptChars: service.config.maxExcerptChars,
+        });
+        if (draft === undefined) return;
+        await service.recordTaskExperience(draft);
+      } catch { /* background capture is fail-open */ }
+    });
+  };
   recovery = createCaptureRecovery({
     service, store, scheduler, coordinator: subagents, hostService, isDisposed,
   });
@@ -206,6 +238,9 @@ export function attachLifecycle(
         if (typeof turn === 'number') runtime.noteTurnEnd(session.id, turn, isSubagent);
         if (typeof turn === 'number' && !isSubagent) evaluation.noteTurnEnd(session, event);
         if (reason.kind === 'completed' && typeof turn === 'number') scheduler.scheduleExtraction(session, turn, event.seq);
+        if (reason.kind === 'completed' && typeof turn === 'number' && !isSubagent) {
+          scheduleMainAgentTaskExperience(session, turn, event.seq);
+        }
       }
       if (event.type === 'compaction/summary' || isReplaceSurface(event)) {
         scheduler.scheduleConsolidation(session, event);

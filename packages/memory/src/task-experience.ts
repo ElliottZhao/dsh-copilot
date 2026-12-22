@@ -4,7 +4,7 @@ import {
   type TaskExperienceLineage,
   type TaskExperienceRecordInput,
 } from './contracts.ts';
-import { collectTurnCapture, stripAgentPrefix, textFromContent, type SessionEventLike } from './capture.ts';
+import { collectTurnCapture, sliceCompletedTurn, stripAgentPrefix, textFromContent, type SessionEventLike } from './capture.ts';
 import { boundedText, containsSecretLikeText } from './service.ts';
 
 export interface TaskExperienceBuildInput {
@@ -234,5 +234,88 @@ export function buildTaskExperienceDraft(input: TaskExperienceBuildInput): TaskE
     failureModes: failures.modes,
     lessons,
     evidenceRefs: dedupeRefs(refs, 10),
+  };
+}
+
+export interface MainAgentTaskExperienceBuildInput {
+  readonly sessionId: string;
+  readonly taskId: string;
+  readonly turn: number;
+  readonly events: readonly SessionEventLike[];
+  readonly endSeq?: number | undefined;
+  readonly completedAt: string;
+  readonly verificationRunIds: readonly string[];
+  readonly projectId?: string | undefined;
+  readonly maxExcerptChars: number;
+}
+
+/** Stable dedupe run id for one direct-user main-agent turn. */
+export function mainAgentRunId(sessionId: string, turn: number): string {
+  return 'main:' + sessionId + ':turn:' + turn;
+}
+
+/**
+ * Build one trusted main-agent task experience from a completed, host-verified direct-user turn.
+ * Only the direct user intent, host verification references and bounded tool categories are used;
+ * tool/web free text is never promoted into instructions.
+ */
+export function buildMainAgentTaskExperienceDraft(input: MainAgentTaskExperienceBuildInput): TaskExperienceRecordInput | undefined {
+  if (input.verificationRunIds.length === 0) return undefined;
+  const slice = sliceCompletedTurn(input.events, { turn: input.turn, ...(input.endSeq === undefined ? {} : { endSeq: input.endSeq }) });
+  if (slice === undefined) return undefined;
+  const capture = collectTurnCapture(slice);
+  const directUser = capture.userMessages[0];
+  if (directUser === undefined) return undefined;
+  const summary = safeText(capture.assistantReply?.text ?? '', input.maxExcerptChars)
+    || 'Main-agent direct-user turn completed and was host-verified.';
+  const findings: string[] = [];
+  const observationRefs: TaskExperienceEvidenceRef[] = [];
+  for (const observation of capture.toolObservations) {
+    const finding = safeText(`[${observation.toolName ?? observation.sourceKind}] ${observation.text}`, Math.min(240, input.maxExcerptChars));
+    if (finding.length > 0 && !findings.includes(finding)) findings.push(finding);
+    const observationEvent = slice.find((entry) => entry.seq === observation.seq);
+    if (observationEvent !== undefined) {
+      observationRefs.push(evidenceRef(input.sessionId, observationEvent, 'tool/result', observation.sourceKind, observation.text));
+    }
+    if (findings.length >= 5) break;
+  }
+  const failures = errorToolResults(input.sessionId, slice);
+  const refs: TaskExperienceEvidenceRef[] = [];
+  const userEvent = slice.find((entry) => entry.seq === directUser.seq);
+  if (userEvent !== undefined) refs.push(evidenceRef(input.sessionId, userEvent, 'user/message', 'user', directUser.text));
+  if (capture.assistantReply !== undefined) {
+    const replyEvent = slice.find((entry) => entry.seq === capture.assistantReply?.seq);
+    if (replyEvent !== undefined) {
+      refs.push(evidenceRef(input.sessionId, replyEvent, 'assistant/message', 'assistant_final_reply', capture.assistantReply.text));
+    }
+  }
+  refs.push(...observationRefs);
+  refs.push(...failures.refs);
+  const first = slice[0];
+  const startedAt = new Date(typeof first?.time === 'number' ? first.time : Date.parse(input.completedAt)).toISOString();
+  const runId = mainAgentRunId(input.sessionId, input.turn);
+  return {
+    lineage: {
+      taskId: input.taskId, rootSessionId: input.sessionId, rootTurn: input.turn,
+      parentSessionId: input.sessionId, childSessionId: input.sessionId,
+      runId, provider: 'main-agent', depth: 1, ancestorRunIds: [], activationIndex: input.turn,
+    },
+    taskId: input.taskId,
+    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+    childSessionId: input.sessionId,
+    runId,
+    provider: 'main-agent',
+    stopReason: 'completed',
+    outcome: 'success',
+    outcomeClass: 'verified_success',
+    verificationRunIds: input.verificationRunIds.slice(0, 16),
+    intent: safeText(directUser.text, 300),
+    resultSummary: summary,
+    validatedFindings: findings,
+    failureModes: failures.modes,
+    lessons: failures.modes.slice(0, 3).map((mode) => `Lesson candidate: ${mode}`),
+    evidenceRefs: dedupeRefs(refs, 10),
+    startedAt,
+    endedAt: input.completedAt,
   };
 }
