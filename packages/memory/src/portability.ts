@@ -354,19 +354,19 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
   }
 
   const memorySkills: MemorySkillRecord[] = [];
-  const memorySkillVersions: MemorySkillVersion[] = [];
   for (const row of ledger.listSkills()) {
     const record = memorySkillRecord(ledger, row);
-    const portable: MemorySkillRecord = { ...record, filePath: undefined };
+    const versionHistory: MemorySkillVersion[] = [];
+    for (const versionRow of listSkillVersionRows(ledger, row.id, 500)) {
+      const version = skillVersionRowToRecord(versionRow);
+      if (!containsSecretLikeText(JSON.stringify(version))) versionHistory.push(version);
+    }
+    const portable: MemorySkillRecord = { ...record, filePath: undefined, ...(versionHistory.length > 0 ? { versionHistory } : {}) };
     if (containsSecretLikeText(JSON.stringify(portable))) {
       excludedSecretLikeContent += 1;
       continue;
     }
     memorySkills.push(portable);
-    for (const versionRow of listSkillVersionRows(ledger, row.id, 500)) {
-      const version = skillVersionRowToRecord(versionRow);
-      if (!containsSecretLikeText(JSON.stringify(version))) memorySkillVersions.push(version);
-    }
   }
 
   const memoryRecords: ContextMemoryRecord[] = [];
@@ -395,7 +395,6 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     relations,
     taskExperiences,
     memorySkills,
-    memorySkillVersions,
     memoryRecords,
     summary: {
       commitments: commitments.length,

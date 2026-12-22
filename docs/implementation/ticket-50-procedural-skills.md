@@ -44,7 +44,7 @@
 ## 导出/导入/依赖复用
 
 - 复用既有表/类型：T03 `ContextMemoryRecord` 作为程序规则层；T06 `promotion_evidence`/`policy_decisions` 为 tier 唯一写路径；T07 `verification_runs`/`validation_contracts`/`verification_skill_dependencies`（自动发布时绑定 rule logicalId→skillId）；T04 `memory_credit`；T02 `eval_jobs`/`inference_costs` 未新增。
-- 导出 v2 新增 `memorySkillVersions` 与 task experience 的 trusted/sourceKind/outcomeClass/verificationRunIds 字段；`memorySkills[].automation/trustTier/lifecycle` 随记录导出；导入时恢复 provenance、trust 行、sources、versions 及 active SKILL.md；审计动作白名单扩展。
+- 导出 v2 保持 T08 的顶层键白名单不变：版本历史内嵌在 `memorySkills[].versionHistory`（不新增顶层键），task experience 新增 trusted/sourceKind/outcomeClass/verificationRunIds 字段；`memorySkills[].automation/trustTier/lifecycle` 随记录导出；导入时恢复 provenance、trust 行、sources、versions 及 active SKILL.md；审计动作白名单扩展。
 
 ## 测试
 

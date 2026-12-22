@@ -1372,5 +1372,237 @@ export function createMemoryTools(
     },
   };
 
-  return [searchTool, getTool, reflectTool, rememberTool, listObservationsTool, getObservationTool, pageTool];
+
+  const CORRECTION_NOTICE = 'Corrections and retractions are evidence proposals adjudicated by the deterministic policy engine. An applied proposal adds a new immutable revision and never overwrites the original text; hard forget is restricted to the user or host.';
+
+  function parseEvidenceRefsArgument(raw: unknown): string[] | undefined {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw) || raw.length > 32) throw new MemoryError('MEMORY_INVALID_INPUT', 'evidenceRefs must be an array of at most 32 evidence ids');
+    const out: string[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== 'string' || entry.length === 0 || entry.length > 512) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'evidenceRefs must contain bounded evidence ids');
+      }
+      out.push(entry);
+    }
+    return out;
+  }
+
+  function correctionValue(result: {
+    readonly ok: boolean; readonly applied: boolean; readonly code?: string | undefined; readonly reason?: string | undefined;
+    readonly decisionCode?: string | undefined; readonly decisionReason?: string | undefined;
+    readonly proposal?: { readonly id: string; readonly status: string; readonly logicalId: string } | undefined;
+    readonly record?: { readonly versionId: string; readonly logicalId: string; readonly claim: string } | undefined;
+  }): Record<string, unknown> {
+    return {
+      ok: result.ok, applied: result.applied,
+      code: result.code ?? '', reason: result.reason ?? '',
+      decisionCode: result.decisionCode ?? '', decisionReason: result.decisionReason ?? '',
+      proposalId: result.proposal?.id ?? '', proposalStatus: result.proposal?.status ?? '',
+      logicalId: result.proposal?.logicalId ?? result.record?.logicalId ?? '',
+      versionId: result.record?.versionId ?? '', claim: result.record?.claim ?? '',
+      notice: CORRECTION_NOTICE,
+    };
+  }
+
+  function correctionOutputSchema(): Record<string, unknown> {
+    return {
+      type: 'object', additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean' }, applied: { type: 'boolean' }, code: { type: 'string' }, reason: { type: 'string' },
+        decisionCode: { type: 'string' }, decisionReason: { type: 'string' }, proposalId: { type: 'string' },
+        proposalStatus: { type: 'string' }, logicalId: { type: 'string' }, versionId: { type: 'string' },
+        claim: { type: 'string' }, notice: { type: 'string' },
+      },
+      required: ['ok', 'applied', 'code', 'reason', 'decisionCode', 'decisionReason', 'proposalId', 'proposalStatus', 'logicalId', 'versionId', 'claim', 'notice'],
+    };
+  }
+
+  function renderCorrection(value: Record<string, unknown>): ContentBlock[] {
+    if (value.applied === true) {
+      return [{ type: 'text', text: 'Memory correction applied (' + String(value.decisionCode) + '). A new immutable revision ' + String(value.versionId) + ' was added for ' + String(value.logicalId) + '. The original text was not overwritten. Notice: ' + CORRECTION_NOTICE }];
+    }
+    if (value.ok === true) {
+      return [{ type: 'text', text: 'Memory correction was not applied (' + String(value.decisionCode) + '): ' + String(value.decisionReason) + '. Proposal ' + String(value.proposalId) + ' is recorded as ' + String(value.proposalStatus) + '; the original record is unchanged.' }];
+    }
+    return [{ type: 'text', text: 'Memory correction failed (' + String(value.code) + '): ' + String(value.reason) }];
+  }
+
+  const correctTool: ToolDefinitionLike = {
+    name: 'memory_correct',
+    description: 'Submit an evidence-backed correction proposal for a saved MemoryRecord (claim, kind or validity). The deterministic policy engine adjudicates it and, when applied, writes a new immutable revision; the original text is never overwritten. A proposal without valid evidence is rejected. Do not submit secrets.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
+        content: { type: 'string', minLength: 1, maxLength: 4000, description: 'Corrected claim text.' },
+        kind: { type: 'string', enum: ['fact', 'decision', 'preference', 'constraint', 'procedure', 'rule', 'hypothesis', 'prediction'], description: 'Optional corrected memoryType.' },
+        validity: { type: 'string', enum: ['current', 'expired', 'invalidated', 'stale'], description: 'Optional corrected validity.' },
+        evidenceRefs: { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 512 }, description: 'Evidence ids in the same scope supporting the correction.' },
+        reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why the correction is proposed.' },
+        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+      },
+      required: ['id', 'reason'],
+    },
+    host: 'independent',
+    isConcurrencySafe: () => false,
+    output: { schema: correctionOutputSchema(), render: (_args, raw) => renderCorrection(raw as Record<string, unknown>) },
+    async execute(args, exec) {
+      try {
+        const raw = requireObject(args);
+        validateScopeArgument(raw);
+        const id = raw.id;
+        if (typeof id !== 'string' || id.length === 0 || id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
+        if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty string');
+        if (raw.content !== undefined && (typeof raw.content !== 'string' || raw.content.trim().length === 0)) throw new MemoryError('MEMORY_INVALID_INPUT', 'content must be a non-empty string');
+        if (raw.kind !== undefined && (typeof raw.kind !== 'string' || !['fact', 'decision', 'preference', 'constraint', 'procedure', 'rule', 'hypothesis', 'prediction'].includes(raw.kind))) throw new MemoryError('MEMORY_INVALID_INPUT', 'kind is not a known memoryType');
+        if (raw.validity !== undefined && (typeof raw.validity !== 'string' || !['current', 'expired', 'invalidated', 'stale'].includes(raw.validity))) throw new MemoryError('MEMORY_INVALID_INPUT', 'validity is not a known state');
+        const evidenceRefs = parseEvidenceRefsArgument(raw.evidenceRefs);
+        const caller = checkContext(exec, scopeRuntime);
+        const result = await service.memoryCorrect({
+          id, reason: raw.reason,
+          ...(raw.content === undefined ? {} : { content: raw.content as string }),
+          ...(raw.kind === undefined ? {} : { kind: raw.kind as string }),
+          ...(raw.validity === undefined ? {} : { validity: raw.validity as string }),
+          ...(evidenceRefs === undefined ? {} : { evidenceRefs }),
+          ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
+        }, caller);
+        return correctionValue(result);
+      } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
+    },
+  };
+
+  const retractTool: ToolDefinitionLike = {
+    name: 'memory_retract',
+    description: 'Submit an evidence-backed retraction proposal for a saved MemoryRecord. The deterministic policy engine adjudicates it and, when applied, retires the belief in a new immutable revision; the original version is preserved, never overwritten.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
+        evidenceRefs: { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 512 }, description: 'Evidence ids in the same scope refuting the claim.' },
+        reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why the belief is retracted.' },
+        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+      },
+      required: ['id', 'reason'],
+    },
+    host: 'independent',
+    isConcurrencySafe: () => false,
+    output: { schema: correctionOutputSchema(), render: (_args, raw) => renderCorrection(raw as Record<string, unknown>) },
+    async execute(args, exec) {
+      try {
+        const raw = requireObject(args);
+        validateScopeArgument(raw);
+        const id = raw.id;
+        if (typeof id !== 'string' || id.length === 0 || id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
+        if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty string');
+        const evidenceRefs = parseEvidenceRefsArgument(raw.evidenceRefs);
+        const caller = checkContext(exec, scopeRuntime);
+        const result = await service.memoryRetract({
+          id, reason: raw.reason,
+          ...(evidenceRefs === undefined ? {} : { evidenceRefs }),
+          ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
+        }, caller);
+        return correctionValue(result);
+      } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
+    },
+  };
+
+  const FORGET_REQUEST_NOTICE = 'A forget request records a pending privacy request only; the model cannot execute a hard delete. Only the user or host can release the request and run the cascade.';
+
+  function forgetToolOutputSchema(): Record<string, unknown> {
+    return {
+      type: 'object', additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean' }, denied: { type: 'boolean' }, code: { type: 'string' }, reason: { type: 'string' },
+        requestId: { type: 'string' }, status: { type: 'string' }, logicalId: { type: 'string' }, notice: { type: 'string' },
+      },
+      required: ['ok', 'denied', 'code', 'reason', 'requestId', 'status', 'logicalId', 'notice'],
+    };
+  }
+
+  function forgetValue(result: { readonly ok: boolean; readonly code?: string | undefined; readonly reason?: string | undefined; readonly denied?: boolean | undefined; readonly request?: { readonly id: string; readonly status: string; readonly logicalId: string } | undefined }): Record<string, unknown> {
+    return {
+      ok: result.ok, denied: result.denied === true, code: result.code ?? '', reason: result.reason ?? '',
+      requestId: result.request?.id ?? '', status: result.request?.status ?? '', logicalId: result.request?.logicalId ?? '',
+      notice: FORGET_REQUEST_NOTICE,
+    };
+  }
+
+  const forgetRequestTool: ToolDefinitionLike = {
+    name: 'memory_forget_request',
+    description: 'Submit a pending forget (privacy deletion) request for a saved MemoryRecord. This tool only records the request: the model cannot hard delete memory. The user or host must release the request before anything is removed.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
+        reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why deletion is requested.' },
+        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+      },
+      required: ['id', 'reason'],
+    },
+    host: 'independent',
+    isConcurrencySafe: () => false,
+    output: {
+      schema: forgetToolOutputSchema(),
+      render(_args, raw) {
+        const value = raw as Record<string, unknown>;
+        if (value.ok === true) return [{ type: 'text', text: 'Forget request ' + String(value.requestId) + ' is pending for ' + String(value.logicalId) + '. Nothing was deleted. Only the user or host can release the request and run the cascade.' }];
+        return [{ type: 'text', text: 'Forget request failed (' + String(value.code) + '): ' + String(value.reason) }];
+      },
+    },
+    async execute(args, exec) {
+      try {
+        const raw = requireObject(args);
+        validateScopeArgument(raw);
+        const id = raw.id;
+        if (typeof id !== 'string' || id.length === 0 || id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
+        if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty string');
+        const caller = checkContext(exec, scopeRuntime);
+        const result = await service.memoryForgetRequest({
+          id, reason: raw.reason,
+          ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
+        }, caller);
+        return forgetValue(result);
+      } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
+    },
+  };
+
+  const forgetTool: ToolDefinitionLike = {
+    name: 'memory_forget',
+    description: 'Hard forget deletes data permanently and is restricted to the user or host. Calling it as the model is always denied and records only a pending memory_forget_request; use memory_forget_request instead.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
+        reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why deletion is requested.' },
+        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+      },
+      required: ['id', 'reason'],
+    },
+    host: 'independent',
+    isConcurrencySafe: () => false,
+    output: {
+      schema: forgetToolOutputSchema(),
+      render(_args, raw) {
+        const value = raw as Record<string, unknown>;
+        return [{ type: 'text', text: 'Hard forget was denied (' + String(value.code) + '): ' + String(value.reason) + (value.requestId ? ' A pending request ' + String(value.requestId) + ' was recorded; nothing was deleted.' : '') }];
+      },
+    },
+    async execute(args, exec) {
+      try {
+        const raw = requireObject(args);
+        validateScopeArgument(raw);
+        if (typeof raw.id !== 'string' || raw.id.length === 0 || raw.id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
+        if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty string');
+        const caller = checkContext(exec, scopeRuntime);
+        const result = await service.memoryForget({
+          id: raw.id, reason: raw.reason,
+          ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
+        }, caller);
+        return forgetValue(result);
+      } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
+    },
+  };
+
+  return [searchTool, getTool, reflectTool, rememberTool, listObservationsTool, getObservationTool, pageTool, correctTool, retractTool, forgetRequestTool, forgetTool];
 }

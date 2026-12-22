@@ -73,6 +73,7 @@ export * from './observations-pages-contracts.ts';
 export * from './promotion-policy-contracts.ts';
 export * from './verification-contracts.ts';
 export * from './procedural-skills-contracts.ts';
+export * from './correct-forget-contracts.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,

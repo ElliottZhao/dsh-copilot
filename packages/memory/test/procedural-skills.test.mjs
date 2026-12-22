@@ -207,7 +207,7 @@ test('single verification stays provisional; independent verification paths auto
       const exportedSkill = exported.memorySkills.find((entry) => entry.id === drafted.skill.id);
       assert.equal(exportedSkill.trustTier, 'established');
       assert.equal(exportedSkill.automation.ruleLogicalId, drafted.rule.logicalId);
-      assert.ok(exported.memorySkillVersions.some((entry) => entry.skillId === drafted.skill.id));
+      assert.ok(exportedSkill.versionHistory.some((entry) => entry.skillId === drafted.skill.id));
       assert.equal(exported.taskExperiences.find((entry) => entry.id === saved.record.id).trusted, true);
     } finally { await mounted.dispose(); }
   } finally { restore(); cleanupHome(home); }

@@ -974,6 +974,8 @@ export interface MemorySkillSummary {
 export interface MemorySkillRecord extends MemorySkillSummary {
   readonly content: string;
   readonly audit: readonly MemorySkillAuditEntry[];
+  /** Immutable published version history (export/rollback support); not a separate top-level export key. */
+  readonly versionHistory?: readonly import('./procedural-skills-contracts.ts').MemorySkillVersion[] | undefined;
 }
 
 export interface MemorySkillAuditEntry {
@@ -1432,8 +1434,6 @@ export interface MemoryExportPayload {
   readonly relations: readonly MemoryExportRelation[];
   readonly taskExperiences: readonly MemoryExportTaskExperience[];
   readonly memorySkills: readonly MemorySkillRecord[];
-  /** Immutable published skill versions (rollback support); imported when present. */
-  readonly memorySkillVersions?: readonly import('./procedural-skills-contracts.ts').MemorySkillVersion[] | undefined;
   /** Immutable version chain of context-rich records (v2); read-only views/task states are not exported. */
   readonly memoryRecords?: readonly import('./record-contracts.ts').ContextMemoryRecord[] | undefined;
   readonly summary: MemoryExportSummary;

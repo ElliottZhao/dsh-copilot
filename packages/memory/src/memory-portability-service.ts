@@ -245,7 +245,7 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
       }
       if (entry.automation !== undefined) restoreSkillAutomation(host, entry);
     }
-    restoreSkillVersionsFromExport(host, data.memorySkillVersions ?? []);
+    restoreSkillVersionsFromExport(host, data.memorySkills.flatMap((entry) => entry.versionHistory ?? []));
     importedMemoryRecords = insertImportedMemoryRecords(db, data.memoryRecords ?? []);
     imported = {
       commitments: data.commitments.length,
