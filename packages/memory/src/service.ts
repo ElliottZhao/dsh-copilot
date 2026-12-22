@@ -168,6 +168,16 @@ import {
   ingestTurn,
 } from './memory-turn-ingest.ts';
 import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
+import type {
+  EvalJob, EvalJobFilter, EvalJobInput, EvaluateTaskOptions, EvaluationRun, EvaluationServiceEventReader,
+  GoalSpec, GoalSpecActor, GoalSpecInput, InferenceCostFilter, InferenceCostInput, InferenceCostRecord,
+  InferenceCostSummary, StrategyAssessment, StrategyAssessmentRequest, TaskEvaluation,
+} from './evaluation-contracts.ts';
+import {
+  activateGoalSpec, assessStrategy, claimNextEvalJob, defineGoalSpec, enqueueEvalJob, evaluateTask,
+  getEvalJob, getGoalSpec, getInferenceCostSummary, getTaskEvaluation, listEvalJobs, listEvaluationRuns,
+  listGoalSpecs, listInferenceCosts, listStrategyAssessments, recordInferenceCost, runEvalJobs,
+} from './evaluation-service.ts';
 import {
   forgetEnvelope,
   getEnvelope,
@@ -242,6 +252,8 @@ export class MemoryService {
   readonly clock: () => Date;
   /** @internal Shared with extracted collaborators. */
   readonly idGenerator: (prefix?: string) => string;
+  /** @internal Evaluation raw-event reader registered by the lifecycle bridge. */
+  private evaluationEventReader: EvaluationServiceEventReader | undefined;
   /** @internal Shared with extracted collaborators; prefer requireLedger(). */
   ledger: MemoryLedger | undefined;
   /** @internal Shared with extracted retrieval/reference collaborators. */
@@ -424,6 +436,35 @@ export class MemoryService {
     }
     return this.ledger;
   }
+
+  /** @internal Host lifecycle bridge registration for background evaluation raw-event reads. */
+  setEvaluationEventReader(reader: EvaluationServiceEventReader | undefined): void {
+    this.evaluationEventReader = reader;
+  }
+  /** @internal Evaluation raw-event reader accessor. */
+  getEvaluationEventReader(): EvaluationServiceEventReader | undefined {
+    return this.evaluationEventReader;
+  }
+
+  // ---- evaluation shadow line public API (no recall/promotion mutation) ----
+
+  async defineGoalSpec(input: GoalSpecInput): Promise<GoalSpec> { return defineGoalSpec(this, input); }
+  async activateGoalSpec(id: string, actor: GoalSpecActor = 'user'): Promise<GoalSpec> { return activateGoalSpec(this, id, actor); }
+  getGoalSpec(id: string): GoalSpec | undefined { return getGoalSpec(this, id); }
+  listGoalSpecs(taskId?: string): readonly GoalSpec[] { return listGoalSpecs(this, taskId); }
+  async evaluateTask(taskId: string, options: EvaluateTaskOptions = {}): Promise<TaskEvaluation> { return evaluateTask(this, taskId, options); }
+  getTaskEvaluation(taskId: string): TaskEvaluation { return getTaskEvaluation(this, taskId); }
+  async assessStrategy(request: StrategyAssessmentRequest): Promise<StrategyAssessment> { return assessStrategy(this, request); }
+  listStrategyAssessments(taskId?: string): readonly StrategyAssessment[] { return listStrategyAssessments(this, taskId); }
+  async enqueueEvalJob(input: EvalJobInput): Promise<EvalJob> { return enqueueEvalJob(this, input); }
+  getEvalJob(idOrKey: string): EvalJob | undefined { return getEvalJob(this, idOrKey); }
+  listEvalJobs(filter: EvalJobFilter = {}): readonly EvalJob[] { return listEvalJobs(this, filter); }
+  async claimNextEvalJob(options: { now?: Date; leaseMs?: number; kind?: string; workerId?: string } = {}): Promise<EvalJob | undefined> { return claimNextEvalJob(this, options); }
+  async runEvalJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> { return runEvalJobs(this, options); }
+  listEvaluationRuns(filter: { taskId?: string; jobId?: string; batchId?: string; limit?: number } = {}): readonly EvaluationRun[] { return listEvaluationRuns(this, filter); }
+  recordInferenceCost(input: InferenceCostInput): InferenceCostRecord { return recordInferenceCost(this, input); }
+  listInferenceCosts(filter: InferenceCostFilter = {}): readonly InferenceCostRecord[] { return listInferenceCosts(this, filter); }
+  getInferenceCostSummary(filter: InferenceCostFilter = {}): InferenceCostSummary { return getInferenceCostSummary(this, filter); }
 
   /** @internal Host wiring and lifecycle coordination. */
   detachLedger(): void {

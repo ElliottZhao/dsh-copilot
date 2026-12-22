@@ -5,8 +5,10 @@ import { MemoryError, type MemoryKind, type MemoryStatus, type MemoryStorageMain
 import { safeErrorCode } from './diagnostics.ts';
 import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
 import { registerLedgerDatabase } from './ledger-database.ts';
+import { EVALUATION_SCHEMA_V10_SQL } from './evaluation-schema.ts';
+import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
-export const CURRENT_SCHEMA_VERSION = 9;
+export const CURRENT_SCHEMA_VERSION = 10;
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 /** Bound on automatic WAL growth: 512 pages (~2 MiB at SQLite's default 4 KiB page size). */
 export const WAL_AUTOCHECKPOINT_PAGES = 512;
@@ -409,6 +411,13 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_memory_envelope_blocks_evidence ON memory_envelope_blocks(evidence_id);
     `,
   },
+  {
+    // Single additive v9->v10 migration for the evaluation shadow line. Integration with the
+    // context-memory record tables (#37/T03) concatenates their additive DDL into this same v10 block.
+    version: 10,
+    name: 'evaluation-shadow',
+    sql: EVALUATION_SCHEMA_V10_SQL,
+  },
 ];
 
 /** Public, ordered migration manifest (versions must be contiguous). */
@@ -738,6 +747,7 @@ export class MemoryLedger {
       },
     });
     registerLedgerDatabase(this, this.db);
+    registerEvaluationDatabase(this, this.db);
   }
 
   private migrate(rawDb: SqliteDatabase): number {
@@ -798,6 +808,7 @@ export class MemoryLedger {
   }
 
   get isClosed(): boolean { return this.closed; }
+
   get journalMode(): string { return this.journalModeValue; }
   get busyTimeoutMs(): number { return this.busyTimeoutMsValue; }
   get walEnabled(): boolean { return this.journalModeValue === 'wal'; }

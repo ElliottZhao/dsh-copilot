@@ -314,8 +314,8 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     } finally {
       legacyDb.close();
     }
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    assert.equal(CURRENT_SCHEMA_VERSION, 9);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.equal(CURRENT_SCHEMA_VERSION, 10);
     let migrationError;
     try {
       new MemoryLedger(ledgerFile);

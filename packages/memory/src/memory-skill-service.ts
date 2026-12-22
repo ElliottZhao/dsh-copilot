@@ -68,6 +68,7 @@ export async function draftMemorySkillFromTaskExperience(host: MemoryServiceHost
     try {
       const completion = await runtime.completeForSkillDraft({
         sessionId: experience.childSessionId,
+        taskId: experience.taskId,
         scopeKeys,
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
         maxTokens: Math.min(host.config.extractionMaxTokens, 1_200),

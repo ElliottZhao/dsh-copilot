@@ -30,6 +30,24 @@ export interface HostLlmLike {
 
 export type BackgroundLlmOperation = 'extraction' | 'consolidation' | 'skill_draft';
 
+export interface BackgroundLlmCostEvent {
+  readonly operation: BackgroundLlmOperation;
+  readonly provider: string | null;
+  readonly model: string | null;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly totalTokens: number | null;
+  readonly latencyMs: number | null;
+  readonly outcome: 'success' | 'failure' | 'timeout' | 'skipped';
+  readonly errorCode: string | null;
+  readonly taskId: string | null;
+  readonly sessionId: string | null;
+  readonly turn: number | null;
+  readonly traceId: string | null;
+  readonly jobId: string | null;
+  readonly recallEventId: string | null;
+}
+
 export type BackgroundLlmFailureCode =
   | 'llm-unavailable'
   | 'llm-no-route'
@@ -55,6 +73,11 @@ export class BackgroundLlmError extends Error {
 export interface BackgroundLlmRequest {
   readonly operation: BackgroundLlmOperation;
   readonly sessionId?: string | undefined;
+  readonly taskId?: string | undefined;
+  readonly turn?: number | undefined;
+  readonly traceId?: string | undefined;
+  readonly jobId?: string | undefined;
+  readonly recallEventId?: string | undefined;
   readonly session?: RouteCarrierLike | undefined;
   readonly events?: readonly SessionEventLike[] | undefined;
   /** Optional explicit route used when the caller already resolved the host turn route. */
@@ -92,6 +115,8 @@ export interface BackgroundLlmRuntimeDependencies {
   /** Optional host default route (e.g. ctx.agentDefaultModel) when no turn/session route is in hand. */
   readonly getDefaultRoute?: (() => MemoryModelRoute | undefined) | undefined;
   readonly monitor?: ExternalInferenceMonitorLike | undefined;
+  /** Optional content-free cost sink (for example inference_costs persistence in the ledger). */
+  readonly onCost?: ((event: BackgroundLlmCostEvent) => void) | undefined;
 }
 
 function numeric(value: unknown): number | undefined {
@@ -165,8 +190,31 @@ export class BackgroundLlmRuntime {
   async complete(request: BackgroundLlmRequest): Promise<BackgroundLlmResult> {
     const config = this.deps.getConfig();
     const monitor = this.deps.monitor;
+    let costRoute: MemoryModelRoute | undefined;
+    const recordCost = (event: Omit<BackgroundLlmCostEvent, 'operation' | 'taskId' | 'sessionId' | 'turn' | 'traceId' | 'jobId' | 'recallEventId'>): void => {
+      if (this.deps.onCost === undefined) return;
+      try {
+        this.deps.onCost({
+          ...event,
+          operation: request.operation,
+          provider: event.provider ?? costRoute?.provider ?? null,
+          model: event.model ?? costRoute?.model ?? null,
+          taskId: request.taskId ?? null,
+          sessionId: request.sessionId ?? null,
+          turn: typeof request.turn === 'number' ? request.turn : null,
+          traceId: request.traceId ?? null,
+          jobId: request.jobId ?? null,
+          recallEventId: request.recallEventId ?? null,
+        });
+      } catch { /* cost recording is fail-open observability */ }
+    };
     const fail = (code: BackgroundLlmFailureCode, outcome: 'skipped' | 'failure' | 'timeout', latencyMs?: number): BackgroundLlmError => {
       safeRecord(monitor, { kind: 'llm', outcome, code, ...(latencyMs === undefined ? {} : { latencyMs }) });
+      recordCost({
+        provider: costRoute?.provider ?? null, model: costRoute?.model ?? null,
+        inputTokens: null, outputTokens: null, totalTokens: null,
+        latencyMs: latencyMs ?? null, outcome, errorCode: code,
+      });
       return new BackgroundLlmError(code);
     };
     if (!this.allowsScope(request.scopeKeys)) throw fail('llm-external-inference-off', 'skipped');
@@ -190,6 +238,7 @@ export class BackgroundLlmRuntime {
       events: request.events,
       ...(request.routeOverride === undefined ? {} : { provider: request.routeOverride.provider, model: request.routeOverride.model }),
     });
+    costRoute = route;
     if (route === undefined) throw fail('llm-no-route', 'skipped');
     if (llm === undefined) throw fail('llm-unavailable', 'skipped');
     if (route === undefined) throw fail('llm-no-route', 'skipped');
@@ -275,6 +324,11 @@ export class BackgroundLlmRuntime {
         kind: 'llm', outcome: 'success', latencyMs,
         ...(usage.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
       });
+      recordCost({
+        provider: route.provider, model: route.model,
+        inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null,
+        totalTokens: usage.totalTokens ?? null, latencyMs, outcome: 'success', errorCode: null,
+      });
       return { text, route, usage, latencyMs, maxTokens };
     } catch (error) {
       let code: BackgroundLlmFailureCode;
@@ -284,6 +338,11 @@ export class BackgroundLlmRuntime {
       else code = 'llm-failed';
       const outcome = code === 'llm-timeout' || code === 'llm-concurrency-timeout' ? 'timeout' : 'failure';
       safeRecord(monitor, { kind: 'llm', outcome, code, latencyMs: Date.now() - startedAt });
+      recordCost({
+        provider: costRoute?.provider ?? null, model: costRoute?.model ?? null,
+        inputTokens: null, outputTokens: null, totalTokens: null,
+        latencyMs: Date.now() - startedAt, outcome, errorCode: code,
+      });
       throw error instanceof BackgroundLlmError && error.code === code ? error : new BackgroundLlmError(code);
     } finally {
       gate?.dispose();
