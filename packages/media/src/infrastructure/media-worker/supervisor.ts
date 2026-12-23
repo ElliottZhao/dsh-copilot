@@ -134,7 +134,7 @@ export function methodPolicy(method: string): { readonly idempotent: boolean; re
   if (method === 'status' || method === 'ping' || method === 'stream' || method === 'media.overview') {
     return { idempotent: true, requiresIdempotencyKey: false };
   }
-  if (method === 'test.effect' || method === 'media.open' || method === 'media.read' || method === 'media.inspect') {
+  if (method === 'test.effect' || method === 'media.open' || method === 'media.read' || method === 'media.inspect' || method === 'media.admin.runtime' || method === 'media.admin.maintain') {
     return { idempotent: false, requiresIdempotencyKey: true };
   }
   // Future side-effecting methods must declare their policy here; unknown methods go to the

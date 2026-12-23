@@ -315,6 +315,9 @@ impl RuntimeService {
 
     pub fn runtime_admin(&self, input: MediaRuntimeAdminRequest, ctx: &CallCtx) -> Result<MediaRuntimeStatus, MediaError> {
         if ctx.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+        if let Some(deadline) = ctx.deadline.as_deref() {
+            if let Ok(at) = chrono::DateTime::parse_from_rfc3339(deadline) { if Utc::now() >= at.with_timezone(&Utc) { return Err(MediaError::new(DomainErrorCode::MediaTimeout, "media operation exceeded its deadline")); } }
+        }
         match input.action {
             MediaRuntimeAdminAction::Status => Ok(self.status()),
             MediaRuntimeAdminAction::Download | MediaRuntimeAdminAction::RetryDownload => {
