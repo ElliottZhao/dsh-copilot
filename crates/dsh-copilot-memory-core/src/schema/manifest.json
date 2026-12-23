@@ -1,0 +1,788 @@
+{
+  "currentSchemaVersion": 10,
+  "migrations": [
+    {
+      "version": 1,
+      "name": "initial-ledger"
+    },
+    {
+      "version": 2,
+      "name": "evidence-scope"
+    },
+    {
+      "version": 3,
+      "name": "commitment-governance"
+    },
+    {
+      "version": 4,
+      "name": "task-experience"
+    },
+    {
+      "version": 5,
+      "name": "deletion-and-export"
+    },
+    {
+      "version": 6,
+      "name": "memory-skill-review"
+    },
+    {
+      "version": 7,
+      "name": "durable-capture-and-relations"
+    },
+    {
+      "version": 8,
+      "name": "derived-consolidation-artifacts"
+    },
+    {
+      "version": 9,
+      "name": "memory-envelopes"
+    },
+    {
+      "version": 10,
+      "name": "evaluation-shadow-and-context-records"
+    }
+  ],
+  "v10Tables": [
+    "legacy_record_bridge",
+    "goal_specs",
+    "progress_states",
+    "step_assessments",
+    "trajectory_assessments",
+    "task_outcomes",
+    "strategy_assessments",
+    "evaluation_runs",
+    "eval_jobs",
+    "inference_costs",
+    "memory_records",
+    "memory_record_versions",
+    "memory_task_states",
+    "memory_record_privacy_audit",
+    "memory_record_deletion_audit",
+    "recall_events",
+    "memory_use",
+    "recall_attributions",
+    "memory_credit",
+    "counterfactual_runs",
+    "decision_runs",
+    "calibration_state",
+    "reflection_episodes",
+    "observations",
+    "pages",
+    "page_revisions",
+    "promotion_evidence",
+    "policy_decisions",
+    "promotion_autonomy_state",
+    "clarification_gates",
+    "memory_policy_legacy_audits",
+    "verification_runs",
+    "validation_contracts",
+    "verification_scope_roots",
+    "verification_skill_dependencies",
+    "verification_revalidations",
+    "verification_audit_events",
+    "memory_correction_proposals",
+    "memory_forget_requests",
+    "memory_cascade_audits",
+    "entities",
+    "entity_aliases",
+    "memory_entities",
+    "entity_merge_events",
+    "conflict_cases",
+    "world_experiments",
+    "task_experience_provenance",
+    "memory_skill_trust",
+    "memory_skill_sources",
+    "memory_skill_versions",
+    "memory_skill_deletion_audit",
+    "world_rules",
+    "world_predictions",
+    "world_calibration_state",
+    "memory_meta",
+    "memory_controls",
+    "memory_control_audit",
+    "memory_learning_aggregates",
+    "memory_spaces",
+    "memory_space_members",
+    "memory_space_audit",
+    "media_refs",
+    "memory_webhooks",
+    "memory_webhook_deliveries"
+  ],
+  "v10Indexes": [
+    "idx_goal_specs_task",
+    "idx_goal_specs_scope",
+    "idx_goal_specs_status",
+    "idx_progress_states_task",
+    "idx_progress_states_scope",
+    "idx_step_assessments_task",
+    "idx_step_assessments_batch",
+    "idx_trajectory_assessments_task",
+    "idx_task_outcomes_task",
+    "idx_task_outcomes_scope",
+    "idx_strategy_assessments_task",
+    "idx_strategy_assessments_batch",
+    "idx_evaluation_runs_task",
+    "idx_evaluation_runs_job",
+    "idx_eval_jobs_due",
+    "idx_eval_jobs_task",
+    "idx_eval_jobs_lease",
+    "idx_inference_costs_task",
+    "idx_inference_costs_purpose",
+    "idx_inference_costs_job",
+    "idx_memory_records_scope",
+    "idx_memory_record_versions_logical",
+    "idx_memory_record_versions_scope",
+    "idx_memory_record_versions_retention",
+    "idx_memory_task_states_scope",
+    "idx_memory_task_states_expiry",
+    "idx_memory_record_privacy_audit_scope",
+    "idx_memory_record_deletion_audit_logical",
+    "idx_memory_record_deletion_audit_deleted",
+    "idx_recall_events_task",
+    "idx_recall_events_session",
+    "idx_recall_events_scope",
+    "idx_memory_use_recall",
+    "idx_memory_use_task",
+    "idx_memory_use_session",
+    "idx_memory_use_scope",
+    "idx_recall_attributions_recall",
+    "idx_recall_attributions_task",
+    "idx_recall_attributions_version",
+    "idx_recall_attributions_outcome",
+    "idx_recall_attributions_scope",
+    "idx_memory_credit_version",
+    "idx_memory_credit_outcome",
+    "idx_memory_credit_scope",
+    "idx_counterfactual_runs_version",
+    "idx_counterfactual_runs_task",
+    "idx_decision_runs_task",
+    "idx_decision_runs_scope",
+    "idx_decision_runs_input_hash",
+    "idx_decision_runs_bucket",
+    "idx_calibration_state_bucket",
+    "idx_calibration_state_split",
+    "idx_reflection_episodes_task",
+    "idx_reflection_episodes_scope",
+    "idx_reflection_episodes_status",
+    "idx_reflection_episodes_trigger",
+    "idx_reflection_episodes_job",
+    "idx_observations_scope",
+    "idx_observations_updated",
+    "idx_pages_scope",
+    "idx_pages_folder",
+    "idx_page_revisions_page",
+    "idx_promotion_evidence_dedupe",
+    "idx_promotion_evidence_version",
+    "idx_promotion_evidence_logical",
+    "idx_promotion_evidence_scope",
+    "idx_policy_decisions_logical",
+    "idx_policy_decisions_version",
+    "idx_policy_decisions_code",
+    "idx_policy_decisions_scope",
+    "idx_clarification_gates_task_tree",
+    "idx_clarification_gates_resolution",
+    "idx_clarification_gates_scope",
+    "idx_memory_policy_legacy_audits_status",
+    "idx_verification_runs_task",
+    "idx_verification_runs_scope",
+    "idx_verification_runs_contract",
+    "idx_verification_runs_fingerprint",
+    "idx_verification_runs_commit",
+    "idx_validation_contracts_logical",
+    "idx_validation_contracts_status",
+    "idx_validation_contracts_path",
+    "idx_verification_skill_dependencies_logical",
+    "idx_verification_skill_dependencies_skill",
+    "idx_verification_revalidations_status",
+    "idx_verification_revalidations_contract",
+    "idx_verification_audit_events_kind",
+    "idx_verification_audit_events_contract",
+    "idx_verification_audit_events_run",
+    "idx_memory_correction_proposals_logical",
+    "idx_memory_correction_proposals_scope",
+    "idx_memory_correction_proposals_status",
+    "idx_memory_forget_requests_logical",
+    "idx_memory_forget_requests_status",
+    "idx_memory_forget_requests_scope",
+    "idx_memory_cascade_audits_target",
+    "idx_memory_cascade_audits_kind",
+    "idx_memory_cascade_audits_scope",
+    "idx_entities_scope",
+    "idx_entities_merged",
+    "idx_entity_aliases_entity",
+    "idx_entity_aliases_scope",
+    "idx_memory_entities_unique",
+    "idx_memory_entities_memory",
+    "idx_memory_entities_entity",
+    "idx_memory_entities_version",
+    "idx_entity_merge_events_scope",
+    "idx_entity_merge_events_source",
+    "idx_conflict_cases_scope",
+    "idx_conflict_cases_type",
+    "idx_conflict_cases_outcome",
+    "idx_conflict_cases_experiment",
+    "idx_world_experiments_scope",
+    "idx_world_experiments_status",
+    "idx_task_experience_provenance_kind",
+    "idx_memory_skill_trust_scope",
+    "idx_memory_skill_trust_rule",
+    "idx_memory_skill_trust_class",
+    "idx_memory_skill_sources_experience",
+    "idx_memory_skill_versions_skill",
+    "idx_memory_skill_deletion_audit_at",
+    "idx_world_rules_logical",
+    "idx_world_rules_scope",
+    "idx_world_rules_task",
+    "idx_world_predictions_scope",
+    "idx_world_predictions_task",
+    "idx_world_predictions_bucket",
+    "idx_world_predictions_deadline",
+    "idx_world_calibration_scope",
+    "idx_world_calibration_gate",
+    "idx_memory_meta_kind",
+    "idx_memory_controls_key",
+    "idx_memory_control_audit_created",
+    "idx_memory_control_audit_scope",
+    "idx_memory_learning_aggregates_category",
+    "idx_memory_spaces_owner",
+    "idx_memory_space_members_principal",
+    "idx_memory_space_audit_space",
+    "idx_media_refs_evidence",
+    "idx_media_refs_media",
+    "idx_media_refs_scope",
+    "idx_memory_webhooks_active",
+    "idx_memory_webhook_deliveries_status"
+  ],
+  "complianceColumns": [
+    {
+      "table": "goal_specs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "goal_specs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "progress_states",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "progress_states",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "step_assessments",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "step_assessments",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "trajectory_assessments",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "trajectory_assessments",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "task_outcomes",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "task_outcomes",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "strategy_assessments",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "strategy_assessments",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "evaluation_runs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "evaluation_runs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "eval_jobs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "eval_jobs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "inference_costs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "inference_costs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "recall_events",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "recall_events",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_use",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_use",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "recall_attributions",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "recall_attributions",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_credit",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_credit",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "counterfactual_runs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "counterfactual_runs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "decision_runs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "decision_runs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "calibration_state",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "calibration_state",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'derived'"
+    },
+    {
+      "table": "promotion_evidence",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "promotion_evidence",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "policy_decisions",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "policy_decisions",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "promotion_autonomy_state",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "promotion_autonomy_state",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'state'"
+    },
+    {
+      "table": "clarification_gates",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "clarification_gates",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_policy_legacy_audits",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_policy_legacy_audits",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'numeric-audit'"
+    },
+    {
+      "table": "verification_runs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "verification_runs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "validation_contracts",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "validation_contracts",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "verification_scope_roots",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "verification_scope_roots",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'indefinite'"
+    },
+    {
+      "table": "verification_skill_dependencies",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "verification_skill_dependencies",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "verification_revalidations",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "verification_revalidations",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "verification_audit_events",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "verification_audit_events",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "entity_aliases",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "entity_aliases",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_entities",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_entities",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "entity_merge_events",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "entity_merge_events",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "conflict_cases",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "conflict_cases",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "world_experiments",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "world_experiments",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "task_experience_provenance",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "task_experience_provenance",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_skill_trust",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_skill_trust",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_skill_sources",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_skill_sources",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_skill_versions",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_skill_versions",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_skill_deletion_audit",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_skill_deletion_audit",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'numeric-audit'"
+    },
+    {
+      "table": "world_predictions",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "world_predictions",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'world-model'"
+    },
+    {
+      "table": "world_calibration_state",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "world_calibration_state",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'derived'"
+    },
+    {
+      "table": "memory_meta",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_meta",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'derived'"
+    },
+    {
+      "table": "page_revisions",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "page_revisions",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_record_privacy_audit",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_record_privacy_audit",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'privacy-audit'"
+    },
+    {
+      "table": "memory_record_deletion_audit",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_record_deletion_audit",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'numeric-audit'"
+    },
+    {
+      "table": "memory_controls",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_controls",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'state'"
+    },
+    {
+      "table": "memory_control_audit",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_control_audit",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'indefinite'"
+    },
+    {
+      "table": "memory_learning_aggregates",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_learning_aggregates",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'derived'"
+    },
+    {
+      "table": "memory_spaces",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_spaces",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'state'"
+    },
+    {
+      "table": "memory_space_members",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_space_members",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'state'"
+    },
+    {
+      "table": "memory_space_audit",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_space_audit",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'indefinite'"
+    },
+    {
+      "table": "media_refs",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "media_refs",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_webhooks",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_webhooks",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'state'"
+    },
+    {
+      "table": "memory_webhook_deliveries",
+      "column": "sensitivity",
+      "definition": "TEXT NOT NULL DEFAULT 'normal'"
+    },
+    {
+      "table": "memory_webhook_deliveries",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_records",
+      "column": "retention_policy",
+      "definition": "TEXT NOT NULL DEFAULT 'evidence-30d'"
+    },
+    {
+      "table": "memory_record_privacy_audit",
+      "column": "target_table",
+      "definition": "TEXT"
+    }
+  ]
+}

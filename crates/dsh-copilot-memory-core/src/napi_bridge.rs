@@ -1,0 +1,110 @@
+//! napi-rs bridge. All domain methods stay async; the payloads are the versioned JSON DTOs from the contracts crate.
+use crate::engine::MemoryEngine;
+use crate::error::{self, encode_native_error, error};
+use crate::runtime::{CallRuntime, OpenOptions};
+use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
+use dsh_copilot_contracts::memory::{MemoryIngestRequest, MemoryRecallRequest, MemoryRememberRequest};
+use napi_derive::napi;
+use serde::de::DeserializeOwned;
+
+#[napi]
+#[allow(dead_code)]
+pub fn native_probe() -> String {
+    "dsh-copilot-memory-core".to_string()
+}
+
+fn to_napi(info: DomainErrorInfo) -> napi::Error {
+    napi::Error::from_reason(encode_native_error(&info))
+}
+
+fn parse<T: DeserializeOwned>(json: &str, message: &str) -> napi::Result<T> {
+    serde_json::from_str(json).map_err(|_| to_napi(error(DomainErrorCode::MemoryInvalidInput, message)))
+}
+
+fn parse_runtime(runtime_json: Option<String>) -> napi::Result<CallRuntime> {
+    match runtime_json.as_deref() {
+        Some(json) if !json.is_empty() => parse(json, "invalid memory host runtime"),
+        _ => Ok(CallRuntime::default()),
+    }
+}
+
+fn encode_result<T: serde::Serialize>(value: &T) -> napi::Result<String> {
+    serde_json::to_string(value).map_err(|_| to_napi(error(DomainErrorCode::Internal, "memory core reply encoding failed")))
+}
+
+#[napi(js_name = "MemoryCore")]
+pub struct JsMemoryCore {
+    inner: MemoryEngine,
+}
+
+#[napi]
+impl JsMemoryCore {
+    /// Async factory: `const core = await MemoryCore.open(path, optionsJson)`.
+    #[napi(factory)]
+    pub async fn open(path: String, options_json: Option<String>) -> napi::Result<Self> {
+        let options = match options_json.as_deref() {
+            Some(json) if !json.is_empty() => parse::<OpenOptions>(json, "invalid memory core open options")?,
+            _ => OpenOptions::default(),
+        };
+        let inner = MemoryEngine::open(path, options).await.map_err(to_napi)?;
+        Ok(Self { inner })
+    }
+
+    #[napi]
+    pub async fn close(&self) -> napi::Result<()> {
+        self.inner.close().await.map_err(to_napi)
+    }
+
+    /// AbortSignal translation hook used by the TypeScript adapter. Safe to call before the worker observes it.
+    #[napi]
+    pub fn cancel(&self, token: u32) {
+        self.inner.cancel(token);
+    }
+
+    #[napi]
+    pub async fn ingest(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryIngestRequest = parse(&request_json, "invalid memory ingest request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.ingest_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn recall(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryRecallRequest = parse(&request_json, "invalid memory recall request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.recall_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn remember(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryRememberRequest = parse(&request_json, "invalid memory remember request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.remember_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn govern(&self, _request_json: String, _ctx_json: String, _runtime_json: Option<String>, _cancel_token: Option<u32>) -> napi::Result<String> {
+        Err(to_napi(error(DomainErrorCode::Unsupported, "memory govern is not available in this slice")))
+    }
+
+    #[napi]
+    pub async fn transfer(&self, _request_json: String, _ctx_json: String, _runtime_json: Option<String>, _cancel_token: Option<u32>) -> napi::Result<String> {
+        Err(to_napi(error(DomainErrorCode::Unsupported, "memory transfer is not available in this slice")))
+    }
+
+    #[napi]
+    pub async fn maintain(&self, _request_json: String, _ctx_json: String, _runtime_json: Option<String>, _cancel_token: Option<u32>) -> napi::Result<String> {
+        Err(to_napi(error(DomainErrorCode::Unsupported, "memory maintain is not available in this slice")))
+    }
+}
+
+#[allow(dead_code)]
+fn _keep_error_helper_linked() -> DomainErrorInfo {
+    error::invalid("unused")
+}

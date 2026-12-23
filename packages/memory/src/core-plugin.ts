@@ -1,0 +1,56 @@
+/** Minimal Cordis wiring for the new napi-rs memory path. Existing legacy plugin/tools remain untouched until #73. */
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { Context } from '@deepseek-ai/cordis';
+import type { Clock, Ids } from 'dsh-copilot-contracts';
+import { NapiMemoryModule, type NapiMemoryModuleOptions } from './adapters/napi-memory-module.ts';
+
+export { NapiMemoryModule, decodeNativeMemoryError } from './adapters/napi-memory-module.ts';
+export type { NapiMemoryModuleOptions } from './adapters/napi-memory-module.ts';
+
+export const name = 'dsh-copilot-memory-core';
+
+export interface MemoryCoreConfig {
+  /** Optional ledger path override. Defaults to the plugin-owned path under DSH_HOME. */
+  readonly databasePath?: string;
+  readonly busyTimeoutMs?: number;
+  readonly readers?: number;
+}
+
+export interface MemoryCoreRuntimeOptions {
+  readonly clock?: Clock;
+  readonly ids?: Ids;
+  readonly addonPath?: string;
+}
+
+export const MEMORY_CORE_SERVICE = 'copilotMemoryModule';
+
+function expandHome(path: string): string {
+  if (path === '~') return homedir();
+  if (path.startsWith('~/') || path.startsWith('~\\')) return join(homedir(), path.slice(2));
+  return path;
+}
+
+/** Same plugin-owned location as the legacy ledger, resolved without importing any legacy domain module. */
+export function resolveMemoryCoreLedgerFile(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.DSH_HOME;
+  const home = typeof configured === 'string' && configured.trim().length > 0
+    ? resolve(expandHome(configured.trim()))
+    : join(homedir(), '.dsh');
+  return join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite');
+}
+
+export async function apply(ctx: Context, config: MemoryCoreConfig = {}, runtimeOptions: MemoryCoreRuntimeOptions = {}): Promise<void> {
+  const options: NapiMemoryModuleOptions = {
+    databasePath: config.databasePath ?? resolveMemoryCoreLedgerFile(),
+    ...(config.busyTimeoutMs === undefined ? {} : { busyTimeoutMs: config.busyTimeoutMs }),
+    ...(config.readers === undefined ? {} : { readers: config.readers }),
+    ...(runtimeOptions.clock === undefined ? {} : { clock: runtimeOptions.clock }),
+    ...(runtimeOptions.ids === undefined ? {} : { ids: runtimeOptions.ids }),
+    ...(runtimeOptions.addonPath === undefined ? {} : { addonPath: runtimeOptions.addonPath }),
+  };
+  const module = await NapiMemoryModule.open(options);
+  // Registration order matches the legacy plugin: the ledger handle is disposed last.
+  ctx.effect(() => () => module.close(), 'dsh-copilot-memory-core: native handle');
+  ctx.effect(() => ctx.provide(MEMORY_CORE_SERVICE, module), 'dsh-copilot-memory-core: module');
+}

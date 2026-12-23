@@ -1,0 +1,31 @@
+[package]
+name = "dsh-copilot-memory-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "In-process napi-rs memory domain core: owns the SQLite ledger, migrations, bounded read/write execution, ingest and recall."
+
+[lib]
+name = "dsh_copilot_memory_core"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+dsh-copilot-contracts = { path = "../dsh-copilot-contracts" }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+fs2 = "0.4"
+hex = "0.4"
+napi = { version = "3.18", features = ["tokio_rt", "napi8"] }
+napi-derive = "3"
+regex = "1"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync"] }
+
+[build-dependencies]
+napi-build = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }

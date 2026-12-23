@@ -1,0 +1,211 @@
+/**
+ * TypeScript adapter for the napi-rs MemoryCore. It only translates MemoryModule DTOs and runtime ports
+ * (Clock/Ids/AbortSignal/deadline); it never opens SQLite or embeds domain SQL/business rules.
+ */
+import { createRequire } from 'node:module';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { DomainError, isDomainErrorCode, type CallCtx, type Clock, type Ids, type IdPrefix } from 'dsh-copilot-contracts';
+import type {
+  MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
+  MemoryMaintainResult, MemoryModule, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest,
+  MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
+} from 'dsh-copilot-contracts/memory';
+
+interface NativeMemoryCore {
+  ingest(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  recall(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  remember(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  govern(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  transfer(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  maintain(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  close(): Promise<void>;
+  cancel(token: number): void;
+}
+
+interface NativeAddon {
+  readonly MemoryCore: {
+    open(databasePath: string, optionsJson?: string): Promise<NativeMemoryCore>;
+  };
+  nativeProbe(): string;
+}
+
+export interface NapiMemoryModuleOptions {
+  /** Plugin-owned memory ledger path. Only the Rust core opens this file. */
+  readonly databasePath: string;
+  readonly busyTimeoutMs?: number;
+  readonly readers?: number;
+  readonly clock?: Clock;
+  readonly ids?: Ids;
+  /** Optional packaged addon path override (tests/packaging). */
+  readonly addonPath?: string;
+}
+
+const NATIVE_ERROR_PREFIX = 'DSH_MEMORY_ERROR:';
+const defaultClock: Clock = Object.freeze({
+  now: () => new Date().toISOString(),
+  monotonicNowMs: () => performance.now(),
+});
+const defaultIds: Ids = Object.freeze({
+  next: (prefix: IdPrefix) => prefix + '_' + randomUUID(),
+});
+
+function defaultAddonPath(): string {
+  // dist/adapters/napi-memory-module.js and src/adapters/napi-memory-module.ts both resolve to <package>/native.
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'dsh_copilot_memory_core.node');
+}
+
+function loadAddon(addonPath: string): NativeAddon {
+  try {
+    const require = createRequire(import.meta.url);
+    const addon = require(addonPath) as Partial<NativeAddon> | undefined;
+    if (addon === undefined || typeof addon.nativeProbe !== 'function' || typeof addon.MemoryCore?.open !== 'function') {
+      throw new Error('invalid addon shape');
+    }
+    if (addon.nativeProbe() !== 'dsh-copilot-memory-core') throw new Error('unexpected addon probe');
+    return addon as NativeAddon;
+  } catch (error) {
+    throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core native addon is unavailable', { retryable: false, cause: error });
+  }
+}
+
+export function decodeNativeMemoryError(error: unknown): DomainError {
+  if (error instanceof DomainError) return error;
+  if (error instanceof Error && error.message.startsWith(NATIVE_ERROR_PREFIX)) {
+    try {
+      const parsed: unknown = JSON.parse(error.message.slice(NATIVE_ERROR_PREFIX.length));
+      if (parsed !== null && typeof parsed === 'object') {
+        const info = parsed as { code?: unknown; message?: unknown; retryable?: unknown };
+        if (isDomainErrorCode(info.code) && typeof info.message === 'string' && typeof info.retryable === 'boolean') {
+          return new DomainError(info.code, info.message.slice(0, 512), { retryable: info.retryable });
+        }
+      }
+    } catch { /* fall through to the sanitized internal error */ }
+  }
+  return new DomainError('INTERNAL', 'memory core operation failed', { retryable: false });
+}
+
+function ctxJson(ctx: CallCtx): string {
+  // signal is a live runtime handle and is deliberately never serialized.
+  return JSON.stringify({
+    actor: ctx.actor,
+    purpose: ctx.purpose,
+    requestId: ctx.requestId,
+    ...(ctx.deadline === undefined ? {} : { deadline: ctx.deadline }),
+  });
+}
+
+function isAborted(ctx: CallCtx): boolean {
+  return ctx.signal?.aborted === true;
+}
+
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain';
+
+export class NapiMemoryModule implements MemoryModule {
+  private readonly native: NativeMemoryCore;
+  private readonly clock: Clock;
+  private readonly ids: Ids;
+  private nextCancelToken = 1;
+  private closed = false;
+
+  private constructor(native: NativeMemoryCore, clock: Clock, ids: Ids) {
+    this.native = native;
+    this.clock = clock;
+    this.ids = ids;
+  }
+
+  static async open(options: NapiMemoryModuleOptions): Promise<NapiMemoryModule> {
+    const addonPath = options.addonPath === undefined ? defaultAddonPath() : (isAbsolute(options.addonPath) ? options.addonPath : resolve(options.addonPath));
+    const addon = loadAddon(addonPath);
+    const nativeOptions = JSON.stringify({
+      ...(options.busyTimeoutMs === undefined ? {} : { busyTimeoutMs: options.busyTimeoutMs }),
+      ...(options.readers === undefined ? {} : { readers: options.readers }),
+    });
+    let native: NativeMemoryCore;
+    try {
+      native = await addon.MemoryCore.open(options.databasePath, nativeOptions);
+    } catch (error) {
+      throw decodeNativeMemoryError(error);
+    }
+    return new NapiMemoryModule(native, options.clock ?? defaultClock, options.ids ?? defaultIds);
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      await this.native.close();
+    } catch (error) {
+      throw decodeNativeMemoryError(error);
+    }
+  }
+
+  private runtimeJsonForNow(): string {
+    return JSON.stringify({ now: this.clock.now() });
+  }
+
+  private runtimeForIngest(request: MemoryIngestRequest): string {
+    if (request.action !== 'envelope') return this.runtimeJsonForNow();
+    // Ids are host-allocated in a batch; Rust consumes one envelope id plus one evidence id per retained block.
+    const blocks = Array.isArray(request.envelope.blocks) ? request.envelope.blocks.length : 0;
+    const ids: string[] = [this.ids.next('envelope')];
+    for (let index = 0; index < Math.min(blocks, 32); index += 1) ids.push(this.ids.next('evidence'));
+    return JSON.stringify({ now: this.clock.now(), ids });
+  }
+
+  private runtimeForRemember(request: MemoryRememberRequest): string {
+    if (request.action !== 'candidate') return this.runtimeJsonForNow();
+    const refs = request.input.evidenceRefs ?? [];
+    const ids: string[] = [];
+    if (refs.length === 0) ids.push(this.ids.next('evidence'));
+    ids.push(this.ids.next('record'));
+    return JSON.stringify({ now: this.clock.now(), ids });
+  }
+
+  private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string): Promise<T> {
+    if (this.closed) throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core is closed', { retryable: false });
+    if (isAborted(ctx)) throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
+    const token = this.nextCancelToken++;
+    const native = this.native;
+    const onAbort = (): void => { try { native.cancel(token); } catch { /* close may already own the handle */ } };
+    if (ctx.signal !== undefined) ctx.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      if (isAborted(ctx)) {
+        onAbort();
+        throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
+      }
+      const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined) => Promise<string>;
+      const resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token);
+      return JSON.parse(resultJson) as T;
+    } catch (error) {
+      throw decodeNativeMemoryError(error);
+    } finally {
+      if (ctx.signal !== undefined) ctx.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async ingest(input: MemoryIngestRequest, ctx: CallCtx): Promise<MemoryIngestResult> {
+    return this.invoke<MemoryIngestResult>('ingest', input, ctx, this.runtimeForIngest(input));
+  }
+
+  async recall(input: MemoryRecallRequest, ctx: CallCtx): Promise<MemoryRecallResult> {
+    return this.invoke<MemoryRecallResult>('recall', input, ctx, this.runtimeJsonForNow());
+  }
+
+  async remember(input: MemoryRememberRequest, ctx: CallCtx): Promise<MemoryRememberResult> {
+    return this.invoke<MemoryRememberResult>('remember', input, ctx, this.runtimeForRemember(input));
+  }
+
+  async govern(input: MemoryGovernRequest, ctx: CallCtx): Promise<MemoryGovernResult> {
+    return this.invoke<MemoryGovernResult>('govern', input, ctx, this.runtimeJsonForNow());
+  }
+
+  async transfer(input: MemoryTransferRequest, ctx: CallCtx): Promise<MemoryTransferResult> {
+    return this.invoke<MemoryTransferResult>('transfer', input, ctx, this.runtimeJsonForNow());
+  }
+
+  async maintain(input: MemoryMaintainRequest, ctx: CallCtx): Promise<MemoryMaintainResult> {
+    return this.invoke<MemoryMaintainResult>('maintain', input, ctx, this.runtimeJsonForNow());
+  }
+}
