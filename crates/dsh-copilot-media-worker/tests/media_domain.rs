@@ -118,3 +118,122 @@ fn open_requires_a_current_turn_grant_and_refuses_non_files_with_stable_codes() 
 fn serialized_error(error: &dsh_copilot_media_worker::media::MediaError) -> String {
     serde_json::to_string(&error.to_domain_error()).unwrap()
 }
+
+fn open_request(path: &Path) -> MediaOpenRequest {
+    MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }
+}
+
+#[test]
+fn overview_read_are_derived_from_evidence_and_cursor_paging_is_lossless() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let core = MediaCore::open(&db).unwrap();
+    let source = dir.join("lecture.wav"); fs::copy(fixture("lecture-english-events-10s.wav"), &source).unwrap();
+    let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-lecture")).unwrap();
+    assert_eq!(opened.status, MediaOpenStatus::Opened);
+    let overview = core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None }, ctx_for(None, "overview-1")).unwrap();
+    assert_eq!(overview.media_id, opened.media_id);
+    assert_eq!(overview.duration_ms, opened.duration_ms);
+    assert!(overview.coverage.audio_ms > 0);
+    assert!(!overview.coverage.coverage_unknown);
+    assert_eq!(overview.structural_status, dsh_copilot_contracts::media::MediaAnalysisPresence::Available);
+    assert_eq!(overview.semantic_status, dsh_copilot_contracts::media::MediaAnalysisPresence::NotAnalyzed);
+    assert!(overview.tasks.is_empty());
+    assert!(!overview.next.is_empty());
+
+    let request = |cursor: Option<String>| dsh_copilot_contracts::media::MediaReadRequest { media_id: opened.media_id.clone(), range: None, modalities: None, limit: Some(1), max_chars: Some(4000), cursor, confirm: None };
+    let first = core.read(request(None), ctx_for(None, "read-1")).unwrap();
+    assert_eq!(first.returned, 1); assert_eq!(first.items.len(), 1); assert!(first.truncated); assert!(first.next_cursor.is_some());
+    assert_eq!(first.status, dsh_copilot_contracts::media::MediaReadStatus::Ok);
+    assert!(first.total >= 2); assert!(!first.items[0].text.is_empty());
+    let second = core.read(request(first.next_cursor.clone()), ctx_for(None, "read-2")).unwrap();
+    assert_eq!(second.returned, 1); assert_ne!(second.items[0].evidence_id, first.items[0].evidence_id);
+    let mut seen: Vec<String> = first.items.iter().chain(second.items.iter()).map(|item| item.evidence_id.clone()).collect();
+    let mut cursor = second.next_cursor.clone();
+    while let Some(next) = cursor {
+        let page = core.read(request(Some(next)), ctx_for(None, "read-more")).unwrap();
+        assert!(page.returned <= 1);
+        seen.extend(page.items.iter().map(|item| item.evidence_id.clone()));
+        cursor = page.next_cursor.clone();
+    }
+    let mut distinct = seen.clone(); distinct.sort(); distinct.dedup();
+    assert_eq!(distinct.len(), seen.len(), "cursor paging must not duplicate evidence");
+    assert!(seen.len() >= 3, "real analyzer produced multiple ordered evidence rows");
+
+    let repeated = core.read(request(None), ctx_for(None, "read-repeat")).unwrap();
+    assert_eq!(repeated.total, first.total);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let rows: i64 = conn.query_row("SELECT count(*) FROM media_requests WHERE media_id=?1 AND tool='media_read'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert!(rows >= 4);
+    let delivered_missing: i64 = conn.query_row("SELECT count(*) FROM media_requests WHERE media_id=?1 AND tool='media_read' AND delivered_json IS NULL", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(delivered_missing, 0);
+    let reused: i64 = conn.query_row("SELECT reused FROM media_requests WHERE media_id=?1 AND tool='media_read' ORDER BY rowid DESC LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(reused, 1);
+    drop(conn); drop(core); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn evidence_is_append_only_and_source_staleness_or_deletion_retains_then_cascades_correctly() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let core = MediaCore::open(&db).unwrap();
+    let source = dir.join("sample.wav"); fs::copy(fixture("tone-2s.wav"), &source).unwrap();
+    let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-immut")).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let before: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert!(before >= 1, "real audio activity analyzer persisted evidence");
+    assert!(conn.execute("UPDATE media_evidence SET confidence=0.5 WHERE media_id=?1", [&opened.media_id]).is_err(), "evidence UPDATE must be rejected");
+    assert!(conn.execute("DELETE FROM media_evidence WHERE media_id=?1", [&opened.media_id]).is_err(), "evidence DELETE must be rejected while the asset exists");
+    let unaffected: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(unaffected, before);
+    fs::remove_file(&source).unwrap();
+    let err = core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None }, ctx_for(None, "overview-stale")).unwrap_err();
+    assert_eq!(err.code, DomainErrorCode::MediaSourceNotFile);
+    let retained: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(retained, before, "stale source must not discard historical evidence");
+    assert!(core.delete_media(&opened.media_id).unwrap());
+    let remaining_assets: i64 = conn.query_row("SELECT count(*) FROM media_assets WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(remaining_assets, 0);
+    let remaining_evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(remaining_evidence, 0, "explicit asset deletion cascades evidence");
+    let tombstones: i64 = conn.query_row("SELECT count(*) FROM media_tombstones WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(tombstones, 1);
+    let audits: i64 = conn.query_row("SELECT count(*) FROM media_cleanup_audit WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(audits, 1);
+    drop(conn); drop(core); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_v6_database_is_upgraded_in_place_to_v7_without_losing_evidence() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("sample.wav"); fs::copy(fixture("tone-2s.wav"), &source).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        for sql in [include_str!("../src/media/sql/v1.sql"), include_str!("../src/media/sql/v2.sql"), include_str!("../src/media/sql/v3.sql"), include_str!("../src/media/sql/v4.sql"), include_str!("../src/media/sql/v5.sql"), include_str!("../src/media/sql/v6.sql")] { conn.execute_batch(sql).unwrap(); }
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        let meta = fs::metadata(&source).unwrap(); let mtime = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        conn.execute("INSERT INTO media_assets(media_id,content_hash,size_bytes,duration_ms,container_json,probe_backend,index_state,created_at,updated_at,availability,availability_checked_at) VALUES ('med_legacy','legacyhash',?1,2000,'{}','legacy','structure_only','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','available','2026-01-01T00:00:00.000Z')", [meta.len() as i64]).unwrap();
+        conn.execute("INSERT INTO media_sources(source_id,media_id,kind,locator,size_bytes,availability,first_seen_at,last_seen_at,mtime_ms,availability_checked_at) VALUES ('src_legacy','med_legacy','local_path',?1,?2,'available','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z',?3,'2026-01-01T00:00:00.000Z')", rusqlite::params![source.to_string_lossy(), meta.len() as i64, mtime]).unwrap();
+        conn.execute("INSERT INTO media_streams(stream_id,media_id,stream_index,kind,codec,metadata_json) VALUES ('str_legacy','med_legacy',0,'audio','pcm_s16le','{\"streamId\":\"str_legacy\",\"streamIndex\":0,\"kind\":\"audio\",\"codec\":\"pcm_s16le\"}')", []).unwrap();
+        conn.execute("INSERT INTO media_evidence(evidence_id,media_id,stream_id,modality,kind,timing_kind,start_ms,end_ms,payload_json,confidence,basis,analyzer_id,analyzer_version,run_id,params_hash,created_at) VALUES ('evd_legacy','med_legacy','str_legacy','speech','transcript','interval',0,1500,'{\"text\":\"legacy transcript\"}',0.9,'observed','legacy-analyzer','1','run_legacy','hash','2026-01-01T00:00:00.000Z')", []).unwrap();
+        conn.execute("INSERT INTO media_coverage(coverage_id,media_id,stream_id,coverage_kind,modality,start_ms,end_ms,strategy,analyzer_id,analyzer_version,evidence_ids_json,updated_at) VALUES ('cov_legacy','med_legacy','str_legacy','analyzed','speech',0,1500,'legacy','legacy-analyzer','1','[\"evd_legacy\"]','2026-01-01T00:00:00.000Z')", []).unwrap();
+    }
+    let core = MediaCore::open(&db).unwrap();
+    assert_eq!(core.schema_version().unwrap(), 7);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap(); assert_eq!(version, 7);
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id='evd_legacy'", [], |row| row.get(0)).unwrap(); assert_eq!(evidence, 1);
+    let recon: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('media_recon_jobs','media_recon_snapshots')", [], |row| row.get(0)).unwrap(); assert_eq!(recon, 2);
+    let policy_columns: i64 = conn.query_row("SELECT count(*) FROM pragma_table_info('sampling_plans') WHERE name IN ('policy','policy_version','derived_from_json','base_frame_evidence_id')", [], |row| row.get(0)).unwrap(); assert_eq!(policy_columns, 4);
+    drop(conn);
+    let read = core.read(dsh_copilot_contracts::media::MediaReadRequest { media_id: "med_legacy".into(), range: None, modalities: None, limit: Some(10), max_chars: Some(4000), cursor: None, confirm: None }, ctx_for(None, "read-legacy")).unwrap();
+    assert_eq!(read.returned, 1); assert_eq!(read.items[0].text, "legacy transcript"); assert_eq!(read.items[0].evidence_id, "evd_legacy");
+    drop(core); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_v7_migration_rolls_back_and_refuses_writes() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite");
+    { let conn = rusqlite::Connection::open(&db).unwrap(); for sql in [include_str!("../src/media/sql/v1.sql"), include_str!("../src/media/sql/v2.sql"), include_str!("../src/media/sql/v3.sql"), include_str!("../src/media/sql/v4.sql"), include_str!("../src/media/sql/v5.sql"), include_str!("../src/media/sql/v6.sql")] { conn.execute_batch(sql).unwrap(); } conn.pragma_update(None, "user_version", 6).unwrap(); conn.execute_batch("DROP TABLE sampling_plans").unwrap(); }
+    let err = MediaCore::open(&db).err().expect("migration must fail");
+    assert_eq!(err.code, DomainErrorCode::MediaMigrationFailed);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap(); assert_eq!(version, 6, "failed migration keeps the original schema version");
+    let recon: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('media_recon_jobs','media_recon_snapshots')", [], |row| row.get(0)).unwrap(); assert_eq!(recon, 0, "failed migration is atomic");
+    let _ = fs::remove_dir_all(&dir);
+}
