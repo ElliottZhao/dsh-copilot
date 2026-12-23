@@ -614,7 +614,9 @@ export function recordMemorySkillReuse(host: MemoryServiceHost, rawInput: Memory
     independenceKey: 'skreuse:' + found.row.id + ':' + outcomeRef,
     ...(rawInput.note === undefined ? {} : { note: rawInput.note }),
     sourceRef: outcomeRef, outcomeRef, ...(rawInput.taskId === undefined ? {} : { taskId: rawInput.taskId }),
-    hardVerified: true,
+    // A self-reported reuse outcome label is not independent hard verification; the policy ladder still
+    // treats the recorded reuse_success as positive evidence toward provisional/established.
+    hardVerified: false,
   });
   syncMemorySkillsForRule(host, trust.rule_logical_id);
   const refreshedRow = ledger.getSkillById(found.row.id);
