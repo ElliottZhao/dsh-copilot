@@ -13,6 +13,8 @@
     "./ports": { "types": "./dist/ports.d.ts", "default": "./dist/ports.js" },
     "./manifest": { "types": "./dist/manifest.d.ts", "default": "./dist/manifest.js" },
     "./worker": { "types": "./dist/worker.d.ts", "default": "./dist/worker.js" },
+    "./portability": { "types": "./dist/portability.d.ts", "default": "./dist/portability.js" },
+    "./background": { "types": "./dist/background.d.ts", "default": "./dist/background.js" },
     "./package.json": "./package.json"
   },
   "files": ["dist", "golden", "README.md"],

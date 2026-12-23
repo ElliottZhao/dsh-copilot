@@ -3,6 +3,8 @@ use crate::engine::MemoryEngine;
 use crate::error::{self, encode_native_error, error};
 use crate::runtime::{CallRuntime, OpenOptions};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
+use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryOutboxRequest};
+use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::memory::{
     MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest, MemoryRememberRequest,
     MemoryTransferRequest,
@@ -115,6 +117,33 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let result = self.inner.maintain_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn transfer_stream(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryTransferStreamRequest = parse(&request_json, "invalid memory transfer stream request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.transfer_stream_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn background(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryBackgroundRequest = parse(&request_json, "invalid memory background request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.background_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn outbox(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryOutboxRequest = parse(&request_json, "invalid memory outbox request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.outbox_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 }
