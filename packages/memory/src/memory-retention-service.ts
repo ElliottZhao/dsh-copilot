@@ -24,6 +24,7 @@ import {
   isRowInAuthorizedScope,
   resolveAuthorizedScope,
 } from './scope-authorization.ts';
+import { isTrustedHostCaller } from './caller.ts';
 
 import {
   normalizeStatus,
@@ -33,6 +34,11 @@ import {
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { appendRevision } from './commitment-records.ts';
 import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
+import { sweepMemoryRecordRetention } from './memory-record-service.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
+import { purgeConflictCasesReferencing, sweepOrphanEntities } from './entities-service.ts';
+import { expireProceduralSkills } from './procedural-skills-service.ts';
+import { sweepComplianceRetention, type ComplianceRetentionReport } from './compliance-retention.ts';
 
 /** Extracted collaborator; behavior moved verbatim from MemoryService. */
 
@@ -46,6 +52,8 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
   const expiredCandidates: string[] = [];
   const expiredEvidence: string[] = [];
   const expiredEnvelopes: string[] = [];
+  let recordSweep = { expiredMemoryRecordCount: 0, expiredMemoryRecordVersionCount: 0, expiredTaskStateCount: 0 };
+  let complianceSweep: ComplianceRetentionReport = { expiredByTable: {}, staleByTable: {}, expiredCount: 0, staleCount: 0 };
   let expiredEnvelopeBlockCount = 0;
   const DAY_MS = 86_400_000;
   ledger.transaction(() => {
@@ -110,7 +118,25 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     // Derived consolidation artifacts are rebuildable views: apply the current bounded retention
     // even when the config was lowered without a following compaction.
     ledger.pruneConsolidationArtifacts(host.config.consolidationArtifactRetention, MAX_CONSOLIDATION_ARTIFACTS);
+    recordSweep = sweepMemoryRecordRetention(host, ledger, ranAt);
+    // T11 retention: conflict cases whose claim refs were expired are derived and removed; orphan
+    // entities (no surviving memory link) are pruned with their aliases; never extends evidence life.
+    try {
+      const db = getLedgerDatabase(ledger);
+      const expiredVersionIds = (db.prepare("SELECT version_id FROM memory_record_versions WHERE retention_status = 'expired'").all() as unknown as { readonly version_id: string }[]).map((row) => row.version_id);
+      if (expiredVersionIds.length > 0) purgeConflictCasesReferencing(db, expiredVersionIds);
+      // Entity mentions linked to expired record versions are derived metadata and expire with their source.
+      db.prepare("DELETE FROM memory_entities WHERE memory_kind = 'record' AND memory_id IN (SELECT logical_id FROM memory_record_versions WHERE retention_status = 'expired')").run();
+      sweepOrphanEntities(host, now);
+    } catch { /* derived cleanup is fail-open */ }
+    // T17: per-table TTL/source-expiry sweep for EVERY v10 table (numeric audits excluded).
+    complianceSweep = sweepComplianceRetention(ledger, ranAt, evidenceRetentionDays);
   });
+  const expiredMemorySkillCount = expireProceduralSkills(host, ranAt, candidateRetentionDays);
+  // Deleting decision/world rows makes calibration/meta stale; rebuild them from surviving authority.
+  try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* derived rebuild is fail-open */ }
+  try { (host as unknown as { rebuildWorldCalibrationStates?: () => unknown }).rebuildWorldCalibrationStates?.(); } catch { /* derived rebuild is fail-open */ }
+  try { (host as unknown as { rebuildMemoryMeta?: () => unknown }).rebuildMemoryMeta?.(); } catch { /* derived rebuild is fail-open */ }
   // Expired excerpts are cleared in-page by secure_delete; a bounded checkpoint also drops old
   // WAL frames that still hold the pre-expiry excerpt. Busy readers are reported in storage status.
   ledger.checkpoint('TRUNCATE');
@@ -125,6 +151,12 @@ export async function runRetention(host: MemoryServiceHost): Promise<MemoryReten
     expiredCandidates,
     expiredEvidence,
     expiredEnvelopes,
+    ...recordSweep,
+    expiredMemorySkillCount,
+    expiredDerivedCount: complianceSweep.expiredCount,
+    staleDerivedCount: complianceSweep.staleCount,
+    expiredDerivedByTable: complianceSweep.expiredByTable,
+    staleDerivedByTable: complianceSweep.staleByTable,
   };
 }
 
@@ -167,6 +199,7 @@ export async function forget(host: MemoryServiceHost,
   caller: MemoryCaller,
   scope: MemoryScopeFilter,
 ): Promise<MemoryDeletionResult> {
+  if (!isTrustedHostCaller(caller)) return { ok: false, code: 'MEMORY_CONTEXT_UNAVAILABLE', reason: 'legacy governance requires a host-issued, non-agent caller', deleted: false };
   if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
     return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string', deleted: false };
   }
@@ -192,6 +225,8 @@ export async function forget(host: MemoryServiceHost,
   const outcome = purgeCommitment(ledger, host.retrieval, row, {
     actor: 'user', reasonCode: 'scoped_hard_delete', now: nowIso(host.clock), auditId: host.newId('del'),
   });
+  rebuildDerivedAfterHardDelete(host);
+  ledger.checkpoint('TRUNCATE');
   return deletionOutcome(host, ledger, id, outcome);
 }
 
@@ -207,7 +242,16 @@ export async function forgetForOwnerConsole(host: MemoryServiceHost, id: string,
   const outcome = purgeCommitment(ledger, host.retrieval, row, {
     actor: 'owner', reasonCode: 'owner_console_hard_delete', now: nowIso(host.clock), auditId: host.newId('del'),
   });
+  rebuildDerivedAfterHardDelete(host);
+  ledger.checkpoint('TRUNCATE');
   return deletionOutcome(host, ledger, id, outcome);
+}
+
+/** T17: legacy hard deletes may remove/stale world-model and recall-derived rows; rebuild derived views. */
+function rebuildDerivedAfterHardDelete(host: MemoryServiceHost): void {
+  try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* fail-open derived rebuild */ }
+  try { (host as unknown as { rebuildWorldCalibrationStates?: () => unknown }).rebuildWorldCalibrationStates?.(); } catch { /* fail-open derived rebuild */ }
+  try { (host as unknown as { rebuildMemoryMeta?: () => unknown }).rebuildMemoryMeta?.(); } catch { /* fail-open derived rebuild */ }
 }
 
 export async function listDeletionAudit(host: MemoryServiceHost, limit = 100): Promise<readonly MemoryDeletionAuditEntry[]> {

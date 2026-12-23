@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 test('candidate review loop: remember, scoped search/get, confirm and idempotent audit', async () => {
   const home = makeTempHome();
@@ -10,7 +9,7 @@ test('candidate review loop: remember, scoped search/get, confirm and idempotent
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-demo', cwd: '/tmp/demo', taskId: 's1:turn:1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-demo', cwd: '/tmp/demo', taskId: 's1:turn:1' });
     const created = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。', scope: 'user' }, caller);
     assert.equal(created.accepted, true);
     assert.equal(created.record.status, 'candidate');
@@ -29,11 +28,11 @@ test('candidate review loop: remember, scoped search/get, confirm and idempotent
     assert.equal(found.items[0].status, 'candidate');
 
     // A candidate is visible to the same user in another session, not to a different user.
-    const otherSession = await service.search({ query: '结论', scope: 'user' }, { userId: 'owner', sessionId: 's2' });
+    const otherSession = await service.search({ query: '结论', scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 's2' }));
     assert.equal(otherSession.items.length, 1);
-    const otherUser = await service.search({ query: '结论', scope: 'user' }, { userId: 'someone-else', sessionId: 's1' });
+    const otherUser = await service.search({ query: '结论', scope: 'user' }, hostCaller({ userId: 'someone-else', sessionId: 's1' }));
     assert.equal(otherUser.items.length, 0);
-    const hiddenGet = await service.get(created.record.id, { userId: 'someone-else', sessionId: 's1' }, { scope: 'user' });
+    const hiddenGet = await service.get(created.record.id, hostCaller({ userId: 'someone-else', sessionId: 's1' }), { scope: 'user' });
     assert.equal(hiddenGet, undefined);
 
     const detail = await service.get(created.record.id, caller, { scope: 'user', includeHistory: true });
@@ -87,7 +86,7 @@ test('secrets, credentials and tokens are never stored or returned by memory wri
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const secret = 'sk-abcdefghijklmnopqrstuvwxyz0123456789';
     const rejected = await service.rememberCandidate({ kind: 'fact', content: `API key is ${secret}`, scope: 'user' }, caller);
     assert.equal(rejected.accepted, false);

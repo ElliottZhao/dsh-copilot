@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function event(seq, type, data, extra = {}) {
   return { seq, time: 1_700_000_000_000 + seq, type, data, ...extra };
@@ -105,7 +104,7 @@ test('capture includes direct user, final assistant and durable tool/file observ
     for (const item of events) ctx.emit('session/event', session, item);
     assert.equal(service.getStatus().counts.total, 0, 'session/event and turn/end must not write synchronously');
     await service.whenIdle();
-    const records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     const bySourceKind = new Map(records.map((record) => [record.evidence.sourceKind, record]));
     assert.equal(records.length, 4, `expected four durable captures, got: ${records.map((r) => r.evidence.sourceKind + ':' + r.content).join(' | ')}`);
     assert.equal(bySourceKind.get('user_statement').evidence.sourceRef, `session:${session.id}#seq:2`);
@@ -179,7 +178,7 @@ test('compaction summaries and surface replacements trigger consolidation checks
     assert.equal(afterSignals.consolidation.checks, 3);
     assert.equal(afterSignals.consolidation.derivedInvalidations, 3);
     assert.ok(typeof afterSignals.consolidation.lastAt === 'string');
-    const recordsAfterSignals = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const recordsAfterSignals = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     const signalDump = JSON.stringify(recordsAfterSignals);
     for (const forbidden of ['COMPACTION_SUMMARY_MARKER', 'COMPACTION_CHECKPOINT_MARKER', 'SURFACE_REPLACE_MARKER']) {
       assert.equal(signalDump.includes(forbidden), false, `signal text leaked: ${forbidden}`);
@@ -200,7 +199,7 @@ test('compaction summaries and surface replacements trigger consolidation checks
     const finalStatus = service.getStatus();
     assert.equal(finalStatus.counts.total, 1);
     assert.equal(finalStatus.consolidation.checks, 5);
-    const finalRecords = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const finalRecords = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     const finalDump = JSON.stringify(finalRecords);
     for (const forbidden of ['IN_TURN_REPLACE_MARKER', 'IN_TURN_SUMMARY_MARKER']) {
       assert.equal(finalDump.includes(forbidden), false);
@@ -292,7 +291,7 @@ test('background extraction uses the host turn model route via ctx.llm with time
     for (const forbidden of ['SYSTEM_LLM_MARKER', 'PLUGIN_LLM_MARKER', 'REASONING_LLM_MARKER']) {
       assert.equal(prompt.includes(forbidden), false, `excluded material sent to the model: ${forbidden}`);
     }
-    const records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 1);
     assert.match(records[0].content, /LLM_ONLY_PREFERENCE_MARKER/);
     assert.equal(records[0].evidence.sourceRef, `session:${session.id}#seq:2`);
@@ -313,7 +312,7 @@ test('background extraction uses the host turn model route via ctx.llm with time
     assert.equal(calls.length, 2);
     assert.equal(calls[1].provider, 'header-provider');
     assert.equal(calls[1].model, 'header-model');
-    const headerRecords = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: headerSession.id });
+    const headerRecords = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: headerSession.id }));
     assert.equal(headerRecords.length, 1);
     assert.match(headerRecords[0].content, /HEADER_ROUTE_CANDIDATE/);
 
@@ -346,7 +345,7 @@ test('background extraction uses the host turn model route via ctx.llm with time
     assert.ok(Date.now() - startedAt >= 100, 'the extraction call must respect its deadline');
     assert.ok(Date.now() - startedAt < 5000);
     assert.equal(calls.length, 4);
-    const timeoutRecords = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: timeoutSession.id });
+    const timeoutRecords = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: timeoutSession.id }));
     assert.equal(timeoutRecords.length, 1);
     assert.match(timeoutRecords[0].content, /超时之后仍要用本地确定性抽取/);
 
@@ -363,7 +362,7 @@ test('background extraction uses the host turn model route via ctx.llm with time
     ]) ctx.emit('session/event', errorSession, item);
     await service.whenIdle();
     assert.equal(calls.length, 5);
-    const errorRecords = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: errorSession.id });
+    const errorRecords = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: errorSession.id }));
     assert.equal(errorRecords.length, 1);
     assert.match(errorRecords[0].content, /宿主模型报错时也不能丢失本地捕获/);
 
@@ -380,7 +379,7 @@ test('background extraction uses the host turn model route via ctx.llm with time
     ]) ctx.emit('session/event', badSession, item);
     await service.whenIdle();
     assert.equal(calls.length, 6);
-    const badRecords = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: badSession.id });
+    const badRecords = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: badSession.id }));
     assert.equal(badRecords.length, 1);
     assert.match(badRecords[0].content, /模型返回非法响应时仍要本地抽取/);
     await mounted.dispose();
@@ -420,7 +419,7 @@ test('a dedicated extraction route overrides the turn route when explicitly conf
     assert.equal(calls.length, 1);
     assert.equal(calls[0].provider, 'override-provider');
     assert.equal(calls[0].model, 'override-model');
-    const records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 1);
     assert.match(records[0].content, /OVERRIDE_ROUTE_CANDIDATE/);
     await mounted.dispose();
@@ -464,7 +463,7 @@ test('cold-start, restore and fork sessions read the live turn precisely without
     ctx.emit('session/event', session, log[6]);
     await service.whenIdle();
     assert.ok(reads >= 1, 'background extraction should read the Session snapshot');
-    let records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    let records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 1);
     assert.match(records[0].content, /冷启动后只捕获这一段新的直接输入/);
     assert.equal(records[0].evidence.sourceRef, `session:${session.id}#seq:5`);
@@ -474,7 +473,7 @@ test('cold-start, restore and fork sessions read the live turn precisely without
     // A completed end for a seeded (pre-firstLiveSeq) turn is never recaptured.
     ctx.emit('session/event', session, event(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }));
     await service.whenIdle();
-    records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 1);
     await mounted.dispose();
 
@@ -528,7 +527,7 @@ test('failed, cancelled and attempt-only turns never produce candidates', async 
     for (const item of events) ctx.emit('session/event', session, item);
     await service.whenIdle();
     assert.equal(service.getStatus().counts.total, 0);
-    const records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 0);
     await mounted.dispose();
   } finally {
@@ -652,7 +651,7 @@ test('duplicate triggers are idempotent and a failed background job retries on t
     ctx.emit('session/event', retrySession, event(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }));
     await service.whenIdle();
     assert.equal(service.getStatus().background.completed, completedBefore + 1);
-    const retryRecords = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: retrySession.id });
+    const retryRecords = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: retrySession.id }));
     assert.equal(retryRecords.length, 1);
     assert.match(retryRecords[0].content, /后台读取失败后重试也只写入一次/);
     // Once the extraction run is durable, another duplicate trigger never runs the job again.
@@ -660,7 +659,7 @@ test('duplicate triggers are idempotent and a failed background job retries on t
     ctx.emit('session/event', retrySession, event(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }));
     await service.whenIdle();
     assert.equal(service.getStatus().background.completed, completedAfterRetry);
-    const retryAgain = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: retrySession.id });
+    const retryAgain = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: retrySession.id }));
     assert.equal(retryAgain.length, 1);
     await mounted.dispose();
   } finally {
@@ -689,7 +688,7 @@ test('session/disposed only clears caches and lets bounded in-flight capture set
     await service.whenIdle();
     assert.equal(service.getStatus().counts.total, 1);
     assert.equal(service.getStatus().background.pending, 0);
-    const records = await service.listForReview({ scope: 'session', limit: 50 }, { userId: 'owner', sessionId: session.id });
+    const records = await service.listForReview({ scope: 'session', limit: 50 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 1);
     assert.match(records[0].content, /会话销毁前已完成的 turn 仍应有界收尾/);
     await mounted.dispose();

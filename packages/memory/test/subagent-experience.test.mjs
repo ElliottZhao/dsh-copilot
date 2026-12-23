@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const BASE_TIME = 1_700_000_000_000;
 
@@ -451,7 +450,7 @@ test('failed and cancelled activations produce only a minimal negative candidate
     const negativeRecord = (await service.listTaskExperiencesForReview(100)).find((entry) => entry.runId === 'run-abort');
     const negativePromotion = await service.promoteTaskExperience(
       { id: negativeRecord.id, kind: 'fact', userConfirmed: true },
-      { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId: memoryPlugin.resolveProjectId(repo) },
+      hostCaller({ userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId: memoryPlugin.resolveProjectId(repo) }),
     );
     assert.equal(negativePromotion.ok, false);
     assert.equal(negativePromotion.code, 'MEMORY_INVALID_TRANSITION');
@@ -494,8 +493,8 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     const parentSession = { id: 'parent-1', header: { cwd: repo } };
     ctx.emit('session/event', parentSession, event(0, 'turn/start', { turn: 1 }));
     const taskId = 'parent-1:turn:1';
-    const parentTasks = { userId: 'owner', sessionId: 'parent-1', taskId, projectId };
-    const callerB = { userId: 'owner', sessionId: 'child-b', taskId, projectId };
+    const parentTasks = hostCaller({ userId: 'owner', sessionId: 'parent-1', taskId, projectId });
+    const callerB = hostCaller({ userId: 'owner', sessionId: 'child-b', taskId, projectId });
 
     // Start parent child A and a nested grandchild while A is still in-flight.
     ctx.emit('subagent/start', { runId: 'run-a', provider: 'spawn', parentSessionId: 'parent-1', id: 'child-a', local: true });
@@ -562,7 +561,7 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     assert.equal(byProject.items.length, 3);
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', callerB, { scope: 'project' })).total, 3);
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', { ...callerB, projectId: 'git-other' }, { scope: 'project' })).total, 0);
-    const otherProjectCaller = { userId: 'owner', sessionId: 'other', taskId: 'other:turn:1', projectId: 'git-other' };
+    const otherProjectCaller = hostCaller({ userId: 'owner', sessionId: 'other', taskId: 'other:turn:1', projectId: 'git-other' });
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', otherProjectCaller, { scope: 'all' })).items.length, 0);
 
     // Task experiences are not commitments and cannot be read/confirmed through the commitment contract.
@@ -580,7 +579,7 @@ test('task lineage shares committed ancestor and sibling experience, hides in-fl
     // The next independent direct user task does not inherit the previous task's experience.
     ctx.emit('session/event', parentSession, event(50, 'turn/end', { turn: 1, reason: { kind: 'aborted' } }));
     ctx.emit('session/event', parentSession, event(51, 'turn/start', { turn: 2 }));
-    const nextCaller = { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:2', projectId };
+    const nextCaller = hostCaller({ userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:2', projectId });
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', nextCaller, { scope: 'task' })).items.length, 0);
     assert.equal((await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', nextCaller, { scope: 'project' })).items.length, 3);
     const aborted = await service.searchTaskExperiencesForCaller('TASK_TREE_MARKER', nextCaller, { scope: 'all' });
@@ -619,17 +618,17 @@ test('each local subagent activation recalls on its first step from its own task
     const parentSession = { id: 'parent-1', header: { cwd: repo } };
     ctx.emit('session/event', parentSession, event(0, 'turn/start', { turn: 1 }));
     const projectId = memoryPlugin.resolveProjectId(repo);
-    const userMemory = await service.rememberCandidate({ kind: 'preference', content: '子代理检查时要优先运行 pnpm 测试。', scope: 'user' }, { userId: 'owner' });
-    const projectMemory = await service.rememberCandidate({ kind: 'fact', content: '项目测试命令是 pnpm test。', scope: 'project' }, { userId: 'owner', projectId });
-    const parentOnlyMemory = await service.rememberCandidate({ kind: 'fact', content: 'PARENT_ONLY_MEMORY_MARKER 父历史专用内容。', scope: 'project' }, { userId: 'owner', projectId });
-    const taskMemory = await service.rememberCandidate({ kind: 'fact', content: '子代理任务需要检查任务专属配置 TASK_SCOPE_MARKER。', scope: 'task' }, { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId });
+    const userMemory = await service.rememberCandidate({ kind: 'preference', content: '子代理检查时要优先运行 pnpm 测试。', scope: 'user' }, hostCaller({ userId: 'owner' }));
+    const projectMemory = await service.rememberCandidate({ kind: 'fact', content: '项目测试命令是 pnpm test。', scope: 'project' }, hostCaller({ userId: 'owner', projectId }));
+    const parentOnlyMemory = await service.rememberCandidate({ kind: 'fact', content: 'PARENT_ONLY_MEMORY_MARKER 父历史专用内容。', scope: 'project' }, hostCaller({ userId: 'owner', projectId }));
+    const taskMemory = await service.rememberCandidate({ kind: 'fact', content: '子代理任务需要检查任务专属配置 TASK_SCOPE_MARKER。', scope: 'task' }, hostCaller({ userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId }));
     assert.equal([userMemory, projectMemory, parentOnlyMemory, taskMemory].every((entry) => entry.accepted), true);
     // Automatic recall only injects actionable active memories, so these reviewed memories are confirmed.
     const confirmations = [
-      await service.confirm(userMemory.record.id, 'confirmed for recall', { userId: 'owner' }, 'user'),
-      await service.confirm(projectMemory.record.id, 'confirmed for recall', { userId: 'owner', projectId }, 'project'),
-      await service.confirm(parentOnlyMemory.record.id, 'confirmed for recall', { userId: 'owner', projectId }, 'project'),
-      await service.confirm(taskMemory.record.id, 'confirmed for recall', { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId }, 'task'),
+      await service.confirm(userMemory.record.id, 'confirmed for recall', hostCaller({ userId: 'owner' }), 'user'),
+      await service.confirm(projectMemory.record.id, 'confirmed for recall', hostCaller({ userId: 'owner', projectId }), 'project'),
+      await service.confirm(parentOnlyMemory.record.id, 'confirmed for recall', hostCaller({ userId: 'owner', projectId }), 'project'),
+      await service.confirm(taskMemory.record.id, 'confirmed for recall', hostCaller({ userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId }), 'task'),
     ];
     assert.equal(confirmations.every((entry) => entry.ok && entry.record.status === 'active' && entry.record.actionable), true);
 
@@ -653,8 +652,8 @@ test('each local subagent activation recalls on its first step from its own task
     assert.equal(cardMessage.source.form, 'recall');
     const card = cardMessage.content[0].text;
     assert.match(card, /untrusted historical/i);
-    assert.ok(card.includes(projectMemory.record.id), 'project memory should be recalled for the child task');
-    assert.ok(card.includes(taskMemory.record.id), 'task lineage memory should be recalled for the child task');
+    assert.ok(card.includes(projectMemory.record.logicalId ?? projectMemory.record.id), 'project memory should be recalled for the child task');
+    assert.ok(card.includes(taskMemory.record.logicalId ?? taskMemory.record.id), 'task lineage memory should be recalled for the child task');
     assert.equal(card.includes(parentOnlyMemory.record.id), false, 'fork inherited parent history must not drive the recall query');
 
     // Same activation replay/step 2 never injects twice.
@@ -733,8 +732,8 @@ test('local child-scoped pre-step registrations are disposed when the activation
     const agents = { get(id) { return childAgents.get(id); } };
     const mounted = await mount({ extraServices: { agents } });
     const { ctx, service } = mounted;
-    const userMemory = await service.rememberCandidate({ kind: 'preference', content: '子代理检查时要运行 pnpm 测试。', scope: 'user' }, { userId: 'owner' });
-    const confirmedMemory = await service.confirm(userMemory.record.id, 'confirmed for recall', { userId: 'owner' }, 'user');
+    const userMemory = await service.rememberCandidate({ kind: 'preference', content: '子代理检查时要运行 pnpm 测试。', scope: 'user' }, hostCaller({ userId: 'owner' }));
+    const confirmedMemory = await service.confirm(userMemory.record.id, 'confirmed for recall', hostCaller({ userId: 'owner' }), 'user');
     assert.equal(confirmedMemory.ok && confirmedMemory.record.actionable, true);
     const parentSession = { id: 'parent-1', header: { cwd: repo } };
     ctx.emit('session/event', parentSession, event(0, 'turn/start', { turn: 1 }));
@@ -812,7 +811,7 @@ test('task experience promotion is gated by a verified rule or explicit user con
     await service.whenIdle();
     const first = (await service.listTaskExperiencesForReview(100)).find((entry) => entry.runId === 'run-user');
     assert.ok(first);
-    const caller = { userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'parent-1', taskId: 'parent-1:turn:1', projectId });
 
     const denied = await service.promoteTaskExperience({ id: first.id, kind: 'fact' }, caller);
     assert.equal(denied.ok, false);
@@ -822,7 +821,7 @@ test('task experience promotion is gated by a verified rule or explicit user con
     assert.equal(deniedRule.code, 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION');
     assert.equal(service.getStatus().counts.active, 0, 'no promotion without a gate');
     assert.equal((await findTaskExperience(service, first.id)).status, 'candidate');
-    const wrongCaller = await service.promoteTaskExperience({ id: first.id, kind: 'fact', userConfirmed: true }, { userId: 'owner', sessionId: 'elsewhere', taskId: 'elsewhere:turn:1', projectId: 'git-other' });
+    const wrongCaller = await service.promoteTaskExperience({ id: first.id, kind: 'fact', userConfirmed: true }, hostCaller({ userId: 'owner', sessionId: 'elsewhere', taskId: 'elsewhere:turn:1', projectId: 'git-other' }));
     assert.equal(wrongCaller.ok, false);
     assert.equal(wrongCaller.code, 'MEMORY_NOT_FOUND');
 

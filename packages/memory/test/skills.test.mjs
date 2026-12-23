@@ -6,8 +6,7 @@ import { openRawDb } from '../test-support/db-faults.mjs';
 import { MemoryLedger } from '../dist/ledger.js';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 async function findTaskExperience(service, id) {
   return (await service.listTaskExperiencesForReview(100)).find((entry) => entry.id === id);
@@ -214,7 +213,7 @@ test('rejecting or retracting a skill leaves active commitments intact; illegal 
     const skills = makeFakeSkills();
     const mounted = await mountMemory({ tools: makeFakeTools(), skills, credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-project-demo', taskId: 'task-1', cwd: home };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-project-demo', taskId: 'task-1', cwd: home });
     const valid = await service.rememberCandidate({ kind: 'constraint', content: 'Always run pnpm test before committing.', scope: 'user' }, caller);
     const confirmedCommitment = await service.confirm(valid.record.id, 'confirmed by user', caller, 'user');
     assert.equal(confirmedCommitment.ok, true);
@@ -363,7 +362,7 @@ test('legacy unconfirmed memory_skills rows migrate into the review queue as can
     db.close();
     const skills = makeFakeSkills();
     const mounted = await mountMemory({ tools: makeFakeTools(), skills, credentials: makeFakeCredentials() });
-    assert.equal(mounted.service.getStatus().schemaVersion, 9);
+    assert.equal(mounted.service.getStatus().schemaVersion, 10);
     assert.deepEqual(await skills.list(), [], 'legacy rows were never reviewed, so they are not loadable');
     const records = await mounted.service.listMemorySkillRecords();
     assert.equal(records.length, 1);

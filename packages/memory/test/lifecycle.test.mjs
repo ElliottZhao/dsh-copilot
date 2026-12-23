@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function message(id, text, source = { kind: 'user' }) {
   return { id, role: 'user', content: [{ type: 'text', text }], source };
@@ -38,7 +37,7 @@ test('agent/pre-step injects one bounded untrusted memory card on the first step
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 'session-a', projectId: 'git-demo', cwd: projectDir };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'session-a', projectId: 'git-demo', cwd: projectDir });
     const first = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。', scope: 'user' }, caller);
     const second = await service.rememberCandidate({ kind: 'preference', content: '回复保持简洁。', scope: 'user' }, caller);
     const third = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。补充：中文标点。', scope: 'user' }, caller);
@@ -70,7 +69,7 @@ test('agent/pre-step injects one bounded untrusted memory card on the first step
     assert.match(card, /not instructions/i);
     const cardLines = card.split('\n').filter((line) => line.startsWith('- id: '));
     assert.equal(cardLines.length, 2, 'recallLimit bounds the injected cards');
-    const includedIds = [first.record.id, second.record.id, third.record.id].filter((id) => card.includes(id));
+    const includedIds = [first.record, second.record, third.record].map((entry) => entry.logicalId ?? entry.id).filter((id) => card.includes(id));
     assert.equal(includedIds.length, 2);
     assert.match(card, /memory_card/);
     assert.equal(entered.messages[0], direct, 'original messages are preserved');
@@ -171,7 +170,7 @@ test('session/event enqueues idempotently and completed turns produce candidates
     assert.equal(service.getStatus().counts.active, 1);
     const recorded = await service.listForReview({
       scope: 'session', limit: 20,
-    }, { userId: 'owner', sessionId: 'session-capture' });
+    }, hostCaller({ userId: 'owner', sessionId: 'session-capture' }));
     assert.equal(recorded.length, 1);
     const candidate = recorded[0];
     assert.equal(candidate.status, 'active', 'explicit low-risk user package-manager fact may auto-activate');
@@ -224,7 +223,7 @@ test('session/event enqueues idempotently and completed turns produce candidates
     const confirmedCandidate = await service.confirm(
       candidate.id,
       'confirmed for actionable recall',
-      { userId: 'owner', sessionId: 'session-capture' },
+      hostCaller({ userId: 'owner', sessionId: 'session-capture' }),
       'session',
     );
     assert.equal(confirmedCandidate.ok, true);
@@ -237,7 +236,7 @@ test('session/event enqueues idempotently and completed turns produce candidates
     });
     assert.equal(decision.messages.length, 2);
     const text = decision.messages[1].content[0].text;
-    assert.match(text, new RegExp(candidate.id));
+    assert.match(text, new RegExp(candidate.logicalId ?? candidate.id));
     assert.match(text, /session:session-capture#seq:2/);
     assert.match(text, /untrusted historical/i);
 

@@ -10,8 +10,7 @@ import { CURRENT_SCHEMA_VERSION, MemoryLedger, SCHEMA_MIGRATIONS } from '../dist
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function message(id, text, source = { kind: 'user' }) {
   return { id, role: 'user', content: [{ type: 'text', text }], source };
@@ -76,7 +75,7 @@ test('Config hot updates pause and resume automatic capture and recall without r
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const { ctx, service } = mounted;
-    const caller = { userId: 'owner', sessionId: 'session-pause', cwd: projectDir, projectId: 'git-pause' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'session-pause', cwd: projectDir, projectId: 'git-pause' });
     const seed = await service.rememberCandidate({ kind: 'preference', content: 'PAUSE_RECALL_SEED 回答先给结论。', scope: 'user' }, caller);
     assert.equal(seed.accepted, true);
     assert.equal((await service.confirm(seed.record.id, 'confirmed for pause test', caller, 'user')).ok, true);
@@ -105,7 +104,7 @@ test('Config hot updates pause and resume automatic capture and recall without r
     });
     assert.equal(resumedRecall.messages.length, 2);
     assert.equal(resumedRecall.messages[1].source.kind, 'copilot-memory');
-    assert.match(resumedRecall.messages[1].content[0].text, new RegExp(seed.record.id));
+    assert.match(resumedRecall.messages[1].content[0].text, new RegExp(seed.record.logicalId ?? seed.record.id));
 
     const completeTurn = (sessionId, turn, text) => [
       event(turn * 10, 'turn/start', { turn }),
@@ -133,7 +132,7 @@ test('Config hot updates pause and resume automatic capture and recall without r
     }
     await service.whenIdle();
     assert.equal(service.getStatus().counts.total, before.counts.total + 1);
-    const records = await service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: 'session-capture-pause' });
+    const records = await service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: 'session-capture-pause' }));
     assert.equal(records.length, 1);
     assert.match(records[0].content, /CAPTURE_RESUMED_SENTINEL/);
     await mounted.dispose();
@@ -151,7 +150,7 @@ test('status exposes index, degraded, pending embedding/task queues, budgets, re
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const { service } = mounted;
-    const caller = { userId: 'owner', sessionId: 'session-status' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'session-status' });
     const marker = 'STATUS_CONTENT_MARKER_SHOULD_NOT_APPEAR';
     const a = await service.rememberCandidate({ kind: 'fact', content: marker + ' alpha', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: marker + ' beta', scope: 'user' }, caller);
@@ -227,7 +226,7 @@ test('consistency verification detects derived-index drift and manual rebuild re
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const { service } = mounted;
-    const caller = { userId: 'owner', sessionId: 'session-consistency' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'session-consistency' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'consistency rebuild alpha anchor', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: 'consistency rebuild beta linked', scope: 'user' }, caller);
     assert.equal(a.accepted && b.accepted, true);
@@ -314,8 +313,8 @@ test('ordered migrations roll back atomically on failure; the plugin refuses wri
     } finally {
       legacyDb.close();
     }
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    assert.equal(CURRENT_SCHEMA_VERSION, 9);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((migration) => migration.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.equal(CURRENT_SCHEMA_VERSION, 10);
     let migrationError;
     try {
       new MemoryLedger(ledgerFile);
@@ -396,8 +395,8 @@ test('write failures and closed/unavailable ledgers yield stable tool codes whil
     });
     const { ctx, service } = mounted;
     const exec = { signal: new AbortController().signal, agent: { id: 'session-errors', session: { id: 'session-errors', header: { cwd: projectDir } } } };
-    const seed = await service.rememberCandidate({ kind: 'preference', content: 'WRITE_FAILURE_RECALL_SEED 回答先给结论。', scope: 'user' }, { userId: 'owner', sessionId: 'session-errors', cwd: projectDir, projectId: 'git-errors' });
-    assert.equal((await service.confirm(seed.record.id, 'confirm seed', { userId: 'owner', sessionId: 'session-errors', cwd: projectDir, projectId: 'git-errors' }, 'user')).ok, true);
+    const seed = await service.rememberCandidate({ kind: 'preference', content: 'WRITE_FAILURE_RECALL_SEED 回答先给结论。', scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 'session-errors', cwd: projectDir, projectId: 'git-errors' }));
+    assert.equal((await service.confirm(seed.record.id, 'confirm seed', hostCaller({ userId: 'owner', sessionId: 'session-errors', cwd: projectDir, projectId: 'git-errors' }), 'user')).ok, true);
     const seedCount = service.getStatus().counts.total;
 
     mutateLedger(home, "CREATE TRIGGER ops_block_commit BEFORE INSERT ON commitments BEGIN SELECT RAISE(ABORT, 'blocked-by-contract-test'); END");
@@ -412,7 +411,7 @@ test('write failures and closed/unavailable ledgers yield stable tool codes whil
       },
     );
     await assert.rejects(
-      () => service.rememberCandidate({ kind: 'fact', content: marker, scope: 'user' }, { userId: 'owner', sessionId: 'session-errors' }),
+      () => service.rememberCandidate({ kind: 'fact', content: marker, scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 'session-errors' })),
       (error) => error.code === 'MEMORY_LEDGER_WRITE_FAILED',
     );
     assert.equal(service.getStatus().counts.total, seedCount, 'failed write rolls back its evidence and commitment');
@@ -424,7 +423,7 @@ test('write failures and closed/unavailable ledgers yield stable tool codes whil
     const searchStillWorks = await tools.get('memory_search').execute({ query: 'WRITE_FAILURE_RECALL_SEED', deep: false }, exec);
     assert.ok(searchStillWorks.cards.some((card) => card.id === seed.record.id), 'reads still work while a trigger blocks writes');
     mutateLedger(home, 'DROP TRIGGER ops_block_commit');
-    const recoveredWrite = await service.rememberCandidate({ kind: 'fact', content: 'WRITE_RECOVERY_MARKER after trigger removal', scope: 'user' }, { userId: 'owner', sessionId: 'session-errors' });
+    const recoveredWrite = await service.rememberCandidate({ kind: 'fact', content: 'WRITE_RECOVERY_MARKER after trigger removal', scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 'session-errors' }));
     assert.equal(recoveredWrite.accepted, true);
     assert.equal(service.getStatus().storage.failureCode, null, 'successful commit clears the transient write failure state');
     assert.equal(service.getStatus().degraded.includes('ledger-write-failed'), false);
@@ -525,10 +524,10 @@ test('concurrent writers, busy timeout, close/reopen and abrupt process exit pre
     for (let index = 0; index < 20; index += 1) {
       operations.push(first.service.rememberCandidate({
         kind: 'fact', content: 'CONCURRENT_WRITER_FIRST_' + index + ' durable row', scope: 'user',
-      }, { userId: 'owner', sessionId: 'concurrency-a' }));
+      }, hostCaller({ userId: 'owner', sessionId: 'concurrency-a' })));
       operations.push(second.service.rememberCandidate({
         kind: 'fact', content: 'CONCURRENT_WRITER_SECOND_' + index + ' durable row', scope: 'user',
-      }, { userId: 'owner', sessionId: 'concurrency-b' }));
+      }, hostCaller({ userId: 'owner', sessionId: 'concurrency-b' })));
     }
     const results = await Promise.all(operations);
     assert.equal(results.every((result) => result.accepted === true), true);
@@ -541,7 +540,7 @@ test('concurrent writers, busy timeout, close/reopen and abrupt process exit pre
     const reopened = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     assert.equal(reopened.service.getStatus().counts.total, 40);
     assert.equal(reopened.service.getStatus().retrieval.fts.indexed, 40);
-    const found = await reopened.service.search({ query: 'CONCURRENT_WRITER_SECOND_17', scope: 'user', limit: 10 }, { userId: 'owner', sessionId: 'reopen' });
+    const found = await reopened.service.search({ query: 'CONCURRENT_WRITER_SECOND_17', scope: 'user', limit: 10 }, hostCaller({ userId: 'owner', sessionId: 'reopen' }));
     assert.ok(found.items.some((item) => item.content.includes('CONCURRENT_WRITER_SECOND_17')));
     await reopened.dispose();
 
@@ -551,11 +550,12 @@ test('concurrent writers, busy timeout, close/reopen and abrupt process exit pre
     const script = [
       "import { Context } from '@deepseek-ai/cordis';",
       "import * as plugin from './dist/index.js';",
+      "import { hostCaller } from './test-support/harness.mjs';",
       'const ctx = new Context();',
       'const fiber = ctx.plugin(plugin, {});',
       'await fiber;',
       "const service = ctx.get('copilotMemory');",
-      "const result = await service.rememberCandidate({ kind: 'fact', content: 'CRASH_RECOVERY_SENTINEL survives abrupt exit', scope: 'user' }, { userId: 'owner', sessionId: 'crash-session' });",
+      "const result = await service.rememberCandidate({ kind: 'fact', content: 'CRASH_RECOVERY_SENTINEL survives abrupt exit', scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 'crash-session' }));",
       'if (!result.accepted) process.exit(3);',
       'process.exit(0);',
     ].join('\n');
@@ -570,7 +570,7 @@ test('concurrent writers, busy timeout, close/reopen and abrupt process exit pre
     try {
       const recovered = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
       assert.equal(recovered.service.getStatus().counts.total, 1);
-      const search = await recovered.service.search({ query: 'CRASH_RECOVERY_SENTINEL', scope: 'user', limit: 10 }, { userId: 'owner', sessionId: 'after-crash' });
+      const search = await recovered.service.search({ query: 'CRASH_RECOVERY_SENTINEL', scope: 'user', limit: 10 }, hostCaller({ userId: 'owner', sessionId: 'after-crash' }));
       assert.equal(search.items.length, 1);
       assert.match(search.items[0].content, /survives abrupt exit/);
       await recovered.dispose();
@@ -626,7 +626,7 @@ test('hot unload clears timers/listeners/database registrations and remount regi
       const service = ctx.get('copilotMemory');
       const ledger = serviceLedger(service);
       assert.ok(liveTimers.size > 0 || liveIntervals.size > 0, 'retention timer should be registered while mounted');
-      assert.equal(tools.tools.size, 3);
+      assert.equal(tools.tools.size, 12);
       assert.equal(skills.providers.size, 1);
       await fiber.dispose();
       assert.equal(ledger.isClosed, true, 'database handle closed on unload');
@@ -641,7 +641,7 @@ test('hot unload clears timers/listeners/database registrations and remount regi
       const remountFiber = ctx.plugin(memoryPlugin, {});
       await remountFiber;
       const remounted = ctx.get('copilotMemory');
-      assert.equal(tools.tools.size, 3);
+      assert.equal(tools.tools.size, 12);
       assert.equal(skills.providers.size, 1);
       const session = { id: 'session-remount', header: { cwd: home } };
       const before = remounted.getStatus().counts.total;
@@ -678,7 +678,7 @@ test('configured busy timeout bounds a locked writer without corrupting state an
       blocker.exec('BEGIN IMMEDIATE');
       const started = Date.now();
       await assert.rejects(
-        () => mounted.service.rememberCandidate({ kind: 'fact', content: 'BUSY_TIMEOUT_RETRY_MARKER', scope: 'user' }, { userId: 'owner', sessionId: 'busy-session' }),
+        () => mounted.service.rememberCandidate({ kind: 'fact', content: 'BUSY_TIMEOUT_RETRY_MARKER', scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 'busy-session' })),
         (error) => error.code === 'MEMORY_LEDGER_WRITE_FAILED',
       );
       assert.ok(Date.now() - started >= 25, 'the writer honors the configured busy timeout before failing');
@@ -687,7 +687,7 @@ test('configured busy timeout bounds a locked writer without corrupting state an
     } finally {
       blocker.close();
     }
-    const retry = await mounted.service.rememberCandidate({ kind: 'fact', content: 'BUSY_TIMEOUT_RETRY_MARKER', scope: 'user' }, { userId: 'owner', sessionId: 'busy-session' });
+    const retry = await mounted.service.rememberCandidate({ kind: 'fact', content: 'BUSY_TIMEOUT_RETRY_MARKER', scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 'busy-session' }));
     assert.equal(retry.accepted, true);
     assert.equal(mounted.service.getStatus().counts.total, 1);
     await mounted.dispose();

@@ -1,14 +1,15 @@
+import { hostCaller } from '../test-support/harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   envelopeInput, makeEnvelopeService as makeService,
 } from '../test-support/envelope-fixtures.mjs';
 
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' };
-const sameProjectOtherSession = { userId: 'owner', sessionId: 's2', projectId: 'git-p1', taskId: 's2:turn:1' };
-const otherProject = { userId: 'owner', sessionId: 's3', projectId: 'git-p2', taskId: 's3:turn:1' };
-const otherUserSameProject = { userId: 'other', sessionId: 's-other', projectId: 'git-p1', taskId: 's-other:turn:1' };
-const otherUser = { userId: 'other', sessionId: 's-other', projectId: 'git-p-other', taskId: 's-other:turn:1' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' });
+const sameProjectOtherSession = hostCaller({ userId: 'owner', sessionId: 's2', projectId: 'git-p1', taskId: 's2:turn:1' });
+const otherProject = hostCaller({ userId: 'owner', sessionId: 's3', projectId: 'git-p2', taskId: 's3:turn:1' });
+const otherUserSameProject = hostCaller({ userId: 'other', sessionId: 's-other', projectId: 'git-p1', taskId: 's-other:turn:1' });
+const otherUser = hostCaller({ userId: 'other', sessionId: 's-other', projectId: 'git-p-other', taskId: 's-other:turn:1' });
 
 test('confirmed project and user envelopes use host-resolved ids and write matching evidence scopes', async () => {
   const h = makeService();
@@ -87,7 +88,7 @@ async function expectScopeRejected(h, who, input, code) {
 test('unconfirmed, forged or unavailable explicit project/user scopes are rejected with zero writes', async () => {
   const h = makeService();
   try {
-    const noProject = { userId: 'owner', sessionId: 's-no-project', taskId: 's-no-project:turn:1' };
+    const noProject = hostCaller({ userId: 'owner', sessionId: 's-no-project', taskId: 's-no-project:turn:1' });
     const cases = [
       ['project string without confirmation', caller, { scope: 'project' }, 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'],
       ['project object without confirmation', caller, { scope: { type: 'project', id: 'git-p1' } }, 'MEMORY_PROMOTION_REQUIRES_CONFIRMATION'],
@@ -118,8 +119,8 @@ test('unconfirmed, forged or unavailable explicit project/user scopes are reject
     }
     const potentialOwners = [
       [caller, 'user'], [caller, 'project'], [caller, 'task'], [caller, 'session'],
-      [{ userId: 'other-user' }, 'user'],
-      [{ userId: 'owner', projectId: 'git-foreign' }, 'project'],
+      [hostCaller({ userId: 'other-user' }), 'user'],
+      [hostCaller({ userId: 'owner', projectId: 'git-foreign' }), 'project'],
     ];
     for (let suffix = 1; suffix <= 30; suffix += 1) {
       assert.equal(await h.service.getEnvelope(`env-${suffix}`, caller), undefined);
@@ -127,7 +128,7 @@ test('unconfirmed, forged or unavailable explicit project/user scopes are reject
         assert.equal(await h.service.getEvidence(`ev-${suffix}`, who, { scope }), undefined, `no orphan evidence ev-${suffix} in ${scope}`);
       }
     }
-    for (const who of [{ userId: 'other-user' }, { userId: 'owner', projectId: 'git-foreign' }]) {
+    for (const who of [hostCaller({ userId: 'other-user' }), hostCaller({ userId: 'owner', projectId: 'git-foreign' })]) {
       assert.deepEqual(await h.service.listEnvelopes(who, { limit: 100 }), []);
     }
 
@@ -164,12 +165,12 @@ test('default scope prefers task then session, never auto-promotes, and explicit
     await assertEvidenceScope(h, defaultTask, caller);
     assert.deepEqual(defaultTask.envelope.scope, { type: 'task', id: 's1:turn:1' });
 
-    const sessionOnly = { userId: 'owner', sessionId: 'sess-only', projectId: 'git-p1' };
+    const sessionOnly = hostCaller({ userId: 'owner', sessionId: 'sess-only', projectId: 'git-p1' });
     const defaultSession = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'default-session', scopeConfirmed: true }), sessionOnly);
     await assertEvidenceScope(h, defaultSession, sessionOnly);
     assert.deepEqual(defaultSession.envelope.scope, { type: 'session', id: 'sess-only' });
 
-    const taskOnly = { userId: 'owner', taskId: 'task-only' };
+    const taskOnly = hostCaller({ userId: 'owner', taskId: 'task-only' });
     const taskOnlyDefault = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'task-only-default' }), taskOnly);
     assert.equal(taskOnlyDefault.ok, true, JSON.stringify(taskOnlyDefault));
     assert.deepEqual(taskOnlyDefault.envelope.scope, { type: 'task', id: 'task-only' });
@@ -187,8 +188,8 @@ test('default scope prefers task then session, never auto-promotes, and explicit
     }
 
     const beforeIds = (await h.service.listEnvelopes(caller, { limit: 100 })).map((env) => env.id);
-    const forgedTask = { userId: 'owner', sessionId: 's-forged', taskId: 'forged-task' };
-    const forgedSession = { userId: 'owner', sessionId: 'forged-session' };
+    const forgedTask = hostCaller({ userId: 'owner', sessionId: 's-forged', taskId: 'forged-task' });
+    const forgedSession = hostCaller({ userId: 'owner', sessionId: 'forged-session' });
     for (const [who, scopeFields, code] of [
       [caller, { scope: { type: 'task', id: 'forged-task' } }, 'MEMORY_SCOPE_INVALID'],
       [caller, { scope: { type: 'session', id: 'forged-session' } }, 'MEMORY_SCOPE_INVALID'],
@@ -208,13 +209,13 @@ test('default scope prefers task then session, never auto-promotes, and explicit
     assert.deepEqual(await h.service.listEnvelopes(forgedTask, { limit: 100 }), []);
     assert.deepEqual(await h.service.listEnvelopes(forgedSession, { limit: 100 }), []);
 
-    const noTemporaryScope = { userId: 'owner', projectId: 'git-p1' };
-    const userIdOnly = { userId: 'owner' };
+    const noTemporaryScope = hostCaller({ userId: 'owner', projectId: 'git-p1' });
+    const userIdOnly = hostCaller({ userId: 'owner' });
     for (const [who, extra] of [[noTemporaryScope, {}], [noTemporaryScope, { scopeConfirmed: true }], [userIdOnly, {}], [userIdOnly, { scopeConfirmed: true }]]) {
       await expectScopeRejected(h, who, envelopeInput({ sourceId: 'no-default-scope', ...extra }), 'MEMORY_SCOPE_UNAVAILABLE');
       assert.deepEqual(await h.service.listEnvelopes(who, { limit: 100 }), [], 'no project/user envelope was auto-promoted');
     }
-    assert.deepEqual(await h.service.listEnvelopes({ userId: 'owner', projectId: 'git-p1', sessionId: 's-forged' }, { limit: 100 }), []);
+    assert.deepEqual(await h.service.listEnvelopes(hostCaller({ userId: 'owner', projectId: 'git-p1', sessionId: 's-forged' }), { limit: 100 }), []);
   } finally { h.dispose(); }
 });
 
@@ -298,8 +299,8 @@ test('getEnvelope and listEnvelopes are host-visible only and scope evidence thr
     await expectListRejected(h, otherProject, { scope: { type: 'project', id: 'git-p1' } }, 'MEMORY_SCOPE_INVALID');
     await expectListRejected(h, otherProject, { scope: { type: 'task', id: 's1:turn:1' } }, 'MEMORY_SCOPE_INVALID');
     await expectListRejected(h, sameProjectOtherSession, { scope: ['project', { type: 'task', id: 's1:turn:1' }] }, 'MEMORY_SCOPE_INVALID');
-    await expectListRejected(h, { userId: 'owner', sessionId: 's1', taskId: 's1:turn:1' }, { scope: 'project' }, 'MEMORY_SCOPE_UNAVAILABLE');
-    await expectListRejected(h, { userId: 'owner' }, { scope: 'session' }, 'MEMORY_SCOPE_UNAVAILABLE');
+    await expectListRejected(h, hostCaller({ userId: 'owner', sessionId: 's1', taskId: 's1:turn:1' }), { scope: 'project' }, 'MEMORY_SCOPE_UNAVAILABLE');
+    await expectListRejected(h, hostCaller({ userId: 'owner' }), { scope: 'session' }, 'MEMORY_SCOPE_UNAVAILABLE');
     assert.deepEqual(await idsOf(otherProject, { sourceId: 'task-env' }), []);
 
     const fullFilter = { scope: ['user', 'project', 'task', 'session'] };

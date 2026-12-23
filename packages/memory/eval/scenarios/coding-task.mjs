@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { hostIssuedCaller } from '../../dist/caller.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -51,7 +52,7 @@ export async function runCodingTask(fixture) {
     for (const item of events) ctx.emit('session/event', session, item);
     await service.whenIdle();
     const call = llm.calls[0];
-    const caller = { userId: 'owner', sessionId: fx.sessionId, cwd: taskDir };
+    const caller = hostIssuedCaller({ userId: 'owner', sessionId: fx.sessionId, cwd: taskDir });
     const candidates = await service.listForReview({ scope: 'session', limit: 20 }, caller);
     const candidate = candidates[0];
     const confirm = await service.confirm(candidate.id, 'confirmed via eval review', caller, 'session');

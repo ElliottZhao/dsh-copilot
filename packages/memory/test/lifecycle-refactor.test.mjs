@@ -7,8 +7,7 @@ import {
   resolveMemoryConfig,
 } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 // Characterization tests for the shared timeout/abort race helpers: the error codes and the
 // fused fallback order are public behavior and must survive the extraction of deadline.ts.
@@ -23,7 +22,7 @@ test('deep search abort during rerank returns the fused order with the preserved
     });
     try {
       const service = mounted.service;
-      const caller = { userId: 'owner', sessionId: 's-abort', projectId: 'git-p1' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-abort', projectId: 'git-p1' });
       for (const word of ['alpha', 'beta', 'gamma']) {
         const record = await service.rememberCandidate({ kind: 'fact', content: `abortmark ${word} fact`, scope: 'user' }, caller);
         assert.equal(record.accepted, true);

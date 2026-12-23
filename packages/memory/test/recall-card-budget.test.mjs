@@ -4,8 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderRecallCard } from '../dist/recall.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const MAX_RECALL_CARD_CHARS = 2400;
 const realTasks = JSON.parse(readFileSync(new URL('../eval/fixtures/real-tasks.json', import.meta.url), 'utf8'));
@@ -65,10 +64,10 @@ test('automatic recall through the plugin injects every real seed with its decis
     try {
       const seeded = [];
       for (const seed of realSeeds) {
-        const candidate = await mounted.service.rememberCandidate({ kind: 'constraint', content: seed.content, scope: 'user' }, { userId: 'owner' });
+        const candidate = await mounted.service.rememberCandidate({ kind: 'constraint', content: seed.content, scope: 'user' }, hostCaller({ userId: 'owner' }));
         assert.equal(candidate.accepted, true);
-        assert.equal((await mounted.service.confirm(candidate.record.id, 'confirmed for recall regression', { userId: 'owner' }, 'user')).ok, true);
-        seeded.push({ taskId: seed.taskId, content: seed.content, marker: seed.content.split(' ')[0], id: candidate.record.id });
+        assert.equal((await mounted.service.confirm(candidate.record.id, 'confirmed for recall regression', hostCaller({ userId: 'owner' }), 'user')).ok, true);
+        seeded.push({ taskId: seed.taskId, content: seed.content, marker: seed.content.split(' ')[0], id: candidate.record.logicalId ?? candidate.record.id });
       }
       const session = { id: 'session-recall-seeds', header: { cwd: repo } };
       const agent = { id: 'session-recall-seeds', session };

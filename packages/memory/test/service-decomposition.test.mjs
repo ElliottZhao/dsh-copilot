@@ -7,8 +7,7 @@ import { MemoryService, isMemoryRecordVisibleTo } from '../dist/service.js';
 import { scopeKeyOf, scopeKeyOfRow, isScopeKey, scopeLabel } from '../dist/scope.js';
 import { getMemoryServiceLedger } from '../dist/internal-bridge.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (name) => readFileSync(join(here, '..', 'src', name), 'utf8');
@@ -82,8 +81,8 @@ test('scope authorization regression: scoped mutations fail closed for off-scope
     const service = mounted.service;
     const ledger = getMemoryServiceLedger(service);
     assert.notEqual(ledger, undefined, 'the WeakMap bridge must still resolve the private ledger');
-    const owner = { userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' };
-    const stranger = { userId: 'stranger', sessionId: 's2', projectId: 'git-p2', taskId: 's2:turn:1' };
+    const owner = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' });
+    const stranger = hostCaller({ userId: 'stranger', sessionId: 's2', projectId: 'git-p2', taskId: 's2:turn:1' });
     const candidate = await service.rememberCandidate({ kind: 'fact', content: 'scoped authorization marker alpha', scope: 'user' }, owner);
     assert.equal(candidate.accepted, true);
     const id = candidate.record.id;

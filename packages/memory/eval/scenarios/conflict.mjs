@@ -1,4 +1,5 @@
 import { createDeterministicIds, createManualClock, mountEvalMemory } from '../lib/doubles.mjs';
+import { hostIssuedCaller } from '../../dist/caller.js';
 import { cleanupDir, makeTempDir } from './common.mjs';
 
 export async function runConflict(fixture) {
@@ -8,7 +9,7 @@ export async function runConflict(fixture) {
   const mounted = await mountEvalMemory({ home, clock, idGenerator: createDeterministicIds() });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: fx.sessionId, projectId: fx.projectId };
+    const caller = hostIssuedCaller({ userId: 'owner', sessionId: fx.sessionId, projectId: fx.projectId });
     const scope = 'project';
 
     const seed = await service.proposeCommitment(fx.seed, caller);

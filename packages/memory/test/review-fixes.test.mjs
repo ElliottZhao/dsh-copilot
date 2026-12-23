@@ -10,7 +10,7 @@ import {
   CURRENT_SCHEMA_VERSION, MemoryError, MemoryLedger, SCHEMA_MIGRATIONS,
 } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, ownerViewFor,
 } from '../test-support/harness.mjs';
 
 const BASE_TIME = 1_700_000_000_000;
@@ -137,7 +137,7 @@ test('F2 consolidation persists bounded staleable derived artifacts, uses LLM ou
     assert.equal(JSON.stringify(artifacts).includes('sk-consolidationsecret12345'), false);
 
     // Derived artifacts are removable derived views; hard deletion clears all of them.
-    const forgotten = await service.forgetForOwnerConsole(seed.record.id);
+    const forgotten = await ownerViewFor(service).forgetForOwnerConsole(seed.record.id);
     assert.equal(forgotten.ok, true);
     assert.equal((await service.listConsolidationArtifacts()).length, 0);
     assert.equal(service.getStatus().consolidation.artifacts.total, 0);
@@ -415,10 +415,10 @@ test('F5 F6 F10 F11 public contract hides internals, MemoryError preserves Harne
   const file = join(home, 'schema-v8.sqlite');
   const ledger = new MemoryLedger(file);
   try {
-    assert.equal(CURRENT_SCHEMA_VERSION, 9);
-    assert.deepEqual(SCHEMA_MIGRATIONS.map((entry) => entry.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.equal(CURRENT_SCHEMA_VERSION, 10);
+    assert.deepEqual(SCHEMA_MIGRATIONS.map((entry) => entry.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const db = rawLedgerDatabase(ledger);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 9);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 10);
     const relations = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_relations'").get();
     assert.equal(relations?.name, 'memory_relations', 'authoritative relations table is created by the ordered migration');
     const artifacts = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'consolidation_artifacts'").get();

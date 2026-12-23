@@ -45,6 +45,9 @@ import {
 
 import { boundedText,
   hashText } from './safety.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
+import { bridgeLegacyCommitment, legacyBridgeView } from './legacy-record-bridge.ts';
+import { mediaRefFromRow } from './media-ref-service.ts';
 import {
   normalizeScopeType,
   scopeKeyOfRow,
@@ -144,6 +147,12 @@ export function evidenceRef(host: MemoryServiceHost, row: EvidenceRow | undefine
   if (row === undefined) return undefined;
   const scope: MemoryScope = { type: normalizeScopeType(row.scope_type), id: row.scope_id };
   const envelopeBlock = host.ledger?.getEnvelopeBlockByEvidence(row.id);
+  let mediaRef: import('./media-ref-contracts.ts').MediaRef | undefined;
+  try {
+    const db = host.ledger === undefined ? undefined : getLedgerDatabase(host.ledger);
+    const mediaRow = db?.prepare('SELECT * FROM media_refs WHERE evidence_id = ? ORDER BY created_at ASC, id ASC LIMIT 1').get(row.id) as import('./media-ref-service.ts').MediaRefRow | undefined;
+    if (mediaRow !== undefined) mediaRef = mediaRefFromRow(mediaRow);
+  } catch { /* optional table */ }
   return {
     id: row.id,
     scope,
@@ -157,6 +166,7 @@ export function evidenceRef(host: MemoryServiceHost, row: EvidenceRow | undefine
     sensitivity: normalizeSensitivity(row.sensitivity),
     retentionStatus: row.retention_status,
     ...(envelopeBlock === undefined ? {} : { envelopeId: envelopeBlock.envelope_id, blockId: envelopeBlock.id }),
+    ...(mediaRef === undefined ? {} : { mediaRef }),
   };
 }
 
@@ -243,6 +253,7 @@ export function toRecord(host: MemoryServiceHost, ledger: MemoryLedger, row: Com
     flags,
     revisions: revisions === undefined ? undefined : revisions.map((entry) => revision(host, entry)),
     conflictAdjudications: revisions === undefined ? undefined : adjudicationsFromRevisions(host, revisions),
+    ...(legacyBridgeView(host, row) ?? {}),
   };
 }
 
@@ -384,6 +395,7 @@ export function createCommitment(host: MemoryServiceHost, input: {
     decisionCode: input.decisionCode,
     details: input.details,
   });
+  bridgeLegacyCommitment(host, row);
   return row;
 }
 

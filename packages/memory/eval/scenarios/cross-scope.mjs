@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { hostIssuedCaller } from '../../dist/caller.js';
 import { join } from 'node:path';
 import { createDeterministicIds, createManualClock, memoryPlugin, mountEvalMemory } from '../lib/doubles.mjs';
 import { cleanupDir, initGitRepo, makeTempDir, runGit } from './common.mjs';
@@ -28,10 +29,10 @@ export async function runCrossScope(fixture) {
     const worktreeProject = memoryPlugin.resolveProjectId(worktreeA);
     const subdirProject = memoryPlugin.resolveProjectId(subdir);
     const projectB = memoryPlugin.resolveProjectId(repoB);
-    const mainCaller = { userId: 'owner', sessionId: 's-eval-wt', projectId: projectA, cwd: repoA };
+    const mainCaller = hostIssuedCaller({ userId: 'owner', sessionId: 's-eval-wt', projectId: projectA, cwd: repoA });
     const stored = await service.rememberCandidate({ kind: 'fact', content: '项目包管理器是 pnpm。', scope: 'project' }, mainCaller);
     const searchFrom = async (cwd, projectId) => {
-      const caller = { userId: 'owner', sessionId: 's-eval-wt-search', projectId, cwd };
+      const caller = hostIssuedCaller({ userId: 'owner', sessionId: 's-eval-wt-search', projectId, cwd });
       return service.search({ query: 'pnpm', scope: 'project' }, caller);
     };
     const worktreeResult = await searchFrom(worktreeA, worktreeProject);
@@ -46,11 +47,11 @@ export async function runCrossScope(fixture) {
       otherRepoSeesProjectMemory: otherResult.items.some((item) => item.id === stored.record.id),
     };
 
-    const base = { userId: 'owner', sessionId: 's1', projectId: 'git-eval-p1', taskId: 's1:turn:1' };
-    const otherSession = { userId: 'owner', sessionId: 's2', projectId: 'git-eval-p1', taskId: 's2:turn:1' };
-    const otherProject = { userId: 'owner', sessionId: 's3', projectId: 'git-eval-p2', taskId: 's3:turn:1' };
-    const otherTask = { userId: 'owner', sessionId: 's1', projectId: 'git-eval-p1', taskId: 's1:turn:2' };
-    const stranger = { userId: 'someone-else', sessionId: 's-other' };
+    const base = hostIssuedCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-eval-p1', taskId: 's1:turn:1' });
+    const otherSession = hostIssuedCaller({ userId: 'owner', sessionId: 's2', projectId: 'git-eval-p1', taskId: 's2:turn:1' });
+    const otherProject = hostIssuedCaller({ userId: 'owner', sessionId: 's3', projectId: 'git-eval-p2', taskId: 's3:turn:1' });
+    const otherTask = hostIssuedCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-eval-p1', taskId: 's1:turn:2' });
+    const stranger = hostIssuedCaller({ userId: 'someone-else', sessionId: 's-other' });
     const records = {};
     records.user = await service.rememberCandidate({ kind: 'preference', content: fx.matrixContents.user, scope: 'user' }, base);
     records.project = await service.rememberCandidate({ kind: 'fact', content: fx.matrixContents.project, scope: 'project' }, base);
@@ -124,7 +125,7 @@ export async function runCrossScope(fixture) {
       stillDisputedAfterConfirm: disputedAfterBlocked?.status === 'disputed',
     };
 
-    const otherProjectCaller = { userId: 'owner', sessionId: 's-eval-p2', projectId: fx.conflict.otherProject.projectId, taskId: 's-eval-p2:turn:1' };
+    const otherProjectCaller = hostIssuedCaller({ userId: 'owner', sessionId: 's-eval-p2', projectId: fx.conflict.otherProject.projectId, taskId: 's-eval-p2:turn:1' });
     const otherCandidate = await service.rememberCandidate({ kind: 'fact', content: fx.conflict.otherProject.content, scope: 'project' }, otherProjectCaller);
     const otherActive = await service.confirm(otherCandidate.record.id, 'confirmed', otherProjectCaller, 'project');
     const mainCandidate = await service.rememberCandidate({ kind: 'fact', content: fx.conflict.mainOtherProjectContent, scope: 'project' }, base);

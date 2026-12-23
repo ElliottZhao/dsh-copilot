@@ -12,13 +12,17 @@ import { SKILL_PROVIDER_NAME, MemoryService } from './service.ts';
 import { createMemoryTools } from './tools.ts';
 import { createMemorySkillProvider } from './skills.ts';
 import { attachLifecycle } from './lifecycle.ts';
-import { CallerScopeRuntime, resolveHostCwd } from './caller.ts';
+import { CallerScopeRuntime, createHostCallerAuthority, resolveHostCwd } from './caller.ts';
+import { attachMemoryServiceHostRuntime } from './host-authority.ts';
 import {
   ExternalEmbeddingRuntime,
   SILICONFLOW_CREDENTIAL_REF,
   type HostCredentialService,
 } from './external-embeddings.ts';
 import { ExternalRerankRuntime } from './external-rerank.ts';
+import { ExternalDecisionModelRuntime } from './decision-model.ts';
+import type { ExternalProviderCostSink } from './external-request.ts';
+import type { HostVerificationService } from './verification-contracts.ts';
 
 /** Optional process-local runtime dependencies supplied by deterministic evaluation/tests. */
 export interface MemoryRuntimeOptions {
@@ -42,6 +46,17 @@ export {
   MEMORY_KINDS,
   MEMORY_NOTICE,
   MEMORY_STATUSES,
+  DEFAULT_DECISION_CACHE_MAX_ENTRIES,
+  DEFAULT_DECISION_ENDPOINT,
+  DEFAULT_DECISION_MAX_CALLS_PER_TASK,
+  DEFAULT_DECISION_MAX_QUESTIONS,
+  DEFAULT_DECISION_MAX_RETRIES,
+  DEFAULT_DECISION_MAX_STATE_CHARS,
+  DEFAULT_DECISION_MAX_TOKENS_PER_TASK,
+  DEFAULT_DECISION_MODEL,
+  DEFAULT_DECISION_MODEL_PROVIDER,
+  DEFAULT_DECISION_TIMEOUT_MS,
+  SYSTEMONE_PROVIDER_NAME,
   MemoryError,
   TASK_EXPERIENCE_LABEL,
   TASK_EXPERIENCE_NOTICE,
@@ -49,6 +64,71 @@ export {
   resolveMemoryConfig,
 } from './contracts.ts';
 export type * from './contracts.ts';
+export * from './record-contracts.ts';
+export * from './evaluation-contracts.ts';
+export * from './decision-contracts.ts';
+export * from './decision-model.ts';
+export * from './recall-credit-contracts.ts';
+export * from './reflection-contracts.ts';
+export * from './observations-pages-contracts.ts';
+export * from './promotion-policy-contracts.ts';
+export * from './autonomy-budget.ts';
+export * from './verification-contracts.ts';
+export * from './entities-conflicts-contracts.ts';
+export { CONFLICT_POLICY_TABLE, evaluateConflict } from './conflict-adjudication.ts';
+export { extractEntityMentions, normalizeEntityKey } from './entities-service.ts';
+export * from './procedural-skills-contracts.ts';
+export * from './correct-forget-contracts.ts';
+export * from './world-model-contracts.ts';
+export {
+  CONTENT_COMPLIANCE_POLICY_VERSION, DEFAULT_CONTENT_COMPLIANCE_POLICY, V10_COMPLIANCE_GUARD_TABLES,
+  V10_NUMERIC_AUDIT_TABLES, V10_DERIVED_VIEW_TABLES,
+} from './compliance.ts';
+export type { ContentCompliancePolicy, ComplianceViolation, PreparedComplianceWrite } from './compliance.ts';
+export { COMPLIANCE_SCHEMA_TABLES, COMPLIANCE_TABLE_RETENTION_DEFAULTS, COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
+export * from './views-control-contracts.ts';
+export * from './team-acl-contracts.ts';
+export * from './media-ref-contracts.ts';
+export * from './ops-contracts.ts';
+export { MEMORY_OPS_CLI_USAGE, runMemoryOpsCli } from './ops-cli.ts';
+export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
+export {
+  allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
+  dirichletPosteriorSummary, effectQualificationReason, estimandInterpretation, normalizeVerification,
+  qualifyRecallEffect, regularizedIncompleteBeta,
+} from './recall-credit-math.ts';
+export {
+  DEFAULT_EPISODE_ALPHA_FAMILY,
+  DEFAULT_EPSILON_FLOOR,
+  DEFAULT_STALLED_COVERAGE_THRESHOLD,
+  classifyProgressStep,
+  clampUnit,
+  computeEpsilon,
+  computeInformationGain,
+  computeProgressRatio,
+  computeProgressState,
+  criterionInterval,
+  criterionSeverity,
+  defaultAlphaForStep,
+  normalCdf,
+  normalQuantile,
+  normalizeCriterionObservation,
+  pairedReplicateSe,
+} from './evaluation-math.ts';
+export {
+  computeGaeBoundary,
+  computeMemQPrior,
+  computeReturnToGo,
+  computeShapley,
+  computeTdBoundary,
+  computeUtilityEvaluation,
+  estimateMonteCarlo,
+  evaluatePavBoundary,
+  evaluateStrategyEstimator,
+  returnToGoFromStepCosts,
+  returnToGoFromTerminalUtility,
+  shapeReturns,
+} from './evaluation-strategy.ts';
 export { MemoryService, SKILL_PROVIDER_NAME, visibleScopesFor } from './service.ts';
 export {
   evaluateAutoActivation,
@@ -56,7 +136,7 @@ export {
   listPredicatePolicies,
   listPredicatePolicyVersions,
 } from './policy.ts';
-export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
+export { resolveProjectId, resolveHostCwd } from './caller.ts';
 export {
   CHECKPOINT_BUSY_TIMEOUT_MS,
   CURRENT_SCHEMA_VERSION,
@@ -111,6 +191,7 @@ export {
 } from './background-llm.ts';
 export type {
   BackgroundLlmOperation,
+  BackgroundLlmCostEvent,
   BackgroundLlmRequest,
   BackgroundLlmResult,
   BackgroundLlmUsage,
@@ -189,11 +270,15 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     ...(runtimeOptions.clock === undefined ? {} : { clock: runtimeOptions.clock }),
     ...(runtimeOptions.idGenerator === undefined ? {} : { idGenerator: runtimeOptions.idGenerator }),
   });
+  // Host wiring: make the DSH call-derived context (with its authenticated per-call `invocation`)
+  // visible as `this.ctx` inside Remote methods. Authority is read from THAT invocation only; no
+  // in-process caller can turn it on through a setter and a missing invocation always denies.
+  attachMemoryServiceHostRuntime(service, ctx);
   if (ledger === undefined) {
     service.addDegraded('ledger-unavailable');
     if (ledgerFailureCode === 'MEMORY_MIGRATION_FAILED') service.addDegraded('ledger-migration-failed');
   }
-  const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
+  const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session), createHostCallerAuthority());
 
   // Dispose the ledger last, after registrations and listeners have been removed.
   ctx.effect(() => () => {
@@ -231,6 +316,16 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
 
   ctx.effect(() => ctx.provide('copilotMemory', service), 'dsh-copilot-memory: service');
 
+  const recordExternalProviderCost: ExternalProviderCostSink = (event) => {
+    try {
+      service.recordInferenceCost({
+        purpose: event.purpose, provider: event.provider, model: event.model,
+        inputTokens: event.inputTokens, outputTokens: event.outputTokens, totalTokens: event.totalTokens,
+        latencyMs: event.latencyMs, outcome: event.outcome, errorCode: event.errorCode,
+      });
+    } catch { /* content-free cost persistence is fail-open */ }
+  };
+
   // External embeddings: host credentials are resolved per operation by the provider; the runtime only
   // reconciles provider registration with non-sensitive volatile config and credential availability.
   const embeddingRuntime = new ExternalEmbeddingRuntime({
@@ -238,6 +333,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     getConfig: readConfig,
     getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
     monitor: service.externalInferenceMonitor,
+    onCost: recordExternalProviderCost,
   });
   service.setExternalEmbeddingRuntime(embeddingRuntime);
   ctx.effect(() => () => { embeddingRuntime.dispose(); service.setExternalEmbeddingRuntime(undefined); }, 'dsh-copilot-memory: external embeddings runtime');
@@ -248,9 +344,19 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     getConfig: readConfig,
     getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
     monitor: service.externalInferenceMonitor,
+    onCost: recordExternalProviderCost,
   });
   service.setExternalRerankRuntime(rerankRuntime);
   ctx.effect(() => () => { rerankRuntime.dispose(); service.setExternalRerankRuntime(undefined); }, 'dsh-copilot-memory: external rerank runtime');
+  // Decision-model layer: built-in SystemOne adapter when configured/selected; custom adapters can be
+  // registered through MemoryService.registerDecisionModel() and are never overwritten by the runtime.
+  const decisionRuntime = new ExternalDecisionModelRuntime({
+    service,
+    getConfig: readConfig,
+    getCredentials: () => ctx.get('credentials' as never) as HostCredentialService | undefined,
+    monitor: service.externalInferenceMonitor,
+  });
+  ctx.effect(() => () => { decisionRuntime.dispose(); service.setDecisionModelProvider(undefined); }, 'dsh-copilot-memory: decision model runtime');
   interface EventHost {
     on(name: string, listener: (...args: never[]) => unknown): () => boolean;
   }
@@ -259,6 +365,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     try { ledger?.setBusyTimeout(readConfig().busyTimeoutMs); } catch { /* config runtime failure is fail-open */ }
     void embeddingRuntime.refresh();
     void rerankRuntime.refresh();
+    void decisionRuntime.refresh();
   };
   const offVolatile = eventHost.on('loader/volatile-update', () => { refreshExternalProviders(); });
   const offCredential = eventHost.on('credentials/reference-updated', ((ref: unknown) => {
@@ -283,6 +390,11 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
   if (initialCredentials === undefined) service.addDegraded('missing-service:credentials');
   const initialLlm = ctx.get('llm' as never);
   if (initialLlm === undefined) service.addDegraded('missing-service:llm');
+  const initialHostVerification = ctx.get('hostVerification' as never) as HostVerificationService | undefined;
+  if (initialHostVerification !== undefined) service.setHostVerificationService(initialHostVerification);
+  // T16 P1 optional host seam: a content-free webhook delivery sink supplied by the host.
+  const initialWebhookSink = ctx.get('memoryWebhookSink' as never) as import('./ops-contracts.ts').MemoryWebhookSink | undefined;
+  if (initialWebhookSink !== undefined) service.setMemoryWebhookSink(initialWebhookSink);
 
   injectHost.inject(['tools'], (toolsCtx) => {
     const tools = toolsCtx.get('tools' as never) as ToolsHost | undefined;
@@ -316,7 +428,23 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       let control: { invalidate(): void } | undefined;
       const dispose = skills.registerProvider((registered) => {
         control = registered;
-        return createMemorySkillProvider({ skillsDir: resolveSkillsDir() });
+        return createMemorySkillProvider({
+          skillsDir: resolveSkillsDir(),
+          onRendered: async ({ skill, lookup }) => {
+            const logicalId = skill.ruleLogicalId;
+            if (typeof logicalId !== 'string' || logicalId.length === 0) return;
+            let versionId: string | undefined;
+            try { versionId = service.resolveRuleVersionId(logicalId); } catch { versionId = undefined; }
+            if (versionId === undefined) return;
+            const rendered = String(skill.content ?? '');
+            service.recordRecallReceipt({
+              surface: 'skill', taskId: lookup.taskId ?? null, sessionId: lookup.sessionId ?? null,
+              turn: typeof lookup.turn === 'number' ? lookup.turn : null, query: 'skill:' + skill.name,
+              injected: [{ logicalId, versionId, recordKind: 'rule', rank: 1, score: null, tokens: Math.ceil(rendered.length / 4), region: 'skill', renderedChars: rendered.length }],
+              renderedChars: rendered.length, budgetChars: null,
+            });
+          },
+        });
       });
       service.setSkillsProvider(SKILL_PROVIDER_NAME, () => { control?.invalidate(); });
       service.removeDegraded('missing-service:skills');
@@ -343,7 +471,26 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     }, 'dsh-copilot-memory: optional host LLM seam');
   });
 
+  injectHost.inject(['memoryWebhookSink'], (webhookCtx) => {
+    webhookCtx.effect(() => {
+      const sink = webhookCtx.get('memoryWebhookSink' as never) as import('./ops-contracts.ts').MemoryWebhookSink | undefined;
+      service.setMemoryWebhookSink(sink);
+      return () => { service.setMemoryWebhookSink(undefined); };
+    }, 'dsh-copilot-memory: optional memory webhook sink');
+  });
+
+  injectHost.inject(['hostVerification'], (verificationCtx) => {
+    verificationCtx.effect(() => {
+      const hostVerification = verificationCtx.get('hostVerification' as never) as HostVerificationService | undefined;
+      service.setHostVerificationService(hostVerification);
+      return () => {
+        service.setHostVerificationService(undefined);
+      };
+    }, 'dsh-copilot-memory: optional host verification seam');
+  });
+
   // Initial availability check uses describe() only; no secret is resolved or cached for this step.
   await embeddingRuntime.refresh();
   await rerankRuntime.refresh();
+  await decisionRuntime.refresh();
 }

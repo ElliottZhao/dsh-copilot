@@ -3,6 +3,7 @@ import type { ExternalInferenceEvent, MemoryRerankProvider, MemoryRetrievalStatu
 import type { MemoryLedger } from './ledger.ts';
 import type { RetrievalIndex } from './retrieval.ts';
 import type { BackgroundLlmRuntime } from './background-llm.ts';
+import type { MemoryControlPauseKind } from './views-control-contracts.ts';
 
 /** Members of MemoryService that the extracted internal collaborators may use. */
 export interface MemoryServiceHost {
@@ -24,4 +25,9 @@ export interface MemoryServiceHost {
   addDegraded(reason: string): void;
   recordExternalInference(event: ExternalInferenceEvent): void;
   getRetrievalStatus(): MemoryRetrievalStatus;
+  /** Optional durable scope pause hook used by evaluation, retrieval and prediction collaborators. */
+  isMemoryControlPaused?(kind: MemoryControlPauseKind, scope?: unknown): boolean;
+  /** T16 P1 operations seam: optional content-free webhook sink and event enqueue hook. */
+  memoryWebhookSink?: import('./ops-contracts.ts').MemoryWebhookSink | undefined;
+  enqueueMemoryWebhookEvent?(type: string, data: Readonly<Record<string, unknown>>): number;
 }

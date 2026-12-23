@@ -14,7 +14,7 @@ test('loads without optional host services, provides ctx.copilotMemory and a sin
     assert.ok(mounted.service, 'ctx.copilotMemory must be provided');
     const status = mounted.service.getStatus();
     assert.equal(status.ready, true);
-    assert.equal(status.schemaVersion, 9);
+    assert.equal(status.schemaVersion, 10);
     assert.ok(status.degraded.includes('missing-service:tools'));
     assert.ok(status.degraded.includes('missing-service:skills'));
     assert.ok(status.degraded.includes('missing-service:credentials'));
@@ -33,7 +33,7 @@ test('loads without optional host services, provides ctx.copilotMemory and a sin
   }
 });
 
-test('registers three independent tools and one visible skill provider, and removes them on unload and hot reload', async () => {
+test('registers four independent tools and one visible skill provider, and removes them on unload and hot reload', async () => {
   const home = makeTempHome();
   const restore = withEnv(home);
   try {
@@ -49,22 +49,23 @@ test('registers three independent tools and one visible skill provider, and remo
     assert.equal(status.features.toolsRegistered, true);
     assert.equal(status.features.skillsProviderRegistered, true);
     assert.equal(status.skills.provider, 'copilot-memory-skills');
-    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
+    assert.deepEqual([...tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(skills.providers.size, 1);
     assert.ok(skills.providers.has('copilot-memory-skills'));
-    for (const name of ['memory_search', 'memory_get', 'memory_remember']) {
+    for (const name of ['memory_search', 'memory_get', 'memory_reflect', 'memory_remember', 'memory_list_entities', 'memory_list_observations', 'memory_get_observation', 'memory_page']) {
       assert.equal(tools.get(name).host, 'independent');
     }
     assert.equal(tools.get('memory_search').isConcurrencySafe({}), true);
     assert.equal(tools.get('memory_get').isConcurrencySafe({}), true);
+    assert.equal(tools.get('memory_reflect').isConcurrencySafe({}), true);
     assert.equal(tools.get('memory_remember').isConcurrencySafe({}), false);
     await mounted.dispose();
     assert.equal(tools.tools.size, 0);
     assert.equal(skills.providers.size, 0);
     const remounted = await mountMemory({ tools, skills, credentials: makeFakeCredentials() });
-    assert.equal(tools.tools.size, 3);
+    assert.equal(tools.tools.size, 12);
     assert.equal(skills.providers.size, 1);
-    assert.equal(remounted.service.getStatus().schemaVersion, 9);
+    assert.equal(remounted.service.getStatus().schemaVersion, 10);
     await remounted.dispose();
     assert.equal(tools.tools.size, 0);
     assert.equal(skills.providers.size, 0);

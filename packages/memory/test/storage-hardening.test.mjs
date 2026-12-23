@@ -9,8 +9,7 @@ import { resolveMemoryConfig } from '../dist/contracts.js';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller, ownerViewFor } from '../test-support/harness.mjs';
 
 /** Scan every regular file in the plugin-owned data directory (SQLite, WAL, SHM and any plugin copy). */
 function scanOwnedFiles(home, marker) {
@@ -119,7 +118,7 @@ test('hard delete overwrites user content in plugin-owned SQLite files, truncate
   try {
     let mounted = await mountMemory(mountedConfig());
     let { service } = mounted;
-    const caller = { userId: 'owner', sessionId: 'storage-delete' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'storage-delete' });
     const marker = 'ZEBRA_DELETE_CANARY_9f3a7c2e_ERASE';
     const keeperMarker = 'KEEPER_SURVIVOR_CANARY_7b1d';
     const provider = { model: 'storage-hardening-embed', dimension: 4, async embed(texts) { return texts.map(() => [1, 0, 0, 0]); } };
@@ -141,7 +140,7 @@ test('hard delete overwrites user content in plugin-owned SQLite files, truncate
     const beforeDelete = scanOwnedFiles(home, marker);
     assert.ok(beforeDelete.some((file) => file.containsMarker), 'positive control: marker exists before hard delete');
 
-    const deletion = await service.forgetForOwnerConsole(target.record.id, 'security erasure request');
+    const deletion = await ownerViewFor(service).forgetForOwnerConsole(target.record.id, 'security erasure request');
     assert.equal(deletion.ok && deletion.deleted, true);
     assert.equal(deletion.warnings?.includes('wal-checkpoint-busy') ?? false, false);
     assert.equal(deletion.warnings?.includes('wal-checkpoint-failed') ?? false, false);
@@ -154,7 +153,7 @@ test('hard delete overwrites user content in plugin-owned SQLite files, truncate
 
     // Remove most fillers so VACUUM has real free pages/file growth to reclaim.
     for (const id of fillerIds.slice(0, 75)) {
-      const removed = await service.forgetForOwnerConsole(id, 'bulk cleanup');
+      const removed = await ownerViewFor(service).forgetForOwnerConsole(id, 'bulk cleanup');
       assert.equal(removed.ok && removed.deleted, true);
     }
 
@@ -224,7 +223,7 @@ test('runtime falls back to optional better-sqlite3 when node:sqlite cannot load
     const mounted = await mountMemory(mountedConfig());
     try {
       const { service } = mounted;
-      const caller = { userId: 'owner', sessionId: 'fallback-reopen' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 'fallback-reopen' });
       assert.equal(service.getStatus().storage.backend, 'node:sqlite');
       const survivor = await service.search({ query: keeper, scope: 'user' }, caller);
       assert.equal(survivor.items.some((item) => item.id === fallback.parsed.survivorId), true);
@@ -265,7 +264,7 @@ test('retention excerpt expiry checkpoints the WAL so cleared evidence is not le
   const service = new MemoryService(ledger, resolveMemoryConfig({ candidateRetentionDays: 0, evidenceRetentionDays: 1 }), { clock: () => new Date(now) });
   try {
     const marker = 'RETENTION_WAL_EXCERPT_CANARY_3a8d';
-    const caller = { userId: 'owner', sessionId: 'retention-wal' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'retention-wal' });
     const proposed = await service.proposeCommitment({
       kind: 'fact', content: 'safe commitment summary without the secret excerpt', scope: 'user',
       origin: 'user_direct', sourceTrust: 'user_direct', sensitivity: 'normal',
@@ -295,7 +294,7 @@ test('automatic WAL checkpoints bound growth across hundreds of commits and main
     const mounted = await mountMemory(mountedConfig({ recallEnabled: false, captureEnabled: false }));
     try {
       const { service } = mounted;
-      const caller = { userId: 'owner', sessionId: 'wal-growth' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 'wal-growth' });
       const status = service.getStatus().storage;
       assert.equal(status.walAutocheckpointPages, 512);
       assert.equal(status.secureDelete, true);
@@ -335,7 +334,7 @@ test('hard delete with a pinning reader completes with bounded checkpoint wait, 
   try {
     let mounted = await mountMemory(mountedConfig({ recallEnabled: false, captureEnabled: false, busyTimeoutMs: 5000 }));
     const { service } = mounted;
-    const caller = { userId: 'owner', sessionId: 'pinned-reader' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'pinned-reader' });
     const marker = 'PINNED_READER_WAL_CANARY_c4a1';
     const target = await service.rememberCandidate({ kind: 'fact', content: marker + ' remains only in a pinned WAL', scope: 'user' }, caller);
     assert.equal(target.accepted, true);
@@ -346,7 +345,7 @@ test('hard delete with a pinning reader completes with bounded checkpoint wait, 
       const observed = reader.prepare('SELECT COUNT(*) AS n FROM commitments').get();
       assert.equal(Number(observed.n), 1);
       const startedAt = Date.now();
-      const deletion = await service.forgetForOwnerConsole(target.record.id, 'erase under reader');
+      const deletion = await ownerViewFor(service).forgetForOwnerConsole(target.record.id, 'erase under reader');
       const elapsedMs = Date.now() - startedAt;
       assert.equal(deletion.ok, true);
       assert.equal(deletion.deleted, true);
@@ -388,7 +387,7 @@ test('multi-process writers wait under busy_timeout, zero-timeout contention ret
     const mounted = await mountMemory(mountedConfig({ recallEnabled: false, captureEnabled: false, busyTimeoutMs: 5000 }));
     try {
       const { service } = mounted;
-      const caller = { userId: 'owner', sessionId: 'multiprocess' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 'multiprocess' });
       const waiter = spawnConcurrencyWorker(home, { prefix: 'waiter', count: 1, busyTimeoutMs: 2500, waitForStart: true });
       await withTimeout(waiter.ready, 20000, 'waiter ready');
       const lock = openRawDb(ledgerFileForHome(home));
@@ -458,7 +457,7 @@ test('three child processes writing the same ledger concurrently preserve every 
     const mounted = await mountMemory(mountedConfig({ recallEnabled: false, captureEnabled: false, busyTimeoutMs: 10000 }));
     const { service } = mounted;
     try {
-      const caller = { userId: 'owner', sessionId: 'multiprocess-concurrent' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 'multiprocess-concurrent' });
       const prefixes = ['alpha', 'beta', 'gamma'];
       const perWorker = 25;
       const workers = prefixes.map((prefix) => ({ prefix, handle: spawnConcurrencyWorker(home, { prefix, count: perWorker, busyTimeoutMs: 10000, waitForStart: true }) }));
@@ -505,7 +504,7 @@ test('three child processes writing the same ledger concurrently preserve every 
     } finally { raw.close(); }
     const reopened = await mountMemory(mountedConfig({ recallEnabled: false, captureEnabled: false }));
     try {
-      const caller = { userId: 'owner', sessionId: 'cold-reopen' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 'cold-reopen' });
       assert.equal(reopened.service.getStatus().counts.total, 75);
       const sample = await reopened.service.search({ query: 'ledgerconcurrencytoken', scope: 'user', includeHistory: true, limit: 20 }, caller);
       assert.equal(sample.items.length, 20);

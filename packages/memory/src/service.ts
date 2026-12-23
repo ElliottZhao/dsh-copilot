@@ -5,6 +5,19 @@ import {
   MemoryError,
   type CommitmentProposal,
   type MemoryCaller,
+  type ContextMemoryRecord,
+  type MemoryRecordAdmissionInput,
+  type MemoryRecordAdmissionResult,
+  type MemoryRecordListOptions,
+  type MemoryRecordMergeInput,
+  type MemoryRecordPrivacyAuditEntry,
+  type MemoryRecordPrivacyAuditOptions,
+  type MemoryRecordReadOptions,
+  type MemoryRecordRevisionInput,
+  type MemoryRecordDeletionResult,
+  type MemoryUnitView,
+  type TaskState,
+  type TaskStateListOptions,
   type MemoryEmbeddingProvider,
   type MemoryAuditEntry,
   type MemoryCorrectionInput,
@@ -17,7 +30,6 @@ import {
   type MemoryEnvelopeListOptions,
   type MemoryEnvelopeStaleResult,
   type MemoryConsolidationArtifact,
-  type MemoryConsolidationInputRef,
   type MemoryEvidenceRef,
   type MemoryExportCopy,
   type MemoryExportCopySummary,
@@ -34,7 +46,9 @@ import {
   type MemoryRetrievalStatus,
   type MemoryRetentionReport,
   type MemorySensitivity,
+  type MemoryScope,
   type MemoryScopeFilter,
+  type MemoryScopeInput,
   type MemorySearchQuery,
   type MemorySearchResult,
   type MemorySkillAuditEntry,
@@ -64,20 +78,19 @@ import {
   type ResolvedMemoryConfig,
   type RetrievalConsistencyReport,
   type RetrievalRebuildReport,
+  type MemoryDecisionModelStatus,
 } from './contracts.ts';
 import type {
   CommitmentRow,
-  ConsolidationArtifactRow,
   EvidenceRow,
   MemoryLedger,
 } from './ledger.ts';
 import { CURRENT_SCHEMA_VERSION, WAL_AUTOCHECKPOINT_PAGES } from './ledger.ts';
-import { registerMemoryServiceLedger } from './internal-bridge.ts';
+import { registerMemoryServiceLedger } from './internal-bridge.ts'; import { hostIssuedCaller } from './caller.ts'; import { requireMemoryOwnerConsole } from './host-authority.ts';
 import { SKILL_PROVIDER_NAME } from './skill-files.ts';
 
 import { ExternalInferenceMonitor } from './external-inference.ts';
 import type { BackgroundLlmRuntime } from './background-llm.ts';
-import { MAX_CONSOLIDATION_ARTIFACTS } from './ledger.ts';
 import {
   getPredicatePolicy,
   listPredicatePolicies,
@@ -148,6 +161,15 @@ import {
   updateMemorySkill,
 } from './memory-skill-service.ts';
 import {
+  cascadeNegativeCreditToProceduralSkills, draftAutomatedMemorySkill, forgetMemorySkill as forgetProceduralMemorySkill,
+  getProceduralRuleForSkill, listMemorySkillVersions, listMemorySkillsForCaller, mergeMemorySkills,
+  listMemorySkillDeletionAudit, recordMemorySkillReuse, rollbackMemorySkill, revokeMemorySkill, syncMemorySkillsForRule,
+} from './procedural-skills-service.ts';
+import type {
+  AutomatedMemorySkillDraftInput, AutomatedMemorySkillDraftResult, MemorySkillMergeInput, MemorySkillMergeResult,
+  MemorySkillDeletionAuditEntry, MemorySkillReuseInput, MemorySkillReuseResult, MemorySkillVersion, ProceduralRuleRecord,
+} from './procedural-skills-contracts.ts';
+import {
   createExport,
   createLocalBackup,
   deleteExportCopy,
@@ -167,7 +189,49 @@ import {
 import {
   ingestTurn,
 } from './memory-turn-ingest.ts';
+import {
+  listConsolidationArtifacts,
+  recordConsolidationArtifact,
+  type RecordConsolidationArtifactInput,
+} from './memory-consolidation-artifact-service.ts';
+import {
+  admitMemoryRecord,
+  forgetMemoryRecord,
+  getMemoryRecord,
+  getMemoryUnitView,
+  listMemoryRecordPrivacyAudit,
+  listMemoryRecords,
+  listMemoryUnitViews,
+  listTaskStates,
+  mergeMemoryRecords,
+  reviseMemoryRecord,
+} from './memory-record-service.ts';
+import type { MemoryCorrectionProposal, MemoryCorrectionProposalFilter, MemoryCorrectionProposalInput, MemoryCorrectionProposalResult, MemoryRetractionProposalInput, MemoryForgetRequest, MemoryForgetRequestFilter, MemoryForgetRequestInput, MemoryForgetRequestResult, MemoryForgetAttemptResult, MemoryForgetReleaseResult, MemoryCascadeAudit, MemoryCascadeAuditFilter, MemoryTaskDataDeletionResult, MemoryRecordDeletionAuditEntry, MemoryRecordDeletionAuditFilter } from './correct-forget-contracts.ts';
+import { deleteSessionData, deleteTaskData, getMemoryCorrectionProposal, getMemoryForgetRequest, hostCorrectMemoryRecord, hostRetractMemoryRecord, listMemoryCascadeAudits, listMemoryCorrectionProposals, listMemoryForgetRequests, listMemoryRecordDeletionAudits, memoryCorrect, memoryForgetAttempt, memoryForgetRequest, memoryRetract, rejectMemoryForgetRequest, releaseMemoryForgetRequest, userCorrectMemoryRecord, userRetractMemoryRecord } from './correct-forget-service.ts';
 import type { SessionLogCaptureInfo } from './session-log-envelope.ts';
+import type {
+  EvalJob, EvalJobFilter, EvalJobInput, EvaluateTaskOptions, EvaluationRun, EvaluationServiceEventReader,
+  GoalSpec, GoalSpecActor, GoalSpecInput, InferenceCostFilter, InferenceCostInput, InferenceCostRecord,
+  InferenceCostSummary, StrategyAssessment, StrategyAssessmentRequest, TaskEvaluation, TaskOutcome,
+} from './evaluation-contracts.ts';
+import {
+  activateGoalSpec, assessStrategy, claimNextEvalJob, defineGoalSpec, enqueueEvalJob, evaluateTask,
+  getEvalJob, getGoalSpec, getInferenceCostSummary, getTaskEvaluation, listEvalJobs, listEvaluationRuns,
+  listGoalSpecs, listInferenceCosts, listStrategyAssessments, recordInferenceCost, runEvalJobs,
+} from './evaluation-service.ts';
+import type {
+  CounterfactualRun, CounterfactualRunFilter, CounterfactualRunInput,
+  MemoryCreditFilter, MemoryCreditRecord, MemoryCreditSettlement, MemoryCreditSettlementInput,
+  MemoryUseFilter, MemoryUseInput, MemoryUseRecord, MemoryUseResult,
+  MemoryValuePosterior, MemoryValuePosteriorOptions,
+  RecallAttribution, RecallAttributionFilter, RecallAttributionInput,
+  RecallReceipt, RecallReceiptFilter, RecallReceiptInput, RecallReceiptView,
+} from './recall-credit-contracts.ts';
+import {
+  getMemoryValuePosterior, getRecallReceipt, listCounterfactualRuns, listMemoryCredits, listMemoryUses,
+  listRecallAttributions, listRecallReceipts, recordCounterfactualRun, recordMemoryUse, recordRecallAttribution,
+  recordRecallReceipt, settleOutcomeCredit,
+} from './recall-credit-service.ts';
 import {
   forgetEnvelope,
   getEnvelope,
@@ -175,9 +239,105 @@ import {
   listEnvelopes,
   markEnvelopeStale,
 } from './memory-envelope-service.ts';
+import type {
+  MemoryReflectResult, ReflectInput, ReflectionEpisode, ReflectionEpisodeFilter, ReflectionJobOutcome,
+  ReflectionMemoryReflectOptions, ReflectionRequest,
+} from './reflection-contracts.ts';
+import {
+  executeReflectionJob, getReflectionEpisode, listReflectionEpisodes, onReflectionJobUpdated as syncReflectionJob,
+  onTaskOutcomeCreated as scheduleOutcomeReflection, recoverPendingReflections as recoverReflections,
+  recoverReflectionsOnStartup as recoverStartupReflections, reflectMemory, requestReflection as enqueueRequestedReflection,
+} from './reflection-service.ts';
+import type {
+  ConsolidationJobInput, ConsolidationJobKind, ConsolidationRunReport, MemoryPage, Observation, ObservationInput, ObservationListOptions,
+  ObservationRebuildReport, PageCreateInput, PageEditInput, PageListOptions, PageQueryInput, PageQueryResult,
+  PageRefreshRequest, PageReflectHit, PredictionSettledEvent,
+} from './observations-pages-contracts.ts';
+import {
+  claimNextConsolidationJob, createPage, editPage, enqueueConsolidationJob, executeConsolidationJob,
+  exportPageMarkdown, exportPagesMarkdown, getConsolidationJob, getObservation, getPage, listConsolidationJobs,
+  listObservations, listPages, onConsolidationJobUpdated as syncConsolidationJob, onPredictionSettled,
+  pageReflectHits, queryPages, rebuildObservations, recordObservation, recoverConsolidationOnStartup,
+  requestPageRefresh, runConsolidationJobs,
+} from './observations-pages-service.ts';
+import {
+  DEFAULT_DECISION_CALIBRATION_POLICY,
+  type CalibrationState,
+  type CalibrationStateFilter,
+  type DecisionCalibrationPolicy,
+  type DecisionInput,
+  type DecisionOutcomeInput,
+  type DecisionResult,
+  type DecisionRun,
+  type DecisionRunFilter,
+  type MemoryDecisionModel,
+} from './decision-contracts.ts';
+import {
+  getDecisionRun,
+  getDecisionModelProviderStatus,
+  judgeDecision,
+  listDecisionRuns,
+} from './decision-service.ts';
+import type {
+  AutonomyState, AutonomyStateInput, ClarificationGate, ClarificationGateFilter, ClarificationGateRequest,
+  ClarificationGateRequestResult, ClarificationGateResponseInput, LegacyPolicyAudit, LegacyPolicyMigrationReport,
+  PolicyDecision, PolicyDecisionFilter, PolicyEvidenceFilter, PolicyState, PromotionEvidenceRecord,
+  VerificationEvidenceInput, VerificationEvidenceResult, ZeroQuestionPolicy,
+} from './promotion-policy-contracts.ts';
+import {
+  getAutonomyState, getPolicyState, listLegacyPolicyAudits, listPolicyDecisions, listPolicyEvidence,
+  migrateLegacyPolicyState, recordVerificationEvidence, reportAutonomyState,
+} from './promotion-policy-service.ts';
+import { installAutonomyBudgetMethods } from './autonomy-budget-service.ts'; import { installTeamMediaOpsMethods } from './team-media-ops-methods.ts';
+import {
+  clarificationGateAllowsIrreversibleAction, closeClarificationGate, expireClarificationGates, getClarificationGate,
+  getZeroQuestionPolicy, listClarificationGates, requestClarificationGate, respondClarificationGate,
+} from './clarification-gate-service.ts';
+import type {
+  HostVerificationCommandTemplate, HostVerificationService, HostVerificationStatus, ValidationContract,
+  ValidationContractFilter, ValidationContractInput, VerificationAuditEntry, VerificationAuditFilter,
+  VerificationInvalidationInput, VerificationInvalidationReport, VerificationRevalidation, VerificationRun,
+  VerificationRunFilter, VerificationRunRequest, VerificationRunResult, VerificationScopeRoot,
+  VerificationScopeRootInput, VerificationSkillDependency, VerificationSkillDependencyInput,
+} from './verification-contracts.ts';
+import {
+  getHostVerificationStatus, getValidationContract, getVerificationRun, invalidateVerificationRuns,
+  linkVerificationSkillDependency, listHostVerificationCommands, listValidationContracts, listVerificationAudit,
+  listVerificationRevalidations, listVerificationRuns, listVerificationScopeRoots,
+  listVerificationSkillDependencies, registerHostVerificationCommands, registerValidationContract,
+  registerVerificationScopeRoot, runVerification, setHostVerificationService,
+} from './verification-service.ts';
+import {
+  getCalibrationState,
+  listCalibrationStates,
+  rebuildCalibrationStates,
+  recordDecisionOutcome,
+} from './decision-calibration.ts';
 export { claimKeyForContent } from './conflicts.ts';
 export type { ClaimKey } from './conflicts.ts';
+import type { ConflictAdjudicationInput, ConflictAdjudicationResult, ConflictCase, ConflictCaseListOptions, ConflictPolicyTable, EntityListOptions, EntityMergeInput, EntityMergeResult, EntityUpsertInput, MemoryEntity, MemoryEntityLink, WorldExperiment, WorldExperimentInput, WorldExperimentListFilter, WorldExperimentRunResult } from './entities-conflicts-contracts.ts';
+import { getEntity, indexCommitmentEntities, indexRecordEntities, listEntities, listMemoryEntities, mergeEntities, splitEntity, upsertEntity } from './entities-service.ts';
+import { adjudicateConflict, autoAdjudicateNewRecord, getConflictCase, getConflictPolicyTable as conflictPolicyTable, listConflictCases as listConflictCaseRecords, normalizeConflictCaseListArgs } from './conflict-service.ts';
+import { createWorldExperiment, getWorldExperiment, listWorldExperiments, runWorldExperiment } from './world-experiment-service.ts';
+import {
+  activateWorldRule, createWorldRule, getInjectableWorldPredictions, getWorldCalibrationState, getWorldExperimentSignals,
+  getWorldInjectionQuota, getWorldPrediction, getWorldRule, getWorldStateCard, listMemoryMeta, listWorldCalibrationStates,
+  listWorldPredictions, listWorldRules, markWorldPredictionContaminated, processWorldPredictions,
+  rebuildMemoryMeta, rebuildWorldCalibrationStates, refuteWorldRule, registerWorldPrediction, retireWorldRule,
+  reviseWorldRule, selectInjectableWorldPredictions, settleWorldPrediction, submitWorldRule, verifyWorldRule,
+} from './world-model-service.ts';
+import type {
+  MemoryMetaEntry, MemoryMetaFilter, WorldCalibrationFilter, WorldCalibrationState, WorldExperimentSignal, WorldExperimentSignalOptions,
+  WorldInjectionQuota, WorldPrediction, WorldPredictionInput, WorldPredictionListFilter, WorldPredictionProcessOptions,
+  WorldPredictionProcessReport, WorldPredictionSelection, WorldPredictionSelectionOptions, WorldPredictionSettlement,
+  WorldRule, WorldRuleInput, WorldRuleListFilter, WorldRuleRevisionInput, WorldRuleTransitionInput,
+  WorldRuleVerificationInput, WorldStateCard, WorldStateCardOptions,
+} from './world-model-contracts.ts';
 
+import { getLearningFeed as getLearningFeedView, getMemoryDetail as getMemoryDetailView } from './views-control-service.ts';
+import { applyMemoryControl as applyMemoryControlImpl, getMemoryControlState as getMemoryControlStateImpl, listMemoryControlAudit as listMemoryControlAuditImpl, getMemoryQualityOps as getMemoryQualityOpsImpl, getMemoryQualityOpsForOwnerConsole, OWNER_CONSOLE_CALLER, isMemoryControlPaused as isMemoryControlPausedImpl, readMemoryControlConfigOverlay, isLearningAdmissionPaused, recordAdmissionOutcome } from './memory-control-service.ts';
+import type { MemoryControlInput, MemoryControlResult, MemoryControlState, MemoryControlAuditEntry, MemoryQualityOps, MemoryDetail, MemoryLearningFeed, MemoryControlPauseKind } from './views-control-contracts.ts';
+import { advanceOutcomeLoop } from './memory-loop-service.ts';
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 export { SKILL_PROVIDER_NAME };
 
@@ -222,7 +382,7 @@ export class MemoryService {
 
   private readonly configSource: () => ResolvedMemoryConfig;
   /** Current resolved non-sensitive config (volatile fields are read anew on every access). */
-  get config(): ResolvedMemoryConfig { return this.configSource(); }
+  get config(): ResolvedMemoryConfig { const base = this.configSource(); try { const overlay = readMemoryControlConfigOverlay(this); return overlay === undefined ? base : { ...base, ...overlay }; } catch { return base; } }
   private externalEmbeddingRuntime: {
     readonly refresh: () => Promise<void>;
     readonly idle: () => Promise<void>;
@@ -242,12 +402,19 @@ export class MemoryService {
   readonly clock: () => Date;
   /** @internal Shared with extracted collaborators. */
   readonly idGenerator: (prefix?: string) => string;
+  /** @internal Evaluation raw-event reader registered by the lifecycle bridge. */
+  private evaluationEventReader: EvaluationServiceEventReader | undefined;
   /** @internal Shared with extracted collaborators; prefer requireLedger(). */
   ledger: MemoryLedger | undefined;
   /** @internal Shared with extracted retrieval/reference collaborators. */
   readonly retrieval: RetrievalIndex | undefined;
   /** @internal Shared with the skill collaborator. */
   invalidateSkills: (() => void) | undefined;
+  /** @internal Built-in decision adapter installed by the host runtime. */
+  private decisionModelProvider: MemoryDecisionModel | undefined;
+  /** @internal Explicitly registered pluggable decision adapter (takes precedence over the built-in). */
+  private registeredDecisionModelProvider: MemoryDecisionModel | undefined;
+  private decisionCalibrationPolicyValue: DecisionCalibrationPolicy = DEFAULT_DECISION_CALIBRATION_POLICY;
   private bgPending = 0;
   private bgCompleted = 0;
   private bgFailed = 0;
@@ -286,6 +453,12 @@ export class MemoryService {
     this.clock = options.clock ?? (() => new Date());
     const generator = options.idGenerator ?? (() => randomUUID());
     this.idGenerator = (prefix) => generator(prefix) ?? randomUUID();
+    // T17: every v10 write goes through the live content policy at the database boundary.
+    ledger?.setContentCompliance({
+      policy: () => this.config.contentPolicy ?? { secrets: 'block', pii: 'block' },
+      now: () => this.clock().toISOString(),
+      newId: (prefix) => this.newId(prefix),
+    });
     this.externalInferenceMonitor = new ExternalInferenceMonitor({
       getMaxConcurrency: () => this.config.externalMaxConcurrency,
       clock: this.clock,
@@ -424,6 +597,246 @@ export class MemoryService {
     }
     return this.ledger;
   }
+
+  /** @internal Host lifecycle bridge registration for background evaluation raw-event reads. */
+  setEvaluationEventReader(reader: EvaluationServiceEventReader | undefined): void {
+    this.evaluationEventReader = reader;
+  }
+  /** @internal Evaluation raw-event reader accessor. */
+  getEvaluationEventReader(): EvaluationServiceEventReader | undefined {
+    return this.evaluationEventReader;
+  }
+
+  // ---- evaluation shadow line public API (no recall/promotion mutation) ----
+
+  async defineGoalSpec(input: GoalSpecInput): Promise<GoalSpec> { return defineGoalSpec(this, input); }
+  async activateGoalSpec(id: string, actor: GoalSpecActor = 'user'): Promise<GoalSpec> { return activateGoalSpec(this, id, actor); }
+  getGoalSpec(id: string): GoalSpec | undefined { return getGoalSpec(this, id); }
+  listGoalSpecs(taskId?: string): readonly GoalSpec[] { return listGoalSpecs(this, taskId); }
+  async evaluateTask(taskId: string, options: EvaluateTaskOptions = {}): Promise<TaskEvaluation> { return evaluateTask(this, taskId, options); }
+  getTaskEvaluation(taskId: string): TaskEvaluation { return getTaskEvaluation(this, taskId); }
+  async assessStrategy(request: StrategyAssessmentRequest): Promise<StrategyAssessment> { return assessStrategy(this, request); }
+  listStrategyAssessments(taskId?: string): readonly StrategyAssessment[] { return listStrategyAssessments(this, taskId); }
+  async enqueueEvalJob(input: EvalJobInput): Promise<EvalJob> { return enqueueEvalJob(this, input); }
+  getEvalJob(idOrKey: string): EvalJob | undefined { return getEvalJob(this, idOrKey); }
+  listEvalJobs(filter: EvalJobFilter = {}): readonly EvalJob[] { return listEvalJobs(this, filter); }
+  async claimNextEvalJob(options: { now?: Date; leaseMs?: number; kind?: string; workerId?: string } = {}): Promise<EvalJob | undefined> { return claimNextEvalJob(this, options); }
+  async runEvalJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number; kind?: string } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> { return runEvalJobs(this, options); }
+  listEvaluationRuns(filter: { taskId?: string; jobId?: string; batchId?: string; limit?: number } = {}): readonly EvaluationRun[] { return listEvaluationRuns(this, filter); }
+  recordInferenceCost(input: InferenceCostInput): InferenceCostRecord { return recordInferenceCost(this, input); }
+  listInferenceCosts(filter: InferenceCostFilter = {}): readonly InferenceCostRecord[] { return listInferenceCosts(this, filter); }
+  getInferenceCostSummary(filter: InferenceCostFilter = {}): InferenceCostSummary { return getInferenceCostSummary(this, filter); }
+
+  // ---- pluggable decision-model layer, decision_runs and derived calibration_state ----
+
+  /** Host runtime reconciliation seam for the built-in decision adapter. */
+  setDecisionModelProvider(provider: MemoryDecisionModel | undefined): void {
+    this.decisionModelProvider = provider;
+  }
+  /** Register a custom pluggable MemoryDecisionModel; null/undefined falls back to the configured built-in adapter. */
+  registerDecisionModel(provider: MemoryDecisionModel | undefined): void {
+    this.registeredDecisionModelProvider = provider;
+  }
+  /** @internal Active decision adapter used by the orchestration host. */
+  getDecisionModelProvider(): MemoryDecisionModel | undefined {
+    return this.registeredDecisionModelProvider ?? this.decisionModelProvider;
+  }
+  getDecisionModelStatus(): MemoryDecisionModelStatus {
+    return getDecisionModelProviderStatus(this);
+  }
+  getDecisionCalibrationPolicy(): DecisionCalibrationPolicy {
+    return this.decisionCalibrationPolicyValue;
+  }
+  /**
+   * Install an explicit pre-registered calibration policy. Structural R0 defaults stay not-frozen;
+   * only frozen policies with complete numeric thresholds can make a calibrated run gate-eligible.
+   */
+  setDecisionCalibrationPolicy(policy: DecisionCalibrationPolicy | undefined): DecisionCalibrationPolicy {
+    if (policy === undefined) {
+      this.decisionCalibrationPolicyValue = DEFAULT_DECISION_CALIBRATION_POLICY;
+    } else {
+      if (policy === null || typeof policy !== 'object' || Array.isArray(policy)) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'decision calibration policy must be an object');
+      }
+      const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+      if (typeof policy.id !== 'string' || policy.id.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy id is required');
+      if (typeof policy.frozen !== 'boolean') throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy frozen flag is required');
+      if (policy.requiredSplit !== 'fit' && policy.requiredSplit !== 'calibration' && policy.requiredSplit !== 'heldout') {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy requiredSplit is invalid');
+      }
+      if (!finite(policy.minSamples) || policy.minSamples < 0 || !finite(policy.minTasks) || policy.minTasks < 0 || !finite(policy.minNEff) || policy.minNEff < 0) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy sample minima must be finite non-negative numbers');
+      }
+      if (!finite(policy.maxEce) || policy.maxEce < 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy maxEce must be finite non-negative');
+      if (policy.maxProperScore !== undefined && (!finite(policy.maxProperScore) || policy.maxProperScore < 0)) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy maxProperScore must be finite non-negative');
+      }
+      if (policy.minBrierSkillScore !== undefined && (!finite(policy.minBrierSkillScore) || policy.minBrierSkillScore < -1 || policy.minBrierSkillScore > 1)) {
+        throw new MemoryError('MEMORY_INVALID_INPUT', 'calibration policy minBrierSkillScore must be between -1 and 1');
+      }
+      this.decisionCalibrationPolicyValue = Object.freeze({ ...policy });
+    }
+    try {
+      if (this.ledger !== undefined) rebuildCalibrationStates(this);
+    } catch { /* policy installation remains fail-open; calibration rebuild can be retried explicitly */ }
+    return this.decisionCalibrationPolicyValue;
+  }
+  async judgeDecision(input: DecisionInput): Promise<DecisionResult> { return judgeDecision(this, input); }
+  /** Alias for callers that name the closed decision instead of the judge. */
+  async decide(input: DecisionInput): Promise<DecisionResult> { return judgeDecision(this, input); }
+  getDecisionRun(id: string): DecisionRun | undefined { return getDecisionRun(this, id); }
+  listDecisionRuns(filter: DecisionRunFilter = {}): readonly DecisionRun[] { return listDecisionRuns(this, filter); }
+  recordDecisionOutcome(input: DecisionOutcomeInput): DecisionRun { return recordDecisionOutcome(this, input); }
+  rebuildCalibrationStates(): readonly CalibrationState[] { return rebuildCalibrationStates(this); }
+  getCalibrationState(filter: CalibrationStateFilter): CalibrationState | undefined { return getCalibrationState(this, filter); }
+  listCalibrationStates(filter: CalibrationStateFilter = {}): readonly CalibrationState[] { return listCalibrationStates(this, filter); }
+
+  // ---- recall receipts, use, attribution, credit and posterior (Spec #37 T04) ----
+  recordRecallReceipt(input: RecallReceiptInput): RecallReceipt { return recordRecallReceipt(this, input); }
+  getRecallReceipt(recallEventId: string, callerOrOptions?: MemoryCaller | { readonly caller?: MemoryCaller }): RecallReceiptView | undefined {
+    const receipt = getRecallReceipt(this, recallEventId); if (receipt === undefined) return undefined;
+    const caller = callerOrOptions !== undefined && callerOrOptions !== null && typeof callerOrOptions === 'object' && 'userId' in callerOrOptions && typeof callerOrOptions.userId === 'string' ? callerOrOptions as MemoryCaller : (callerOrOptions as { caller?: MemoryCaller } | undefined)?.caller;
+    if (caller !== undefined && !visibleScopeKeys(caller).has(scopeKeyOf(receipt.scope.type, receipt.scope.id))) return undefined; return receipt;
+  }
+  listRecallReceipts(filter: RecallReceiptFilter = {}): readonly RecallReceipt[] { return listRecallReceipts(this, filter); }
+  recordMemoryUse(input: MemoryUseInput): MemoryUseResult { return recordMemoryUse(this, input); }
+  listMemoryUses(filter: MemoryUseFilter = {}): readonly MemoryUseRecord[] { return listMemoryUses(this, filter); }
+  recordRecallAttribution(input: RecallAttributionInput): RecallAttribution { return recordRecallAttribution(this, input); }
+  listRecallAttributions(filter: RecallAttributionFilter = {}): readonly RecallAttribution[] { return listRecallAttributions(this, filter); }
+  recordCounterfactualRun(input: CounterfactualRunInput): CounterfactualRun { return recordCounterfactualRun(this, input); }
+  listCounterfactualRuns(filter: CounterfactualRunFilter = {}): readonly CounterfactualRun[] { return listCounterfactualRuns(this, filter); }
+  getMemoryValuePosterior(memoryVersionId: string, options: MemoryValuePosteriorOptions = {}): MemoryValuePosterior { return getMemoryValuePosterior(this, memoryVersionId, options); }
+  settleOutcomeCredit(input: MemoryCreditSettlementInput): MemoryCreditSettlement {
+    const settled = settleOutcomeCredit(this, input);
+    cascadeNegativeCreditToProceduralSkills(this, settled);
+    return settled;
+  }
+  listMemoryCredits(filter: MemoryCreditFilter = {}): readonly MemoryCreditRecord[] { return listMemoryCredits(this, filter); }
+
+  // ---- structured reflection episodes and explicit read-only memory_reflect (Spec #37 T05) ----
+  async reflect(
+    input: ReflectInput | string,
+    callerOrOptions?: MemoryCaller | ReflectionMemoryReflectOptions,
+    maybeOptions?: ReflectionMemoryReflectOptions,
+  ): Promise<MemoryReflectResult> {
+    if (typeof input === 'string' && maybeOptions === undefined && callerOrOptions !== null && typeof callerOrOptions === 'object') {
+      const shorthand = callerOrOptions as { readonly scope?: unknown; readonly types?: unknown; readonly budget?: unknown; readonly limit?: unknown; readonly triggerRef?: unknown; readonly userId?: unknown };
+      if (typeof shorthand.userId !== 'string' && (shorthand.scope !== undefined || shorthand.types !== undefined || shorthand.budget !== undefined || shorthand.limit !== undefined)) {
+        input = { query: input, ...shorthand } as ReflectInput;
+        callerOrOptions = undefined;
+      }
+    }
+    let caller: MemoryCaller | undefined;
+    let options: ReflectionMemoryReflectOptions = {};
+    const looksLikeCaller = callerOrOptions !== null && typeof callerOrOptions === 'object'
+      && typeof (callerOrOptions as MemoryCaller).userId === 'string'
+      && (callerOrOptions as ReflectionMemoryReflectOptions).signal === undefined
+      && (callerOrOptions as ReflectionMemoryReflectOptions).caller === undefined;
+    if (looksLikeCaller) caller = callerOrOptions as MemoryCaller;
+    else if (callerOrOptions !== undefined) options = callerOrOptions as ReflectionMemoryReflectOptions;
+    if (maybeOptions !== undefined) options = { ...options, ...maybeOptions };
+    caller = caller ?? options.caller;
+    const session = options.session as import('./caller.ts').SessionLike | undefined;
+    return reflectMemory(this, input, caller, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(session === undefined ? {} : { session: session as never }),
+      ...(options.sessionId === undefined && typeof session?.id !== 'string' ? {} : { sessionId: options.sessionId ?? session!.id }),
+      ...(options.turn === undefined ? {} : { turn: options.turn }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
+      ...(options.trigger === undefined ? {} : { trigger: options.trigger }),
+    });
+  }
+  listReflectionEpisodes(filter: ReflectionEpisodeFilter = {}): readonly ReflectionEpisode[] { return listReflectionEpisodes(this, filter); }
+  getReflectionEpisode(id: string): ReflectionEpisode | undefined { return getReflectionEpisode(this, id); }
+  requestReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  /** Alias for requestReflection used by host lifecycle adapters. */
+  triggerReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  /** Alias for requestReflection; exactly the same idempotent eval job. */
+  enqueueReflection(input: ReflectionRequest): ReflectionEpisode { return enqueueRequestedReflection(this, input); }
+  async runReflectionJobs(options: { now?: Date; maxJobs?: number; leaseMs?: number; timeoutMs?: number } = {}): Promise<Awaited<ReturnType<typeof runEvalJobs>>> {
+    return runEvalJobs(this, { ...options, kind: 'reflection' });
+  }
+  /** @internal Evaluation lifecycle bridge: schedule a background reflection for a new outcome. */
+  onTaskOutcomeCreated(outcome: TaskOutcome): void { try { advanceOutcomeLoop(this, outcome); } catch { /* fail-open */ } scheduleOutcomeReflection(this, outcome); }
+  /** @internal Evaluation eval_jobs bridge: execute one reflection job. */
+  async runReflectionJob(job: EvalJob, nowDate: Date): Promise<ReflectionJobOutcome> { return executeReflectionJob(this, job, nowDate); }
+  /** @internal Evaluation eval_jobs bridge: mirror terminal/retry job state into the episode. */
+  onReflectionJobUpdated(job: EvalJob): void { syncReflectionJob(this, job); }
+  /** @internal Startup recovery bridge. */
+  recoverPendingReflections(): void { recoverReflections(this); }
+  /** @internal Startup recovery trigger for interrupted/unreflected outcomes. */
+  recoverReflectionsOnStartup(): void { recoverStartupReflections(this); }
+
+  // ---- T12 world rules, preregistered predictions, calibration-gated injection and state card (#49) ----
+  createWorldRule(input: WorldRuleInput, caller: MemoryCaller): WorldRule { return createWorldRule(this, input, caller); }
+  getWorldRule(id: string, caller: MemoryCaller): WorldRule | undefined { return getWorldRule(this, id, caller); }
+  listWorldRules(caller: MemoryCaller, filter: WorldRuleListFilter = {}): readonly WorldRule[] { return listWorldRules(this, caller, filter); }
+  submitWorldRule(id: string, caller: MemoryCaller): WorldRule { return submitWorldRule(this, id, caller); }
+  verifyWorldRule(id: string, input: WorldRuleVerificationInput, caller: MemoryCaller): WorldRule { return verifyWorldRule(this, id, input, caller); }
+  activateWorldRule(id: string, caller: MemoryCaller): WorldRule { return activateWorldRule(this, id, caller); }
+  retireWorldRule(id: string, input: WorldRuleTransitionInput, caller: MemoryCaller): WorldRule { return retireWorldRule(this, id, input, caller); }
+  refuteWorldRule(id: string, input: WorldRuleTransitionInput, caller: MemoryCaller): WorldRule { return refuteWorldRule(this, id, input, caller); }
+  reviseWorldRule(id: string, input: WorldRuleRevisionInput, caller: MemoryCaller): WorldRule { return reviseWorldRule(this, id, input, caller); }
+  registerWorldPrediction(input: WorldPredictionInput, caller: MemoryCaller): WorldPrediction { return registerWorldPrediction(this, input, caller); }
+  getWorldPrediction(id: string, caller: MemoryCaller): WorldPrediction | undefined { return getWorldPrediction(this, id, caller); }
+  listWorldPredictions(caller: MemoryCaller, filter: WorldPredictionListFilter = {}): readonly WorldPrediction[] { return listWorldPredictions(this, caller, filter); }
+  settleWorldPrediction(id: string, input: WorldPredictionSettlement, caller?: MemoryCaller): WorldPrediction { return settleWorldPrediction(this, id, input, caller); }
+  markWorldPredictionContaminated(id: string, input: { readonly interventionContaminated?: boolean | undefined; readonly contaminatedReason?: string | null | undefined }, caller?: MemoryCaller): WorldPrediction { return markWorldPredictionContaminated(this, id, input, caller); }
+  processWorldPredictions(options: WorldPredictionProcessOptions = {}): WorldPredictionProcessReport { return processWorldPredictions(this, options); }
+  rebuildWorldCalibrationStates(): readonly WorldCalibrationState[] { return rebuildWorldCalibrationStates(this); }
+  listWorldCalibrationStates(filter: WorldCalibrationFilter = {}): readonly WorldCalibrationState[] { return listWorldCalibrationStates(this, filter); }
+  getWorldCalibrationState(filter: WorldCalibrationFilter): WorldCalibrationState | undefined { return getWorldCalibrationState(this, filter); }
+  getWorldStateCard(caller: MemoryCaller, options: WorldStateCardOptions = {}): WorldStateCard { return getWorldStateCard(this, caller, options); }
+  getWorldInjectionQuota(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }, source?: string): WorldInjectionQuota { return getWorldInjectionQuota(this, scope as MemoryScopeInput, source); }
+  selectInjectableWorldPredictions(caller: MemoryCaller, options: WorldPredictionSelectionOptions = {}): WorldPredictionSelection { return selectInjectableWorldPredictions(this, caller, options); }
+  getInjectableWorldPredictions(caller: MemoryCaller, options: WorldPredictionSelectionOptions = {}): readonly WorldPrediction[] { return getInjectableWorldPredictions(this, caller, options); }
+  rebuildMemoryMeta(): readonly MemoryMetaEntry[] { return rebuildMemoryMeta(this); }
+  listMemoryMeta(filter: MemoryMetaFilter = {}): readonly MemoryMetaEntry[] { return listMemoryMeta(this, filter); }
+  getWorldExperimentSignals(caller: MemoryCaller, options: WorldExperimentSignalOptions = {}): readonly WorldExperimentSignal[] { return getWorldExperimentSignals(this, caller, options); }
+
+  // ---- T11 entities/aliases, typed conflict cases and world experiments (#48) ----
+  listEntities(caller: MemoryCaller, options: EntityListOptions = {}): readonly MemoryEntity[] { return listEntities(this, caller, options); }
+  memoryListEntities(caller: MemoryCaller, options: EntityListOptions = {}): readonly MemoryEntity[] { return listEntities(this, caller, options); }
+  getEntity(caller: MemoryCaller, ref: string): MemoryEntity | undefined { return getEntity(this, caller, ref); }
+  upsertEntity(input: EntityUpsertInput, caller: MemoryCaller): MemoryEntity { return upsertEntity(this, input, caller); }
+  mergeEntities(input: EntityMergeInput, caller: MemoryCaller): EntityMergeResult { return mergeEntities(this, caller, input); }
+  splitEntity(entityId: string, caller: MemoryCaller, reason?: string): EntityMergeResult { return splitEntity(this, caller, entityId, reason); }
+  listMemoryEntities(caller: MemoryCaller, options: { readonly memoryId?: string | undefined; readonly entityId?: string | undefined; readonly memoryKind?: string | undefined; readonly limit?: number | undefined } = {}): readonly MemoryEntityLink[] { return listMemoryEntities(this, caller, options); }
+  adjudicateConflict(input: ConflictAdjudicationInput, caller: MemoryCaller): ConflictAdjudicationResult { return adjudicateConflict(this, input, caller); }
+  listConflictCases(scopeOrOptions: import('./contracts.ts').MemoryScopeFilter | ConflictCaseListOptions = {}, caller?: MemoryCaller): readonly ConflictCase[] { const options = normalizeConflictCaseListArgs(scopeOrOptions); return listConflictCaseRecords(this, { ...options, ...(caller === undefined && options.caller === undefined ? {} : { caller: options.caller ?? caller }) }); }
+  getConflictCase(id: string, caller?: MemoryCaller): ConflictCase | undefined { return getConflictCase(this, id, caller); }
+  getConflictPolicyTable(): ConflictPolicyTable { return conflictPolicyTable(); }
+  createWorldExperiment(input: WorldExperimentInput, caller: MemoryCaller): WorldExperiment { return createWorldExperiment(this, input, caller); }
+  getWorldExperiment(id: string, caller: MemoryCaller): WorldExperiment | undefined { return getWorldExperiment(this, id, caller); }
+  listWorldExperiments(caller: MemoryCaller, filter: WorldExperimentListFilter = {}): readonly WorldExperiment[] { return listWorldExperiments(this, caller, filter); }
+  runWorldExperiment(id: string, caller: MemoryCaller, options: { readonly signal?: AbortSignal | undefined } = {}): Promise<WorldExperimentRunResult> { return runWorldExperiment(this, id, caller, options); }
+
+  // ---- derived observations, pages and background consolidation (Spec #37 T10) ----
+  listObservations(caller: MemoryCaller, options: ObservationListOptions = {}): readonly Observation[] { return listObservations(this, caller, options); }
+  getObservation(id: string, caller: MemoryCaller): Observation | undefined { return getObservation(this, id, caller); }
+  recordObservation(input: ObservationInput, caller: MemoryCaller): Observation { return recordObservation(this, input, caller); }
+  rebuildObservations(caller: MemoryCaller, options: ObservationListOptions & { readonly derive?: boolean } = {}): ObservationRebuildReport { return rebuildObservations(this, caller, options); }
+  listPages(caller: MemoryCaller, options: PageListOptions = {}): readonly MemoryPage[] { return listPages(this, caller, options); }
+  getPage(ref: string, caller: MemoryCaller): MemoryPage | undefined { return getPage(this, ref, caller); }
+  createPage(input: PageCreateInput, caller: MemoryCaller): MemoryPage { return createPage(this, input, caller); }
+  editPage(ref: string, input: PageEditInput, caller: MemoryCaller): MemoryPage { return editPage(this, ref, input, caller); }
+  queryPages(caller: MemoryCaller, input: PageQueryInput): PageQueryResult { return queryPages(this, caller, input); }
+  exportPagesMarkdown(caller: MemoryCaller, options: PageListOptions = {}): string { return exportPagesMarkdown(this, caller, options); }
+  exportPageMarkdown(ref: string, caller: MemoryCaller): string | undefined { return exportPageMarkdown(this, ref, caller); }
+  requestPageRefresh(input: PageRefreshRequest): Promise<EvalJob> { return requestPageRefresh(this, input); }
+  enqueueConsolidationJob(input: ConsolidationJobInput): Promise<EvalJob> { return enqueueConsolidationJob(this, input); }
+  listConsolidationJobs(filter: { readonly kind?: ConsolidationJobKind | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly EvalJob[] { return listConsolidationJobs(this, filter); }
+  getConsolidationJob(idOrKey: string): EvalJob | undefined { return getConsolidationJob(this, idOrKey); }
+  async claimNextConsolidationJob(options: { readonly now?: Date | undefined; readonly leaseMs?: number | undefined; readonly kind?: ConsolidationJobKind | undefined; readonly workerId?: string | undefined } = {}): Promise<EvalJob | undefined> { return claimNextConsolidationJob(this, options); }
+  async runConsolidationJobs(options: { readonly now?: Date | undefined; readonly maxJobs?: number | undefined; readonly leaseMs?: number | undefined; readonly timeoutMs?: number | undefined; readonly kind?: ConsolidationJobKind | undefined } = {}): Promise<ConsolidationRunReport> { return runConsolidationJobs(this, options); }
+  onPredictionSettled(event: PredictionSettledEvent): Promise<EvalJob> { return onPredictionSettled(this, event); }
+  recoverConsolidationOnStartup(): void { recoverConsolidationOnStartup(this); }
+  /** @internal Consolidation eval_jobs bridge: execute one derived-view job. */
+  async runConsolidationJob(job: EvalJob, nowDate: Date): Promise<unknown> { return executeConsolidationJob(this, job, nowDate); }
+  /** @internal Consolidation eval_jobs bridge: mirror terminal/retry job state into derived views. */
+  onConsolidationJobUpdated(job: EvalJob): void { syncConsolidationJob(this, job); }
+  /** @internal T05 reflection pages provider (T10 pages). */
+  searchPagesForReflect(query: string, scopes: readonly MemoryScope[]): readonly PageReflectHit[] { return pageReflectHits(this, query, scopes); }
 
   /** @internal Host wiring and lifecycle coordination. */
   detachLedger(): void {
@@ -604,6 +1017,7 @@ export class MemoryService {
       retrieval,
       externalEmbedding: getExternalEmbeddingStatus(this),
       externalRerank: getExternalRerankStatus(this),
+      decisionModel: this.getDecisionModelStatus(),
       externalInference: this.getExternalInferenceStatus(),
       automation: {
         captureEnabled: config.captureEnabled,
@@ -677,93 +1091,14 @@ export class MemoryService {
     };
   }
 
-  private toConsolidationArtifact(row: ConsolidationArtifactRow): MemoryConsolidationArtifact {
-    let refs: MemoryConsolidationInputRef[] = [];
-    try {
-      const parsed: unknown = JSON.parse(row.input_refs_json);
-      if (Array.isArray(parsed)) {
-        refs = parsed
-          .filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object' && !Array.isArray(entry))
-          .filter((entry) => typeof entry.id === 'string' && entry.id.length > 0 && typeof entry.updatedAt === 'string')
-          .slice(0, 12)
-          .map((entry) => ({ id: entry.id as string, updatedAt: entry.updatedAt as string }));
-      }
-    } catch { refs = []; }
-    return {
-      id: row.id,
-      sessionId: row.session_id,
-      status: row.status === 'stale' ? 'stale' : 'fresh',
-      summary: row.summary,
-      generatorVersion: row.generator_version,
-      inputRefs: refs,
-      ...(row.stale_reason === null ? {} : { staleReason: row.stale_reason }),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  }
-
   /** Trusted local owner read of bounded derived consolidation artifacts (never authoritative memory). */
   async listConsolidationArtifacts(limit = 20): Promise<readonly MemoryConsolidationArtifact[]> {
-    const bounded = Number.isInteger(limit) ? Math.min(100, Math.max(1, limit)) : 20;
-    return this.requireLedger().listConsolidationArtifacts(bounded).map((row) => this.toConsolidationArtifact(row));
+    return listConsolidationArtifacts(this, limit);
   }
 
   /** @internal Host-lifecycle persistence of one bounded derived consolidation artifact. */
-  async recordConsolidationArtifact(input: {
-    readonly sessionId?: string | undefined;
-    readonly summary?: string | undefined;
-    readonly generatorVersion?: string | undefined;
-    readonly inputRefs?: readonly MemoryConsolidationInputRef[] | undefined;
-    readonly deletionEpoch?: number | undefined;
-  }): Promise<MemoryConsolidationArtifact | undefined> {
-    if (input === null || typeof input !== 'object') return undefined;
-    const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
-    const generatorVersion = typeof input.generatorVersion === 'string' ? input.generatorVersion.trim() : '';
-    const rawSummary = typeof input.summary === 'string' ? input.summary.trim() : '';
-    if (sessionId.length === 0 || sessionId.length > 128 || generatorVersion.length === 0 || generatorVersion.length > 128 || rawSummary.length === 0) return undefined;
-    const summary = boundedText(rawSummary, 2_000);
-    if (containsSecretLikeText(summary)) return undefined;
-    const seen = new Set<string>();
-    const refs: MemoryConsolidationInputRef[] = [];
-    if (Array.isArray(input.inputRefs)) {
-      for (const ref of input.inputRefs) {
-        if (refs.length >= 12) break;
-        if (ref === null || typeof ref !== 'object' || typeof ref.id !== 'string' || typeof ref.updatedAt !== 'string') continue;
-        const id = ref.id.trim();
-        const updatedAt = ref.updatedAt.trim();
-        if (id.length === 0 || id.length > 128 || updatedAt.length === 0 || updatedAt.length > 64 || seen.has(id)) continue;
-        seen.add(id);
-        refs.push({ id, updatedAt });
-      }
-    }
-    const ledger = this.requireLedger();
-    const now = nowIso(this.clock);
-    const id = this.newId('cons');
-    const retention = this.config.consolidationArtifactRetention;
-    ledger.transaction(() => {
-      // Fence a consolidation that was planned before a hard delete or input revision. Its
-      // summary may synthesize text derived from now-deleted or changed inputs, so it is dropped
-      // rather than recorded as fresh; the next compaction can derive a new artifact.
-      if (input.deletionEpoch !== undefined && input.deletionEpoch !== this.deletionEpoch) return;
-      for (const ref of refs) {
-        const current = ledger.getCommitment(ref.id);
-        if (current === undefined || current.updated_at !== ref.updatedAt) return;
-        if (current.status !== 'active' && current.status !== 'candidate') return;
-        if (current.sensitivity === 'secret' || containsSecretLikeText(current.content) || containsSecretLikeText(current.excerpt)) return;
-        if (current.evidence_id !== null) {
-          const evidence = ledger.getEvidence(current.evidence_id);
-          if (evidence?.sensitivity === 'secret') return;
-        }
-      }
-      ledger.markConsolidationArtifactsStale(sessionId, 'superseded', now);
-      ledger.insertConsolidationArtifact({
-        id, session_id: sessionId, status: 'fresh', summary, generator_version: generatorVersion,
-        input_refs_json: JSON.stringify(refs), stale_reason: null, created_at: now, updated_at: now,
-      });
-      ledger.pruneConsolidationArtifacts(retention, MAX_CONSOLIDATION_ARTIFACTS);
-    });
-    const row = ledger.getConsolidationArtifact(id);
-    return row === undefined ? undefined : this.toConsolidationArtifact(row);
+  async recordConsolidationArtifact(input: RecordConsolidationArtifactInput): Promise<MemoryConsolidationArtifact | undefined> {
+    return recordConsolidationArtifact(this, input);
   }
 
   /** @internal Host-wiring hook: the runtime reconciles config/credential changes with the embedding provider. */
@@ -887,11 +1222,15 @@ export class MemoryService {
    * active. A blocked attempt is still stored as a candidate with its reasons and audit revision.
    */
   async proposeCommitment(input: CommitmentProposal, caller: MemoryCaller): Promise<RememberResult> {
-    return proposeCommitment(this, input, caller);
+    const result = await proposeCommitment(this, input, caller);
+    if (result.record !== undefined) indexCommitmentEntities(this, result.record);
+    return result;
   }
 
   async rememberCandidate(input: RememberInput, caller: MemoryCaller): Promise<RememberResult> {
-    return rememberCandidate(this, input, caller);
+    const result = await rememberCandidate(this, input, caller);
+    if (result.record !== undefined) indexCommitmentEntities(this, result.record);
+    return result;
   }
 
   async search(
@@ -899,7 +1238,10 @@ export class MemoryService {
     caller: MemoryCaller,
     options: { readonly localOnly?: boolean | undefined } = {},
   ): Promise<MemorySearchResult> {
-    return search(this, query, caller, options);
+    const result = await search(this, query, caller, options);
+    const items = result.items.filter((record) => !isMemoryControlPausedImpl(this, 'recall', record.scope));
+    if (items.length === result.items.length) return result;
+    return { ...result, items, total: Math.max(0, result.total - (result.items.length - items.length)) };
   }
 
   async get(
@@ -978,8 +1320,7 @@ export class MemoryService {
   }
 
   /** Trusted local owner console hard delete (Settings page). Idempotent and contentless in audit. */
-  async forgetForOwnerConsole(id: string, reason?: string): Promise<MemoryDeletionResult> {
-    return forgetForOwnerConsole(this, id, reason);
+  async forgetForOwnerConsole(id: string, reason?: string): Promise<MemoryDeletionResult> { requireMemoryOwnerConsole(this); return forgetForOwnerConsole(this, id, reason);
   }
 
   /** Contentless deletion audit, newest first. Contains ids, scope, actor, fixed reason code and numeric counts only. */
@@ -1065,7 +1406,15 @@ export class MemoryService {
 
   /** Validate and atomically persist a version-1 envelope, its non-empty blocks and their evidence. */
   async ingestEnvelope(input: MemoryEnvelopeInput, caller: MemoryCaller): Promise<MemoryEnvelopeIngestResult> {
-    return ingestEnvelope(this, input, caller);
+    const result = await ingestEnvelope(this, input, caller);
+    if (result.ok && result.envelope !== undefined) {
+      try {
+        const scope = result.envelope.scope;
+        void this.enqueueConsolidationJob({ kind: 'observation_refresh', jobKey: 'observation_refresh:evidence_changed:' + result.envelope.id, scope }).catch(() => undefined);
+        void this.requestPageRefresh({ trigger: 'evidence_changed', scope, sourceRef: 'envelope:' + result.envelope.id, jobKey: 'page_refresh:evidence_changed:' + result.envelope.id }).catch(() => undefined);
+      } catch { /* evidence-change scheduling is fail-open */ }
+    }
+    return result;
   }
 
   /** Read one envelope (blocks and evidence ids) inside the caller's host-visible scope. */
@@ -1199,7 +1548,7 @@ export class MemoryService {
 
   /** Trusted local owner console confirmation (Settings page); model callers use scoped confirm. */
   async confirmForOwnerConsole(id: string, reason = 'user_confirmed'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1210,17 +1559,17 @@ export class MemoryService {
   }
 
   private ownerCallerForRow(row: CommitmentRow): MemoryCaller {
-    return {
+    return hostIssuedCaller({
       userId: row.scope_type === 'user' ? row.scope_id : 'owner',
       ...(row.scope_type === 'project' ? { projectId: row.scope_id } : {}),
       ...(row.scope_type === 'session' ? { sessionId: row.scope_id } : {}),
       ...(row.scope_type === 'task' ? { taskId: row.scope_id } : {}),
-    };
+    });
   }
 
   /** Trusted local owner console rejection (Settings page); model callers use scoped reject. */
   async rejectForOwnerConsole(id: string, reason = 'user_rejected'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1231,7 +1580,7 @@ export class MemoryService {
 
   /** Trusted local owner console retraction (Settings page); distinct from rejection and deletion. */
   async retractForOwnerConsole(id: string, reason = 'user_retracted'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1242,7 +1591,7 @@ export class MemoryService {
 
   /** Trusted local owner console correction (Settings page); model callers use scoped correct. */
   async correctForOwnerConsole(id: string, content: string, reason = 'user_correction'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1294,6 +1643,19 @@ export class MemoryService {
     return getMemorySkillAudit(this, idOrName);
   }
 
+  // ---- procedural skills: trusted task experience -> program rule -> trustTier skill (Spec #37 T13) ----
+  async draftAutomatedMemorySkill(input: AutomatedMemorySkillDraftInput): Promise<AutomatedMemorySkillDraftResult> { return draftAutomatedMemorySkill(this, input); }
+  recordMemorySkillReuse(input: MemorySkillReuseInput, caller?: MemoryCaller): MemorySkillReuseResult { return recordMemorySkillReuse(this, input, caller); }
+  async mergeMemorySkills(input: MemorySkillMergeInput): Promise<MemorySkillMergeResult> { return mergeMemorySkills(this, input); }
+  listMemorySkillVersions(skillId: string, limit = 100): readonly MemorySkillVersion[] { return listMemorySkillVersions(this, skillId, limit); }
+  rollbackMemorySkill(idOrName: string, version: number, reason?: string): MemorySkillRecord { return rollbackMemorySkill(this, idOrName, version, reason); }
+  revokeMemorySkill(idOrName: string, reason = 'revoked_by_user'): MemorySkillRecord { return revokeMemorySkill(this, idOrName, reason); }
+  async listMemorySkillsForCaller(caller: MemoryCaller, limit = 100): Promise<readonly MemorySkillSummary[]> { return listMemorySkillsForCaller(this, caller, limit); }
+  getProceduralRuleForSkill(idOrName: string): ProceduralRuleRecord | undefined { return getProceduralRuleForSkill(this, idOrName); }
+  async listProceduralRules(caller: MemoryCaller, limit = 100): Promise<readonly ContextMemoryRecord[]> { return (await listMemoryRecords(this, caller, { recordKind: 'rule', limit })).filter((record) => record.memoryType === 'procedure' || record.memoryType === 'rule'); }
+  async forgetMemorySkill(idOrName: string, reason: string, caller: MemoryCaller): Promise<{ readonly ok: boolean; readonly code?: string; readonly skillId?: string; readonly deleted: boolean }> { return forgetProceduralMemorySkill(this, idOrName, reason, caller); }
+  listMemorySkillDeletionAudit(limit = 100): readonly MemorySkillDeletionAuditEntry[] { return listMemorySkillDeletionAudit(this, limit); }
+
   /** Background capture: persist one completed turn's candidates and evidence atomically and idempotently. */
   async ingestTurn(input: {
     readonly runKey: string;
@@ -1333,6 +1695,141 @@ export class MemoryService {
 
   // ---- Typert Remote methods exposed to the Settings page ----
 
+  // ---- Context-rich MemoryRecord public seam (Spec #37 T03) ----
+
+  /** Admit a context-rich record; task-progress statements route only to TaskState. */
+  async admitMemoryRecord(input: MemoryRecordAdmissionInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    if (isLearningAdmissionPaused(this, input.scope, caller)) return { ok: true, accepted: false, route: 'discarded', code: 'MEMORY_LEARNING_PAUSED', reason: 'learning is paused for this scope' };
+    const result = await admitMemoryRecord(this, input, caller);
+    if (result.record !== undefined && result.accepted) {
+      indexRecordEntities(this, result.record);
+      try { autoAdjudicateNewRecord(this, result.record, caller); } catch { /* automatic cross-claim reconciliation is fail-open */ }
+    }
+    recordAdmissionOutcome(this, input.scope, caller, result);
+    return result;
+  }
+
+  /** Append an immutable revision under the same stable logicalId. */
+  async reviseMemoryRecord(input: MemoryRecordRevisionInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    return reviseMemoryRecord(this, input, caller);
+  }
+
+  /** Merge two or more visible source versions into a new logical record with provenance.mergedFrom. */
+  async mergeMemoryRecords(input: MemoryRecordMergeInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    return mergeMemoryRecords(this, input, caller);
+  }
+
+  /** Resolve a logicalId (latest or explicit version) or an immutable versionId inside caller scope. */
+  async getMemoryRecord(ref: string, caller: MemoryCaller, options: MemoryRecordReadOptions = {}): Promise<ContextMemoryRecord | undefined> {
+    return getMemoryRecord(this, ref, caller, options);
+  }
+
+  async listMemoryRecords(caller: MemoryCaller, options: MemoryRecordListOptions = {}): Promise<readonly ContextMemoryRecord[]> {
+    return listMemoryRecords(this, caller, options);
+  }
+
+  async getMemoryUnitView(ref: string, caller: MemoryCaller, options: MemoryRecordReadOptions = {}): Promise<MemoryUnitView | undefined> {
+    return getMemoryUnitView(this, ref, caller, options);
+  }
+
+  async listMemoryUnitViews(caller: MemoryCaller, options: MemoryRecordListOptions = {}): Promise<readonly MemoryUnitView[]> {
+    return listMemoryUnitViews(this, caller, options);
+  }
+
+  /** Ephemeral task-state read path; progress statements never appear in memory records or views. */
+  async listTaskStates(caller: MemoryCaller, options: TaskStateListOptions = {}): Promise<readonly TaskState[]> {
+    return listTaskStates(this, caller, options);
+  }
+
+  /** Contentless secret/PII block/redact audit, scoped to the caller. */
+  async listMemoryRecordPrivacyAudit(caller: MemoryCaller, options: MemoryRecordPrivacyAuditOptions = {}): Promise<readonly MemoryRecordPrivacyAuditEntry[]> {
+    return listMemoryRecordPrivacyAudit(this, caller, options);
+  }
+
+  /** Explicit user/host hard delete of a logical record and all its versions; rewrites export copies. */
+  async forgetMemoryRecord(ref: string, reason: string, caller: MemoryCaller, scope?: MemoryScopeFilter): Promise<MemoryRecordDeletionResult> {
+    return forgetMemoryRecord(this, ref, reason, caller, scope);
+  }
+
+  // ---- correction/retraction proposals, forget requests and cascade deletion (Spec #37 T08) ----
+  async memoryCorrect(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return memoryCorrect(this, input, caller); }
+  async memoryRetract(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return memoryRetract(this, input, caller); }
+  /** Natural user correction: an explicit user statement is a high-authority correction. */
+  async userCorrectMemoryRecord(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return userCorrectMemoryRecord(this, input, caller); }
+  async userRetractMemoryRecord(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return userRetractMemoryRecord(this, input, caller); }
+  async hostCorrectMemoryRecord(input: MemoryCorrectionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return hostCorrectMemoryRecord(this, input, caller); }
+  async hostRetractMemoryRecord(input: MemoryRetractionProposalInput, caller: MemoryCaller): Promise<MemoryCorrectionProposalResult> { return hostRetractMemoryRecord(this, input, caller); }
+  listMemoryCorrectionProposals(caller: MemoryCaller, filter: MemoryCorrectionProposalFilter = {}): readonly MemoryCorrectionProposal[] { return listMemoryCorrectionProposals(this, caller, filter); }
+  getMemoryCorrectionProposal(id: string, caller: MemoryCaller): MemoryCorrectionProposal | undefined { return getMemoryCorrectionProposal(this, id, caller); }
+  async memoryForgetRequest(input: MemoryForgetRequestInput, caller: MemoryCaller): Promise<MemoryForgetRequestResult> { return memoryForgetRequest(this, input, caller); }
+  /** A model hard-forget attempt: always denied; leaves only a pending request. */
+  async memoryForget(input: MemoryForgetRequestInput, caller: MemoryCaller): Promise<MemoryForgetAttemptResult> { return memoryForgetAttempt(this, input, caller); }
+  listMemoryForgetRequests(caller: MemoryCaller, filter: MemoryForgetRequestFilter = {}): readonly MemoryForgetRequest[] { return listMemoryForgetRequests(this, caller, filter); }
+  getMemoryForgetRequest(id: string, caller: MemoryCaller): MemoryForgetRequest | undefined { return getMemoryForgetRequest(this, id, caller); }
+  /** Owner/host release of a pending forget request: runs the full hard-delete cascade. */
+  async releaseMemoryForgetRequest(requestId: string, actor = 'owner'): Promise<MemoryForgetReleaseResult> { return releaseMemoryForgetRequest(this, requestId, actor); }
+  async rejectMemoryForgetRequest(requestId: string, actor = 'owner', reason = 'rejected by owner/host'): Promise<MemoryForgetRequestResult> { return rejectMemoryForgetRequest(this, requestId, actor, reason); }
+  /** Delete evaluation/derived data for one task/session (never durable memory records or evidence). */
+  deleteTaskData(taskId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult { return deleteTaskData(this, taskId, caller); }
+  deleteSessionData(sessionId: string, caller: MemoryCaller): MemoryTaskDataDeletionResult { return deleteSessionData(this, sessionId, caller); }
+  listMemoryCascadeAudits(caller: MemoryCaller, filter: MemoryCascadeAuditFilter = {}): readonly MemoryCascadeAudit[] { return listMemoryCascadeAudits(this, caller, filter); }
+  listMemoryRecordDeletionAudits(caller: MemoryCaller, filter: MemoryRecordDeletionAuditFilter = {}): readonly MemoryRecordDeletionAuditEntry[] { return listMemoryRecordDeletionAudits(this, caller, filter); }
+
+
+  // ---- promotion policy engine, autonomy budget and ClarificationGate (Spec #37 T06) ----
+  recordVerificationEvidence(input: VerificationEvidenceInput): VerificationEvidenceResult {
+    const result = recordVerificationEvidence(this, input);
+    syncMemorySkillsForRule(this, result.record.logicalId);
+    return result;
+  }
+  listPolicyDecisions(filter: PolicyDecisionFilter = {}): readonly PolicyDecision[] { return listPolicyDecisions(this, filter); }
+  listPolicyEvidence(filter: PolicyEvidenceFilter = {}): readonly PromotionEvidenceRecord[] { return listPolicyEvidence(this, filter); }
+  getPolicyState(memoryVersionId: string): PolicyState | undefined { return getPolicyState(this, memoryVersionId); }
+  reportAutonomyState(input: AutonomyStateInput): AutonomyState { return reportAutonomyState(this, input); }
+  getAutonomyState(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }, source?: string): AutonomyState { return getAutonomyState(this, scope, source); }
+  getZeroQuestionPolicy(): ZeroQuestionPolicy { return getZeroQuestionPolicy(this); }
+  requestClarificationGate(input: ClarificationGateRequest): ClarificationGateRequestResult { return requestClarificationGate(this, input); }
+  respondClarificationGate(id: string, response: ClarificationGateResponseInput): ClarificationGate { return respondClarificationGate(this, id, response); }
+  expireClarificationGates(): readonly ClarificationGate[] { return expireClarificationGates(this); }
+  closeClarificationGate(id: string): ClarificationGate { return closeClarificationGate(this, id); }
+  getClarificationGate(id: string): ClarificationGate | undefined { return getClarificationGate(this, id); }
+  listClarificationGates(filter: ClarificationGateFilter = {}): readonly ClarificationGate[] { return listClarificationGates(this, filter); }
+  clarificationGateAllowsIrreversibleAction(gate: ClarificationGate): boolean { return clarificationGateAllowsIrreversibleAction(gate); }
+  migrateLegacyPolicyState(): LegacyPolicyMigrationReport { return migrateLegacyPolicyState(this); }
+  listLegacyPolicyAudits(filter: { readonly legacyStatus?: string | undefined } = {}): readonly LegacyPolicyAudit[] { return listLegacyPolicyAudits(this, filter); }
+
+  // ---- host verification service, verification_runs and per-rule validation lifecycle (Spec #37 T07) ----
+  setHostVerificationService(service: HostVerificationService | undefined): HostVerificationStatus { return setHostVerificationService(this, service); }
+  getHostVerificationStatus(): HostVerificationStatus { return getHostVerificationStatus(this); }
+  registerHostVerificationCommands(templates: readonly HostVerificationCommandTemplate[]): readonly HostVerificationCommandTemplate[] { return registerHostVerificationCommands(this, templates); }
+  listHostVerificationCommands(): readonly HostVerificationCommandTemplate[] { return listHostVerificationCommands(this); }
+  registerVerificationScopeRoot(input: VerificationScopeRootInput): VerificationScopeRoot { return registerVerificationScopeRoot(this, input); }
+  listVerificationScopeRoots(): readonly VerificationScopeRoot[] { return listVerificationScopeRoots(this); }
+  registerValidationContract(input: ValidationContractInput): ValidationContract { return registerValidationContract(this, input); }
+  getValidationContract(id: string): ValidationContract | undefined { return getValidationContract(this, id); }
+  listValidationContracts(filter: ValidationContractFilter = {}): readonly ValidationContract[] { return listValidationContracts(this, filter); }
+  async runVerification(input: VerificationRunRequest): Promise<VerificationRunResult> {
+    const result = await runVerification(this, input);
+    if (result.record !== null) syncMemorySkillsForRule(this, result.record.logicalId);
+    return result;
+  }
+  listVerificationRuns(filter: VerificationRunFilter = {}): readonly VerificationRun[] { return listVerificationRuns(this, filter); }
+  getVerificationRun(id: string): VerificationRun | undefined { return getVerificationRun(this, id); }
+  async invalidateVerificationRuns(input: VerificationInvalidationInput): Promise<VerificationInvalidationReport> { return invalidateVerificationRuns(this, input); }
+  listVerificationRevalidations(filter: { readonly contractId?: string | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly VerificationRevalidation[] { return listVerificationRevalidations(this, filter); }
+  linkVerificationSkillDependency(input: VerificationSkillDependencyInput): VerificationSkillDependency { return linkVerificationSkillDependency(this, input); }
+  listVerificationSkillDependencies(filter: { readonly logicalId?: string | undefined; readonly skillId?: string | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly VerificationSkillDependency[] { return listVerificationSkillDependencies(this, filter); }
+  listVerificationAudit(filter: VerificationAuditFilter = {}): readonly VerificationAuditEntry[] { return listVerificationAudit(this, filter); }
+
+  // ---- five views + control plane (Spec #37 T14 / ticket #51) ----
+  getLearningFeed(callerOrOptions?: unknown, options?: unknown): MemoryLearningFeed { return getLearningFeedView(this, callerOrOptions, options); }
+  getMemoryDetail(ref: string | MemoryCaller, callerOrOptions?: unknown, options?: unknown): MemoryDetail | undefined { return typeof ref === 'string' ? getMemoryDetailView(this, ref, callerOrOptions, options) : getMemoryDetailView(this, typeof callerOrOptions === 'string' ? callerOrOptions : '', ref, options); }
+  getMemoryQualityOps(callerOrOptions?: unknown, options?: unknown): MemoryQualityOps { return getMemoryQualityOpsImpl(this, callerOrOptions, options); }
+  getQualityOps(callerOrOptions?: unknown, options?: unknown): MemoryQualityOps { return getMemoryQualityOpsImpl(this, callerOrOptions, options); }
+  getMemoryControlState(callerOrOptions?: unknown, options?: unknown): MemoryControlState { return getMemoryControlStateImpl(this, callerOrOptions, options); }
+  listMemoryControlAudit(filterOrCaller?: unknown, filter?: unknown): readonly MemoryControlAuditEntry[] { return listMemoryControlAuditImpl(this, filterOrCaller, filter); }
+  isMemoryControlPaused(kind: MemoryControlPauseKind, scopeOrCaller?: unknown): boolean { return isMemoryControlPausedImpl(this, kind, scopeOrCaller); }
+  async applyMemoryControl(input: MemoryControlInput | string, callerOrOptions?: unknown): Promise<MemoryControlResult> { return applyMemoryControlImpl(this, input, callerOrOptions); }
   async status(): Promise<MemoryStatusInfo> {
     return this.getStatus();
   }
@@ -1412,8 +1909,7 @@ export class MemoryService {
     return getMemorySkillAudit(this, id);
   }
 
-  async forgetMemory(id: string, reason: string): Promise<MemoryDeletionResult> {
-    return forgetForOwnerConsole(this, id, reason);
+  async forgetMemory(id: string, reason: string): Promise<MemoryDeletionResult> { requireMemoryOwnerConsole(this); return forgetForOwnerConsole(this, id, reason);
   }
 
   async exportMemoriesForPage(): Promise<MemoryExportPayload> {
@@ -1461,45 +1957,26 @@ export class MemoryService {
   get currentClock(): () => Date {
     return this.clock;
   }
-
 }
+installAutonomyBudgetMethods(MemoryService); installTeamMediaOpsMethods(MemoryService);
 
 // The Typert Gateway reads these versioned markers from the service prototype in source mode.
+const remote = (method: string) => Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' }) });
 Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
   configurable: true,
   value: Object.freeze({
     version: 1,
     methods: Object.freeze([
-      Object.freeze({ method: 'status', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listMemories', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listReviewQueue', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'getMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'confirmMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'rejectMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'correctMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'retractMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listTaskExperiencesForReview', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listSkillsForReview', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'draftSkillFromTaskExperience', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'confirmSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'updateSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'rejectSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'retractSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'setSkillModelInvocable', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'getSkillAudit', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'forgetMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'exportMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'importMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listExportCopiesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'createExportForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'createLocalBackupForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'deleteExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'getExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'runRetentionForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listDeletionAuditForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'rebuildRetrievalIndexForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'verifyRetrievalConsistencyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      remote('status'), remote('listMemories'), remote('listReviewQueue'), remote('getMemory'),
+      remote('confirmMemory'), remote('rejectMemory'), remote('correctMemory'), remote('retractMemory'),
+      remote('searchMemories'), remote('listTaskExperiencesForReview'), remote('listSkillsForReview'), remote('draftSkillFromTaskExperience'),
+      remote('confirmSkill'), remote('updateSkill'), remote('rejectSkill'), remote('retractSkill'),
+      remote('setSkillModelInvocable'), remote('getSkillAudit'), remote('forgetMemory'), remote('exportMemoriesForPage'),
+      remote('importMemoriesForPage'), remote('listExportCopiesForPage'), remote('createExportForPage'), remote('createLocalBackupForPage'),
+      remote('deleteExportCopyForPage'), remote('getExportCopyForPage'), remote('runRetentionForPage'), remote('listDeletionAuditForPage'),
+      remote('rebuildRetrievalIndexForPage'), remote('verifyRetrievalConsistencyForPage'), remote('getLearningFeed'), remote('getMemoryDetail'),
+      remote('getRecallReceipt'), remote('listRecallReceipts'), remote('getQualityOpsForPage'), remote('getMemoryControlStateForPage'), remote('listMemoryControlAuditForPage'),
+      remote('applyMemoryControlForPage'),
     ]),
   }),
 });

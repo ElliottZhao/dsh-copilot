@@ -428,6 +428,19 @@ export function createSubagentCoordinator(deps: SubagentCoordinatorDeps): Subage
         snapshotEvents,
         snapshotSession,
       };
+      if (service.config.reflectionEnabled) {
+        deps.scheduler.defer(async () => {
+          if (deps.isDisposed()) return;
+          try {
+            service.requestReflection({
+              trigger: 'subagent_end', triggerRef: 'subagent:' + run.childSessionId + ':' + info.runId,
+              taskId: run.taskId, sessionId: run.childSessionId, turn: run.rootTurn,
+              scope: { type: 'task', id: run.taskId }, observed: stopReason,
+            });
+            await service.runReflectionJobs();
+          } catch { /* subagent reflection scheduling is fail-open */ }
+        });
+      }
       scheduleTaskExperience(job);
     } catch { /* lifecycle observers are fail-open */ }
   };

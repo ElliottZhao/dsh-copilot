@@ -271,7 +271,7 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
         return {
           kind: draft.kind,
           content: draft.content,
-          scopeType: draft.scopeType,
+          scopeType: draft.scopeType as 'user' | 'project' | 'session' | 'task',
           seq: draft.seq,
           messageId: draft.messageId,
           eventTime: draft.eventTime,
@@ -375,8 +375,13 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
             ...snippets,
           ].join('\n');
           try {
+            const consolidationTaskId = runtime.taskIdForSession(sessionId);
+            const consolidationTurn = event.data !== undefined && typeof (event.data as { turn?: unknown }).turn === 'number'
+              ? (event.data as { turn: number }).turn : undefined;
             const completion = await backgroundLlm.completeForConsolidation({
               sessionId, session,
+              ...(consolidationTaskId === undefined ? {} : { taskId: consolidationTaskId }),
+              ...(consolidationTurn === undefined ? {} : { turn: consolidationTurn }),
               events: store.bufferedEvents(sessionId) ?? [event],
               scopeKeys: visibleScopesFor(runtime.callerFromSession(session, undefined)).map(scopeLabel),
               maxTokens: Math.min(256, liveConfig.extractionMaxTokens),

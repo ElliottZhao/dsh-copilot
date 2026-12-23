@@ -43,6 +43,8 @@ import { boundedText, containsSecretLikeText, hashText } from './safety.ts';
 import { purgeEnvelope } from './deletion.ts';
 import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
 import { nowIso } from './service-utils.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
+import { insertMediaRef, listMediaRefsForEnvelope, validateMediaRefInput } from './media-ref-service.ts';
 
 const MAX_ENVELOPE_LIST_LIMIT = 100;
 const DEFAULT_ENVELOPE_LIST_LIMIT = 50;
@@ -65,7 +67,7 @@ const ENVELOPE_INPUT_KEYS: ReadonlySet<string> = new Set([
   'derivation', 'chunks',
 ]);
 const ENVELOPE_CHUNK_KEYS: ReadonlySet<string> = new Set([
-  'content', 'locator', 'language', 'occurredAt', 'validFrom', 'validTo', 'sourceTrust',
+  'content', 'locator', 'language', 'occurredAt', 'validFrom', 'validTo', 'sourceTrust', 'mediaRef',
 ]);
 const DERIVATION_KEYS: ReadonlySet<string> = new Set(['stage', 'tool', 'model', 'version', 'paramsHash']);
 const SCOPE_KEYS: ReadonlySet<string> = new Set(['type', 'id']);
@@ -146,7 +148,7 @@ function parseDerivation(json: string): readonly MemoryEnvelopeDerivationStep[] 
   }
 }
 
-function toBlock(row: EnvelopeBlockRow): MemoryEnvelopeBlock {
+function toBlock(row: EnvelopeBlockRow, mediaRef?: import('./media-ref-contracts.ts').MediaRef | undefined): MemoryEnvelopeBlock {
   return {
     id: row.id,
     ordinal: row.ordinal,
@@ -162,11 +164,15 @@ function toBlock(row: EnvelopeBlockRow): MemoryEnvelopeBlock {
     retentionStatus: row.retention_status,
     evidenceId: row.evidence_id,
     createdAt: row.created_at,
+    ...(mediaRef === undefined ? {} : { mediaRef }),
   };
 }
 
 function toEnvelope(ledger: MemoryLedger, row: EnvelopeRow): MemoryEnvelope {
-  const blocks = ledger.listEnvelopeBlocks(row.id).map(toBlock);
+  let mediaRefs: import('./media-ref-contracts.ts').MediaRef[] = [];
+  try { mediaRefs = listMediaRefsForEnvelope(getLedgerDatabase(ledger), row.id); } catch { /* optional on a partial schema */ }
+  const mediaByEvidence = new Map(mediaRefs.filter((ref) => ref.evidenceId !== undefined).map((ref) => [ref.evidenceId as string, ref]));
+  const blocks = ledger.listEnvelopeBlocks(row.id).map((block) => toBlock(block, mediaByEvidence.get(block.evidence_id)));
   const envelope: MemoryEnvelope = {
     id: row.id,
     schemaVersion: Number(row.schema_version),
@@ -410,6 +416,12 @@ export async function ingestEnvelope(
       && Date.parse(chunkValidFrom.value) > Date.parse(chunkValidTo.value)) {
       return invalid('chunk validFrom must not be after validTo');
     }
+    let mediaRef: import('./media-ref-contracts.ts').MediaRefInput | undefined;
+    if (raw.mediaRef !== undefined) {
+      const validatedMedia = validateMediaRefInput(raw.mediaRef);
+      if (!validatedMedia.ok) return invalid(validatedMedia.reason);
+      mediaRef = validatedMedia.value;
+    }
     normalizedBlocks.push({
       content: normalized,
       locator,
@@ -418,6 +430,7 @@ export async function ingestEnvelope(
       ...(chunkValidFrom.value === undefined ? {} : { validFrom: chunkValidFrom.value }),
       ...(chunkValidTo.value === undefined ? {} : { validTo: chunkValidTo.value }),
       sourceTrust: chunkTrust,
+      ...(mediaRef === undefined ? {} : { mediaRef }),
     });
   }
   const sourceHash = input.sourceHash !== undefined ? input.sourceHash : computeSourceHash(normalizedBlocks);
@@ -513,6 +526,14 @@ export async function ingestEnvelope(
       });
     }
     insertEnvelopeRecords(ledger, envelopeRow, blockRows);
+    const mediaDb = getLedgerDatabase(ledger);
+    for (const blockRow of blockRows) {
+      const normalizedBlock = normalizedBlocks[blockRow.ordinal];
+      if (normalizedBlock?.mediaRef === undefined) continue;
+      insertMediaRef(host, mediaDb, normalizedBlock.mediaRef, {
+        evidenceId: blockRow.evidence_id, envelopeId, scope, sensitivity, now: createdAt,
+      });
+    }
     return { reused: false, envelopeId };
   });
   const row = ledger.getEnvelope(outcome.envelopeId);
@@ -689,6 +710,10 @@ export async function forgetEnvelope(
     };
   }
   if (!outcome.removed) return forgetFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* fail-open derived rebuild */ }
+  try { (host as unknown as { rebuildWorldCalibrationStates?: () => unknown }).rebuildWorldCalibrationStates?.(); } catch { /* fail-open derived rebuild */ }
+  try { (host as unknown as { rebuildMemoryMeta?: () => unknown }).rebuildMemoryMeta?.(); } catch { /* fail-open derived rebuild */ }
+  ledger.checkpoint('TRUNCATE');
   return {
     ok: true,
     deleted: true,

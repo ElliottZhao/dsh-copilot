@@ -6,8 +6,7 @@ import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import * as memoryPlugin from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, withEnv, hostCaller } from '../test-support/harness.mjs';
 import {
   assistantMessage, event, userMessage,
 } from '../test-support/envelope-fixtures.mjs';
@@ -26,23 +25,23 @@ const ACCEPT_CONFIG = {
   embeddingEnabled: false,
   rerankEnabled: false,
 };
-const OWNER = {
+const OWNER = hostCaller({
   userId: 'owner',
   sessionId: 'acceptance-session',
   projectId: 'acceptance-project',
   taskId: 'acceptance-session:turn:1',
-};
-const SESSION_ONLY = {
+});
+const SESSION_ONLY = hostCaller({
   userId: 'owner',
   sessionId: 'acceptance-session-only',
   projectId: 'acceptance-project',
-};
-const OTHER_USER = {
+});
+const OTHER_USER = hostCaller({
   userId: 'other',
   sessionId: 'acceptance-other',
   projectId: 'acceptance-other-project',
   taskId: 'acceptance-other:turn:1',
-};
+});
 const SHARED_FACT = '发布前必须运行 pnpm test。';
 const SOURCE_FIXTURE = [
   {
@@ -171,9 +170,9 @@ async function runAcceptance(fn, config = ACCEPT_CONFIG) {
 test('acceptance fixture: five source kinds, reuse, corroboration, version chain, explicit stale and bounded truncation', async () => {
   await runAcceptance(async ({ mounted, clock }) => {
     const { service } = mounted;
-    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
+    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined, 'no model-facing ingest tool is added');
-    assert.equal(service.getStatus().schemaVersion, 9);
+    assert.equal(service.getStatus().schemaVersion, 10);
     assert.equal(service.getStatus().counts.total, 0);
 
     const ingested = new Map();
@@ -447,9 +446,9 @@ test('acceptance fixture: default scopes, confirmed project/user promotion and c
     assert.ok(projectEvidence);
     assert.deepEqual(projectEvidence.scope, { type: 'project', id: OWNER.projectId });
     assert.equal(projectEvidence.envelopeId, confirmedProject.envelope.id);
-    const sameProjectOtherSession = {
+    const sameProjectOtherSession = hostCaller({
       userId: 'owner', sessionId: 'acceptance-session-2', projectId: OWNER.projectId, taskId: 'acceptance-session-2:turn:1',
-    };
+    });
     assert.equal((await service.getEnvelope(confirmedProject.envelope.id, sameProjectOtherSession))?.id, confirmedProject.envelope.id);
     assert.equal(await service.getEnvelope(confirmedProject.envelope.id, OTHER_USER), undefined);
 
@@ -677,7 +676,7 @@ test('acceptance fixture: session_log adapter is idempotent, filtered and adds n
     const home = run.home;
     const sessionId = 'acceptance-session-log';
     const session = { id: sessionId, header: { cwd: home } };
-    const caller = { userId: 'owner', sessionId };
+    const caller = hostCaller({ userId: 'owner', sessionId });
     const captureUser = '记住：发布前必须运行 pnpm test，且测试必须全绿。';
     const captureFinal = '已完成检查：项目使用 pnpm，发布前运行 pnpm test。';
     const excludedMarkers = [
@@ -729,7 +728,7 @@ test('acceptance fixture: session_log adapter is idempotent, filtered and adds n
 
     let mounted = run.mounted;
     let service = mounted.service;
-    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
+    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined);
     for (const item of turnOneEvents) mounted.ctx.emit('session/event', session, item);
     await service.whenIdle();
@@ -875,7 +874,7 @@ test('acceptance fixture: session_log adapter is idempotent, filtered and adds n
     // Cold remount on the same ledger + exact replay stays idempotent and keeps the host tool surface unchanged.
     mounted = await run.remount();
     service = mounted.service;
-    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_get', 'memory_remember', 'memory_search']);
+    assert.deepEqual([...mounted.tools.tools.keys()].sort(), ['memory_correct', 'memory_forget', 'memory_forget_request', 'memory_get', 'memory_get_observation', 'memory_list_entities', 'memory_list_observations', 'memory_page', 'memory_reflect', 'memory_remember', 'memory_retract', 'memory_search']);
     assert.equal(mounted.tools.get('memory_ingest'), undefined);
     const beforeRemountReplay = await service.listEnvelopes(caller, { sourceKind: 'session_log' });
     assert.equal(beforeRemountReplay.length, 2);

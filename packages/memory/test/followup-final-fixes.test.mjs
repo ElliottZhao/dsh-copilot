@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
-import { cleanupHome, makeTempHome, mountMemory, withEnv, makeFakeTools, makeFakeSkills, makeFakeCredentials } from '../test-support/harness.mjs';
+import { cleanupHome, makeTempHome, mountMemory, withEnv, makeFakeTools, makeFakeSkills, makeFakeCredentials, hostCaller } from '../test-support/harness.mjs';
 import { rawLedgerDatabase, serviceLedger } from '../test-support/db-faults.mjs';
 import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
 import { attachLifecycle } from '../dist/lifecycle.js';
@@ -78,7 +78,7 @@ test('R1 hard delete while an embedding is in flight leaves no vector metadata, 
       const harness = mutablePolicyProvider();
       harness.holdFirst(() => gate.promise);
       await service.setEmbeddingProvider(harness.provider);
-      const caller = { userId: 'owner', sessionId: 's-race-delete' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-race-delete' });
       const content = 'RACE_DELETE_MARKER 这是一条待硬删除的承诺';
       const created = await service.rememberCandidate({ kind: 'fact', content, scope: 'user' }, caller);
       assert.equal(created.accepted, true);
@@ -128,7 +128,7 @@ test('R1 multi-batch background sync never sends rows deleted before their later
       const harness = mutablePolicyProvider();
       harness.holdFirst(() => gate.promise);
       await service.setEmbeddingProvider(harness.provider);
-      const caller = { userId: 'owner', sessionId: 's-race-multi' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-race-multi' });
       const contents = ['RACE_BATCH_A 第一条待嵌入内容', 'RACE_BATCH_B 第二条待嵌入内容', 'RACE_BATCH_C 第三条待嵌入内容'];
       const records = [];
       for (const content of contents) {
@@ -179,7 +179,7 @@ test('R1 a scope policy change during a multi-batch sync blocks later sends and 
       const harness = mutablePolicyProvider();
       harness.holdFirst(() => gate.promise);
       await service.setEmbeddingProvider(harness.provider);
-      const caller = { userId: 'owner', sessionId: 's-race-policy' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-race-policy' });
       const firstContent = 'RACE_POLICY_FIRST 后来被撤销授权的文本';
       const secondContent = 'RACE_POLICY_SECOND 第二条';
       const first = await service.rememberCandidate({ kind: 'fact', content: firstContent, scope: 'user' }, caller);
@@ -235,7 +235,7 @@ test('R1 an in-flight LLM consolidation cannot persist an artifact after its inp
     });
     const service = mounted.service;
     try {
-      const caller = { userId: 'owner', sessionId: 's-cons-race' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-cons-race' });
       const seed = await service.rememberCandidate({ kind: 'fact', content: 'CONSOLIDATION_RACE_MARKER 即将被删除的输入', scope: 'user' }, caller);
       assert.equal(seed.accepted, true);
       const session = { id: 's-cons-race', header: { cwd: home } };
@@ -261,7 +261,7 @@ async function exportedSkillPayload() {
   try {
     const source = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     try {
-      const caller = { userId: 'owner', sessionId: 's-import-src' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-import-src' });
       const remembered = await source.service.rememberCandidate({ kind: 'fact', content: 'portable audit validation record', scope: 'user' }, caller);
       assert.equal(remembered.accepted, true);
       const now = new Date(BASE_TIME).toISOString();
@@ -383,7 +383,7 @@ test('R3 a transiently failed capture job is retried in-process after a later li
     let job = raw.prepare("SELECT status, attempts FROM capture_jobs WHERE job_key = ?").get('extraction:s-r3-retry:turn:1');
     assert.equal(job.status, 'failed');
     assert.equal(Number(job.attempts), 1);
-    assert.equal((await service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: session.id })).length, 0);
+    assert.equal((await service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: session.id }))).length, 0);
 
     const later = [
       { seq: 3, time: BASE_TIME + 3000, type: 'turn/start', data: { turn: 2 } },
@@ -398,7 +398,7 @@ test('R3 a transiently failed capture job is retried in-process after a later li
     assert.equal(job.status, 'completed', 'the previously failed job is retried after a later live capture succeeds');
     assert.equal(Number(job.attempts), 2);
     assert.equal(calls, 3, 'first failed attempt, successful later turn, then the successful retry');
-    const records = await service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: session.id });
+    const records = await service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: session.id }));
     assert.equal(records.length, 2);
     assert.deepEqual(records.map((record) => record.content).sort(), ['R3_RETRY_MARKER 1', 'R3_RETRY_MARKER 2']);
   } finally {

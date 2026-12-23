@@ -120,6 +120,40 @@ export function isSubagentSession(session: SessionLike): boolean {
     || (typeof session.header?.delegationDepth === 'number' && session.header.delegationDepth > 0);
 }
 
+/** Host-issued caller brand: only callers constructed by host-derived identity code can be trusted.
+ * A raw caller-shaped object passed to a public service method is NOT branded and is treated as
+ * agent-supplied (candidate-only, no normative authority, no pinning). */
+const hostIssuedCallers = new WeakSet<object>();
+
+export function isHostIssuedCaller(caller: unknown): boolean {
+  return (typeof caller === 'object' || typeof caller === 'function') && caller !== null && hostIssuedCallers.has(caller as object);
+}
+
+/** Host-issued caller that is not agent/model shaped (trusted governance/admission actor). */
+export function isTrustedHostCaller(caller: unknown): boolean {
+  if (!isHostIssuedCaller(caller)) return false;
+  const value = caller as MemoryCaller;
+  return value.isSubagent !== true && typeof value.agentId !== 'string' && value.userId !== 'agent' && value.userId !== 'model';
+}
+
+/** Host-owned capability for a caller-issuing adapter. Not exported from the package index. */
+const hostCallerAuthorities = new WeakSet<object>();
+export interface HostCallerAuthority { readonly __hostCallerAuthority?: never }
+
+/** @internal Host adapter factory: only a runtime constructed with this capability may brand callers. */
+export function createHostCallerAuthority(): HostCallerAuthority {
+  const token = Object.freeze({});
+  hostCallerAuthorities.add(token);
+  return token as HostCallerAuthority;
+}
+
+/** @internal Issue a frozen caller object from host-derived identity fields (never raw user input). */
+export function hostIssuedCaller(fields: MemoryCaller): MemoryCaller {
+  const frozen = Object.freeze({ ...fields });
+  hostIssuedCallers.add(frozen);
+  return frozen;
+}
+
 /**
  * Runtime task lineage. A task is one direct user turn in a main session and every local subagent
  * activation derived from it. The ids are host-derived and never accepted from model arguments.
@@ -131,9 +165,17 @@ export class CallerScopeRuntime {
   private readonly currentRuns = new Map<string, string>();
   private readonly localSubagents = new Set<string>();
   private readonly cwdResolver: ((session: SessionLike) => string | undefined) | undefined;
+  private readonly authority: HostCallerAuthority | undefined;
 
-  constructor(cwdResolver?: (session: SessionLike) => string | undefined) {
+  constructor(cwdResolver?: (session: SessionLike) => string | undefined, authority?: HostCallerAuthority) {
     this.cwdResolver = cwdResolver;
+    this.authority = authority;
+  }
+
+  /** Only a runtime created by the host adapter (holding its private capability) issues trusted callers. */
+  private issue(fields: MemoryCaller): MemoryCaller {
+    if (this.authority !== undefined && hostCallerAuthorities.has(this.authority)) return hostIssuedCaller(fields);
+    return Object.freeze({ ...fields });
   }
 
   noteTurnStart(sessionId: string, turn: number, isSubagent: boolean): void {
@@ -233,14 +275,15 @@ export class CallerScopeRuntime {
       throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory tools require a live agent session');
     }
     const cwd = this.resolveCwd(session);
-    return {
+    return this.issue({
       userId: 'owner',
       sessionId: session.id,
       projectId: resolveProjectId(cwd),
       taskId: this.taskIdForSession(session.id),
       cwd,
       isSubagent: isSubagentSession(session),
-    };
+      ...(typeof agent?.id === 'string' && agent.id.length > 0 ? { agentId: agent.id } : {}),
+    });
   }
 
   callerFromSession(session: SessionLike | undefined, turn?: number): MemoryCaller {
@@ -253,14 +296,14 @@ export class CallerScopeRuntime {
     if (isSubagent) taskId = this.taskIdForSession(session.id);
     else if (typeof turn === 'number') taskId = this.taskIdForTurn(session.id, turn);
     else taskId = this.taskIdForSession(session.id);
-    return {
+    return this.issue({
       userId: 'owner',
       sessionId: session.id,
       projectId: resolveProjectId(cwd),
       taskId,
       cwd,
       isSubagent,
-    };
+    });
   }
 }
 

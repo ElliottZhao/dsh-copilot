@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import * as memoryPlugin from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 test('apply accepts deterministic runtime options for clock and domain ids', async () => {
   const home = makeTempHome();
@@ -27,7 +26,7 @@ test('apply accepts deterministic runtime options for clock and domain ids', asy
     const fiber = ctx.plugin(plugin, {});
     await fiber;
     const service = ctx.get('copilotMemory');
-    const caller = { userId: 'owner', sessionId: 'eval-runtime' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'eval-runtime' });
     const first = await service.rememberCandidate({ kind: 'fact', content: 'runtime seam deterministic marker', scope: 'user' }, caller);
     assert.equal(first.accepted, true);
     assert.equal(first.record.recordedAt, '2030-01-02T03:04:05.000Z');

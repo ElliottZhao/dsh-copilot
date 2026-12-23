@@ -5,8 +5,7 @@ import { openRawDb } from '../test-support/db-faults.mjs';
 import { join } from 'node:path';
 import * as sqliteVec from 'sqlite-vec';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function mutateLedger(home, sql, params = []) {
   const db = openDb(home);
@@ -52,7 +51,7 @@ test('vec0 KNN uses fixed synthetic vectors with stable ids and real sqlite-vec 
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'alpha vector kernel', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: 'beta vector kernel', scope: 'user' }, caller);
     const c = await service.rememberCandidate({ kind: 'fact', content: 'gamma vector kernel', scope: 'user' }, caller);
@@ -171,7 +170,7 @@ test('switching embedding model marks old vectors stale, never mixes spaces and 
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'alpha node one', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: 'beta node two', scope: 'user' }, caller);
 
@@ -246,7 +245,7 @@ test('bounded graph expansion follows typed edges with relation filter, depth bu
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'graphroot anchor alpha', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: 'graph node beta', scope: 'user' }, caller);
     const c = await service.rememberCandidate({ kind: 'fact', content: 'graph node gamma', scope: 'user' }, caller);
@@ -290,7 +289,7 @@ test('bounded graph expansion follows typed edges with relation filter, depth bu
     assert.deepEqual(entityDepth2.items.map((item) => item.id).sort(), [ids.g, ids.h].sort());
 
     // A caller without the project scope does not see the cross-scope relation and cannot add one.
-    const userOnly = { userId: 'owner', sessionId: 's1' };
+    const userOnly = hostCaller({ userId: 'owner', sessionId: 's1' });
     assert.equal(service.listRelations(userOnly).some((relation) => relation.toId === foreign.record.id), false);
     await assert.rejects(() => service.relate({ fromId: ids.a, relation: 'references', toId: foreign.record.id }, userOnly), (error) => error.code === 'MEMORY_NOT_FOUND');
     await assert.rejects(() => service.relate({ fromId: ids.a, relation: 'Bad Relation', toId: ids.b }, caller), (error) => error.code === 'MEMORY_INVALID_INPUT');
@@ -309,7 +308,7 @@ test('graph expansion stays bounded on a dense cycle and respects the depth budg
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const nodes = [];
     for (let index = 0; index < 40; index += 1) {
       const created = await service.rememberCandidate({ kind: 'fact', content: index === 0 ? 'ringroot anchor' : `ringnode ${index}`, scope: 'user' }, caller);
@@ -337,7 +336,7 @@ test('local fusion dedupes multi-path hits and calibrates source trust and fresh
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const both = await service.rememberCandidate({ kind: 'fact', content: 'fusionmark needle both', scope: 'user' }, caller);
     const ftsOnly = await service.rememberCandidate({ kind: 'fact', content: 'fusionmark needle fts', scope: 'user' }, caller);
     const vecOnly = await service.rememberCandidate({ kind: 'fact', content: 'unrelated lexical text', scope: 'user' }, caller);
@@ -378,7 +377,7 @@ test('local fusion dedupes multi-path hits and calibrates source trust and fresh
         { kind: 'fact', content: 'trustmark direct entry', scopeType: 'session', seq: 2, messageId: 'm2', eventTime: Date.now(), sourceTrust: 'user_direct' },
       ],
     });
-    const sessionCaller = { userId: 'owner', sessionId: 's1' };
+    const sessionCaller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const trusted = await service.search({ query: 'trustmark', scope: 'session', limit: 10 }, sessionCaller);
     assert.equal(trusted.items.length, 2);
     assert.equal(trusted.items[0].sourceTrust, 'user_direct', 'trusted source outranks model_submitted');
@@ -413,7 +412,7 @@ test('model switch with a failing embedder falls back to lexical/graph and flags
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'stalemark alpha record', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: 'stalemark beta record', scope: 'user' }, caller);
     const providerA = makeMapProvider('stale-model-a', 2, {
@@ -470,7 +469,7 @@ test('rebuild restores FTS, vector and graph indexes from the ledger without dam
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'rebuild alpha anchor', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'fact', content: 'rebuild beta linked', scope: 'user' }, caller);
     await service.relate({ fromId: a.record.id, relation: 'references', toId: b.record.id }, caller);
@@ -560,7 +559,7 @@ test('missing retrieval paths stay independent: no provider, no lexical match, a
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const seed = await service.rememberCandidate({ kind: 'fact', content: 'pathprobe seed', scope: 'user' }, caller);
     const linked = await service.rememberCandidate({ kind: 'fact', content: 'pathlink neighbor', scope: 'user' }, caller);
     await service.relate({ fromId: seed.record.id, relation: 'references', toId: linked.record.id }, caller);

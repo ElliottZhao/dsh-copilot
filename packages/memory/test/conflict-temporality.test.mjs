@@ -7,8 +7,7 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -47,7 +46,7 @@ async function preStep(ctx, { agent, messages, turn, step, nextDecision }) {
 const T1 = '2026-01-01T00:00:00.000Z';
 const T2 = '2026-01-10T12:00:00.000Z';
 const T3 = '2026-01-20T08:30:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo' });
 
 function directEvidence(overrides = {}) {
   return {
@@ -523,7 +522,7 @@ test('automatic pre-step recall injects only current actionable active memories,
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 'recall-session' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'recall-session' });
     const nowIso = new Date().toISOString();
     const directEvidence = (excerpt, overrides = {}) => ({
       sourceKind: 'user_statement',
@@ -580,7 +579,7 @@ test('automatic pre-step recall injects only current actionable active memories,
       .filter((line) => line.startsWith('- id: '))
       .map((line) => line.slice(6).split(' ')[0])
       .sort();
-    assert.deepEqual(includedIds, [active.record.id, activeLanguage.record.id].sort());
+    assert.deepEqual(includedIds, [active.record.logicalId, activeLanguage.record.logicalId].sort());
     for (const excluded of [candidate.record.id, disputed.record.id, expired.record.id, future.record.id]) {
       assert.equal(card.includes(excluded), false, 'must not inject non-actionable memory ' + excluded);
     }

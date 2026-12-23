@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  makeFakeCredentials, makeFakeSkills, makeFakeTools, mountMemory,
+  makeFakeCredentials, makeFakeSkills, makeFakeTools, mountMemory, ownerViewFor,
 } from './harness.mjs';
 
 const args = JSON.parse(process.env.STORAGE_WORKER_ARGS || '{}');
@@ -56,7 +56,7 @@ try {
     const hit = await service.search({ query: marker, scope: 'user' }, caller);
     const exported = await service.exportMemories();
     await service.createExport();
-    const deletion = await service.forgetForOwnerConsole(target.record.id, 'fallback erasure');
+    const deletion = await ownerViewFor(service).forgetForOwnerConsole(target.record.id, 'fallback erasure');
     const maintenance = await service.runStorageMaintenance({ compact: true });
     // Capture on-disk state immediately after maintenance, before further searches can write WAL frames.
     const markerFilesWhileOpen = scanOwnedFiles(process.env.DSH_HOME, marker);

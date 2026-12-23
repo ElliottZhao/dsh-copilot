@@ -23,6 +23,7 @@ import {
 } from './conflicts.ts';
 
 import { containsSecretLikeText } from './secrets.ts';
+import { hostIssuedCaller } from './caller.ts';
 import { boundedText,
   hashText } from './safety.ts';
 import {
@@ -89,13 +90,13 @@ export async function ingestTurn(host: MemoryServiceHost, input: {
   ledger.transaction(() => {
     if (ledger.getExtractionRun(input.runKey) !== undefined) { skippedRun = true; return; }
     const producedEvidence: ProducedTurnEvidence[] = [];
-    const caller: MemoryCaller = {
+    const caller: MemoryCaller = hostIssuedCaller({
       userId: 'owner',
       sessionId: input.sessionId,
       projectId: input.projectId,
       taskId: input.taskId,
       cwd: input.cwd,
-    };
+    });
     const visibleKeys = visibleScopeKeys(caller);
     for (const candidate of input.candidates) {
       const content = boundedText(candidate.content, host.config.maxExcerptChars);
