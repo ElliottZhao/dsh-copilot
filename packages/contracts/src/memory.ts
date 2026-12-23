@@ -39,9 +39,9 @@ export interface MemoryEnvelopeInput {
   readonly blocks: readonly MemoryEnvelopeBlockInput[];
 }
 
-export type MemoryIngestRequest =
-  | { readonly action: 'envelope'; readonly envelope: MemoryEnvelopeInput }
-  | { readonly action: 'turn'; readonly sessionId: string; readonly turn: number };
+// Session turns are captured by the host as deterministic `session_log` envelopes; there is no
+// separate turn-ingest command (it was removed because the single Rust core never implemented it).
+export type MemoryIngestRequest = { readonly action: 'envelope'; readonly envelope: MemoryEnvelopeInput };
 
 export interface MemoryIngestResult {
   readonly ok: boolean;

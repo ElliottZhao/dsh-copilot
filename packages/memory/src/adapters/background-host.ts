@@ -46,7 +46,8 @@ export function createSkillPublicationGate(host: SkillCatalogHostLike): HostSkil
   const view = (publication: SkillPublication, content: boolean): PublishedSkillView => ({
     name: publication.skillName,
     description: publication.description,
-    invocation: { modelInvocable: true, userInvocable: true },
+    // Fail closed: a payload that predates the gate field (or carries a non-boolean) never grants model invocation.
+    invocation: { modelInvocable: publication.modelInvocable === true, userInvocable: true },
     provider: PUBLISHED_SKILL_PROVIDER,
     source: PUBLISHED_SKILL_SOURCE,
     rank: 250,

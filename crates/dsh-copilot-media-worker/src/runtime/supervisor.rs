@@ -56,6 +56,7 @@ struct ChildState {
     stdout: Arc<Mutex<Vec<u8>>>,
     stderr: Arc<Mutex<Vec<u8>>>,
     idle_deadline: Option<Instant>,
+    idle_ttl: Duration,
 }
 
 struct Inner {
@@ -157,7 +158,7 @@ impl RuntimeSupervisor {
         let pid = child.id();
         let (stdout, _stdout_thread) = spawn_tail_reader(child.stdout.take().expect("piped stdout"));
         let (stderr, _stderr_thread) = spawn_tail_reader(child.stderr.take().expect("piped stderr"));
-        Ok(ChildState { child, pid, runtime_id: spec.runtime_id.clone(), model_id: spec.model_id.clone(), stdout, stderr, idle_deadline: None })
+        Ok(ChildState { child, pid, runtime_id: spec.runtime_id.clone(), model_id: spec.model_id.clone(), stdout, stderr, idle_deadline: None, idle_ttl: Duration::from_millis(spec.idle_ttl_ms) })
     }
 
     /// One-shot child under serial admission with live VRAM gating and timeout/cancel tree cleanup.
@@ -245,7 +246,7 @@ impl RuntimeSupervisor {
     pub fn release(&self, lease: RuntimeLease) {
         let _ = lease;
         if let Ok(mut inner) = self.inner.lock() {
-            if let Some(child) = inner.child.as_mut() { child.idle_deadline = Some(Instant::now()); }
+            if let Some(child) = inner.child.as_mut() { child.idle_deadline = Some(Instant::now() + child.idle_ttl); }
         }
         self.unlock_gate();
     }
@@ -253,7 +254,8 @@ impl RuntimeSupervisor {
     /// Reclaim an idle child whose TTL expired. Returns true when a child was terminated.
     pub fn tick_idle(&self) -> bool {
         let mut inner = match self.inner.lock() { Ok(inner) => inner, Err(_) => return false };
-        let due = inner.child.as_ref().and_then(|child| child.idle_deadline).is_some_and(|at| at.elapsed() >= Duration::from_millis(1));
+        let now = Instant::now();
+        let due = inner.child.as_ref().and_then(|child| child.idle_deadline).is_some_and(|at| now >= at);
         if !due { return false; }
         self.stop_child_locked(&mut inner); inner.state = "idle".into(); true
     }

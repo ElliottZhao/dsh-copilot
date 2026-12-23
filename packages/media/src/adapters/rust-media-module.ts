@@ -6,8 +6,9 @@ import type {
   MediaOverviewRequest, MediaOverviewResult, MediaReadRequest, MediaReadResult, MediaSearchRequest, MediaSearchResult,
 } from 'dsh-copilot-contracts/media';
 import type { MediaWorker } from 'dsh-copilot-contracts/worker';
+import { DEFAULT_DEADLINE_GRACE_MS, remapWorkerFailure, remainingDeadlineMs } from './worker-error-mapping.ts';
 
-const DEFAULT_DEADLINE_GRACE_MS = 250;
+const DEFAULT_PULL_TIMEOUT_MS = 120_000;
 
 function wireValue(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue;
@@ -29,43 +30,11 @@ function wireContext(ctx: MediaCallCtx): JsonValue {
   return wireValue(context);
 }
 
-function remainingDeadlineMs(deadline: string | undefined): number | undefined {
-  if (deadline === undefined) return undefined;
-  const at = Date.parse(deadline);
-  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
-}
-
-const CORE_CODE_TO_MEDIA: Readonly<Record<string, string>> = {
-  CANCELLED: 'MEDIA_CANCELLED',
-  DEADLINE_EXCEEDED: 'MEDIA_TIMEOUT',
-  UNAVAILABLE: 'MEDIA_UNAVAILABLE',
-  NOT_FOUND: 'MEDIA_NOT_FOUND',
-  INVALID_INPUT: 'MEDIA_INVALID_INPUT',
-  UNSUPPORTED: 'MEDIA_UNAVAILABLE',
-};
-const MAPPED_MESSAGES: Readonly<Record<string, string>> = {
-  MEDIA_CANCELLED: 'media operation was cancelled',
-  MEDIA_TIMEOUT: 'media operation exceeded its deadline',
-  MEDIA_UNAVAILABLE: 'media worker is unavailable',
-  MEDIA_NOT_FOUND: 'media resource was not found',
-  MEDIA_INVALID_INPUT: 'media request input is invalid',
-};
-
-function remapWorkerFailure(error: unknown): DomainError {
-  if (error instanceof DomainError) {
-    const mapped = CORE_CODE_TO_MEDIA[error.code];
-    if (mapped === undefined) return error;
-    const code = mapped as typeof error.code;
-    return new DomainError(code, MAPPED_MESSAGES[code] ?? 'media operation failed', { retryable: error.retryable, cause: error });
-  }
-  return new DomainError('MEDIA_INTERNAL_ERROR', 'media worker request failed', { retryable: false, cause: error });
-}
-
 export interface MediaArtifactPuller {
   pullInspectArtifact(ref: ArtifactRef, ctx: MediaCallCtx): Promise<Uint8Array>;
 }
 
-/** Five-use-case MediaModule adapter. `search` is deliberately an explicit not-implemented rejection in this slice. */
+/** Five-use-case MediaModule adapter: every operation, including `search` and artifact pulls, is forwarded to the Rust worker. */
 export class RustMediaModule implements MediaModule, MediaArtifactPuller {
   readonly #worker: MediaWorker;
   constructor(worker: MediaWorker) { this.#worker = worker; }
@@ -111,9 +80,13 @@ export class RustMediaModule implements MediaModule, MediaArtifactPuller {
   /** Pull bytes from the worker-owned spool after an inspect call made with the same host CallCtx.requestId. */
   async pullInspectArtifact(ref: ArtifactRef, ctx: MediaCallCtx): Promise<Uint8Array> {
     this.#validateContext(ctx);
+    const deadlineMs = remainingDeadlineMs(ctx.deadline);
     try {
       return await this.#worker.pullArtifact(ref, {
         jobId: ctx.requestId, ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        ...(deadlineMs === undefined
+          ? { hostTimeoutMs: DEFAULT_PULL_TIMEOUT_MS }
+          : { deadlineMs, deadlineGraceMs: DEFAULT_DEADLINE_GRACE_MS }),
       });
     } catch (error) {
       throw remapWorkerFailure(error);

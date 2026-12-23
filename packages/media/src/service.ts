@@ -65,34 +65,39 @@ export class MediaService {
   setToolsRegistered(value: boolean): void { this.#toolsRegistered = value; }
 
   #callCtx(options: { readonly signal?: AbortSignal; readonly deadline?: string } = {}): CallCtx {
+    // Every Settings call is bounded: a worker that is alive but stuck must not leave the UI pending forever.
+    const deadline = options.deadline ?? new Date(Date.now() + this.#toolTimeoutMs).toISOString();
     return {
       actor: this.#actor,
       purpose: 'admin',
       requestId: randomUUID(),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.deadline === undefined ? {} : { deadline: options.deadline }),
+      deadline,
     };
   }
 
   /** Synchronous host status used for diagnostics and lifecycle assertions. Domain state comes from the last worker status. */
   getStatus(): Record<string, unknown> {
     const runtime = this.#last;
+    const degraded = [...new Set([...(runtime?.degraded ?? []), ...this.#degraded, ...(runtime === undefined ? ['worker-status-unavailable'] : [])])].sort();
     return {
       contractVersion: MEDIA_CONTRACT_VERSION,
       generatedAt: runtime?.generatedAt ?? new Date().toISOString(),
-      schemaVersion: 7,
-      ready: runtime?.ready ?? true,
-      degraded: [...new Set([...(runtime?.degraded ?? []), ...this.#degraded])].sort(),
+      schemaVersion: MEDIA_CONTRACT_VERSION,
+      ready: runtime?.ready === true,
+      degraded,
       features: {
         toolsRegistered: this.#toolsRegistered,
-        open: true, overview: true, search: true, read: true, inspect: true,
-        heavyAnalysis: false, runtimeManagement: true,
-        speech: runtime?.speechAvailable ?? false,
-        tags: runtime?.tagAvailable ?? false,
+        // Only facts the worker actually reported are projected; unknown capability is not success.
+        heavyAnalysis: false, runtimeManagement: runtime !== undefined,
+        speech: runtime?.speechAvailable === true,
+        semanticSearch: runtime?.semanticSearchAvailable === true,
+        tags: runtime?.tagAvailable === true,
         speakerDiarization: false,
       },
-      counts: { assets: 0, streams: 0, evidence: 0, coverage: 0, requests: 0, tasks: 0 },
-      storage: { singleFile: true, backend: 'rust-worker-sqlite', journalMode: 'wal' },
+      // The worker runtime status does not report asset/stream/evidence counts or a journal mode; do not invent them.
+      counts: null,
+      storage: { backend: 'rust-worker-sqlite' },
       notice: 'Media storage and all domain rules live in the plugin-owned Rust worker; the TypeScript host facade has no database or analyzer.',
       runtime: runtime ?? null,
     };

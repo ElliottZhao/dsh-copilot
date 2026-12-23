@@ -226,7 +226,21 @@ test('session capture ingests a deterministic session_log envelope and subagent 
     assert.equal(experiences[0].taskId, 'session-cap:turn:2');
     assert.equal(experiences[0].childSessionId, 'child-session');
     assert.equal(experiences[0].runId, 'run-1');
+    assert.equal(experiences[0].outcome, 'success', 'completed is an exact success token');
     assert.match(String(experiences[0].resultSummary), /Completed the release audit/);
+    // Substring matches must never classify incomplete/unsuccessful runs as successful experiences.
+    mounted.ctx.emit('subagent/start', { runId: 'run-2', provider: 'spawn', parentSessionId: 'session-cap', id: 'child-2', local: true });
+    mounted.ctx.emit('subagent/end', { runId: 'run-2', id: 'child-2', stopReason: 'incomplete', lastAssistantMessage: [{ type: 'text', text: 'Stopped before finishing.' }] });
+    mounted.ctx.emit('subagent/start', { runId: 'run-3', provider: 'spawn', parentSessionId: 'session-cap', id: 'child-3', local: true });
+    mounted.ctx.emit('subagent/end', { runId: 'run-3', id: 'child-3', stopReason: 'unsuccessful', lastAssistantMessage: [{ type: 'text', text: 'Did not succeed.' }] });
+    const classified = await waitFor(async () => {
+      const rows = await mounted.service.listTaskExperiencesForReview(10);
+      return rows.length >= 3 ? rows : undefined;
+    }, 'negative task experiences');
+    const byRun = new Map(classified.map((row) => [row.runId, row]));
+    assert.equal(byRun.get('run-1')?.outcome, 'success');
+    assert.equal(byRun.get('run-2')?.outcome, 'negative_candidate');
+    assert.equal(byRun.get('run-3')?.outcome, 'negative_candidate');
     assert.ok(childSession.id);
     await mounted.fiber.dispose();
   } finally {
@@ -274,11 +288,35 @@ test('skills governance confirm enqueues a Rust outbox row that the host publica
       return true;
     }, 'published skill in host provider');
     assert.match(String(provider.content), /migration checklist/i);
+    assert.equal(provider.invocation.modelInvocable, false, 'unapproved skills stay model-disabled in the final host provider view');
+    assert.equal(provider.invocation.userInvocable, true);
+    const listed = await [...mounted.skills.providers.values()][0].list({});
+    const listedCandidates = Array.isArray(listed) ? listed : listed.candidates;
+    assert.equal(listedCandidates.find((candidate) => candidate.name === 'migration-checklist').invocation.modelInvocable, false);
+    // Granting model invocation re-publishes the Rust gate as enabled ...
+    const granted = await mounted.service.setSkillModelInvocable(skill.id, true, 'user approved model use');
+    assert.equal(granted.ok, true);
+    await waitFor(async () => {
+      const entry = [...mounted.skills.providers.values()][0];
+      const value = await entry.get({ name: 'migration-checklist' }, {});
+      return value?.invocation.modelInvocable === true;
+    }, 'model invocation granted in host provider');
+    // ... and revoking it re-publishes the disabled gate again.
+    const revoked = await mounted.service.setSkillModelInvocable(skill.id, false, 'user revoked model use');
+    assert.equal(revoked.ok, true);
+    await waitFor(async () => {
+      const entry = [...mounted.skills.providers.values()][0];
+      const value = await entry.get({ name: 'migration-checklist' }, {});
+      return value?.invocation.modelInvocable === false;
+    }, 'model invocation revoked in host provider');
     const outbox = await mounted.module.govern({ action: 'list-skill-outbox' }, {
       actor: { principal: { id: 'owner-console', kind: 'owner-console' }, scopes: [{ kind: 'user', id: 'owner' }], isSubagent: false, roles: ['owner-console'] },
       purpose: 'admin', requestId: 'outbox-check',
     });
     assert.equal(outbox.ok, true);
+    const outboxEntries = outbox.data?.items ?? [];
+    assert.equal(outboxEntries.some((entry) => entry.publication?.modelInvocable === true), true, 'Rust outbox records the user-approved gate');
+    assert.equal(outboxEntries.some((entry) => entry.publication?.modelInvocable === false), true, 'Rust outbox records the default-disabled gate');
     await mounted.fiber.dispose();
     void exec;
   } finally {
@@ -299,6 +337,33 @@ test('MemoryAdministration exposes status/query/review/skills/audit over the nat
     };
     const status = await mounted.service.status();
     assert.equal(status.ready, true);
+    assert.equal(status.counts.total, 0, 'the real Rust ledger total is projected');
+    assert.equal(status.counts.active, null, 'per-status counts are not reported by Rust and are not invented');
+    assert.equal(status.counts.candidate, null);
+    assert.equal(status.degraded.includes('settings-counts-not-reported-by-rust'), true);
+    assert.equal(status.storage.writesCommitted, null);
+    assert.equal(status.storage.journalMode, undefined);
+    assert.equal(status.retrieval, null);
+    assert.equal(status.skills, null);
+    const rebuilt = await mounted.service.rebuildRetrievalIndexForPage();
+    assert.equal(rebuilt.ok, true);
+    assert.equal(rebuilt.fts.ok, true);
+    assert.equal(rebuilt.ledgerIntact, null, 'Rust does not report ledger integrity; never claim it is intact');
+    assert.equal(rebuilt.graph.ok, null);
+    assert.equal(rebuilt.vectors.ok, null);
+    assert.ok(Array.isArray(rebuilt.degraded) && rebuilt.degraded.length >= 3);
+    const verified = await mounted.service.verifyRetrievalConsistencyForPage();
+    assert.equal(verified.ok, true);
+    assert.equal(verified.fts.ok, true);
+    assert.equal(verified.ledgerIntact, null);
+    assert.equal(verified.vectors.fresh, null);
+    assert.equal(verified.graph.expectedEdges, null);
+    assert.ok(Array.isArray(verified.degraded) && verified.degraded.length >= 3);
+    await assert.rejects(mounted.service.listDeletionAuditForPage(10), (error) => error?.code === 'MEMORY_UNSUPPORTED');
+    await assert.rejects(mounted.service.listRecallReceipts({}), (error) => error?.code === 'MEMORY_UNSUPPORTED');
+    await assert.rejects(mounted.service.getLearningFeed(), (error) => error?.code === 'MEMORY_UNSUPPORTED');
+    assert.equal((await mounted.service.getQualityOpsForPage()).candidateCount, null);
+    assert.equal((await mounted.service.getMemoryControlStateForPage()).neverAsk, null);
     const direct = new (await import('../dist/adapters/memory-admin.js')).NapiMemoryAdministration(mounted.module);
     const moduleStatus = await direct.status(ctx);
     assert.equal(moduleStatus.open, true);

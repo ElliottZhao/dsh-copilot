@@ -69,7 +69,8 @@ impl MediaCore {
                 let ok = integrity == "ok";
                 Ok(MediaMaintenanceAdminResult { ok, status: Some(if ok { "ok".into() } else { "failed".into() }), tasks: None, audit: None, report: Some(json!({"integrity": integrity, "issues": [], "assets": count(&conn, "media_assets"), "evidence": count(&conn, "media_evidence"), "tombstones": count(&conn, "media_tombstones")})) })
             }
-            Action::ConsistencyRepair => Ok(MediaMaintenanceAdminResult { ok: true, status: Some("ok".into()), tasks: None, audit: None, report: Some(json!({"repaired": 0})) }),
+            // The full consistency-repair semantics were not migrated; report that explicitly instead of a fake ok.
+            Action::ConsistencyRepair => Err(MediaError::new(DomainErrorCode::MediaNotImplemented, "media consistency repair is not implemented by this worker")),
             Action::SourceState => {
                 let media_id = input.media_id.as_deref().ok_or_else(|| MediaError::invalid("mediaId is required"))?;
                 let row: Option<(String, Option<String>, Option<String>)> = conn.query_row("SELECT availability, availability_reason, availability_checked_at FROM media_assets WHERE media_id = ?1", [media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional().map_err(|_| MediaError::storage())?;

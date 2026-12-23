@@ -101,6 +101,8 @@ async fn skill_proposal_runs_versioned_lifecycle_and_durable_outbox_receipts() {
     assert_eq!(publication["status"], "pending");
     assert_eq!(publication["publication"]["skillName"], active["name"]);
     assert_eq!(publication["publication"]["version"], "1");
+    assert_eq!(publication["publication"]["modelInvocable"], true);
+    assert_eq!(publication["publication"]["disableModelInvocation"], false);
     assert_eq!(publication["publication"]["scope"], serde_json::json!({"kind":"project","id":"proj-alpha"}));
     assert_eq!(publication["publication"]["content"], active["content"]);
     let outbox_id = publication["outboxId"].as_str().unwrap().to_string();
@@ -143,6 +145,8 @@ async fn skill_proposal_runs_versioned_lifecycle_and_durable_outbox_receipts() {
 
     let toggled = engine.govern(MemoryGovernRequest::SetSkillModelInvocable { id: "skill_1".into(), allowed: false, reason: Some("disable model use".into()), expected_rev: Some(3) }, ctx(&owner, "toggle"), rt("2026-12-23T10:00:14.000Z", &[])).await.unwrap();
     let v3 = skill(&toggled);
+    assert_eq!(toggled.data.as_ref().unwrap()["publication"]["publication"]["modelInvocable"], false);
+    assert_eq!(toggled.data.as_ref().unwrap()["publication"]["publication"]["disableModelInvocation"], true);
     assert_eq!(v3["version"], 3);
     assert_eq!(v3["revision"], 4);
     assert_eq!(v3["modelInvocable"], false);
@@ -151,6 +155,7 @@ async fn skill_proposal_runs_versioned_lifecycle_and_durable_outbox_receipts() {
     assert_eq!(rollback_current.code, DomainErrorCode::MemoryInvalidTransition);
     let rollback = engine.govern(MemoryGovernRequest::RollbackSkill { id: "skill_1".into(), version: 1, reason: Some("return to first procedure".into()), expected_rev: Some(4) }, ctx(&owner, "rollback"), rt("2026-12-23T10:00:15.000Z", &[])).await.unwrap();
     let v4 = skill(&rollback);
+    assert_eq!(rollback.data.as_ref().unwrap()["publication"]["publication"]["modelInvocable"], true, "rollback restores the v1 approved gate in the outbox payload");
     assert_eq!(v4["version"], 4);
     assert_eq!(v4["revision"], 5);
     assert_eq!(v4["description"], active["description"]);
@@ -181,6 +186,29 @@ async fn skill_proposal_runs_versioned_lifecycle_and_durable_outbox_receipts() {
     let illegal_update = engine.govern(MemoryGovernRequest::UpdateSkill { id: "skill_1".into(), description: Some("cannot edit".into()), content: None, reason: None, expected_rev: Some(6) }, ctx(&owner, "update-retracted"), rt("2026-12-23T10:00:20.000Z", &[])).await.unwrap_err();
     assert_eq!(illegal_update.code, DomainErrorCode::MemoryInvalidTransition);
 
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publication_payload_without_approval_keeps_model_invocation_disabled() {
+    let dir = tmp("model-gate");
+    let engine = MemoryEngine::open(dir.join("memory.sqlite"), OpenOptions::default()).await.unwrap();
+    let owner = actor(vec![ScopeRef { kind: ScopeKind::User, id: "owner".into() }, project_scope(), ScopeRef { kind: ScopeKind::Task, id: "task-alpha".into() }]);
+    engine.govern(MemoryGovernRequest::RecordTaskExperience { input: experience("completed") }, ctx(&owner, "record"), rt("2026-12-23T10:00:01.000Z", &["texp_1"])).await.unwrap();
+    let drafted = engine.govern(MemoryGovernRequest::DraftSkill { task_experience_id: "texp_1".into(), name: None, description: None, content: None, scope: None }, ctx(&owner, "draft"), rt("2026-12-23T10:00:02.000Z", &["skill_1"])).await.unwrap();
+    assert_eq!(skill(&drafted)["modelInvocable"], false);
+    // Confirm with an explicit false: active, but the outbox payload must still say model invocation is disabled.
+    let withheld = engine.govern(MemoryGovernRequest::ConfirmSkill { id: "skill_1".into(), reason: None, approve_model_invocation: Some(false), expected_rev: None }, ctx(&owner, "confirm-false"), rt("2026-12-23T10:00:03.000Z", &[])).await.unwrap();
+    assert_eq!(skill(&withheld)["status"], "active");
+    assert_eq!(skill(&withheld)["modelInvocable"], false);
+    assert_eq!(withheld.data.as_ref().unwrap()["publication"]["publication"]["modelInvocable"], false);
+    assert_eq!(withheld.data.as_ref().unwrap()["publication"]["publication"]["disableModelInvocation"], true);
+    // Omitting the approval (None) is not approval either.
+    engine.govern(MemoryGovernRequest::DraftSkill { task_experience_id: "texp_1".into(), name: Some("second-playbook".into()), description: None, content: None, scope: None }, ctx(&owner, "draft-2"), rt("2026-12-23T10:00:04.000Z", &["skill_2"])).await.unwrap();
+    let unapproved = engine.govern(MemoryGovernRequest::ConfirmSkill { id: "skill_2".into(), reason: None, approve_model_invocation: None, expected_rev: None }, ctx(&owner, "confirm-none"), rt("2026-12-23T10:00:05.000Z", &[])).await.unwrap();
+    assert_eq!(skill(&unapproved)["modelInvocable"], false);
+    assert_eq!(unapproved.data.as_ref().unwrap()["publication"]["publication"]["modelInvocable"], false);
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -73,7 +73,6 @@ pub struct MemoryEnvelopeInput {
 #[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum MemoryIngestRequest {
     Envelope { envelope: MemoryEnvelopeInput },
-    Turn { session_id: String, turn: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

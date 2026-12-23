@@ -170,7 +170,8 @@ test('native ingest idempotence, remember candidate, scoped recall, budget degra
   assertDomain(await rejection(module.recall({ query: 'Rust', maxChars: 10 }, ctx('recall-too-small'))), 'BUDGET_EXCEEDED');
   assertDomain(await rejection(module.recall({ query: 'Rust', scopes: [{ kind: 'project', id: 'proj-other' }] }, ctx('recall-forbidden'))), 'FORBIDDEN');
   assertDomain(await rejection(module.recall({ query: 'Rust', scopes: project, limit: 0 }, ctx('recall-limit'))), 'MEMORY_INVALID_INPUT');
-  assertDomain(await rejection(module.ingest({ action: 'turn', sessionId: 'sess-alpha', turn: 1 }, ctx('ingest-turn'))), 'UNSUPPORTED');
+  // Turn ingestion is not a public command: session turns reach the core only as session_log envelopes.
+  assertDomain(await rejection(module.ingest({ action: 'turn', sessionId: 'sess-alpha', turn: 1 }, ctx('ingest-turn'))), 'MEMORY_INVALID_INPUT');
   assertDomain(await rejection(module.ingest({ action: 'envelope', envelope: { ...envelope.envelope, blocks: [] } }, ctx('ingest-empty'))), 'MEMORY_INVALID_INPUT');
   const blockedProposal = await module.remember({ action: 'proposal', input: { content: 'Never auto activate as a model guess.', kind: 'fact', scope: { kind: 'project', id: 'proj-alpha' }, attemptAutoActivate: true } }, ctx('remember-proposal'));
   assert.equal(blockedProposal.accepted, true);

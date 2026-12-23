@@ -23,6 +23,10 @@ const MAX_EVENT_PAD_BYTES: u64 = 64 * 1024;
 const MAX_PING_DELAY_MS: u64 = 3_600_000;
 const MAX_EVENT_DELAY_MS: u64 = 3_600_000;
 const MAX_JOB_ID_CHARS: usize = 128;
+/// Terminal jobs are a bounded pull cache for derived artifacts; the worker is a long-lived process.
+const MAX_TERMINAL_JOBS: usize = 64;
+const MAX_CACHED_ARTIFACTS: usize = 128;
+const MAX_CACHED_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct ServerOptions {
     pub token: String,
@@ -43,6 +47,8 @@ struct RequestState {
 struct JobState {
     req_id: ReqId,
     terminal: bool,
+    /// Insertion order; pruning evicts the oldest terminal jobs first.
+    order: u64,
     events_credit: u64,
     bytes_credit: u64,
     artifact_ids: Vec<String>,
@@ -65,6 +71,7 @@ struct State {
     effects: HashMap<String, EffectState>,
     next_effect_counter: u64,
     completed_jobs: u64,
+    next_job_order: u64,
 }
 
 struct Shared {
@@ -176,7 +183,38 @@ fn mark_job_terminal_if_owner(state: &mut State, req_id: ReqId, job_id: &Option<
         }
         if completed {
             state.completed_jobs += 1;
+            prune_terminal_state(state);
         }
+    }
+}
+
+fn artifact_store(state: &State) -> (usize, usize) {
+    state.artifacts.values().fold((0usize, 0usize), |(count, bytes), artifact| (count + 1, bytes.saturating_add(artifact.bytes.len())))
+}
+
+fn remove_terminal_job(state: &mut State, job_id: &str) {
+    let Some(job) = state.jobs.remove(job_id) else { return; };
+    for artifact_id in job.artifact_ids {
+        let still_referenced = state.jobs.values().any(|other| other.artifact_ids.iter().any(|id| id == &artifact_id));
+        if !still_referenced { state.artifacts.remove(&artifact_id); }
+    }
+}
+
+/// Bound retained worker state: terminal jobs and the artifacts they reference are only a short-lived pull cache.
+fn prune_terminal_state(state: &mut State) {
+    loop {
+        let (count, bytes) = artifact_store(state);
+        if count <= MAX_CACHED_ARTIFACTS && bytes <= MAX_CACHED_ARTIFACT_BYTES { break; }
+        let oldest = state.jobs.iter().filter(|(_, job)| job.terminal && !job.artifact_ids.is_empty()).min_by_key(|(_, job)| job.order).map(|(id, _)| id.clone());
+        let Some(job_id) = oldest else { break; };
+        remove_terminal_job(state, &job_id);
+    }
+    loop {
+        let terminal = state.jobs.values().filter(|job| job.terminal).count();
+        if terminal <= MAX_TERMINAL_JOBS { break; }
+        let oldest = state.jobs.iter().filter(|(_, job)| job.terminal).min_by_key(|(_, job)| job.order).map(|(id, _)| id.clone());
+        let Some(job_id) = oldest else { break; };
+        remove_terminal_job(state, &job_id);
     }
 }
 
@@ -199,6 +237,7 @@ fn finish_request(shared: &Shared, req_id: ReqId, result: JsonValue) {
         request.terminal = true;
         let job_id = request.job_id.clone();
         mark_job_terminal_if_owner(&mut state, req_id, &job_id);
+        state.requests.remove(&req_id);
         (job_id, end.map(Err).unwrap_or(Ok(result)))
     };
     match outcome {
@@ -221,6 +260,7 @@ fn finish_request_failure(shared: &Shared, req_id: ReqId, code: DomainErrorCode,
         request.terminal = true;
         let job_id = request.job_id.clone();
         mark_job_terminal_if_owner(&mut state, req_id, &job_id);
+        state.requests.remove(&req_id);
         job_id
     };
     shared.send_fail(Some(req_id), job_id, code, message);
@@ -291,6 +331,10 @@ fn wait_for_event_credit(shared: &Shared, req_id: ReqId, job_id: &str, cost: u64
 }
 
 fn handle_req(shared: Arc<Shared>, req: Req) {
+    {
+        let mut state = shared.state.lock().expect("state lock");
+        prune_terminal_state(&mut state);
+    }
     shared.runtime.tick_idle();
     if req.method.starts_with("media.admin.") {
         return handle_media_admin_req(shared, req);
@@ -364,9 +408,12 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                     deadline,
                     terminal: false,
                 });
+                let order = state.next_job_order;
+                state.next_job_order += 1;
                 state.jobs.insert(job_id.clone(), JobState {
                     req_id: req.id,
                     terminal: false,
+                    order,
                     events_credit: 0,
                     bytes_credit: 0,
                     artifact_ids: Vec::new(),
@@ -575,8 +622,14 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
                         for artifact in outcome.artifacts {
                             state.artifacts.insert(artifact.reference.artifact_id.clone(), Arc::new(Artifact { bytes: artifact.bytes }));
                         }
-                        let job = state.jobs.entry(job_id.clone()).or_insert_with(|| JobState { req_id: req.id, terminal: true, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new() });
+                        if !state.jobs.contains_key(job_id) {
+                            let order = state.next_job_order;
+                            state.next_job_order += 1;
+                            state.jobs.insert(job_id.clone(), JobState { req_id: req.id, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new() });
+                        }
+                        let job = state.jobs.get_mut(job_id).expect("inspect job");
                         for artifact_id in artifact_ids { if !job.artifact_ids.contains(&artifact_id) { job.artifact_ids.push(artifact_id); } }
+                        prune_terminal_state(&mut state);
                     }
                     media_finish_serialized(shared, req.id, &outcome.result);
                 }
@@ -633,10 +686,12 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
 }
 
 fn handle_status(shared: &Shared, req: &Req) {
-    let (active_jobs, completed_jobs) = {
+    let (active_jobs, completed_jobs, retained_requests, retained_jobs, cached_artifacts, cached_artifact_bytes) = {
         let state = shared.state.lock().expect("state lock");
         let active = state.jobs.values().filter(|job| !job.terminal).count() as u64;
-        (active, state.completed_jobs)
+        let (artifacts, bytes) = artifact_store(&state);
+        let requests = state.requests.len() - usize::from(state.requests.contains_key(&req.id));
+        (active, state.completed_jobs, requests, state.jobs.len(), artifacts, bytes)
     };
     let result = json!({
         "worker": "dsh-copilot-media-worker",
@@ -646,6 +701,10 @@ fn handle_status(shared: &Shared, req: &Req) {
         "uptimeMs": shared.started_ms(),
         "activeJobs": active_jobs,
         "completedJobs": completed_jobs,
+        "retainedRequests": retained_requests,
+        "retainedJobs": retained_jobs,
+        "cachedArtifacts": cached_artifacts,
+        "cachedArtifactBytes": cached_artifact_bytes,
     });
     finish_request(shared, req.id, result);
 }
@@ -921,6 +980,7 @@ fn finish_pull_failure(shared: &Shared, pull: &Pull, code: DomainErrorCode, mess
             return;
         }
         request.terminal = true;
+        state.requests.remove(&pull.id);
     }
     shared.send_fail(Some(pull.id), Some(pull.job_id.clone()), code, message);
 }
@@ -963,6 +1023,7 @@ fn pull_worker(shared: &Shared, pull: &Pull) {
                 let request = state.requests.get_mut(&pull.id).expect("pull request");
                 if request.terminal { return; }
                 request.terminal = true;
+                state.requests.remove(&pull.id);
                 (Vec::new(), true, total)
             };
             drop(state);
@@ -991,6 +1052,7 @@ fn pull_worker(shared: &Shared, pull: &Pull) {
             let request = state.requests.get_mut(&pull.id).expect("pull request");
             if request.terminal { return; }
             request.terminal = true;
+            state.requests.remove(&pull.id);
             (artifact.bytes[pull.offset as usize..pull.offset as usize + length].to_vec(), total)
         };
         drop(state);
@@ -1207,4 +1269,59 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
     shared.runtime.dispose();
     let _ = writer.join();
     exit_code
+}
+
+#[cfg(test)]
+mod state_bounds_tests {
+    use super::*;
+    fn terminal_job(order: u64, artifacts: Vec<String>) -> JobState {
+        JobState { req_id: order as u32 + 1, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: artifacts }
+    }
+    fn artifact(bytes: usize) -> Arc<Artifact> { Arc::new(Artifact { bytes: vec![1u8; bytes] }) }
+
+    #[test]
+    fn terminal_job_records_and_their_artifacts_are_bounded() {
+        let mut state = State::default();
+        for index in 0..(MAX_TERMINAL_JOBS + 25) {
+            let artifact_id = format!("artifact-{index:03}");
+            state.artifacts.insert(artifact_id.clone(), artifact(128));
+            let order = state.next_job_order; state.next_job_order += 1;
+            state.jobs.insert(format!("job-{index:03}"), terminal_job(order, vec![artifact_id]));
+            prune_terminal_state(&mut state);
+            assert!(state.jobs.len() <= MAX_TERMINAL_JOBS);
+            assert!(state.artifacts.len() <= MAX_CACHED_ARTIFACTS);
+        }
+        assert_eq!(state.jobs.len(), MAX_TERMINAL_JOBS);
+        assert_eq!(state.artifacts.len(), MAX_TERMINAL_JOBS, "evicted jobs release their unreferenced artifacts");
+        assert!(state.jobs.contains_key(&format!("job-{:03}", MAX_TERMINAL_JOBS + 24)));
+        assert!(!state.jobs.contains_key("job-000"));
+    }
+
+    #[test]
+    fn artifact_cache_is_bounded_but_active_jobs_keep_their_artifacts() {
+        let mut state = State::default();
+        state.artifacts.insert("artifact-live".into(), artifact(32));
+        let active_order = state.next_job_order; state.next_job_order += 1;
+        state.jobs.insert("job-live".into(), JobState { req_id: 1, terminal: false, order: active_order, events_credit: 0, bytes_credit: 0, artifact_ids: vec!["artifact-live".into()] });
+        for index in 0..300u32 {
+            let order = state.next_job_order; state.next_job_order += 1;
+            let artifact_id = format!("artifact-{index:03}");
+            state.artifacts.insert(artifact_id.clone(), artifact(1024));
+            state.jobs.insert(format!("artifact-job-{index:03}"), terminal_job(order, vec![artifact_id]));
+            prune_terminal_state(&mut state);
+            assert!(state.artifacts.len() <= MAX_CACHED_ARTIFACTS, "artifact count stays bounded: {}", state.artifacts.len());
+        }
+        assert!(artifact_store(&state).1 <= MAX_CACHED_ARTIFACT_BYTES);
+        assert!(state.jobs.contains_key("job-live"));
+        assert!(state.artifacts.contains_key("artifact-live"), "active job artifacts are never evicted");
+        assert!(state.jobs.len() <= MAX_TERMINAL_JOBS + 1);
+        // An oversized terminal artifact is evicted from the oldest terminal job until the byte budget holds.
+        let order = state.next_job_order; state.next_job_order += 1;
+        state.artifacts.insert("big-1".into(), artifact(MAX_CACHED_ARTIFACT_BYTES + 1));
+        state.jobs.insert("big-job-1".into(), terminal_job(order, vec!["big-1".into()]));
+        prune_terminal_state(&mut state);
+        assert!(!state.artifacts.contains_key("big-1"), "oversized terminal artifacts are evicted");
+        assert!(state.artifacts.contains_key("artifact-live"));
+        assert!(artifact_store(&state).1 <= MAX_CACHED_ARTIFACT_BYTES);
+    }
 }

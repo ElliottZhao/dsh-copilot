@@ -15,7 +15,7 @@
 | `packages/memory/src/adapters/napi-memory-module.ts` | `NapiMemoryModule implements MemoryModule`：加载 `.node`、显式 `Clock`/`Ids` 端口、`AbortSignal → cancel token`、`CallCtx.deadline` 透传、结构化 `DomainError` 解码；不含 SQL/SQLite/Cordis/`HarnessError`/schemastery |
 | `packages/memory/src/core-plugin.ts`（包导出 `./core`） | 最小 Cordis 接线：`apply(ctx, config, runtimeOptions)` 打开 `MemoryCore`，`ctx.provide('copilotMemoryModule', module)`，`ctx.effect` 在卸载/热重载时 `close()`；`resolveMemoryCoreLedgerFile` 解析同一插件自有路径 |
 | `packages/memory/scripts/build-native.mjs` | `cargo build --release` + 拷贝原生 addon 到 `packages/memory/native/dsh_copilot_memory_core.node`；按源文件 mtime 跳过最新产物，`--force`/`DSH_MEMORY_CORE_FORCE_NATIVE=1` 强制；`package.json#files` 包含 `native/*.node`，二进制不入库 |
-| `packages/memory/test-support/fixtures/` | 旧 TS 快照生成的冻结数据库与黄金期望（见 §5）；`generate-legacy-fixtures.mjs` 仅作来源记录，测试不依赖旧 TS 代码 |
+| `packages/memory/test-support/fixtures/` | 旧 TS 快照生成的冻结数据库与黄金期望（见 §5）；旧生成脚本已随失效 import 删除，来源与刷新约束见同目录 `README.md`，测试不依赖旧 TS 代码 |
 | `packages/memory/test/memory-core-*.test.mjs` | 经 `MemoryModule`/napi 适配器的真实 addon 契约测试与 Cordis 接线测试；`crates/dsh-copilot-memory-core/tests/engine.rs` 是 Rust 集成与黄金对照测试 |
 
 `Node` 与 `Electron` 使用同一 Node-API 8 ABI addon；`build:memory-native` / `build:native` 可单独构建。当前本机验证路径为 `win32-x64`，其它平台由同一 cargo 源构建（产物文件名按平台在构建脚本中映射）。

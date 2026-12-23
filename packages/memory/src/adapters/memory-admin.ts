@@ -69,11 +69,9 @@ export class NapiMemoryAdministration {
       }, ctx);
       return { records: result.items, total: result.total };
     }
-    const statuses = input.reviewQueue === false ? undefined : undefined;
     const result = await this.module.govern({
       action: 'review',
       ...(input.scopes === undefined ? {} : { scopes: input.scopes }),
-      ...(statuses === undefined ? {} : { statuses }),
       ...(limit === undefined ? {} : { limit }),
     }, ctx);
     const records = result.records ?? [];

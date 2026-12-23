@@ -448,3 +448,34 @@ test('worker stdout contains only frames and stderr is sanitized (no token, path
     try { child.kill('SIGKILL'); } catch { /* already exited */ }
   }
 });
+
+test('per-request deadlineGraceMs overrides the supervisor default and pull waits are bounded', async () => {
+  const worker = fakeWorker('silent', { deadlineGraceMs: 5000 });
+  try {
+    const started = Date.now();
+    await assert.rejects(() => withTimeout(worker.request('ping', {}, { deadlineMs: 40, deadlineGraceMs: 30 }), 1500),
+      (error) => error.code === 'DEADLINE_EXCEEDED');
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed >= 40 && elapsed < 1000, 'the per-request grace (30ms) replaces the 5000ms supervisor default: ' + elapsed);
+    const pullStarted = Date.now();
+    await assert.rejects(() => withTimeout(worker.pullArtifact(
+      { artifactId: 'artifact-x', mediaType: 'application/octet-stream', bytes: 4, sha256: '0'.repeat(64) },
+      { jobId: 'job-silent', hostTimeoutMs: 40 }), 1500), (error) => error.code === 'DEADLINE_EXCEEDED');
+    assert.ok(Date.now() - pullStarted < 1000, 'a silent worker cannot hang an artifact pull');
+  } finally { await worker.close(); }
+});
+
+test('terminal worker jobs and cached artifacts stay bounded across a long session', async () => {
+  const worker = realWorker();
+  try {
+    for (let index = 0; index < 80; index += 1) {
+      await worker.request('stream', { events: 0, artifactBytes: 256, artifactSeed: index }, { jobId: 'job-cache-' + index });
+    }
+    const status = await worker.request('status');
+    assert.equal(status.activeJobs, 0);
+    assert.ok(status.retainedJobs <= 64, 'terminal job records are bounded: ' + status.retainedJobs);
+    assert.ok(status.cachedArtifacts <= 128, 'cached artifacts are bounded: ' + status.cachedArtifacts);
+    assert.ok(status.cachedArtifactBytes <= 64 * 1024 * 1024);
+    assert.equal(status.retainedRequests, 0, 'finished requests are removed once they are terminal');
+  } finally { await worker.close(); }
+});

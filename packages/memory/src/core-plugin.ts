@@ -1,4 +1,4 @@
-/** Minimal Cordis wiring for the new napi-rs memory path. Existing legacy plugin/tools remain untouched until #73. */
+/** Cordis wiring for the napi-rs memory core. The legacy TypeScript domain implementation and its old plugin are gone; this entry has no fallback path. */
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';

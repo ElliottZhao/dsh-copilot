@@ -179,7 +179,6 @@ fn envelope_evidence_ids(conn: &Connection, envelope_id: &str) -> Result<Vec<Str
 
 pub(crate) fn execute_ingest(conn: &mut Connection, request: MemoryIngestRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryIngestResult, DomainErrorInfo> {
     match request {
-        MemoryIngestRequest::Turn { .. } => Err(error(DomainErrorCode::Unsupported, "memory turn ingestion is not implemented in this slice")),
         MemoryIngestRequest::Envelope { envelope } => ingest_envelope(conn, &envelope, ctx, runtime, control),
     }
 }

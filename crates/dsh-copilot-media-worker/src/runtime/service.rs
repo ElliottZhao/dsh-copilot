@@ -193,7 +193,10 @@ impl RuntimeService {
         if let Some(runtime_id) = persisted.selected_runtime_id.as_deref() { if manifest.runtime(runtime_id).is_some() { state.selected_runtime_id = runtime_id.to_string(); } }
         for (artifact_id, record) in persisted.installed {
             let Some(artifact) = manifest.artifact(&artifact_id) else { continue; };
-            if safe_relative_entry(artifact_root, artifact, &record.entry_relative_path).is_none() { continue; }
+            if !entry_matches_pinned_name(artifact, &record.entry_relative_path) || safe_relative_entry(artifact_root, artifact, &record.entry_relative_path).is_none() {
+                state.runtime_error_code = Some("MEDIA_HASH_MISMATCH".into());
+                continue;
+            }
             state.installed.insert(artifact_id, record);
         }
     }
@@ -204,7 +207,8 @@ impl RuntimeService {
             let Some(artifact) = manifest.artifact(&artifact_id) else { state.installed.remove(&artifact_id); continue; };
             let record = &state.installed[&artifact_id];
             let entry = safe_relative_entry(artifact_root, artifact, &record.entry_relative_path);
-            let present = entry.is_some_and(|path| std::fs::metadata(&path).map(|meta| meta.is_file() && meta.len() == artifact.entry_size_bytes()).unwrap_or(false));
+            let present = entry_matches_pinned_name(artifact, &record.entry_relative_path)
+                && entry.is_some_and(|path| Self::entry_is_intact(&path, artifact));
             if !present { state.installed.remove(&artifact_id); state.runtime_error_code = Some("MEDIA_HASH_MISMATCH".into()); }
         }
     }
@@ -621,11 +625,22 @@ impl RuntimeService {
             let runtime_record = state.installed.get(&runtime.artifact_id).unwrap();
             let runtime_artifact = manifest.artifact(&runtime.artifact_id).unwrap();
             let executable = safe_relative_entry(&self.artifact_root, runtime_artifact, &runtime_record.entry_relative_path);
-            let executable = executable.ok_or_else(|| MediaError::new(DomainErrorCode::MediaRuntimeFailed, "runtime executable path is invalid"))?;
+            let executable = match executable {
+                Some(path) => path,
+                None => { drop(state); return Err(MediaError::new(DomainErrorCode::MediaRuntimeFailed, "runtime executable path is invalid")); }
+            };
+            // Re-verify the pinned entry name, size and SHA-256 before every launch: the persisted state or the file on disk may have changed since install.
+            let intact = entry_matches_pinned_name(runtime_artifact, &runtime_record.entry_relative_path) && Self::entry_is_intact(&executable, runtime_artifact);
             let model_id = tier.model_id.clone().or_else(|| runtime.compatible_model_ids.first().cloned()).unwrap_or_default();
             let mut args = runtime.runtime_args.clone(); args.push("--version".into());
             let spec = RuntimeLaunchSpec { runtime_id: runtime.id.clone(), model_id, executable_path: executable, args, cwd: self.data_dir.clone(), gpu_required: runtime.requires_gpu, vram_estimate_bytes: tier.vram_estimate_bytes, vram_safety_margin_bytes: self.tuning.vram_safety_margin_bytes, idle_ttl_ms: self.tuning.idle_ttl_ms };
             drop(state);
+            if !intact {
+                let mut state = self.state.lock().unwrap();
+                state.runtime_error_code = Some("MEDIA_HASH_MISMATCH".into());
+                state.last_smoke = SmokeState { status: "failed".into(), diagnostic_code: Some("MEDIA_HASH_MISMATCH".into()), output_summary: None };
+                return Err(MediaError::new(DomainErrorCode::MediaHashMismatch, "installed runtime entry failed SHA-256 verification"));
+            }
             let cancel = ctx.signal.clone().unwrap_or_default();
             let result = match self.supervisor.run(&spec, self.tuning.smoke_timeout_ms, &cancel) {
                 Ok(result) => result,
@@ -670,6 +685,20 @@ fn safe_relative_entry(artifact_root: &Path, artifact: &ArtifactSpec, relative: 
     let mut target = base.clone();
     for part in relative.split('/') { target.push(part); }
     if target.starts_with(&base) { Some(target) } else { None }
+}
+
+/// The persisted entry path must name the manifest's pinned entry file (archives may keep their extracted subdirectory).
+fn entry_matches_pinned_name(artifact: &ArtifactSpec, relative: &str) -> bool {
+    Path::new(relative).file_name().and_then(|name| name.to_str()) == Some(artifact.entry_file_name())
+}
+
+impl RuntimeService {
+    /// Verify the installed entry is a regular file of the pinned size and SHA-256.
+    fn entry_is_intact(path: &Path, artifact: &ArtifactSpec) -> bool {
+        let metadata = match std::fs::metadata(path) { Ok(metadata) => metadata, Err(_) => return false };
+        if !metadata.is_file() || metadata.len() != artifact.entry_size_bytes() { return false; }
+        sha256_file(path, &|| false).map(|(hex, size)| size == artifact.entry_size_bytes() && hex == artifact.entry_sha256()).unwrap_or(false)
+    }
 }
 
 fn code_string(code: DomainErrorCode) -> String { serde_json::to_value(code).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_else(|| "MEDIA_INTERNAL_ERROR".to_string()) }

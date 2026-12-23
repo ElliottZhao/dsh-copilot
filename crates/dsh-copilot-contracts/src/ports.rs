@@ -270,6 +270,9 @@ pub struct SkillPublication {
     pub content: String,
     pub scope: ScopeRef,
     pub version: String,
+    /// Rust-owned model invocation gate; the host must project this value, never infer it.
+    #[serde(default)]
+    pub model_invocable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

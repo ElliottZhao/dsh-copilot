@@ -140,26 +140,30 @@ export class MemoryHostService {
   async status(): Promise<Record<string, unknown>> {
     return this.call(async () => {
       const status = await this.admin.status(this.ctx());
+      // Only the real Rust module status is projected. Everything the Rust report does not expose is
+      // explicitly unavailable (null + degraded reasons), never a zero that reads like a healthy count.
+      const unavailable = [
+        'settings-counts-not-reported-by-rust', 'write-counters-not-reported-by-rust',
+        'queue-depth-not-reported-by-rust', 'retrieval-index-stats-not-reported-by-rust',
+        'skill-provider-count-not-reported-by-rust',
+      ];
       return {
-        ready: status.open, schemaVersion: status.schemaVersion, degraded: [...status.degraded],
-        counts: { total: status.recordCount, active: status.recordCount, candidate: 0 },
+        ready: status.open, schemaVersion: status.schemaVersion, degraded: [...new Set([...status.degraded, ...unavailable])],
+        counts: { total: status.recordCount, active: null, candidate: null },
         automation: { captureEnabled: this.config.captureEnabled, recallEnabled: this.config.recallEnabled },
         features: { captureEnabled: this.config.captureEnabled, recallEnabled: this.config.recallEnabled },
-        storage: { ready: status.open, backend: 'rust-sqlite', journalMode: 'wal', busyTimeoutMs: this.config.busyTimeoutMs, writesCommitted: 0, writesFailed: 0 },
-        queues: { backgroundPending: 0, backgroundActive: 0, backgroundQueued: 0, backgroundCompleted: 0, backgroundFailed: 0, taskExperiencePending: 0, consolidationPending: 0, embeddingsPending: 0 },
+        storage: { ready: status.open, backend: 'rust-sqlite', busyTimeoutMs: this.config.busyTimeoutMs, writesCommitted: null, writesFailed: null },
+        queues: { backgroundPending: null, backgroundActive: null, backgroundQueued: null, backgroundCompleted: null, backgroundFailed: null, taskExperiencePending: null, consolidationPending: null, embeddingsPending: null },
         budgets: {
-          recallLimit: this.config.recallLimit, recallBudgetMs: this.config.recallBudgetMs, deepSearchBudgetMs: 0,
-          extractionTimeoutMs: 0, extractionMaxTokens: 0, searchLimit: this.config.searchLimit,
+          recallLimit: this.config.recallLimit, recallBudgetMs: this.config.recallBudgetMs, deepSearchBudgetMs: null,
+          extractionTimeoutMs: null, extractionMaxTokens: null, searchLimit: this.config.searchLimit,
           searchCharBudget: this.config.searchCharBudget, searchTokenBudget: this.config.searchTokenBudget,
-          maxExcerptChars: this.config.maxExcerptChars, externalMaxConcurrency: 0, embeddingTimeoutMs: 0,
-          embeddingBatchSize: 0, embeddingMaxRetries: 0, rerankTimeoutMs: 0, rerankMaxCandidates: 0,
+          maxExcerptChars: this.config.maxExcerptChars, externalMaxConcurrency: null, embeddingTimeoutMs: null,
+          embeddingBatchSize: null, embeddingMaxRetries: null, rerankTimeoutMs: null, rerankMaxCandidates: null,
           busyTimeoutMs: this.config.busyTimeoutMs,
         },
-        retrieval: {
-          fts: { available: true, indexed: status.recordCount }, vectors: { available: false, pending: 0, fresh: 0, stale: 0 },
-          graph: { available: true, edges: 0 },
-        },
-        skills: { provider: 'dsh-copilot-memory-published', count: 0 },
+        retrieval: null,
+        skills: null,
       };
     });
   }
@@ -296,17 +300,20 @@ export class MemoryHostService {
     });
   }
 
-  async listDeletionAuditForPage(_limit?: number): Promise<JsonValue[]> { return []; }
+  async listDeletionAuditForPage(_limit?: number): Promise<JsonValue[]> {
+    throw new MemoryError('MEMORY_UNSUPPORTED', 'deletion audit was not migrated to the Rust memory core', { retryable: false });
+  }
 
   async rebuildRetrievalIndexForPage(): Promise<Record<string, unknown>> {
     return this.call(async () => {
       const result = await this.module.maintain({ action: 'rebuild-index' }, this.ctx());
       const index = result.index;
+      const degraded = ['ledger-integrity-not-reported-by-rust', 'graph-consistency-not-reported-by-rust', 'vector-consistency-not-reported-by-rust'];
       return {
-        ok: result.ok, ledgerIntact: true,
-        fts: { ok: index?.ok ?? false, indexed: index?.indexed ?? 0 },
-        graph: { ok: index?.ok ?? false, edges: 0 },
-        vectors: { ok: true, skipped: true, indexed: 0 },
+        ok: result.ok, degraded, ledgerIntact: null,
+        fts: { ok: index?.ok ?? false, expected: index?.expected ?? 0, indexed: index?.indexed ?? 0, missing: index?.missing ?? 0, repaired: index?.repaired ?? false },
+        graph: { ok: null, edges: null, supported: false },
+        vectors: { ok: null, skipped: null, indexed: null, supported: false },
       };
     });
   }
@@ -315,26 +322,35 @@ export class MemoryHostService {
     return this.call(async () => {
       const result = await this.module.maintain({ action: 'verify-index' }, this.ctx());
       const index = result.index;
+      const degraded = ['ledger-integrity-not-reported-by-rust', 'graph-consistency-not-reported-by-rust', 'vector-consistency-not-reported-by-rust'];
       return {
-        ok: result.ok, ledgerIntact: true, issues: result.ok ? [] : ['index-inconsistent'],
-        fts: { expected: index?.expected ?? 0, indexed: index?.indexed ?? 0, missing: [] },
-        vectors: { fresh: 0, pending: 0, hashMismatches: 0, orphanEntries: 0, rowMismatch: 0 },
-        graph: { expectedEdges: 0, indexedEdges: 0, missingEdges: 0, extraEdges: 0 },
+        ok: result.ok, degraded, ledgerIntact: null, issues: result.ok ? [] : ['fts-index-inconsistent'],
+        fts: { ok: index?.ok ?? false, expected: index?.expected ?? 0, indexed: index?.indexed ?? 0, missing: index?.missing ?? 0 },
+        vectors: { supported: false, fresh: null, pending: null, hashMismatches: null, orphanEntries: null, rowMismatch: null },
+        graph: { supported: false, expectedEdges: null, indexedEdges: null, missingEdges: null, extraEdges: null },
       };
     });
   }
 
   // --- Legacy read-only views whose domain tables were not ported to Rust. ---
-  async getLearningFeed(): Promise<Record<string, unknown>> { return { events: [], items: [], total: 0 }; }
+  async getLearningFeed(): Promise<Record<string, unknown>> {
+    throw new MemoryError('MEMORY_UNSUPPORTED', 'the learning feed was not migrated to the Rust memory core', { retryable: false });
+  }
   async getMemoryDetail(ref: string): Promise<Record<string, unknown> | undefined> {
     const record = await this.getMemory(ref);
     return record;
   }
-  async getRecallReceipt(_id: string): Promise<Record<string, unknown> | undefined> { return undefined; }
-  async listRecallReceipts(_filter?: Record<string, unknown>): Promise<Record<string, unknown>[]> { return []; }
-  async getQualityOpsForPage(): Promise<Record<string, unknown>> { return { candidateCount: 0, totalCount: 0, degraded: ['quality-ops-not-migrated'] }; }
-  async getMemoryControlStateForPage(): Promise<Record<string, unknown>> { return { neverAsk: true, paused: false, pausedKinds: [], degraded: ['control-plane-not-migrated'] }; }
-  async listMemoryControlAuditForPage(_limit?: number): Promise<Record<string, unknown>[]> { return []; }
+  async getRecallReceipt(_id: string): Promise<Record<string, unknown> | undefined> {
+    throw new MemoryError('MEMORY_UNSUPPORTED', 'recall receipts were not migrated to the Rust memory core', { retryable: false });
+  }
+  async listRecallReceipts(_filter?: Record<string, unknown>): Promise<Record<string, unknown>[]> {
+    throw new MemoryError('MEMORY_UNSUPPORTED', 'recall receipts were not migrated to the Rust memory core', { retryable: false });
+  }
+  async getQualityOpsForPage(): Promise<Record<string, unknown>> { return { candidateCount: null, totalCount: null, degraded: ['quality-ops-not-migrated'] }; }
+  async getMemoryControlStateForPage(): Promise<Record<string, unknown>> { return { neverAsk: null, paused: null, pausedKinds: null, degraded: ['control-plane-not-migrated'] }; }
+  async listMemoryControlAuditForPage(_limit?: number): Promise<Record<string, unknown>[]> {
+    throw new MemoryError('MEMORY_UNSUPPORTED', 'the memory control audit was not migrated to the Rust memory core', { retryable: false });
+  }
   async applyMemoryControlForPage(_input?: Record<string, unknown>): Promise<Record<string, unknown>> {
     throw new MemoryError('MEMORY_UNSUPPORTED', 'the memory control plane is not implemented in the Rust memory core', { retryable: false });
   }

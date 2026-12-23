@@ -191,6 +191,8 @@ export interface SkillPublication {
   readonly content: string;
   readonly scope: ScopeRef;
   readonly version: string;
+  /** Rust-owned model invocation gate carried through the outbox; the host projects it verbatim. */
+  readonly modelInvocable: boolean;
 }
 
 export interface PublicationRequest {

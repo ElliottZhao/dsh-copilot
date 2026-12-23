@@ -102,7 +102,7 @@ export function extractPathCandidates(text: string): string[] {
 }
 
 function currentTurnEvents(events: readonly SessionEventLike[]): readonly SessionEventLike[] {
-  let start = 0;
+  let start = -1;
   let turn: number | undefined;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
@@ -112,6 +112,7 @@ function currentTurnEvents(events: readonly SessionEventLike[]): readonly Sessio
       break;
     }
   }
+  if (start < 0) return [];
   return events.slice(start);
 }
 
@@ -141,7 +142,8 @@ export async function authorizationFromExec(ctx: Context, exec: MediaToolExecCon
     if (isRecord(event.surfaceOp) && event.surfaceOp.op === 'replace') continue;
     const data = event.data;
     if (data.role !== undefined && data.role !== 'user') continue;
-    if (isRecord(data.source) && data.source.kind !== 'user') continue;
+    // Only a direct user message is authority; a missing source kind is not user-provided.
+    if (!isRecord(data.source) || data.source.kind !== 'user') continue;
     let content: unknown = data.content;
     if (!Array.isArray(content) && isRecord(data.message)) content = data.message.content;
     if (!Array.isArray(content)) continue;
