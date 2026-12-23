@@ -231,7 +231,6 @@ export function upsertEntity(host: EntitiesHost, input: EntityUpsertInput, calle
   const db = getLedgerDatabase(host.requireLedger());
   const now = host.clock().toISOString();
   const name = validateEntityName(input.name, 'name');
-  if (containsSecretLikeText(name)) throw new MemoryError('MEMORY_INVALID_INPUT', 'entity name must not contain secrets');
   return host.requireLedger().transaction(() => {
     let found = findEntityRow(db, scope, name);
     // An explicit alias that is already a canonical name/alias in this scope dedupes to that entity.

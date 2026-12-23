@@ -90,6 +90,7 @@ export interface PrivacyAuditRow {
   readonly match_count: number;
   readonly policy_version: string;
   readonly record_ref: string | null;
+  readonly target_table?: string | null;
   readonly created_at: string;
 }
 
@@ -317,6 +318,7 @@ export function privacyAuditRowToEntry(row: PrivacyAuditRow): import('./record-c
     matchCount: Number(row.match_count),
     policyVersion: row.policy_version,
     ...(row.record_ref === null ? {} : { recordRef: row.record_ref }),
+    ...(typeof row.target_table === 'string' && row.target_table.length > 0 ? { targetTable: row.target_table } : {}),
     createdAt: row.created_at,
   };
 }

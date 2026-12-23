@@ -324,6 +324,8 @@ export interface MemoryRecordPrivacyAuditEntry {
   readonly matchCount: number;
   readonly policyVersion: string;
   readonly recordRef?: string | undefined;
+  /** T17: originating v10 table for table-agnostic content-policy audits (absent on legacy record audits). */
+  readonly targetTable?: string | undefined;
   readonly createdAt: string;
 }
 

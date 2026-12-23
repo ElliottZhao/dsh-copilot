@@ -180,12 +180,18 @@ export interface MemoryTaskDataDeletionResult {
 export const MEMORY_EXPORT_V2_WHITELIST = Object.freeze([
   'format', 'formatVersion', 'schemaVersion', 'exportedAt', 'includesSecrets',
   'commitments', 'evidence', 'revisions', 'relations', 'taskExperiences',
-  'memorySkills', 'memoryRecords', 'summary',
+  'memorySkills', 'memoryRecords', 'entities', 'entityAliases', 'memoryEntities',
+  'conflictCases', 'worldExperiments', 'summary',
 ] as const);
 
 export const MEMORY_EXPORT_V2_DERIVED_EXCLUSIONS = Object.freeze([
   'calibration_state', 'memory_meta', 'pages', 'page_revisions', 'observations',
   'memory_unit_views', 'memory_task_states', 'taskStates', 'memoryUnitViews',
+  'calibrationState', 'worldCalibrationState', 'world_calibration_state', 'memoryMeta',
+  'worldRules', 'worldPredictions', 'reflectionEpisodes', 'decisionRuns', 'recallReceipts',
+  'recallAttributions', 'memoryUse', 'memoryCredit', 'evaluationRuns', 'evalJobs',
+  'progressStates', 'stepAssessments', 'trajectoryAssessments', 'strategyAssessments',
+  'inferenceCosts', 'verificationRuns',
 ] as const);
 
 /** Numeric-only record deletion audit row (no statement text, excerpts or free-text reasons). */

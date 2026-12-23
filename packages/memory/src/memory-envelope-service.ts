@@ -689,6 +689,10 @@ export async function forgetEnvelope(
     };
   }
   if (!outcome.removed) return forgetFailure('MEMORY_NOT_FOUND', 'memory envelope not found');
+  try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* fail-open derived rebuild */ }
+  try { (host as unknown as { rebuildWorldCalibrationStates?: () => unknown }).rebuildWorldCalibrationStates?.(); } catch { /* fail-open derived rebuild */ }
+  try { (host as unknown as { rebuildMemoryMeta?: () => unknown }).rebuildMemoryMeta?.(); } catch { /* fail-open derived rebuild */ }
+  ledger.checkpoint('TRUNCATE');
   return {
     ok: true,
     deleted: true,

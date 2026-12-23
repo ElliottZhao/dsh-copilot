@@ -37,6 +37,8 @@ import {
 import { RELATION_PATTERN } from './graph-index.ts';
 import type { EvidenceRow, MemoryLedger, RevisionRow } from './ledger.ts';
 import { containsSecretLikeText } from './secrets.ts';
+import { containsUnredactedPrivacyValue } from './record-privacy.ts';
+import { MEMORY_EXPORT_V2_DERIVED_EXCLUSIONS, MEMORY_EXPORT_V2_WHITELIST } from './correct-forget-contracts.ts';
 import { memorySkillRecord } from './skill-review.ts';
 import { getTaskExperienceProvenance, inferTaskExperienceSource, listSkillVersionRows, skillVersionRowToRecord } from './procedural-skills-store.ts';
 import type { MemorySkillVersion } from './procedural-skills-contracts.ts';
@@ -50,6 +52,29 @@ const MEMORY_SKILL_AUDIT_ACTIONS: readonly string[] = [
   'auto_drafted', 'auto_published', 'auto_revoked', 'suspended', 'merged', 'rolled_back', 'trust_tier_changed',
 ];
 const MEMORY_SKILL_SOURCE_KINDS: readonly string[] = ['task_experience', 'owner_authored', 'legacy_migration'];
+
+const PRIVACY_IDENTIFIER_KEY = /(?:^id$|Id$|_id$|_hash$|Hash$|_key$|Key$|sha256$|fingerprint$|_version$|Version$)/u;
+
+/** Deep copy without system identifiers/hashes so a hex hash is never mistaken for phone-shaped PII. */
+function privacyContentReplica(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(privacyContentReplica);
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (PRIVACY_IDENTIFIER_KEY.test(key)) continue;
+      out[key] = privacyContentReplica(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Export/import must never carry raw secret/PII: strings are scanned directly and structured records recursively. */
+function containsExportPrivacy(value: unknown): boolean {
+  if (typeof value === 'string') return containsSecretLikeText(value) || containsUnredactedPrivacyValue(value);
+  const replica = privacyContentReplica(value);
+  return containsSecretLikeText(JSON.stringify(replica)) || containsUnredactedPrivacyValue(replica);
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -166,7 +191,7 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
   const secretEvidenceIds = new Set<string>();
   for (const evidence of evidenceRows) {
     if (evidence.sensitivity === 'secret') { secretEvidenceIds.add(evidence.id); excludedSecretSensitivity += 1; continue; }
-    if (containsSecretLikeText(evidence.excerpt) || containsSecretLikeText(evidence.source_ref)) {
+    if (containsExportPrivacy(evidence.excerpt) || containsExportPrivacy(evidence.source_ref)) {
       secretEvidenceIds.add(evidence.id);
       excludedSecretLikeContent += 1;
     }
@@ -181,15 +206,15 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     } else if ((linksByCommitment.get(row.id) ?? []).some((link) => secretEvidenceIds.has(link.evidenceId))) {
       excluded = true;
       excludedSecretSensitivity += 1;
-    } else if (containsSecretLikeText(row.content) || containsSecretLikeText(row.excerpt) || containsSecretLikeText(row.reason ?? '')) {
+    } else if (containsExportPrivacy(row.content) || containsExportPrivacy(row.excerpt) || containsExportPrivacy(row.reason ?? '')) {
       excluded = true;
       excludedSecretLikeContent += 1;
     } else {
       const revisions = revisionsByCommitment.get(row.id) ?? [];
       for (const revision of revisions) {
-        if (containsSecretLikeText(revision.reason)
-          || containsSecretLikeText(revision.snapshot_json ?? '')
-          || containsSecretLikeText(revision.details_json ?? '')) {
+        if (containsExportPrivacy(revision.reason)
+          || containsExportPrivacy(revision.snapshot_json ?? '')
+          || containsExportPrivacy(revision.details_json ?? '')) {
           excluded = true;
           excludedSecretLikeContent += 1;
           break;
@@ -349,7 +374,7 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
       recordedAt: row.recorded_at,
       updatedAt: row.updated_at,
     };
-    if (containsSecretLikeText(JSON.stringify(taskExperience))) {
+    if (containsExportPrivacy(taskExperience)) {
       excludedSecretLikeContent += 1;
       continue;
     }
@@ -362,10 +387,10 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     const versionHistory: MemorySkillVersion[] = [];
     for (const versionRow of listSkillVersionRows(ledger, row.id, 500)) {
       const version = skillVersionRowToRecord(versionRow);
-      if (!containsSecretLikeText(JSON.stringify(version))) versionHistory.push(version);
+      if (!containsExportPrivacy(version)) versionHistory.push(version);
     }
     const portable: MemorySkillRecord = { ...record, filePath: undefined, ...(versionHistory.length > 0 ? { versionHistory } : {}) };
-    if (containsSecretLikeText(JSON.stringify(portable))) {
+    if (containsExportPrivacy(portable)) {
       excludedSecretLikeContent += 1;
       continue;
     }
@@ -379,7 +404,7 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
       continue;
     }
     const record = recordRowToContextRecord(row, exportedAt);
-    if (containsSecretLikeText(JSON.stringify(record))) {
+    if (containsExportPrivacy(record)) {
       excludedSecretLikeContent += 1;
       continue;
     }
@@ -387,13 +412,13 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
   }
 
   const entityArtifacts = exportEntityRows(ledger);
-  const entities = entityArtifacts.entities.filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
-  const entityAliases = entityArtifacts.aliases.filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
-  const memoryEntities = entityArtifacts.memoryEntities.filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+  const entities = entityArtifacts.entities.filter((entry) => !containsExportPrivacy(entry));
+  const entityAliases = entityArtifacts.aliases.filter((entry) => !containsExportPrivacy(entry));
+  const memoryEntities = entityArtifacts.memoryEntities.filter((entry) => !containsExportPrivacy(entry));
   const conflictCases = (db.prepare('SELECT * FROM conflict_cases ORDER BY created_at ASC, id ASC').all() as unknown as import('./promotion-policy-service.ts').ConflictCaseRow[])
     .map(conflictCaseRowToRecord)
-    .filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
-  const worldExperiments = exportWorldExperimentRows(ledger).filter((entry) => !containsSecretLikeText(JSON.stringify(entry)));
+    .filter((entry) => !containsExportPrivacy(entry));
+  const worldExperiments = exportWorldExperimentRows(ledger).filter((entry) => !containsExportPrivacy(entry));
 
   return {
     format: MEMORY_EXPORT_FORMAT,
@@ -439,6 +464,11 @@ export interface ImportExistingIds {
   readonly skillNames: ReadonlySet<string>;
   readonly recordLogicalIds?: ReadonlySet<string>;
   readonly recordVersionIds?: ReadonlySet<string>;
+  readonly entityIds?: ReadonlySet<string>;
+  readonly entityAliasIds?: ReadonlySet<string>;
+  readonly memoryEntityIds?: ReadonlySet<string>;
+  readonly conflictCaseIds?: ReadonlySet<string>;
+  readonly worldExperimentIds?: ReadonlySet<string>;
 }
 
 export interface ValidatedImport {
@@ -459,6 +489,12 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   if (!isPlainObject(input)) {
     return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors: [{ path: '$', code: 'not-an-object', message: 'import payload must be an object' }] };
   }
+  const allowedTopLevel = new Set<string>(MEMORY_EXPORT_V2_WHITELIST);
+  const derivedKeys = new Set<string>(MEMORY_EXPORT_V2_DERIVED_EXCLUSIONS);
+  for (const key of Object.keys(input)) {
+    if (derivedKeys.has(key)) { fail('$.' + key, 'derived-not-importable', 'derived views/states are rebuildable and are never imported'); continue; }
+    if (!allowedTopLevel.has(key)) fail('$.' + key, 'unknown-field', 'field is not part of the export v2 whitelist');
+  }
   if (input.format !== MEMORY_EXPORT_FORMAT) fail('$.format', 'bad-format', 'unsupported memory export format');
   if (input.formatVersion !== 1 && input.formatVersion !== MEMORY_EXPORT_FORMAT_VERSION) fail('$.formatVersion', 'bad-format-version', 'unsupported memory export format version');
   const schemaVersion = input.schemaVersion;
@@ -477,9 +513,19 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const rawTaskExperiences = input.taskExperiences === undefined ? [] : input.taskExperiences;
   const rawMemorySkills = input.memorySkills === undefined ? [] : input.memorySkills;
   const rawMemoryRecords = input.memoryRecords === undefined ? [] : input.memoryRecords;
+  const rawEntities = input.entities === undefined ? [] : input.entities;
+  const rawEntityAliases = input.entityAliases === undefined ? [] : input.entityAliases;
+  const rawMemoryEntities = input.memoryEntities === undefined ? [] : input.memoryEntities;
+  const rawConflictCases = input.conflictCases === undefined ? [] : input.conflictCases;
+  const rawWorldExperiments = input.worldExperiments === undefined ? [] : input.worldExperiments;
   if (!Array.isArray(rawTaskExperiences)) fail('$.taskExperiences', 'bad-array', 'taskExperiences must be an array');
   if (!Array.isArray(rawMemorySkills)) fail('$.memorySkills', 'bad-array', 'memorySkills must be an array');
   if (!Array.isArray(rawMemoryRecords)) fail('$.memoryRecords', 'bad-array', 'memoryRecords must be an array');
+  if (!Array.isArray(rawEntities)) fail('$.entities', 'bad-array', 'entities must be an array');
+  if (!Array.isArray(rawEntityAliases)) fail('$.entityAliases', 'bad-array', 'entityAliases must be an array');
+  if (!Array.isArray(rawMemoryEntities)) fail('$.memoryEntities', 'bad-array', 'memoryEntities must be an array');
+  if (!Array.isArray(rawConflictCases)) fail('$.conflictCases', 'bad-array', 'conflictCases must be an array');
+  if (!Array.isArray(rawWorldExperiments)) fail('$.worldExperiments', 'bad-array', 'worldExperiments must be an array');
   if (typeof schemaVersion === 'number' && Number.isInteger(schemaVersion) && schemaVersion > currentSchemaVersion) {
     return { ok: false, code: 'MEMORY_IMPORT_VERSION_UNSUPPORTED', errors };
   }
@@ -492,8 +538,15 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const rawTaskExperiencesList = Array.isArray(input.taskExperiences) ? input.taskExperiences as unknown[] : [];
   const rawMemorySkillsList = Array.isArray(input.memorySkills) ? input.memorySkills as unknown[] : [];
   const rawMemoryRecordsList = Array.isArray(input.memoryRecords) ? input.memoryRecords as unknown[] : [];
+  const rawEntitiesList = Array.isArray(input.entities) ? input.entities as unknown[] : [];
+  const rawEntityAliasesList = Array.isArray(input.entityAliases) ? input.entityAliases as unknown[] : [];
+  const rawMemoryEntitiesList = Array.isArray(input.memoryEntities) ? input.memoryEntities as unknown[] : [];
+  const rawConflictCasesList = Array.isArray(input.conflictCases) ? input.conflictCases as unknown[] : [];
+  const rawWorldExperimentsList = Array.isArray(input.worldExperiments) ? input.worldExperiments as unknown[] : [];
   if (rawCommitments.length > 20_000 || rawEvidence.length > 50_000 || rawRevisions.length > 200_000 || rawRelations.length > 50_000
-    || rawTaskExperiencesList.length > 20_000 || rawMemorySkillsList.length > 5_000 || rawMemoryRecordsList.length > 20_000) {
+    || rawTaskExperiencesList.length > 20_000 || rawMemorySkillsList.length > 5_000 || rawMemoryRecordsList.length > 20_000
+    || rawEntitiesList.length > 50_000 || rawEntityAliasesList.length > 100_000 || rawMemoryEntitiesList.length > 100_000
+    || rawConflictCasesList.length > 50_000 || rawWorldExperimentsList.length > 20_000) {
     return {
       ok: false,
       code: 'MEMORY_IMPORT_INVALID',
@@ -527,8 +580,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     if (entry.sourceEventSeq !== undefined && entry.sourceEventSeq !== null && !Number.isInteger(entry.sourceEventSeq)) fail(path + '.sourceEventSeq', 'bad-source-seq', 'sourceEventSeq must be an integer');
     if (entry.sourceMessageId !== undefined && entry.sourceMessageId !== null && typeof entry.sourceMessageId !== 'string') fail(path + '.sourceMessageId', 'bad-source-message', 'sourceMessageId must be a string');
     if (typeof entry.retentionStatus !== 'string' || entry.retentionStatus.length === 0 || entry.retentionStatus.length > 64) fail(path + '.retentionStatus', 'bad-retention-status', 'retentionStatus is invalid');
-    if ((typeof entry.excerpt === 'string' && containsSecretLikeText(entry.excerpt))
-      || (typeof entry.sourceRef === 'string' && containsSecretLikeText(entry.sourceRef))) {
+    if (containsExportPrivacy(entry)) {
       fail(path, 'secret-content', 'credential-like content is never importable');
     }
   });
@@ -586,9 +638,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
         }
       });
     }
-    if (typeof entry.content === 'string' && containsSecretLikeText(entry.content)) fail(path + '.content', 'secret-content', 'credential-like content is never importable');
-    if (typeof entry.excerpt === 'string' && containsSecretLikeText(entry.excerpt)) fail(path + '.excerpt', 'secret-content', 'credential-like content is never importable');
-    if (typeof entry.reason === 'string' && containsSecretLikeText(entry.reason)) fail(path + '.reason', 'secret-content', 'credential-like content is never importable');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like content is never importable');
   });
 
   // Reference validation happens after ids are collected.
@@ -640,8 +690,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     for (const field of ['snapshot', 'details']) {
       if (entry[field] !== undefined && entry[field] !== null && !isPlainObject(entry[field])) fail(path + '.' + field, 'bad-json-object', field + ' must be an object');
     }
-    const serialized = JSON.stringify([entry.snapshot ?? null, entry.details ?? null]);
-    if ((typeof entry.reason === 'string' && containsSecretLikeText(entry.reason)) || containsSecretLikeText(serialized)) {
+    if (containsExportPrivacy(entry)) {
       fail(path, 'secret-content', 'credential-like content is never importable');
     }
   });
@@ -702,7 +751,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     if (isoDate(entry.startedAt) === undefined || isoDate(entry.endedAt) === undefined || isoDate(entry.recordedAt) === undefined || isoDate(entry.updatedAt) === undefined) {
       fail(path, 'bad-timestamp', 'task experience timestamps must be ISO timestamps');
     }
-    if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like content is never importable');
   });
 
   const skillIds = new Set<string>();
@@ -789,7 +838,87 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
       });
     }
     if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'memory skill timestamps must be ISO timestamps');
-    if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like content is never importable');
+  });
+
+  // T17: portable T11 metadata arrays are whitelisted, privacy-scanned and reference-checked before import.
+  const entityIds = new Set<string>(); const entityAliasIds = new Set<string>(); const memoryEntityIds = new Set<string>();
+  const conflictCaseIds = new Set<string>(); const worldExperimentIds = new Set<string>();
+  const stringArrayOk = (value: unknown, max = 4_000): boolean => Array.isArray(value) && Array.from(value as unknown[]).every((item) => typeof item === 'string' && item.length <= max);
+  Array.from(rawEntitiesList).forEach((entry, index) => {
+    const path = '$.entities[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'entity entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'entity id is invalid');
+    else if (entityIds.has(entry.id) || existing.entityIds?.has(entry.id)) fail(path + '.id', 'duplicate-id', 'entity id is duplicated or already exists');
+    else entityIds.add(entry.id);
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'entity scope is invalid');
+    for (const field of ['canonicalName', 'entityType', 'language']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 4_000) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    if (!stringArrayOk(entry.evidenceIds, 256)) fail(path + '.evidenceIds', 'bad-array', 'evidenceIds must be an array of bounded strings');
+    if (!Number.isInteger(entry.mentionCount) || (entry.mentionCount as number) < 0) fail(path + '.mentionCount', 'bad-number', 'mentionCount must be a non-negative integer');
+    for (const field of ['mergedIntoEntityId', 'retentionPolicy']) if (entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== 'string') fail(path + '.' + field, 'bad-field', field + ' must be a string');
+    if (entry.mergedAt !== undefined && entry.mergedAt !== null && isoDate(entry.mergedAt) === undefined) fail(path + '.mergedAt', 'bad-timestamp', 'mergedAt must be an ISO timestamp');
+    if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'entity timestamps must be ISO timestamps');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawEntityAliasesList).forEach((entry, index) => {
+    const path = '$.entityAliases[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'entity alias entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'entity alias id is invalid');
+    else if (entityAliasIds.has(entry.id) || existing.entityAliasIds?.has(entry.id)) fail(path + '.id', 'duplicate-id', 'entity alias id is duplicated or already exists');
+    else entityAliasIds.add(entry.id);
+    if (typeof entry.entityId !== 'string' || entry.entityId.length === 0) fail(path + '.entityId', 'bad-field', 'entityId is required');
+    else if (!entityIds.has(entry.entityId) && !existing.entityIds?.has(entry.entityId)) fail(path + '.entityId', 'dangling-entity-reference', 'entity alias must reference an exported or existing entity');
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'entity alias scope is invalid');
+    for (const field of ['alias', 'aliasKey', 'language', 'source']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 4_000) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    if (entry.evidenceId !== undefined && entry.evidenceId !== null && typeof entry.evidenceId !== 'string') fail(path + '.evidenceId', 'bad-field', 'evidenceId must be a string');
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'createdAt must be an ISO timestamp');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawMemoryEntitiesList).forEach((entry, index) => {
+    const path = '$.memoryEntities[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'memory entity entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'memory entity id is invalid');
+    else if (memoryEntityIds.has(entry.id) || existing.memoryEntityIds?.has(entry.id)) fail(path + '.id', 'duplicate-id', 'memory entity id is duplicated or already exists');
+    else memoryEntityIds.add(entry.id);
+    if (typeof entry.entityId !== 'string' || entry.entityId.length === 0) fail(path + '.entityId', 'bad-field', 'entityId is required');
+    else if (!entityIds.has(entry.entityId) && !existing.entityIds?.has(entry.entityId)) fail(path + '.entityId', 'dangling-entity-reference', 'memory entity must reference an exported or existing entity');
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'memory entity scope is invalid');
+    for (const field of ['memoryKind', 'memoryId']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 512) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    for (const field of ['memoryVersionId', 'mentionText', 'evidenceId']) if (entry[field] !== undefined && entry[field] !== null && (typeof entry[field] !== 'string' || (entry[field] as string).length > 4_000)) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'createdAt must be an ISO timestamp');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawConflictCasesList).forEach((entry, index) => {
+    const path = '$.conflictCases[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'conflict case entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'conflict case id is invalid');
+    else if (conflictCaseIds.has(entry.id) || existing.conflictCaseIds?.has(entry.id)) fail(path + '.id', 'duplicate-id', 'conflict case id is duplicated or already exists');
+    else conflictCaseIds.add(entry.id);
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'conflict case scope is invalid');
+    for (const field of ['type', 'relation', 'outcome', 'policyVersion', 'residualRisk', 'createdBy']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 4_000) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    for (const field of ['claimRefs', 'evidenceRefs', 'authorityClasses']) if (!stringArrayOk(entry[field], 512)) fail(path + '.' + field, 'bad-array', field + ' must be an array of bounded strings');
+    if (!isPlainObject(entry.resolution)) fail(path + '.resolution', 'bad-json-object', 'resolution must be an object');
+    for (const field of ['taskId', 'experimentRef']) if (entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== 'string') fail(path + '.' + field, 'bad-field', field + ' must be a string');
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'createdAt must be an ISO timestamp');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawWorldExperimentsList).forEach((entry, index) => {
+    const path = '$.worldExperiments[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'world experiment entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'world experiment id is invalid');
+    else if (worldExperimentIds.has(entry.id) || existing.worldExperimentIds?.has(entry.id)) fail(path + '.id', 'duplicate-id', 'world experiment id is duplicated or already exists');
+    else worldExperimentIds.add(entry.id);
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'world experiment scope is invalid');
+    if (!stringArrayOk(entry.hypothesisRefs, 512)) fail(path + '.hypothesisRefs', 'bad-array', 'hypothesisRefs must be an array of bounded strings');
+    for (const field of ['discriminatingTest', 'allowedCommandId', 'status', 'policyVersion']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 4_000) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    for (const field of ['expectedIfTrue', 'expectedIfFalse', 'taskId']) if (entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== 'string') fail(path + '.' + field, 'bad-field', field + ' must be a string');
+    if (!isPlainObject(entry.budget)) fail(path + '.budget', 'bad-json-object', 'budget must be an object');
+    if (!Number.isInteger(entry.runsUsed) || (entry.runsUsed as number) < 0) fail(path + '.runsUsed', 'bad-number', 'runsUsed must be a non-negative integer');
+    if (entry.tokensUsed !== null && entry.tokensUsed !== undefined && (typeof entry.tokensUsed !== 'number' || !Number.isFinite(entry.tokensUsed))) fail(path + '.tokensUsed', 'bad-number', 'tokensUsed must be null or a finite number');
+    if (!stringArrayOk(entry.verificationRunIds, 512)) fail(path + '.verificationRunIds', 'bad-array', 'verificationRunIds must be an array of bounded strings');
+    if (entry.result !== null && entry.result !== undefined && !isPlainObject(entry.result)) fail(path + '.result', 'bad-json-object', 'result must be null or an object');
+    if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'world experiment timestamps must be ISO timestamps');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
   });
 
   if (errors.length > 0) return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors };
@@ -887,7 +1016,7 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     const activeContextOk = isPlainObject(exportedContext)
       && ['taskGoal', 'situation', 'trigger', 'beforeState', 'action', 'outcome'].every((field) => typeof exportedContext[field] === 'string' && exportedContext[field].length > 0);
     if (entry.retentionStatus === 'active' && (entry.claim === '' || !activeContextOk)) fail(path, 'incomplete-record', 'active memory records require complete context and claim');
-    if (containsSecretLikeText(JSON.stringify(entry))) fail(path, 'secret-content', 'credential-like content is never importable');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like content is never importable');
     if (entry.retentionPolicy === 'evidence-30d' && entry.expiresAt && entry.sourceEvidenceExpiresAt && (entry.expiresAt as string) > (entry.sourceEvidenceExpiresAt as string)) fail(path + '.expiresAt', 'ttl-exceeds-source', 'record TTL must not outlive source evidence');
   });
   for (const [logicalId, versions] of recordLogicalIds) {
@@ -901,6 +1030,8 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
       if (!recordVersionIds.has(id) && !existing.recordVersionIds?.has(id)) fail(reference.path, 'dangling-version-reference', 'provenance references an unknown memory version');
     }
   }
+
+  if (errors.length > 0) return { ok: false, code: 'MEMORY_IMPORT_INVALID', errors };
 
   const payload: MemoryExportPayload = {
     ...(input as unknown as MemoryExportPayload),

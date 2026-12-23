@@ -1,6 +1,7 @@
 /** Single-file SQLite ledger with explicit schema versioning and ordered migrations. */
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { MemoryError, type MemoryKind, type MemoryStatus, type MemoryStorageMaintenanceReport } from './contracts.ts';
 import { safeErrorCode } from './diagnostics.ts';
 import { openSqliteDatabase, type SqliteBackendName, type SqliteDatabase, type SqliteStatement } from './sqlite-backend.ts';
@@ -17,6 +18,8 @@ import { ENTITIES_CONFLICTS_SCHEMA_V10_SQL } from './entities-conflicts-schema.t
 import { PROCEDURAL_SKILLS_SCHEMA_V10_SQL } from './procedural-skills-schema.ts';
 import { CORRECT_FORGET_SCHEMA_V10_SQL } from './correct-forget-schema.ts';
 import { WORLD_MODEL_SCHEMA_V10_SQL } from './world-model-schema.ts';
+import { COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
+import { DEFAULT_CONTENT_COMPLIANCE_POLICY, prepareCompliantWrite, type ComplianceViolation, type ContentCompliancePolicy } from './compliance.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -46,6 +49,24 @@ interface Migration {
   readonly version: number;
   readonly name: string;
   readonly sql: string;
+}
+
+/** The single v9->v10 schema body; also used by the atomic post-migration completeness gate. */
+const V10_SCHEMA_SQL = EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL;
+
+/** Idempotently add every T17 compliance column (the same table may already exist on a retried/partial ledger). */
+function applyComplianceColumns(rawDb: SqliteDatabase): void {
+  const cache = new Map<string, Set<string>>();
+  for (const entry of COMPLIANCE_COLUMN_DEFINITIONS) {
+    let columns = cache.get(entry.table);
+    if (columns === undefined) {
+      columns = new Set((rawDb.prepare('PRAGMA table_info(' + entry.table + ')').all() as unknown as { name: string }[]).map((row) => row.name));
+      cache.set(entry.table, columns);
+    }
+    if (columns.size === 0 || columns.has(entry.column)) continue;
+    rawDb.exec('ALTER TABLE ' + entry.table + ' ADD COLUMN ' + entry.column + ' ' + entry.definition);
+    columns.add(entry.column);
+  }
 }
 
 const MIGRATIONS: readonly Migration[] = [
@@ -429,7 +450,7 @@ const MIGRATIONS: readonly Migration[] = [
     // verification (#37/T07) and observations/pages (#37/T10). All DDL blocks are idempotent and additive.
     version: 10,
     name: 'evaluation-shadow-and-context-records',
-    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL,
+    sql: V10_SCHEMA_SQL,
   },
 ];
 
@@ -438,6 +459,26 @@ export const SCHEMA_MIGRATIONS = Object.freeze(MIGRATIONS.map((migration) => Obj
   version: migration.version,
   name: migration.name,
 })));
+
+/**
+ * Fail-closed completeness gate for the single v9->v10 migration. Runs before COMMIT: any missing
+ * table/index or any v10 table without sensitivity + retention columns rolls the whole migration back.
+ */
+function verifyV10SchemaGate(rawDb: SqliteDatabase): void {
+  const expectedTables = [...V10_SCHEMA_SQL.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)/giu)].map((match) => match[1]!);
+  const expectedIndexes = [...V10_SCHEMA_SQL.matchAll(/CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)/giu)].map((match) => match[1]!);
+  const present = new Set((rawDb.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')").all() as unknown as { name: string }[]).map((row) => row.name));
+  const missing = [...expectedTables, ...expectedIndexes].filter((name) => !present.has(name));
+  if (missing.length > 0) {
+    throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migration validation failed (missing schema objects: ${missing.slice(0, 8).join(', ')})`);
+  }
+  for (const table of expectedTables) {
+    const columns = new Set((rawDb.prepare('PRAGMA table_info(' + table + ')').all() as unknown as { name: string }[]).map((row) => row.name));
+    if (!columns.has('sensitivity') || !columns.has('retention_policy')) {
+      throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migration validation failed (table ${table} lacks compliance retention columns)`);
+    }
+  }
+}
 
 export interface EvidenceRow {
   readonly id: string;
@@ -708,6 +749,12 @@ export class MemoryLedger {
   private checkpointBusyCountValue = 0;
   private lastCheckpointAtValue: string | null = null;
   private lastCheckpointBusyValue = false;
+  /** T17 content compliance runtime injected by the owning MemoryService (live config getter). */
+  private contentPolicySource: () => ContentCompliancePolicy = () => DEFAULT_CONTENT_COMPLIANCE_POLICY;
+  private complianceNow: () => string = () => new Date().toISOString();
+  private complianceIdFactory: (prefix: string) => string = (prefix) => prefix + '_' + randomUUID();
+  /** Blocked writes inside a transaction are audited after its rollback so the denial stays observable. */
+  private pendingPrivacyAudits: ComplianceViolation[] = [];
 
   constructor(file: string, options: MemoryLedgerOptions = {}) {
     this.file = file;
@@ -751,6 +798,7 @@ export class MemoryLedger {
     this.db = wrapLedgerDatabase(rawDb, {
       isClosed: () => this.closed,
       markClosed: () => { this.closed = true; },
+      guardWrite: (sql, args) => this.guardContentWrite(sql, args),
       onFailure: (code, error) => {
         this.failureCode = code;
         this.failureDiagnostic = code === 'MEMORY_LEDGER_WRITE_FAILED'
@@ -792,7 +840,12 @@ export class MemoryLedger {
           throw new MemoryError('MEMORY_MIGRATION_FAILED', `memory ledger migration ${migration.version} is out of order after version ${version}`);
         }
         try {
-          rawDb.exec(migration.sql);
+          if (migration.version === 10) {
+            rawDb.exec(V10_SCHEMA_SQL);
+            applyComplianceColumns(rawDb);
+          } else {
+            rawDb.exec(migration.sql);
+          }
           rawDb.exec(`PRAGMA user_version = ${migration.version}`);
         } catch (error) {
           throw new MemoryError(
@@ -805,6 +858,7 @@ export class MemoryLedger {
       try {
         rawDb.prepare("UPDATE schema_meta SET value = ? WHERE key = 'schema_version'").run(String(version));
       } catch { /* schema_meta is diagnostic only; PRAGMA user_version remains authoritative */ }
+      if (version === CURRENT_SCHEMA_VERSION) verifyV10SchemaGate(rawDb);
       rawDb.exec('COMMIT');
       return version;
     } catch (error) {
@@ -828,6 +882,51 @@ export class MemoryLedger {
   get backend(): SqliteBackendName { return this.backendName; }
   get secureDelete(): boolean { return this.secureDeleteEnabled; }
   get walAutocheckpointPages(): number { return WAL_AUTOCHECKPOINT_PAGES; }
+
+  /** @internal Host wiring: live contentPolicy + deterministic clock/id for contentless privacy audits. */
+  setContentCompliance(runtime: {
+    readonly policy: () => ContentCompliancePolicy;
+    readonly now?: () => string;
+    readonly newId?: (prefix: string) => string;
+  }): void {
+    this.contentPolicySource = runtime.policy;
+    if (runtime.now !== undefined) this.complianceNow = runtime.now;
+    if (runtime.newId !== undefined) this.complianceIdFactory = runtime.newId;
+  }
+
+  /** @internal Guard one parameterized write at the single database seam. */
+  private guardContentWrite(sql: string, args: readonly unknown[]): readonly unknown[] {
+    const prepared = prepareCompliantWrite(this.rawDb, sql, args, this.contentPolicySource());
+    if (prepared.violation === undefined) return prepared.args;
+    if (prepared.blocked) {
+      if (this.transactionDepth > 0) this.pendingPrivacyAudits.push(prepared.violation);
+      else this.writePrivacyAudit(prepared.violation);
+      throw new MemoryError('MEMORY_CONTENT_BLOCKED', prepared.violation.category === 'pii'
+        ? 'PII is blocked by the memory content policy'
+        : 'secret content is blocked by the memory content policy');
+    }
+    this.writePrivacyAudit(prepared.violation);
+    return prepared.args;
+  }
+
+  private flushPendingPrivacyAudits(): void {
+    if (this.pendingPrivacyAudits.length === 0) return;
+    const pending = this.pendingPrivacyAudits;
+    this.pendingPrivacyAudits = [];
+    for (const violation of pending) this.writePrivacyAudit(violation);
+  }
+
+  private writePrivacyAudit(violation: ComplianceViolation): void {
+    if (this.closed) return;
+    try {
+      this.rawDb.prepare('INSERT INTO memory_record_privacy_audit(id, scope_type, scope_id, actor, event, category, field_paths_json, match_count, policy_version, record_ref, target_table, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(
+          this.complianceIdFactory('pra'), violation.scopeType.slice(0, 64), violation.scopeId.slice(0, 256), 'system',
+          violation.event, violation.category, JSON.stringify(violation.fieldPaths), violation.matchCount,
+          'memory-content-privacy/v1', violation.recordRef, violation.table, this.complianceNow(),
+        );
+    } catch { /* the content guard must remain fail-closed even if a partially migrated schema cannot audit */ }
+  }
 
   /**
    * Bound WAL checkpoint. TRUNCATE shrinks the WAL to zero when no reader pins old frames. The
@@ -1010,6 +1109,7 @@ export class MemoryLedger {
       throw error;
     } finally {
       this.transactionDepth = 0;
+      this.flushPendingPrivacyAudits();
     }
   }
 
@@ -1651,6 +1751,7 @@ function clampBusyTimeout(value: unknown): number {
 interface LedgerWrapHooks {
   readonly isClosed: () => boolean;
   readonly markClosed: () => void;
+  readonly guardWrite: (sql: string, args: readonly unknown[]) => readonly unknown[];
   readonly onFailure: (code: string, error: unknown) => void;
 }
 
@@ -1674,13 +1775,14 @@ function ensureOpen(hooks: LedgerWrapHooks): void {
   if (hooks.isClosed()) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
 }
 
-function wrapLedgerStatement(statement: SqliteStatement, write: boolean, hooks: LedgerWrapHooks): SqliteStatement {
+function wrapLedgerStatement(statement: SqliteStatement, write: boolean, hooks: LedgerWrapHooks, sql: string): SqliteStatement {
   return new Proxy(statement, {
     get(target, property) {
       if (property === 'run') {
         return (...args: unknown[]): unknown => {
           ensureOpen(hooks);
-          try { return (target as { run: (...values: unknown[]) => unknown }).run(...args); }
+          const guardedArgs = write ? hooks.guardWrite(sql, args) : args;
+          try { return (target as { run: (...values: unknown[]) => unknown }).run(...guardedArgs); }
           catch (error) { return translateLedgerFailure(error, true, hooks); }
         };
       }
@@ -1726,7 +1828,7 @@ function wrapLedgerDatabase(db: SqliteDatabase, hooks: LedgerWrapHooks): SqliteD
           let statement: SqliteStatement;
           try { statement = target.prepare(sql); }
           catch (error) { return translateLedgerFailure(error, write, hooks); }
-          return wrapLedgerStatement(statement, write, hooks);
+          return wrapLedgerStatement(statement, write, hooks, sql);
         };
       }
       if (property === 'close') {

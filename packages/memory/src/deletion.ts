@@ -10,6 +10,57 @@ import { countMemoryRecordEvidenceReferences, purgeMemoryRecordsForEvidence } fr
 import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
 import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
 
+function parseDeletionJsonArray(value: unknown): unknown[] {
+  if (typeof value !== 'string' || value.length === 0) return [];
+  try { const parsed: unknown = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+}
+
+/** T17: legacy commitment/envelope hard delete must also stale/remove v10 derived rows referencing the source. */
+function scrubComplianceDerivedForDeletion(
+  db: SqliteDatabase, commitmentId: string | null, evidenceIds: readonly string[], now: string,
+): { readonly observationsStale: number; readonly pagesStale: number; readonly worldPredictions: number; readonly worldRules: number } {
+  const evidenceSet = new Set(evidenceIds);
+  let observationsStale = 0; let pagesStale = 0; let worldPredictions = 0; let worldRules = 0;
+  const hasEvidence = (json: unknown): boolean => parseDeletionJsonArray(json).some((id) => typeof id === 'string' && evidenceSet.has(id));
+  try {
+    const rows = db.prepare('SELECT id, evidence_ids_json, contradiction_evidence_ids_json, quote_refs_json, stale FROM observations').all() as unknown as { id: string; evidence_ids_json: string; contradiction_evidence_ids_json: string; quote_refs_json: string; stale: number }[];
+    for (const row of rows) {
+      if (row.stale === 1) continue;
+      const quoteHit = parseDeletionJsonArray(row.quote_refs_json).some((entry) => entry !== null && typeof entry === 'object' && evidenceSet.has(String((entry as { evidenceId?: unknown }).evidenceId)));
+      // Observation rows remain as stale derived metadata; content tied to the deleted source is cleared.
+      if (hasEvidence(row.evidence_ids_json) || hasEvidence(row.contradiction_evidence_ids_json) || quoteHit) {
+        observationsStale += Number((db.prepare("UPDATE observations SET stale = 1, stale_reason = COALESCE(stale_reason, 'source_deleted'), statement = '', quote_refs_json = '[]', updated_at = ? WHERE id = ?").run(now, row.id) as { changes?: number | bigint }).changes ?? 0);
+      }
+    }
+  } catch { /* optional table */ }
+  try {
+    const rows = db.prepare('SELECT id, citations_json, stale FROM pages').all() as unknown as { id: string; citations_json: string; stale: number }[];
+    for (const row of rows) {
+      if (row.stale === 1) continue;
+      const hit = parseDeletionJsonArray(row.citations_json).some((entry) => {
+        if (entry === null || typeof entry !== 'object') return false;
+        const citation = entry as { memoryId?: unknown; versionId?: unknown };
+        return (commitmentId !== null && (citation.memoryId === commitmentId || citation.versionId === commitmentId)) || evidenceSet.has(String(citation.versionId ?? ''));
+      });
+      if (hit) pagesStale += Number((db.prepare("UPDATE pages SET stale = 1, stale_reason = COALESCE(stale_reason, 'source_deleted'), updated_at = ? WHERE id = ?").run(now, row.id) as { changes?: number | bigint }).changes ?? 0);
+    }
+  } catch { /* optional table */ }
+  try {
+    const rows = db.prepare('SELECT id, rule_refs_json, hypothesis_refs_json, state_refs_json, evidence_refs_json, outcome_ref FROM world_predictions').all() as unknown as { id: string; rule_refs_json: string; hypothesis_refs_json: string; state_refs_json: string; evidence_refs_json: string; outcome_ref: string | null }[];
+    for (const row of rows) {
+      const refsHit = commitmentId !== null && [row.rule_refs_json, row.hypothesis_refs_json, row.state_refs_json, row.outcome_ref].some((value) => typeof value === 'string' && value.includes(commitmentId));
+      if (refsHit || hasEvidence(row.evidence_refs_json)) worldPredictions += Number((db.prepare('DELETE FROM world_predictions WHERE id = ?').run(row.id) as { changes?: number | bigint }).changes ?? 0);
+    }
+  } catch { /* optional table */ }
+  try {
+    const rows = db.prepare('SELECT id, logical_id, evidence_refs_json FROM world_rules').all() as unknown as { id: string; logical_id: string; evidence_refs_json: string }[];
+    for (const row of rows) {
+      if ((commitmentId !== null && row.logical_id === commitmentId) || hasEvidence(row.evidence_refs_json)) worldRules += Number((db.prepare('DELETE FROM world_rules WHERE id = ?').run(row.id) as { changes?: number | bigint }).changes ?? 0);
+    }
+  } catch { /* optional table */ }
+  return { observationsStale, pagesStale, worldPredictions, worldRules };
+}
+
 export interface PurgeCommitmentOptions {
   readonly actor: string;
   readonly reasonCode: string;
@@ -239,6 +290,7 @@ export function purgeCommitment(
     const entityPurge = purgeMemoryEntitiesForMemory(db, 'commitment', row.id, deletedEvidenceIds);
     const conflictCases = purgeConflictCasesReferencing(db, [row.id], deletedEvidenceIds);
     const worldExperiments = purgeWorldExperimentsForMemory(db, row.id, deletedEvidenceIds);
+    const complianceDerived = scrubComplianceDerivedForDeletion(db, row.id, deletedEvidenceIds, options.now);
     const commitmentEvidence = Number(db.prepare('DELETE FROM commitment_evidence WHERE commitment_id = ?').run(row.id).changes);
     // Consolidation artifacts are derived summaries that may synthesize deleted content; purge all
     // of them on any hard delete so no residual derived-text copy survives. They rebuild on compaction.
@@ -272,6 +324,10 @@ export function purgeCommitment(
       ...(entityPurge.aliases > 0 ? { entityAliases: entityPurge.aliases } : {}),
       ...(conflictCases > 0 ? { conflictCases } : {}),
       ...(worldExperiments > 0 ? { worldExperiments } : {}),
+      ...(complianceDerived.worldPredictions > 0 ? { worldPredictions: complianceDerived.worldPredictions } : {}),
+      ...(complianceDerived.worldRules > 0 ? { worldRules: complianceDerived.worldRules } : {}),
+      ...(complianceDerived.observationsStale > 0 ? { observationsStale: complianceDerived.observationsStale } : {}),
+      ...(complianceDerived.pagesStale > 0 ? { pagesStale: complianceDerived.pagesStale } : {}),
     };
 
     ledger.insertDeletionAudit({
@@ -357,6 +413,7 @@ export function purgeEnvelope(
     const entityPurge = purgeMemoryEntitiesForMemory(db, '', '', evidenceIds);
     const conflictCases = purgeConflictCasesReferencing(db, [], evidenceIds);
     const experiments = purgeWorldExperimentsForMemory(db, '', evidenceIds);
+    const complianceDerived = scrubComplianceDerivedForDeletion(db, null, evidenceIds, new Date().toISOString());
     const copies = rewritePluginExportCopies(ledger, null, evidenceIds);
     counts = {
       envelopes: envelopesDeleted,
@@ -370,6 +427,9 @@ export function purgeEnvelope(
       ...(entityPurge.aliases > 0 ? { entityAliases: entityPurge.aliases } : {}),
       ...(conflictCases > 0 ? { conflictCases } : {}),
       ...(experiments > 0 ? { worldExperiments: experiments } : {}),
+      ...(complianceDerived.worldPredictions > 0 ? { worldPredictions: complianceDerived.worldPredictions } : {}),
+      ...(complianceDerived.worldRules > 0 ? { worldRules: complianceDerived.worldRules } : {}),
+      ...(complianceDerived.observationsStale > 0 ? { observationsStale: complianceDerived.observationsStale } : {}),
     };
     removed = envelopesDeleted > 0;
   });
