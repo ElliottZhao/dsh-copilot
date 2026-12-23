@@ -508,11 +508,10 @@ function evaluateAdmission(
         return { kind: 'failure', result: failure('MEMORY_INVALID_INPUT', 'evidenceTier must be candidate, provisional or established') };
       }
       const requestedTier = sanitized.evidenceTier.trim();
-      if (requestedTier === 'established') {
-        return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'established evidence tier is written only by the policy engine') };
+      if (requestedTier !== 'candidate') {
+        // Only the policy engine (recordVerificationEvidence) may write evidenceTier, for any caller.
+        return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'evidenceTier is written only by the policy engine; admission always starts as candidate') };
       }
-      // Compatibility: a trusted host-context admission may seed provisional; untrusted callers are clamped below.
-      if (requestedTier === 'provisional' && trustedHostAdmission) evidenceTier = 'provisional';
     }
     if (sanitized.governance !== undefined) {
       if (typeof sanitized.governance !== 'string' || !(MEMORY_GOVERNANCE_STATES as readonly string[]).includes(sanitized.governance.trim())) {

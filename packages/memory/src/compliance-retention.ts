@@ -119,7 +119,11 @@ export function sweepComplianceRetention(ledger: MemoryLedger, nowIso: string, e
         const evidenceIds = new Set<string>();
         if (typeof row.evidence_id === 'string' && row.evidence_id.length > 0) evidenceIds.add(row.evidence_id);
         for (const column of SOURCE_EVIDENCE_COLUMNS) { if (columns.has(column)) for (const id of extractEvidenceIds(row[column])) evidenceIds.add(id); }
-        for (const id of evidenceIds) { if (evidenceLiveness.get(id) !== true) { due = true; break; } }
+        for (const id of evidenceIds) {
+          // policy_decisions.evidence_refs_json holds promotion-evidence ids (pev_*), not source evidence ids.
+          if (table === 'policy_decisions' && id.startsWith('pev_')) continue;
+          if (evidenceLiveness.get(id) !== true) { due = true; break; }
+        }
       }
       if (!due) {
         const versionIds = new Set<string>();

@@ -9,6 +9,7 @@ import { containsSecretLikeText } from './safety.ts';
 import { listMediaRefs } from './media-ref-service.ts';
 import { activeSpaceRoles, listMemorySpaces } from './team-acl-service.ts';
 import { listMemoryUnitViews } from './memory-record-service.ts';
+import { getMemoryQualityOpsForOwnerConsole } from './memory-control-service.ts';
 import { listPages } from './observations-pages-service.ts';
 import {
   MEMORY_METRICS_POLICY_VERSION, MEMORY_VIEWER_POLICY_VERSION, MEMORY_WEBHOOK_EVENT_TYPES,
@@ -65,7 +66,7 @@ export function getMemoryMetrics(host: MemoryMetricsHost, caller?: MemoryCaller)
   let quality: ReturnType<NonNullable<MemoryMetricsHost['getMemoryQualityOps']>> | undefined;
   try {
     quality = resolvedCaller === undefined
-      ? (host.getQualityOpsForPage?.() ?? host.getMemoryQualityOps?.())
+      ? getMemoryQualityOpsForOwnerConsole(host)
       : host.getMemoryQualityOps?.(resolvedCaller);
   } catch { warnings.push('quality-ops-unavailable'); }
   // When a caller is supplied every row-backed count is intersected with that caller's
@@ -189,7 +190,8 @@ function webhookFromRow(row: WebhookRow): MemoryWebhookSubscription {
 
 function deliveryFromRow(row: DeliveryRow): MemoryWebhookDeliveryRecord {
   const status = row.status === 'delivered' || row.status === 'failed' || row.status === 'skipped' ? row.status : 'pending';
-  return { id: row.id, webhookId: row.webhook_id, eventType: row.event_type, status, attempts: Number(row.attempts), lastStatusCode: row.last_status_code, errorCode: row.error_code, createdAt: row.created_at, deliveredAt: row.delivered_at };
+  const errorCode = row.error_code === null || row.error_code === undefined ? null : safeWebhookErrorCode(row.error_code);
+  return { id: row.id, webhookId: row.webhook_id, eventType: row.event_type, status, attempts: Number(row.attempts), lastStatusCode: row.last_status_code, errorCode, createdAt: row.created_at, deliveredAt: row.delivered_at };
 }
 
 export function validateWebhookUrl(value: unknown): string | undefined {

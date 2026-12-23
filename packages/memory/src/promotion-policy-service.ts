@@ -330,7 +330,7 @@ const VERSION_COLUMNS = [
   'confidence_interval_json', 'provenance_json', 'episode_ref', 'goal_spec_ref', 'authority_class', 'epistemic_status',
   'pinned', 'normative_priority', 'evidence_tier', 'governance', 'validity', 'sensitivity', 'language',
   'retention_policy', 'retention_status', 'expires_at', 'source_evidence_expires_at', 'content_hash', 'redaction_state',
-  'created_at',
+  'space_id', 'origin_ref', 'created_at',
 ] as const;
 
 function persistPolicyVersion(

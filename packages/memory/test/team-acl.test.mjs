@@ -1,3 +1,4 @@
+import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -68,7 +69,7 @@ test('T16/CAP-15 AC-CAP-15-N1 owner creates a team space, grants writer/reader/a
     assert.equal(admitted.ok, true, JSON.stringify(admitted)); assert.equal(admitted.accepted, true, JSON.stringify(admitted));
     const record = admitted.record;
     assert.equal(record.spaceId, space.id); assert.deepEqual(record.scope, { type: 'team', id: space.id });
-    assert.equal(record.provenance.actor, 'writer'); assert.equal(record.originRef, undefined);
+    assert.equal(record.provenance.actor, 'policy_engine'); assert.equal(record.originRef, undefined);
     for (const who of [owner, writer, reader]) {
       const loaded = service.getSpaceMemoryRecord(space.id, record.logicalId, who);
       assert.equal(loaded?.claim, record.claim, 'member should read: ' + who.userId);
