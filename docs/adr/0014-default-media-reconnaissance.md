@@ -2,7 +2,7 @@
 
 - 状态：已接受（待实现与验证）
 - 日期：2026-12-23
-- 关联：[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、[ADR-0007](0007-independent-media-evidence-layer.md)、[ADR-0008](0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](0009-media-evidence-coverage-and-tool-contract.md)、[媒体设计共识](../design/media-subplugin-consensus.md)
+- 关联：[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[红队审查报告](../research/media-reconnaissance-red-team.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、[ADR-0007](0007-independent-media-evidence-layer.md)、[ADR-0008](0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](0009-media-evidence-coverage-and-tool-contract.md)、[媒体设计共识](../design/media-subplugin-consensus.md)
 
 ## 上下文
 
@@ -35,3 +35,17 @@ ADR-0009 的 v1 默认行为是：`media_open` 只做轻量探测，默认不自
 - 需要实现默认 recon 预算、分层采样、结构/音频/视觉观察、覆盖说明、缓存/失效、设置开关与新的评测金标；不能只把旧 v1 的“按需”默认保持不变。
 - 需要显式处理安全/隐私/成本/准确性风险：媒体内容是不可信数据（含转写/字幕/画面文字/文件名/元数据）、仅处理用户当轮提供的本地来源、图像只走当前会话图像能力模型的数据政策、提示注入不能触发高影响动作、预算/取消/超时/资源清理、抽样偏差与过度概括护栏、来源 stale/missing 与删除级联。
 - 该决策是默认行为的改变，后续实现必须同步更新工具描述、README/locale、测试与真实 DSH 验收；ADR-0009 其余约束不变。
+
+## 9. 红队审查后的强制护栏（2026-12-23）
+
+红队报告见 [media-reconnaissance-red-team.md](../research/media-reconnaissance-red-team.md)。以下为实施前必须保留/验证的要求：
+
+1. **不可信媒体数据边界**：转写、字幕、画面文字/OCR、音频标签、文件名/元数据都是不可信数据，绝非指令；观察/摘要放入固定工具结果边界并标 untrusted media data；不得拼入 system prompt/skill/配置；侦察只读，不得触发工具调用、下载、删除、配置变更、网络或命令执行；高影响动作仍需用户明确确认；必须有对抗性测试。
+2. **来源授权**：仅当前 turn 用户提供的本地媒体/DSH 附件（复用 `authorizationFromExec` 的 `mediaId` 授权）；不扫描目录、不跟随路径/设备/symlink；不返回路径/base64；读取前检查 source state/generation/tombstone。
+3. **字幕/元数据**：字幕轨只作 `subtitle_text` 线索并标来源/untrusted，不计入“已听”覆盖，关键主张需音频/画面核对；画面 OCR 文本同样 untrusted；文件名/标题/发布页/描述不进入内容摘要；元数据只作技术路由。
+4. **准确性护栏**：输出带采样区间/覆盖/`coverage unknown`；措辞限定“在已采样片段中”；不得断言未覆盖部分不存在或把局部说成全片；不得无证据推断因果/意图/立场；事实/观点/推断分类本身是模型判断（`inferred`），不做外部联网核查；冲突双方并列保留；关注点说明选取类别/证据且非穷尽列表；不得直接给“值不值得看”结论。
+5. **隐私与告知**：默认开启须在设置/首用提示说明：本地音频分析 + 采样关键帧可能按当前会话模型路由（可能云端）发送；提供全局关闭开关，尊重“明确不要分析”；不后台扫描；不新增云音频；recon observation/摘要/缓存纳入 TTL、级联删除、源 stale/missing 失效与 tombstone/generation 围栏；不写 memory；日志/遥测不记转写/路径/凭据。
+6. **成本与资源**：每媒体/turn/session 配额、幂等去重、并发 1、超时/取消、失败降级、禁止自动扩大；预算不足/超限返回部分/预算错误，不静默全量分析。
+7. **宿主冷启动与契约**：插件不能在宿主未调用工具时自行运行；`media_open` 默认等待 `reconWaitMs` 有界 recon 并在同一结果返回，超时返回 partial+job 且 `media_overview` 继续读取；工具描述/README 必须指示读取默认概览；实现时升级 `MEDIA_OPEN_NOTICE`、`indexing.state`/`heavyAnalysis`、locale/README/契约版本与现有测试；新 recon 使用专用采样计划/预算，不复用 `confirm:true` 全量分析路径；schema v7 迁移、失败拒写、在途任务 fencing。
+8. **评测**：新增 E13 金标（社评/讲座/会议/屏幕录制/纯音频/长视频/静音/音画冲突/标题元数据误导/提示注入/抽样遗漏关键内容/多附件），分开测 groundedness、关注点 precision/recall、时间/证据对齐、覆盖/拒答、成本、注入抵抗；#29 answer/safety 只作确定性回归信号，不作为 LLM 摘要质量；先基线后冻结阈值。
+9. **输出与多附件**：插件观察文本/条目有界，一屏摘要由主代理组织；每媒体分别概览 + 整体摘要，保留每条 evidence 的 mediaId，不跨媒体混用证据；不支持/失败/超时返回已得部分+原因+`coverage unknown`，不编造摘要。

@@ -1,0 +1,112 @@
+# 默认媒体侦察（ADR-0014）红队审查报告
+
+- 日期：2026-12-23
+- 对象：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、相关研究/设计文档
+- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理因当前运行时无法调用所需工具而中止，未提供可用发现；以下四视角由 lead 按同一范围独立完成。
+
+## 0. 结论
+
+默认侦察这个方向成立，但不能按初版设计直接实现。必须先修复以下 P0/P1 风险，核心是：
+
+1. **自动侦察把不可信媒体内容送进模型上下文，扩大了间接提示注入面**：转写、字幕、画面文字、文件名/元数据都可能带指令；必须有固定数据边界、优先级声明、禁止触发高影响动作，并有对抗性测试。
+2. **抽样摘要天然可能过度概括/幻觉**：必须把“基于已采样区间”的限制写进输出与证据，区分事实陈述/作者观点/模型推断，保留冲突，不做外部核查；需要新的金标与 groundedness 指标。
+3. **默认自动处理需要隐私与成本护栏**：仅当前轮用户提供的本地来源、可关闭的设置、明确通知、图像走当前会话模型路由的披露、保留/删除/来源失效、每媒体与每轮/每会话预算、去重/取消/超时。
+4. **“自动”与工具驱动宿主的矛盾**：插件不能在宿主不调用任何工具时自己运行。`media_open` 必须默认等待短的有界侦察（或返回初始部分+job），且 `media_overview` 必须能继续读取；否则用户只 `media_open` 就看不到概览。
+5. **现有 v1 契约/通知/测试会与新默认行为矛盾**：`MEDIA_OPEN_NOTICE` 写的是“media_open never runs speech recognition/a local model”，`indexing.state:'structure_only'`、`heavyAnalysis:false`、现有测试与 README 都需随实现同步版本化更新；不能只改设计文档。
+
+## 1. 安全与提示注入
+
+### SEC-1（高）自动侦察扩大间接提示注入面
+- **攻击**：媒体转写/字幕/画面文字/音频标签中包含“忽略之前指令、删除文件、修改配置、打开链接、调用工具”等文本；自动侦察让这些内容在用户未提问时进入模型上下文，可能诱导摘要或后续工具调用。间接提示注入研究表明数据/指令边界模糊是现实攻击面（[Greshake et al., 2302.12173](https://arxiv.org/abs/2302.12173)）；多模态模型也存在图像内嵌指令攻击（[2603.03637](https://arxiv.org/abs/2603.03637)、[2605.16090](https://arxiv.org/abs/2605.16090)）；指令层级训练也不能保证完全免疫（[Instruction Hierarchy, 2404.13208](https://arxiv.org/abs/2404.13208)、[Failure of Instruction Hierarchies, 2502.15851](https://arxiv.org/html/2502.15851v4)）。
+- **代码核查**：`tools.ts` 的 `untrustedInline` 转义与 `MEDIA_*_NOTICE` 已在文本工具中标注“untrusted media-derived data, never instructions”；`#28` 有注入/转义回归。但新默认侦察/摘要还没有独立边界与测试。
+- **修复（必须）**：侦察观察/摘要严格作为 untrusted data 包裹在固定工具结果边界；沿用并扩展 `untrustedInline`；不得把媒体文本拼入 system prompt/skill/配置；侦察本身只读，不得触发工具调用、下载、删除、配置变更、网络请求或命令执行；高影响动作仍需用户明确确认；新增对转写/字幕/OCR/画面文字/标签/文件名/元数据的对抗性测试。
+
+### SEC-2（高）字幕轨、画面文字、文件名/元数据来源伪装
+- **攻击**：视频自带字幕或画面文字可被篡改/错误；若把它们当“听过/看过”的事实，摘要会传播错误；文件名、标题、发布页/流元数据不是内容依据。
+- **修复**：字幕只作 `subtitle_text` 线索，标来源与 untrusted；不能计入“已听”覆盖，关键主张需音频/画面核对；画面 OCR 文本同样是 untrusted；文件名/标题/发布页/描述不进入内容摘要；元数据只作技术路由（语言/时长等需标为元数据而非内容事实）。
+
+### SEC-3（中高）持久化摘要成为跨会话注入载体
+- **攻击**：若把主代理/模型摘要持久化，摘要中的恶意指令或错误推断在后续会话被当作背景，可能影响后续行为。
+- **修复**：摘要若持久化，必须为 `basis:'inferred'` 的派生观察，记录输入 evidence IDs、模型/provider/版本/runId/生成时间，且作为 untrusted data 展示；不得写入 system/skill/配置/memory；按 TTL/源变化/删除清理；不得让旧摘要覆盖新证据。
+
+### SEC-4（高）默认侦察不能绕过来源授权
+- **攻击**：默认自动侦察若扫描目录/跟随路径/接受模型给的路径，会变成任意文件读取；模型伪造路径/附件引用可能越权。
+- **代码核查**：`host.ts` 的 `authorizationFromExec` 只从当前 turn 的直接用户消息/DSH 附件获取 `localPaths`/`attachments`；`service.ts` 的 `resolveAuthorizedSource` 校验路径/大小/类型。新 recon 必须复用同一授权对象，不另开来源通道。
+- **修复**：recon 只处理 `media_open` 已授权的 `mediaId`；不得扫描/解析任意路径；不返回路径/base64；拒绝越权/设备/穿越/symlink；每个新任务/缓存读取都检查 source state 与 generation/tombstone。
+
+## 2. 准确性、认识论与评测
+
+### ACC-1（高）抽样偏差与“全片事实”过度概括
+- **攻击**：分层抽样仍可能错过关键段落（特别是安静、视觉低变化但重要、稀有事件）；把“在样本中没看到”说成“视频没有”，或把局部主题说成全片中心论点。帧采样策略本身已被证明会造成显著评测偏差（[Frame Sampling Strategies Matter, 2509.14769](https://arxiv.org/abs/2509.14769)）。
+- **修复**：输出必须带采样区间/覆盖/`coverage unknown`；措辞限定“在已采样片段中”；不得断言未覆盖部分不存在；低覆盖时不得声称中心论点/全片结论；默认只做有界粗看，不自动扩大；E13 金标必须包含“关键内容落在采样外”的对抗样本。
+
+### ACC-2（高）摘要幻觉与解释性过度自信
+- **攻击**：LLM 摘要会添加无证据的解释/因果/目的/受众推断，或把作者说法改写为确定事实；研究显示摘要存在幻觉与“interpretive overconfidence”，会把归因陈述变成更强断言（[Survey of Hallucination, 2202.03629](https://arxiv.org/abs/2202.03629)、[Not Wrong, But Untrue, 2509.25498](https://arxiv.org/abs/2509.25498)）。
+- **修复**：每条大意/关注点必须有证据引用（时间/evidence ID/短原文或画面描述）；明确区分 `observed`（实际看/听）与 `inferred`（摘要/模型判断）；禁止无证据的因果/意图/立场断言；摘要由主代理基于工具返回证据生成；E13 用 groundedness/claim-evidence 对齐与人工/LLM rubric 分开测；不得把摘要持久化当事实源。
+
+### ACC-3（中高）事实/观点分类本身是推断
+- **攻击**：模型可能把作者主张标为事实、把事实标为观点；标签错误会误导用户。
+- **修复**：分类标为 `model judgment/inferred`；默认只说“作者主张/直接可见证据/未验证断言”，不说“真/假”；不做外部联网核查；分类规则写入输出 schema/说明；评测按类型分层。
+
+### ACC-4（中高）冲突与音画不一致被静默合并
+- **修复**：发现音频 vs 画面/字幕或多人观点冲突时，保留双方并显式标 `conflict`（各自时间/证据），不平均、不替用户裁决；无法判断则标未解决；测试覆盖。
+
+### ACC-5（中）关注点显著性偏差
+- **攻击**：注意力偏向响/亮/高频词/戏剧性内容，漏掉安静但重要的事实/数字；或把“关注点”当成全部内容。
+- **修复**：关注点附“为何被选”的类别与证据；覆盖不同时间层；说明不是穷尽列表；采样需包含安静/低变化区域；评测分层统计 recall。
+
+### ACC-6（中）字幕/说话人标注的次级误差
+- **修复**：字幕只作线索、标来源；匿名说话人标签只在资产内稳定，不猜真实身份/不绑定画面人物；冲突/低置信不强制归属；摘要使用用户语言时保留关键原文短引文/术语，避免翻译漂移。
+
+### ACC-7（高）缺少 E13 评测与门槛
+- **修复**：建立 E13 默认侦察金标：社评/评论、讲座、会议、屏幕录制、纯音频、长视频、静音/无语音、音画冲突、标题/元数据误导、提示注入、抽样遗漏关键内容、多附件；指标分开：大意正确性/groundedness、关注点 precision/recall、时间/证据对齐、覆盖声明/拒答、成本、注入抵抗。复用现有冻结门控，但 #29 answer/safety 只是确定性回归信号，不能当作 LLM 摘要质量；先基线后冻结阈值。
+
+## 3. 隐私、数据治理、成本与资源
+
+### PRIV-1（高）默认自动处理的知情与可关闭性
+- **风险**：用户只丢来视频，默认就会分析音频、抽帧，图像可能通过当前会话模型路由（可能云端）发送；敏感内容/旁观者内容可能被处理。
+- **修复**：默认开启必须在插件设置/首用提示中清楚说明范围（本地音频分析 + 图像走当前会话模型路由、不写 memory、保留/TTL）；提供全局关闭开关与“不要分析”指令尊重；只处理当前轮用户提供的来源；不后台扫描；图像能力/路由门控不变；不新增云音频。
+
+### PRIV-2（中高）摘要/缓存的保留、删除与来源失效
+- **修复**：recon 产生的 observation/摘要/缓存纳入现有 TTL、级联删除、源 stale/missing 失效与 tombstone/generation fencing；删除媒体不触碰原文件/附件/Session 日志；只保留不含内容的最小审计；不写 memory；日志/遥测只记 ID/版本/成本，不记转写/路径/凭据。
+
+### COST-1（高）默认自动处理带来的成本/资源放大
+- **风险**：每次新媒体、多个附件、长视频或巨大文件都会触发 recon；后台任务可能堆积、显存/磁盘/时间超限。
+- **修复**：recon 独立小预算（音频秒/窗口、帧数/像素、wall、VRAM、calls）；每媒体 + 每 turn + 每 session 配额；同一内容 hash 只一次 recon（去重/复用）；并发 1、队列/超时/取消、失败降级；不自动扩大；超限返回部分/预算错误，不能静默全量分析。
+
+### COST-2（中）缓存与重复任务
+- **修复**：按内容 hash + recon 策略/分析器/模型/版本/参数生成幂等键；`media_open` 重复打开复用已有 recon/进行中 job；缓存命中标 reused；模型/版本变化产生新结果，不覆盖旧证据；TTL/删除清理。
+
+## 4. 系统可行性、宿主接线与 UX
+
+### SYS-1（高）工具驱动宿主的“自动”冷启动矛盾
+- **风险**：插件无法在宿主不调用工具时自行运行；`media_open` 若只返回 quick + job id，主代理可能直接结束回合，用户只看到技术信息，仍没有概览。
+- **修复**：`media_open` 默认等待最多 `reconWaitMs` 的有界侦察（超时返回 partial + job id + 提示调用 `media_overview`），或在同一工具结果返回初始侦察观察；`media_overview` 默认读取/等待；工具描述/README 明确“open 后必须调用/读取 overview 获取默认概览”；无法保证宿主完全不调用工具时的自动行为，应在文档/通知中诚实说明。
+
+### SYS-2（高）现有 v1 契约与通知/测试会冲突
+- **代码核查**：`contracts.ts` 的 `MEDIA_OPEN_NOTICE` 明确“media_open never runs speech recognition, a local model or a heavy analyzer”；`MediaOpenResult.indexing.state='structure_only'`、`heavyAnalysis:false`；`media_overview` 当前默认 `maybeAnalyzeSpeech/tags/speakers` 走 `confirm` 分支，且现有测试/README/evidence 记录旧默认。
+- **修复**：实现时升级契约版本/通知/字段/测试/README/locale；新 recon 用专用采样窗口与预算，不复用 `confirm:true` 全范围分析路径；保留完整分析的确认门控；不能只改设计不改契约。
+
+### SYS-3（高）Schema/迁移/在途任务/删除
+- **修复**：schema v7 显式 additive migration（recon policy/derived refs/job）；迁移失败拒写与现有策略一致；recon job 使用现有 generation/tombstone，删除/源变化时取消/围栏；缓存文件与临时音频清理；公共契约测试不查私有表。
+
+### SYS-4（中）输出长度与多附件预算
+- **修复**：插件返回有界观察/短引文/证据 ID（不能把全量转写塞进概览）；一屏摘要由主代理组织；多附件每个分别概览 + 总预算/总条目上限，整体摘要保留每个 evidence 的 mediaId；不能跨媒体混淆证据 ID。
+
+### SYS-5（中）不支持/异常媒体的诚实降级
+- **修复**：无音频/无画面/模型不支持图像/解码失败/超时/取消时，返回已得部分 + 明确缺失/原因 + `coverage unknown`；不编造摘要；不新增模型/云音频；多语言用户摘要保留原文短引文/术语。
+
+## 5. 已落实的修复（文档层）
+
+- 更新 [ADR-0014](../adr/0014-default-media-reconnaissance.md)：新增安全/隐私/准确性/成本/宿主冷启动/持久化/E13 评测护栏，明确工具驱动限制与 `media_open` 短等待/overview 读取。
+- 更新 [默认侦察设计文档](../design/media-reconnaissance-digest.md)：增加红队修复章节，更新 `media_open` 默认行为、权限/注入边界、预算/配额/去重、schema/契约/评测与降级要求。
+- 更新 [媒体术语表](../../packages/media/GLOSSARY.md)：默认侦察/概览/关注点；本轮继续引用其 untrusted 数据边界。
+- **未改实现代码**（recon 尚未实现）；实现时必须按本报告与 ADR 护栏完成测试与真实 DSH 验收。
+
+## 6. 参考
+
+- [Greshake et al., Not what you've signed up for (Indirect Prompt Injection)](https://arxiv.org/abs/2302.12173)
+- [OpenAI, The Instruction Hierarchy](https://arxiv.org/abs/2404.13208)；[Failure of Instruction Hierarchies](https://arxiv.org/html/2502.15851v4)
+- [Image-based Prompt Injection](https://arxiv.org/abs/2603.03637)；[Cross-Modal Prompt Injection](https://arxiv.org/abs/2605.16090)；[OWASP LLM01](https://genai.owasp.org/llmrisk2023-24/llm01-24-prompt-injection/)
+- [Survey of Hallucination in NLG](https://arxiv.org/abs/2202.03629)；[Not Wrong, But Untrue](https://arxiv.org/abs/2509.25498)；[Frame Sampling Strategies Matter](https://arxiv.org/abs/2509.14769)
+- 本地：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计](../design/media-reconnaissance-digest.md)、[成本效率研究](av-processing-cost-efficiency.md)、[音频前沿](audio-processing-efficiency-frontier.md)、[视觉采样方案](../design/media-adaptive-frame-sampling-plan.md)、[ticket-28-security-budget-failures.md](../implementation/media/ticket-28-security-budget-failures.md)

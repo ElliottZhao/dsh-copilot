@@ -1,7 +1,7 @@
 # 默认媒体侦察（Reconnaissance）设计：无问题也先看先听，给出内容大意与关注点
 
 - 日期：2026-12-23
-- 状态：需求已确认（2026-12-23 访谈）；设计待实现与验证
+- 状态：需求已确认（2026-12-23 访谈）；红队审查后已加护栏（待实现与验证）
 - 背景：用户要求把视频交给插件后，即使没有具体问题，也应基于**真实看过的画面/听过的音频**给出大致内容与值得关注的重点；不得用文件名、元数据、发布页面/描述当内容依据。
 - 关联：[ADR-0014 默认媒体侦察](../adr/0014-default-media-reconnaissance.md)、[媒体子插件设计共识](media-subplugin-consensus.md)、[ADR-0007](../adr/0007-independent-media-evidence-layer.md)、[ADR-0008](../adr/0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](../adr/0009-media-evidence-coverage-and-tool-contract.md)、[ticket-19-host-tracer.md](../implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../implementation/media/ticket-20-asr-read.md)、[ticket-22-media-inspect.md](../implementation/media/ticket-22-media-inspect.md)、[ticket-29-eval-acceptance.md](../implementation/media/ticket-29-eval-acceptance.md)、[media-adaptive-frame-sampling-plan.md](media-adaptive-frame-sampling-plan.md)
 
@@ -42,8 +42,8 @@
 
 ### 2.1 `media_open`
 
-- 保持快速返回：来源授权、哈希去重、ffprobe、轻量结构探测。
-- 登记成功后**默认自动入队 recon 任务**（返回 `reconJobId`/`reconStatus:'queued'`）；不阻塞 `media_open` 返回。若媒体很短且预算内，可等待 `reconWaitMs`（默认小值、可配置）后返回已完成状态。
+- 仍先做来源授权、哈希去重、ffprobe、轻量结构探测。
+- 登记成功后**默认启动有界 recon 任务**，并在 `reconWaitMs`（默认小值、可配置）内等待：完成后在同一 `media_open` 结果返回 `reconnaissance` 观察；超时返回 `partial`/`running` + `reconJobId`，主代理必须调用 `media_overview` 继续读取（不能只返回 job id 就结束）。这样无问题场景也能在一次工具调用内拿到概览或明确进度。
 - 结果增加 `reconnaissance` 摘要/指针；不把任何路径/凭据/原始内容塞进 `media_open` 返回。
 
 ### 2.2 `media_overview`（默认 recon 读取入口）
@@ -51,6 +51,7 @@
 - 默认调用不需要 `confirm` 即执行/等待**有界 recon**（受 §3 的 recon 专用预算；不是整片索引）。
 - 返回 `reconnaissance`：状态、采样窗口、每条观察（时间/证据 ID/短文本/类型/分析器）、覆盖摘要、限制说明。
 - 若 recon 尚未完成：在 `reconWaitMs` 内等待；超时返回 `status:'running'` + `jobId` + 已完成的观察，主代理可稍后重读；不谎称完成。
+- 若 `media_open` 已完成 recon，`media_overview` 直接复用，不重复启动；若仍在运行，继续等待/读取同一 job。
 - 显式 `confirm:true` 仍可用于更大范围/整片索引；recon 自身不需要确认，因为它是固定小预算、可在配置中关闭（`reconEnabled:false`）的默认行为。
 - 工具描述（tool description）必须明确：**打开后先调用 `media_overview` 获取默认内容侦察**，避免主代理只 `media_open` 就结束。
 
@@ -59,6 +60,8 @@
 ### 3.1 专用预算（可配置；起始值须经评测后冻结，不是 SLA）
 
 新增 recon 配置（建议名）：`reconEnabled`（默认 true）、`reconWaitMs`、`reconMaxAudioMs`、`reconMaxAudioWindows`、`reconMaxFrames`、`reconMaxTotalPixels`、`reconMaxWallMs`、`reconMaxCalls`、`reconMaxVramBytes`、`reconMaxScenePoints`。所有值受现有硬上限约束。
+
+另需每媒体 + 每 turn + 每 session 的 recon 配额/并发限制（并发 1、总调用/总时长/总帧数上限）；同一内容哈希/同一策略只允许一个 recon job（幂等去重）；超限时返回预算错误或部分结果，不静默全量分析；取消/超时/卸载必须清理子进程与临时文件。
 
 建议起始值方向（仅用于原型，E13 后冻结）：音频总采样时长/窗口数与帧数都应远小于整片分析；按媒体时长自适应，但设置绝对上限。不要在未测之前写死为质量承诺。
 
@@ -117,23 +120,37 @@ reconnaissance: {
 - **元数据隔离**：`media_open` 的容器/流元数据可用于技术路由，但不得把文件名、发布页/描述/标题当内容依据；侦察摘要只引用实际转写/音频标签/画面观察 evidence ID。
 - **质量评测**：新增 E13 recon 金标（真实/合成社评、课程、会议等，包含“标题/元数据误导”样本）：测内容大意正确性、关注点证据召回/精确率、覆盖率声明、时间定位、成本（音频秒/帧数/wall/VRAM）、安全；与“只有结构”/“全量分析”对比。通过标准：内容摘要必须由 evidence 支撑；不显著增加成本；质量不回归；覆盖声明正确。
 
+### 5.1 红队审查后的强制护栏
+
+- **不可信数据边界（SEC-1/2/3）**：转写、字幕、画面文字/OCR、音频标签、文件名/元数据全部是不可信媒体数据，绝不当指令；侦察观察/摘要必须放在固定工具结果边界并标注 untrusted media data；不得拼入 system prompt/skill/配置；侦察只读，不得触发工具调用、下载、删除、配置变更、网络请求或命令执行；高影响动作仍需用户明确确认。新增转写/字幕/OCR/画面文字/标签/文件名/元数据的对抗性测试。
+- **来源与授权（SEC-4）**：只处理当前 turn 用户提供的本地媒体/DSH 附件（复用 `authorizationFromExec` 的 `mediaId` 授权）；不扫描目录、不跟随路径/设备/symlink、不返回路径/base64；recon 任务读取前检查 source state/generation/tombstone。
+- **来源伪装与字幕（SEC-2）**：字幕轨只作 `subtitle_text` 线索并标来源/untrusted，不计入“已听”覆盖，关键主张需音频/画面核对；画面 OCR 文本同样 untrusted；文件名/标题/发布页/描述不进入内容摘要；元数据只作技术路由，不能作为内容事实。
+- **准确性与过度概括（ACC-1/2/3/4/5）**：输出必须带采样区间/覆盖/`coverage unknown`；措辞限定“在已采样片段中”，不得断言未覆盖部分不存在或把局部说成全片；不得无证据推断因果/意图/立场；事实/观点/推断分类本身是模型判断（`inferred`），默认只标“作者主张/直接可见证据/未验证断言”，不做外部联网核查；冲突双方并列保留；关注点须说明选取类别/证据且非穷尽列表。
+- **隐私与告知（PRIV-1/2）**：默认开启须在设置/首用提示说明：本地音频分析 + 采样关键帧可能按当前会话模型路由（可能是云端）发送；提供全局关闭开关，尊重“明确不要分析”；不后台扫描；不新增云音频；recon observation/摘要/缓存纳入 TTL、级联删除、源 stale/missing 失效与 tombstone/generation 围栏；不写 memory；日志/遥测不记转写/路径/凭据。
+- **成本与资源（COST-1/2）**：每媒体/turn/session 配额、幂等去重、并发 1、超时/取消、失败降级、禁止自动扩大；预算不足/超限返回部分/预算错误，不静默全量分析。
+- **宿主冷启动与契约（SYS-1/2/3）**：插件不能在宿主未调用工具时自行运行；`media_open` 默认等待 `reconWaitMs` 有界 recon 并在同一结果返回，超时返回 partial+job 且 `media_overview` 继续；工具描述/README 必须指示读取默认概览；实现时升级 `MEDIA_OPEN_NOTICE`（当前写明“media_open never runs speech recognition, a local model or a heavy analyzer”）、`indexing.state`、`heavyAnalysis` 与测试/locale/README/契约版本；新 recon 使用专用采样计划/预算，不复用 `confirm:true` 全量分析路径；schema v7 迁移、迁移失败拒写、在途任务 fencing。
+- **评测（ACC-7）**：新增 E13 金标（社评/讲座/会议/屏幕录制/纯音频/长视频/静音/音画冲突/标题元数据误导/提示注入/抽样遗漏关键内容/多附件），分开测 groundedness、关注点 precision/recall、时间/证据对齐、覆盖/拒答、成本、注入抵抗；#29 answer/safety 只作确定性回归信号，不作为 LLM 摘要质量；先基线后冻结阈值。
+- **多附件与输出（SYS-4/5）**：每媒体分别概览 + 整体摘要，保留每条 evidence 的 mediaId，不跨媒体混用证据；插件观察文本/条目有界，一屏摘要由主代理组织；不支持/失败/超时返回已得部分+原因+`coverage unknown`，不编造摘要。
+
 ## 6. 与 v1 spec 的关系
 
-- 这是**显式需求变更**：v1 原设计强调 `media_open` 只轻量、默认不自动做 ASR/语义分析；本补丁要求默认有界侦察。实施前应更新对应 spec/ADR 决策记录，而不是静默改变：
-  - `media_open` 仍不跑重型分析；默认入队一个有界 recon 后台任务；
-  - `media_overview` 默认读取/等待 recon，不要求确认；整片索引仍要求确认；
+- 这是**显式需求变更**，已由 [ADR-0014](../adr/0014-default-media-reconnaissance.md) 记录，并修订 ADR-0009 第4条中“`media_open` 只探测、默认不自动做 ASR/语义分析”的默认行为；实现时须同步更新 spec/ADR 相关说明而不是静默改变：
+  - `media_open` 仍不跑重型/全量分析；默认在 `reconWaitMs` 内等待有界 recon，超时返回 partial + job；
+  - `media_overview` 默认读取/等待同一 recon，不要求确认；整片索引仍要求确认；
   - 仍固定五个工具，无新工具；无新模型依赖；不写 memory。
-- 若需要“单次 `media_open` 返回前就完成摘要”的产品体验，可将 `reconWaitMs` 调大或让 `media_open` 等待有界 recon；默认建议保持快速返回 + `media_overview` 读取，避免打开大文件被卡住。
+- 若媒体较大导致默认短等待未完成，保持 `media_open` 返回 partial + job 并提示 `media_overview` 继续；不要打开大文件无限阻塞。
 
 ## 7. 实现落点（建议）
 
 - `contracts.ts`：`MediaReconnaissance`/`MediaReconObservation` DTO、`reconEnabled`/预算配置、`media_open` 结果字段、`media_overview` 结果字段。
 - `service.ts`：`media_open` 登记后默认 `enqueueRecon(mediaId)`（复用现有后台 job/队列/取消/检查点/预算）；`media_overview` 等待/读取 recon；采样计划与证据写入现有 SQLite（schema v7 或派生视图表）；失败降级/缓存/清理。
 - `inspect.ts`/`speech.ts`/`tags.ts`/`analyzers.ts`：复用现有抽帧/转写/标签/场景分析，不新建分析器；recon 只调度有限窗口；选择窗口用 VAD/场景/变化密度（见视觉采样方案）。
-- `tools.ts`：`media_open` 结果提示 `reconJobId`；`media_overview` 返回 `reconnaissance`；tool description 明确默认侦察流程；不新增第六个工具。
-- `eval/`：E13 金标/指标/真实 DSH 验收（无问题场景：open→overview 给出带时间/证据的摘要与覆盖限制）；测试取消/超时/无模型/元数据误导/缓存复用/不泄露路径。
+- `tools.ts`：`media_open` 结果提示 `reconJobId`/`reconnaissance`；`media_overview` 返回 `reconnaissance`；tool description 明确默认侦察流程；不新增第六个工具。
+- `contracts.ts`/通知/测试：更新 `MEDIA_OPEN_NOTICE`（当前“never runs speech recognition, a local model or a heavy analyzer”与默认 recon 冲突）、`indexing.state`/`heavyAnalysis`、locale/README/契约版本及现有测试期望。
+- `eval/`：E13 金标/指标/真实 DSH 验收（无问题场景：open→overview 给出带时间/证据的摘要与覆盖限制）；测试提示注入（转写/字幕/OCR/标签/文件名/元数据）、越权路径、取消/超时/无模型/失败降级/元数据误导/音画冲突/抽样遗漏/多附件/缓存复用/不泄露路径。
 
 ## 8. 参考
 
 - 本地：[media-adaptive-frame-sampling-plan.md](media-adaptive-frame-sampling-plan.md)、[av-processing-cost-efficiency.md](../research/av-processing-cost-efficiency.md)、[audio-processing-efficiency-frontier.md](../research/audio-processing-efficiency-frontier.md)、[ticket-29-eval-acceptance.md](../implementation/media/ticket-29-eval-acceptance.md)
+- 红队：[media-reconnaissance-red-team.md](../research/media-reconnaissance-red-team.md)、[ADR-0014](../adr/0014-default-media-reconnaissance.md)
 - 外部：[AKS](https://arxiv.org/abs/2502.21271)、[FOCUS](https://arxiv.org/abs/2510.27280)、[FastVID](https://arxiv.org/abs/2503.11187)、[V*](https://arxiv.org/abs/2312.14135)、[LLaVA-UHD](https://arxiv.org/abs/2403.11703)
