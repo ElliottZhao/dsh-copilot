@@ -1646,7 +1646,7 @@ export class MemoryService {
 
   // ---- procedural skills: trusted task experience -> program rule -> trustTier skill (Spec #37 T13) ----
   async draftAutomatedMemorySkill(input: AutomatedMemorySkillDraftInput): Promise<AutomatedMemorySkillDraftResult> { return draftAutomatedMemorySkill(this, input); }
-  recordMemorySkillReuse(input: MemorySkillReuseInput): MemorySkillReuseResult { return recordMemorySkillReuse(this, input); }
+  recordMemorySkillReuse(input: MemorySkillReuseInput, caller?: MemoryCaller): MemorySkillReuseResult { return recordMemorySkillReuse(this, input, caller); }
   async mergeMemorySkills(input: MemorySkillMergeInput): Promise<MemorySkillMergeResult> { return mergeMemorySkills(this, input); }
   listMemorySkillVersions(skillId: string, limit = 100): readonly MemorySkillVersion[] { return listMemorySkillVersions(this, skillId, limit); }
   rollbackMemorySkill(idOrName: string, version: number, reason?: string): MemorySkillRecord { return rollbackMemorySkill(this, idOrName, version, reason); }

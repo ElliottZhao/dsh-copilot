@@ -28,6 +28,7 @@ async function withService(fn, config = {}, clock = manualClock(T0)) {
   const file = join(dir, 'memory.sqlite');
   const ledger = new MemoryLedger(file);
   const service = new MemoryService(ledger, resolveMemoryConfig(config), { clock: clock.now });
+  service.setWebhookWorkerAuthority(() => true);
   try { return await fn({ service, clock, ledger, file, dir }); }
   finally { try { ledger.close(); } catch {} try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {} }
 }

@@ -10,7 +10,6 @@ import { containsSecretLikeText } from './secrets.ts';
 import { nowIso, safeBoundedStringList } from './service-utils.ts';
 import { requireCaller, visibleScopeKeys, scopeKeyOf } from './scope.ts';
 import { recordVerificationEvidence } from './promotion-policy-service.ts';
-import { recordRecallReceipt } from './recall-credit-service.ts';
 import { getRecordHeader, getRecordVersionRow, recordRowToContextRecord, type MemoryRecordVersionRow } from './memory-record-store.ts';
 import type { ContextMemoryRecord } from './record-contracts.ts';
 import type { TaskOutcomeClass } from './evaluation-contracts.ts';
@@ -573,10 +572,32 @@ export async function draftAutomatedMemorySkill(host: MemoryServiceHost, rawInpu
 
 function normalizeIntent(_experience: TaskExperienceRecord, _intent: string): void { /* intent recorded as provenance on capture */ }
 
-export function recordMemorySkillReuse(host: MemoryServiceHost, rawInput: MemorySkillReuseInput): MemorySkillReuseResult {
+export function recordMemorySkillReuse(host: MemoryServiceHost, rawInput: MemorySkillReuseInput, caller?: MemoryCaller): MemorySkillReuseResult {
   if (rawInput === null || typeof rawInput !== 'object') throw new MemoryError('MEMORY_INVALID_INPUT', 'skill reuse input is required');
   if (typeof rawInput.skillId !== 'string' || rawInput.skillId.length === 0 || rawInput.skillId.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'skillId must be a non-empty bounded string');
   if (typeof rawInput.succeeded !== 'boolean') throw new MemoryError('MEMORY_INVALID_INPUT', 'succeeded must be a boolean');
+  // Reuse success is evidence, so it needs an authenticated (non-agent) host caller and a real recorded outcome.
+  const resolvedCaller = requireCaller(caller);
+  if (resolvedCaller.isSubagent === true || typeof resolvedCaller.agentId === 'string' || resolvedCaller.userId === 'agent' || resolvedCaller.userId === 'model') {
+    throw new MemoryError('MEMORY_POLICY_ENGINE_ONLY', 'an agent/model caller cannot self-report skill reuse evidence');
+  }
+  const outcomeRefInput = typeof rawInput.outcomeRef === 'string' ? rawInput.outcomeRef.trim() : '';
+  const taskIdInput = typeof rawInput.taskId === 'string' ? rawInput.taskId.trim() : '';
+  if (outcomeRefInput.length === 0 || taskIdInput.length === 0) {
+    throw new MemoryError('MEMORY_INVALID_INPUT', 'skill reuse requires an outcomeRef bound to a recorded task outcome and its taskId');
+  }
+  {
+    const db = getLedgerDatabase(host.requireLedger());
+    let outcome: { readonly id?: string; readonly task_id?: string | null; readonly outcome_class?: string | null } | undefined;
+    try { outcome = db.prepare('SELECT id, task_id, outcome_class FROM task_outcomes WHERE id = ?').get(outcomeRefInput) as typeof outcome; } catch { outcome = undefined; }
+    if (outcome?.id === undefined) throw new MemoryError('MEMORY_EVIDENCE_REQUIRED', 'skill reuse requires an existing recorded task outcome');
+    if ((outcome.task_id ?? '') !== taskIdInput) throw new MemoryError('MEMORY_SCOPE_INVALID', 'the recorded outcome belongs to a different task');
+    if (rawInput.succeeded === true && (outcome.outcome_class === 'failed' || outcome.outcome_class === 'cancelled' || outcome.outcome_class === 'timeout' || outcome.outcome_class === 'corrected')) {
+      throw new MemoryError('MEMORY_INVALID_INPUT', 'a failed/cancelled/corrected outcome cannot be reported as a successful reuse');
+    }
+    const hostRole = resolvedCaller.userId === 'owner' || resolvedCaller.userId === 'host' || resolvedCaller.userId === 'admin';
+    if (!hostRole && resolvedCaller.taskId !== taskIdInput) throw new MemoryError('MEMORY_SCOPE_FORBIDDEN', 'caller cannot record reuse for another task');
+  }
   const ledger = host.requireLedger();
   const found = memorySkillRecordByAccessor(ledger, rawInput.skillId);
   if (found === undefined) throw new MemoryError('MEMORY_NOT_FOUND', 'memory skill not found');
@@ -599,26 +620,9 @@ export function recordMemorySkillReuse(host: MemoryServiceHost, rawInput: Memory
   const rule = readRuleRecord(host, trust.rule_logical_id);
   if (refreshedRow === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory skill could not be read back');
   void now;
-  // Skill surface receipt: an actually rendered/invoked model-invocable skill writes recall_events
-  // with the linked rule logicalId + real versionId so exposure can later be attributed and credited.
-  let recallEventId: string | undefined;
-  if (rule !== undefined && refreshedRow.disable_model_invocation !== 1) {
-    try {
-      const text = String(rule.claim ?? '');
-      const receipt = recordRecallReceipt(host, {
-        surface: 'skill',
-        taskId: typeof rawInput.taskId === 'string' && rawInput.taskId.trim().length > 0 ? rawInput.taskId.trim() : null,
-        sessionId: null, turn: null, query: 'skill:' + found.row.id,
-        injected: [{
-          logicalId: rule.logicalId, versionId: rule.versionId, recordKind: 'rule', rank: 1, score: null,
-          tokens: Math.ceil(text.length / 4), region: 'skill', renderedChars: text.length,
-        }],
-        renderedChars: text.length, budgetChars: null, scope: rule.scope,
-      });
-      recallEventId = receipt.recallEventId;
-    } catch { /* receipts are instrumentation and must not fail skill reuse evidence */ }
-  }
-  return { skill: memorySkillRecord(ledger, refreshedRow), ...(rule === undefined ? {} : { rule }), evidence: result.evidence, decision: result.decision, ...(recallEventId === undefined ? {} : { recallEventId }) };
+  // Skill-surface receipts are written only by the actual skill provider render/load path (skills.ts onRendered),
+  // never inferred from a reuse evidence write.
+  return { skill: memorySkillRecord(ledger, refreshedRow), ...(rule === undefined ? {} : { rule }), evidence: result.evidence, decision: result.decision };
 }
 
 function downgradeSkill(host: MemoryServiceHost, row: SkillRow, trust: SkillTrustRow, lifecycle: 'suspended' | 'revoked', reason: string, now: string): boolean {

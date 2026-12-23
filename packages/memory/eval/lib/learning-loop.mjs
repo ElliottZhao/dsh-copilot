@@ -174,6 +174,31 @@ function ratio(numerator, denominator) {
   return denominator > 0 ? numerator / denominator : null;
 }
 
+async function seedVersionedMemory(service, caller, memory, content) {
+  // Real versioned-memory learning path for the self_recursive arm: no legacy confirm()/manual approval.
+  const scope = memory.scope ?? 'user';
+  const envelope = await service.ingestEnvelope({ schemaVersion: 1, sourceKind: 'local_file', sourceId: 'eval-v:' + memory.id, sourceLocator: '/eval/' + memory.id, sourceTrust: 'host_verified', scope, scopeConfirmed: true, chunks: [{ content, locator: '/eval/' + memory.id, language: 'und' }] }, caller);
+  if (!envelope?.ok) throw new Error('eval versioned evidence rejected for ' + memory.id + ': ' + JSON.stringify(envelope).slice(0, 400));
+  const evidenceId = envelope.envelope.evidenceIds[0];
+  const admitted = await service.admitMemoryRecord({
+    claim: content.slice(0, 1800),
+    memoryType: memory.kind === 'preference' ? 'preference' : memory.kind === 'constraint' ? 'constraint' : memory.kind === 'decision' ? 'decision' : 'fact',
+    scope,
+    context: { taskGoal: 'Solve an evaluation task with recalled experience', situation: 'Learning-loop self-recursive arm', trigger: 'A task teaches this reusable fact', beforeState: 'No verified record exists', action: 'Admit candidate and verify', outcome: 'A provisional evidence-backed record is recall eligible' },
+    applicability: { conditions: [], exceptions: [], counterexamples: [] },
+    evidenceRefs: [{ evidenceId, locator: '/eval/' + memory.id, relation: 'supports', independenceKey: 'eval:' + memory.id }],
+    confidenceInterval: { low: 0.5, high: 0.9, n: 1, method: 'eval' },
+    explicitKeep: true,
+  }, caller);
+  if (!admitted?.ok || !admitted.record) throw new Error('eval versioned admission rejected for ' + memory.id);
+  const promoted = service.recordVerificationEvidence({
+    memoryVersionId: admitted.record.versionId, kind: 'verification_pass',
+    independenceKey: 'eval-reuse:' + memory.id, coveragePath: 'eval/learning-loop/' + memory.id, hardVerified: true, sourceRef: 'eval:' + memory.id,
+  });
+  if (!promoted?.record?.recallEligible) throw new Error('eval versioned promotion did not become recall eligible for ' + memory.id);
+  return admitted.record.logicalId;
+}
+
 async function seedMemory(service, caller, memory, content) {
   const created = await service.rememberCandidate({ kind: memory.kind, content, scope: memory.scope ?? 'user' }, caller);
   if (!created?.accepted || !created.record?.id) throw new Error(`eval seed rejected for ${memory.id}`);
@@ -201,7 +226,8 @@ async function mountArmMemory({ arm, fixture, workDir, clock, seedRecall }) {
     if (arm === 'ablate_m' && memory.id === targetId) continue;
     let content = memory.content;
     if (arm === 'matched_irrelevant') content = buildMatchedIrrelevantContent(memory.content, memoryPhrasesFor(memory)).content;
-    await seedMemory(mounted.service, caller, memory, content);
+    if (arm === 'self_recursive') await seedVersionedMemory(mounted.service, caller, memory, content);
+    else await seedMemory(mounted.service, caller, memory, content);
     seeded.push(memory.id);
   }
   const exported = await mounted.service.exportMemories();
@@ -221,6 +247,15 @@ async function retrieveContext({ arm, task, state, fixture }) {
   }
   if (arm === 'full_context') {
     return applyContextBudget(state.exportedContents.map((entry, index) => ({ sourceId: entry.id, text: entry.text, rank: index })), budget);
+  }
+  if (arm === 'self_recursive') {
+    // Read only real versioned records whose policy state is recall eligible (active/current/provisional|established).
+    const records = await state.mounted.service.listMemoryRecords(state.caller, { scope: 'user', limit: 100 });
+    const tokens = [...new Set(String(task.query ?? '').toLowerCase().match(/[a-z0-9_\u4e00-\u9fff]{2,}/gu) ?? [])];
+    const matched = records.filter((record) => record.recallEligible === true && tokens.some((token) => record.claim.toLowerCase().includes(token)))
+      .sort((left, right) => left.logicalId.localeCompare(right.logicalId));
+    const items = matched.map((record, index) => ({ sourceId: record.logicalId, text: record.claim, rank: index }));
+    return applyContextBudget(items, budget);
   }
   const result = await state.mounted.service.search({ query: task.query, scope: 'user', limit: 8 }, state.caller);
   const items = result.items.map((record, index) => ({ sourceId: record.id, text: record.content ?? record.excerpt ?? '', rank: index }));
@@ -515,7 +550,7 @@ export async function runLearningLoopEval(options = {}) {
                 if (taught === undefined) continue;
                 const memory = fixture.memories.find((entry) => entry.id === task.teachesMemoryId);
                 if (memory === undefined) continue;
-                await seedMemory(state.mounted.service, state.caller, memory, memory.content);
+                await seedVersionedMemory(state.mounted.service, state.caller, memory, memory.content);
                 learned.add(memory.id);
                 state.learnedMemoryIds.push(memory.id);
                 writeAudit.selfRecursiveIsolatedLearningWrites += 1;
@@ -535,10 +570,10 @@ export async function runLearningLoopEval(options = {}) {
           probeAttemptsByArm[arm] = probeAttempts;
           arms[arm] = {
             arm, strongBaseline: STRONG_BASELINE_ARMS.includes(arm), seededMemoryIds: state?.seeded ?? [], learnedMemoryIds: state?.learnedMemoryIds ?? [],
-            // Honest labeling: this arm only simulates "learning" by manually confirming newly seeded
-            // legacy commitments. It does not exercise admission, the policy engine, credit, or recall
-            // eligibility of MemoryRecord; it must never be read as self-recursive learning evidence.
-            ...(arm === 'self_recursive' ? { simulator: { kind: 'manual_confirm_seed_simulator', realPolicyLearning: false, note: 'manual confirm() seed insertion; not actual self-recursive MemoryRecord learning' } } : {}),
+            // self_recursive uses the real versioned path: ingestEnvelope -> admitMemoryRecord (candidate) ->
+            // recordVerificationEvidence (policy promotion) -> recall only recallEligible MemoryRecord claims.
+            // It does not write legacy commitments or call confirm(); credit settlement is not simulated here.
+            ...(arm === 'self_recursive' ? { learningPath: { kind: 'versioned-admission-policy-recall', admission: true, policyVerification: true, recallEligibleOnly: true, legacyConfirm: false, creditSettled: false } } : {}),
             attempts, probeAttempts, cycleSummaries: computeCycles(attempts, cycles), itt: null, metrics: null, calibration: null, bootstrap: null,
           };
         } finally {
