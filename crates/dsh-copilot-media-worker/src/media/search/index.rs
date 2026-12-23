@@ -2,7 +2,6 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::text::{media_search_docs_signature, search_index_tokens};
 use crate::media::error::{MediaError, MediaResult};
@@ -250,7 +249,3 @@ pub(super) fn search_fts_candidates(conn: &Connection, media_id: &str, match_exp
     Ok(rows.filter_map(std::result::Result::ok).flatten().filter(|id| !id.is_empty()).collect())
 }
 
-pub(super) fn text_sha256_hex(value: &str) -> String {
-    let digest = Sha256::digest(value.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}

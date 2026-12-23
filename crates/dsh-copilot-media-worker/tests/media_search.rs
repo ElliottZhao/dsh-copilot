@@ -234,7 +234,7 @@ fn search_index_is_derived_and_rebuilds_from_missing_corrupt_or_version_mismatch
 fn speaker_label_and_modality_filters_apply_before_ranking_and_report_their_own_coverage() {
     let env = setup();
     let ev1 = transcript(&env, 0, 1000, "Apollo 全文检索 alpha");
-    let ev2 = transcript(&env, 1000, 2000, "Apollo 全文检索 beta");
+    let _ev2 = transcript(&env, 1000, 2000, "Apollo 全文检索 beta");
     let label_ev = sound_label(&env, 2000, 3000, "Music");
     let conn = db(&env);
     insert_coverage(&conn, &env, "speech", 0, env.duration_ms, "local_speech_segments:fake:1");
