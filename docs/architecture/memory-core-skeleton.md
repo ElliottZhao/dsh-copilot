@@ -1,6 +1,6 @@
 # 记忆内核骨架：napi-rs `MemoryCore`（Issue #69）
 
-- 状态：已实现（expand–contract；旧 TypeScript 领域实现仍保留，默认 Cordis 插件尚未切换，#73 切换并删除）
+- 状态：已实现并完成 #73 宿主切换（默认 Cordis 插件走 napi-rs MemoryModule；旧 TypeScript 领域实现已删除）。未迁入 Rust 的领域能力与真实 DSH 验收缺口见 [memory-host-switch.md](memory-host-switch.md)。
 - 日期：2026-12-23
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)、[#68 契约基线](domain-contracts.md)
 - 范围：Rust napi-rs 原生模块、真实 SQLite 打开/迁移/完整性检查、`ingest → remember → recall` 垂直链路、TS `MemoryModule` napi 适配器与最小 Cordis 接线；不实现 #70–#72 的完整检索/治理/保留/可移植性规则。
@@ -129,6 +129,6 @@ ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/memor
 
 - **#70 检索**：当前 `recall` 是旧回退路径的本地扫描/评分；`commitment_fts`（旧库 FTS5 表）与 `sqlite-vec` 扩展尚未加载到 Rust 内核；`deep` 尚无重排端口，只返回显式降级。扩展点：替换 `crates/dsh-copilot-memory-core/src/recall.rs` 的查询实现，复用同一有界读线程池、取消检查点、DTO/黄金对照；在 `open` 加载 pinned `sqlite-vec` 并校验版本；通过 napi 宿主端口接入 embedding/rerank 结果只读入账。
 - **#71/#72 治理/保留/可移植性/维护/后台**：`govern`/`transfer`/`maintain` 现在显式 `UNSUPPORTED`；schema v10 表已完整迁移，后续把状态机、硬删除/保留审计、导出/导入、索引重建/VACUUM、outbox/后台队列与 LLM/技能端口回调接到写线程串行事务中；`remember proposal`/`turn` 的模型抽取只能作为候选输入，不能直接写 active。
-- **#73 宿主切换**：旧 TS 领域实现/旧 `copilotMemory` 仍存在，`copilotMemoryModule` 是独立新路径，尚未注册到旧工具、pre-step、技能发布或设置页；切换时把适配器接到真实 Cordis 生命周期/端口、映射回既有 `MemoryError` 码并删除旧实现。`NapiMemoryModule` 未实现 `MemoryAdministration`，留待设置页票补齐。
+- **#73 宿主切换（已完成，含缺口）**：默认 `packages/memory/src/index.ts` 打开唯一 napi `MemoryModule`，工具/pre-step/捕获/子代理任务经验/技能 outbox/设置 remote 均经新接口；`NapiMemoryAdministration` 在 `adapters/memory-admin.ts` 提供管理角色；旧 TS 领域文件、旧测试、旧 eval 与 SQLite 运行时依赖已删除。未迁入 Rust 的反思/世界模型/observations-pages/评测等能力、默认 MemoryModels 抽取编排、控制面与真实 DSH clean-profile 验收未完成，详见 [memory-host-switch.md](memory-host-switch.md)。
 - **确定性时钟/ID**：当前通过每次调用的 `runtimeJson` 批传 时间戳 + 预分配 ID；`Clock.monotonicNowMs` 尚未用于截止时间，截止时间使用系统 UTC 比较；真实宿主可提供不同 `Clock`/`Ids` 实现。若后续命令需要动态数量 ID，应扩展显式端口而不是在 TS 里计算业务数量。
 - **所有权边界**：`dsh-copilot-contracts` 仍无运行时依赖；新适配器不含 SQL/spawn/fetch，`architecture-boundaries.test.mjs` 扫描通过。原生 `.node` 与 `.lock` 不入库；构建 requires Rust toolchain/MSVC on Windows；napi-rs native panic/segfault 仍可能终止宿主（Rust 线程 panic 已捕获映射，但进程级段错误不可恢复）。旧侧 `better-sqlite3`/`sqlite-vec` 依赖仍在，待 #73 删除。

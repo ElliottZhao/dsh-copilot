@@ -46,17 +46,6 @@
     "build": "tsc -p tsconfig.json && node ./scripts/build-native.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm build && node --test",
-    "eval": "node eval/run.mjs",
-    "eval:run": "pnpm build && node eval/run.mjs",
-    "benchmark": "node eval/benchmark.mjs",
-    "benchmark:run": "pnpm build && node eval/benchmark.mjs",
-    "benchmark:storage": "pnpm build && node eval/benchmark-storage.mjs",
-    "benchmark:real": "node eval/benchmark-real.mjs",
-    "eval:real": "node eval/real-dsh.mjs",
-    "verify:dll": "pnpm build && node eval/verify-dll-lifecycle.mjs",
-    "eval:learning-loop": "pnpm build && node eval/learning-loop.mjs",
-    "eval:growth-gate": "pnpm build && node eval/growth-gate.mjs",
-    "eval:capability-matrix": "node eval/capability-matrix.mjs",
     "build:native": "node ./scripts/build-native.mjs"
   },
   "devDependencies": {

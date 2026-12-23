@@ -109,7 +109,7 @@ TS 端口在 `packages/contracts/src/ports.ts`，Rust 对应在 `crates/dsh-copi
 
 边界语义：宿主适配器只做翻译、身份/来源生成、schema/渲染、端口实现与错误映射；不得判断“是否该抽取/已授权/预算耗尽”，不得写业务 SQL 或实现领域状态机。媒体 worker 仍需被插件实例拥有和回收，但进程监督/传输属于**独立命名的基础设施运行时模块**，不应藏进业务 adapter 区以绕过本测试；该模块后续须有自己的故障注入与越界测试，且绝不能承载业务 SQL。ADR-0015 的目标仍是 Rust 核心独占 SQLite 与业务状态机。
 
-当前旧 TypeScript 实现是迁移输入，尚未完成替换；本票没有删除旧实现、没有添加生产回退开关、也没有伪装 #69+ 迁移完成。
+当前（#73 之后）memory 旧 TypeScript 领域实现已删除并由 Rust napi 内核 + 薄适配器取代；media 旧 TS 实现仍由 #78 迁移，本测试只继续校验 MediaService 映射。memory 的删除范围、缺口与风险见 [memory-host-switch.md](memory-host-switch.md)。
 
 ## 6. 契约测试与后续票如何接入
 
