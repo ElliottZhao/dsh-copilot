@@ -3,4 +3,5 @@
 pub mod core;
 pub mod error;
 pub mod manifest;
+pub mod memory;
 pub mod version;

@@ -3,6 +3,7 @@ use dsh_copilot_contracts::core::{
 };
 use dsh_copilot_contracts::error::{DomainErrorInfo, default_retryable};
 use dsh_copilot_contracts::manifest::contract_manifest;
+use dsh_copilot_contracts::memory::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -53,6 +54,42 @@ fn rust_core_dtos_match_golden_samples() {
     let _: DomainErrorInfo = assert_sample("DomainErrorInfo");
     let _: TimeRange = assert_sample("TimeRange");
     let _: ArtifactRef = assert_sample("ArtifactRef");
+}
+
+#[test]
+fn rust_memory_dtos_match_golden_samples() {
+    let _: MemoryEnvelopeBlockInput = assert_sample("MemoryEnvelopeBlockInput");
+    let _: MemoryEnvelopeInput = assert_sample("MemoryEnvelopeInput");
+    let _: MemoryIngestResult = assert_sample("MemoryIngestResult");
+    let _: MemoryRecordFlags = assert_sample("MemoryRecordFlags");
+    let _: MemoryRecord = assert_sample("MemoryRecord");
+    let _: MemoryRecallRequest = assert_sample("MemoryRecallRequest");
+    let _: MemoryRecallBudget = assert_sample("MemoryRecallBudget");
+    let _: MemoryRecallResult = assert_sample("MemoryRecallResult");
+    let _: RememberInput = assert_sample("RememberInput");
+    let _: MemoryRememberResult = assert_sample("MemoryRememberResult");
+    let _: MemoryGovernResult = assert_sample("MemoryGovernResult");
+    let _: MemoryTransferDocument = assert_sample("MemoryTransferDocument");
+    let _: MemoryTransferCopy = assert_sample("MemoryTransferCopy");
+    let _: MemoryImportSummary = assert_sample("MemoryImportSummary");
+    let _: MemoryTransferResult = assert_sample("MemoryTransferResult");
+    let _: MemoryMaintainRequest = assert_sample("MemoryMaintainRequest");
+    let _: MemoryModuleStatus = assert_sample("MemoryModuleStatus");
+    let _: MemoryRetentionSummary = assert_sample("MemoryRetentionSummary");
+    let _: MemoryStorageMaintenanceSummary = assert_sample("MemoryStorageMaintenanceSummary");
+    let _: MemoryIndexReport = assert_sample("MemoryIndexReport");
+    let _: MemoryMaintainResult = assert_sample("MemoryMaintainResult");
+    let _: MemoryAdminQueryRequest = assert_sample("MemoryAdminQueryRequest");
+    let _: MemoryAdminQueryResult = assert_sample("MemoryAdminQueryResult");
+    let _: MemoryAdminReviewRequest = assert_sample("MemoryAdminReviewRequest");
+    let _: MemorySkillAdminRequest = assert_sample("MemorySkillAdminRequest");
+    let _: MemorySkillSummary = assert_sample("MemorySkillSummary");
+    let _: MemorySkillAdminResult = assert_sample("MemorySkillAdminResult");
+    let _: MemoryControlState = assert_sample("MemoryControlState");
+    let _: MemoryControlAdminRequest = assert_sample("MemoryControlAdminRequest");
+    let _: MemoryControlAdminResult = assert_sample("MemoryControlAdminResult");
+    let _: MemoryAuditAdminRequest = assert_sample("MemoryAuditAdminRequest");
+    let _: MemoryAuditAdminResult = assert_sample("MemoryAuditAdminResult");
 }
 
 #[test]

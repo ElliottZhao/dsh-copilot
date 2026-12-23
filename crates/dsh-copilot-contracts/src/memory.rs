@@ -1,0 +1,603 @@
+//! Host-agnostic memory use cases, administration, and wire DTOs.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::core::{CallCtx, ScopeRef};
+use crate::error::DomainErrorInfo;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryKind {
+    Fact,
+    Decision,
+    Preference,
+    Constraint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryStatus {
+    Candidate,
+    Active,
+    Disputed,
+    Superseded,
+    Retracted,
+    Archived,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemorySensitivity {
+    Normal,
+    Private,
+    Secret,
+}
+
+pub type MemoryScope = ScopeRef;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryEnvelopeBlockInput {
+    pub ordinal: u32,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryEnvelopeInput {
+    pub source_kind: String,
+    pub source_id: String,
+    pub source_locator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<MemorySensitivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
+    pub blocks: Vec<MemoryEnvelopeBlockInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum MemoryIngestRequest {
+    Envelope { envelope: MemoryEnvelopeInput },
+    Turn { session_id: String, turn: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryIngestResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_id: Option<String>,
+    pub evidence_ids: Vec<String>,
+    pub reused: bool,
+    pub accepted_blocks: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRecordFlags {
+    pub candidate: bool,
+    pub disputed: bool,
+    pub stale: bool,
+    pub expired: bool,
+    pub not_yet_valid: bool,
+    pub historical: bool,
+    pub user_confirmed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRecord {
+    pub id: String,
+    pub kind: MemoryKind,
+    pub status: MemoryStatus,
+    pub content: String,
+    pub excerpt: String,
+    pub scope: ScopeRef,
+    pub source_trust: String,
+    pub sensitivity: MemorySensitivity,
+    pub evidence_ids: Vec<String>,
+    pub asserted_at: String,
+    pub recorded_at: String,
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<String>,
+    pub policy_version: String,
+    pub actionable: bool,
+    pub pinned: bool,
+    pub flags: MemoryRecordFlags,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRecallRequest {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<ScopeRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<MemoryKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statuses: Option<Vec<MemoryStatus>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deep: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRecallBudget {
+    pub max_chars: u32,
+    pub max_tokens: u32,
+    pub used_chars: u32,
+    pub used_tokens: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRecallResult {
+    pub items: Vec<MemoryRecord>,
+    pub total: u32,
+    pub truncated: bool,
+    pub notice: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<MemoryRecallBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reranked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degraded: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RememberInput {
+    pub content: String,
+    pub kind: MemoryKind,
+    pub scope: ScopeRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryProposalInput {
+    pub content: String,
+    pub kind: MemoryKind,
+    pub scope: ScopeRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_auto_activate: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum MemoryRememberRequest {
+    Candidate { input: RememberInput },
+    Proposal { input: MemoryProposalInput },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRememberResult {
+    pub accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<MemoryRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::error::DomainErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum MemoryGovernRequest {
+    Review {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scopes: Option<Vec<ScopeRef>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        statuses: Option<Vec<MemoryStatus>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    Get { id: String },
+    Confirm { id: String, reason: String },
+    Reject { id: String, reason: String },
+    Retract { id: String, reason: String },
+    Archive { id: String, reason: String },
+    Correct { id: String, content: String, reason: String },
+    Forget {
+        id: String,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<MemoryForgetTarget>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryForgetTarget {
+    Commitment,
+    Record,
+    Envelope,
+    TaskData,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryGovernResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<MemoryRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub records: Option<Vec<MemoryRecord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::error::DomainErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryTransferDocument {
+    pub format: String,
+    pub format_version: u32,
+    pub exported_at: String,
+    pub includes_secrets: bool,
+    pub data: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum MemoryTransferRequest {
+    Export,
+    Import { document: MemoryTransferDocument },
+    CreateExport,
+    CreateBackup,
+    ListCopies,
+    GetCopy { id: String },
+    DeleteCopy { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryTransferCopy {
+    pub id: String,
+    pub kind: MemoryTransferCopyKind,
+    pub created_at: String,
+    pub schema_version: u32,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryTransferCopyKind {
+    Export,
+    Backup,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryImportSummary {
+    pub commitments: u32,
+    pub evidence: u32,
+    pub revisions: u32,
+    pub memory_records: u32,
+    pub skills: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryTransferResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<MemoryTransferDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<MemoryTransferCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Vec<MemoryTransferCopy>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<MemoryImportSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::error::DomainErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryMaintainAction {
+    Retention,
+    RebuildIndex,
+    VerifyIndex,
+    Storage,
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMaintainRequest {
+    pub action: MemoryMaintainAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleStatus {
+    pub open: bool,
+    pub schema_version: u32,
+    pub degraded: Vec<String>,
+    pub record_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryRetentionSummary {
+    pub ran_at: String,
+    pub expired_candidates: u32,
+    pub expired_evidence: u32,
+    pub expired_envelopes: u32,
+    pub expired_records: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryStorageMaintenanceSummary {
+    pub compacted: bool,
+    pub busy: bool,
+    pub database_bytes_before: u64,
+    pub database_bytes_after: u64,
+    pub wal_bytes_before: u64,
+    pub wal_bytes_after: u64,
+    pub duration_ms: u64,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryIndexReport {
+    pub ok: bool,
+    pub expected: u64,
+    pub indexed: u64,
+    pub missing: u64,
+    pub repaired: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMaintainResult {
+    pub action: MemoryMaintainAction,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<MemoryModuleStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention: Option<MemoryRetentionSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<MemoryStorageMaintenanceSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<MemoryIndexReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryAdminQueryRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<ScopeRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_queue: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_history: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryAdminQueryResult {
+    pub records: Vec<MemoryRecord>,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryAdminReviewAction {
+    Confirm,
+    Reject,
+    Correct,
+    Retract,
+    Forget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryAdminReviewRequest {
+    pub action: MemoryAdminReviewAction,
+    pub id: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemorySkillAdminAction {
+    List,
+    Get,
+    Draft,
+    Confirm,
+    Update,
+    Reject,
+    Retract,
+    Revoke,
+    Rollback,
+    SetModelInvocable,
+    Audit,
+    Forget,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySkillAdminRequest {
+    pub action: MemorySkillAdminAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_or_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySkillSummary {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub scope: ScopeRef,
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_tier: Option<String>,
+    pub model_invocable: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySkillAdminResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<MemorySkillSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<MemorySkillSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::error::DomainErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryControlState {
+    pub paused_kinds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryControlAdminRequest {
+    pub action: MemoryControlAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryControlAction {
+    Get,
+    Apply,
+    Audit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryControlAdminResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<MemoryControlState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryAuditKind {
+    Deletion,
+    Revision,
+    Policy,
+    Control,
+    Skill,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryAuditAdminRequest {
+    pub kind: MemoryAuditKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryAuditAdminResult {
+    pub entries: Vec<Value>,
+}
+
+/// Common model/tool role. It is deliberately a set of use-case methods, not execute(command).
+#[allow(async_fn_in_trait)]
+pub trait MemoryModule {
+    async fn ingest(&self, input: MemoryIngestRequest, ctx: CallCtx) -> Result<MemoryIngestResult, DomainErrorInfo>;
+    async fn recall(&self, input: MemoryRecallRequest, ctx: CallCtx) -> Result<MemoryRecallResult, DomainErrorInfo>;
+    async fn remember(&self, input: MemoryRememberRequest, ctx: CallCtx) -> Result<MemoryRememberResult, DomainErrorInfo>;
+    async fn govern(&self, input: MemoryGovernRequest, ctx: CallCtx) -> Result<MemoryGovernResult, DomainErrorInfo>;
+    async fn transfer(&self, input: MemoryTransferRequest, ctx: CallCtx) -> Result<MemoryTransferResult, DomainErrorInfo>;
+    async fn maintain(&self, input: MemoryMaintainRequest, ctx: CallCtx) -> Result<MemoryMaintainResult, DomainErrorInfo>;
+}
+
+/// Settings/host-only administration role; never exposed to model tools.
+#[allow(async_fn_in_trait)]
+pub trait MemoryAdministration {
+    async fn status(&self, ctx: CallCtx) -> Result<MemoryModuleStatus, DomainErrorInfo>;
+    async fn query(&self, input: MemoryAdminQueryRequest, ctx: CallCtx) -> Result<MemoryAdminQueryResult, DomainErrorInfo>;
+    async fn review(&self, input: MemoryAdminReviewRequest, ctx: CallCtx) -> Result<MemoryGovernResult, DomainErrorInfo>;
+    async fn manage_skills(&self, input: MemorySkillAdminRequest, ctx: CallCtx) -> Result<MemorySkillAdminResult, DomainErrorInfo>;
+    async fn manage_control(&self, input: MemoryControlAdminRequest, ctx: CallCtx) -> Result<MemoryControlAdminResult, DomainErrorInfo>;
+    async fn inspect_audit(&self, input: MemoryAuditAdminRequest, ctx: CallCtx) -> Result<MemoryAuditAdminResult, DomainErrorInfo>;
+}

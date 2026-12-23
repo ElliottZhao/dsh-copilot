@@ -8,10 +8,14 @@ const files = readdirSync(srcDir).filter((name) => name.endsWith('.ts'));
 
 function propertyNames(source, name) {
   const marker = 'export interface ' + name;
-  const start = source.indexOf(marker);
+  let start = source.indexOf(marker);
+  while (start >= 0) {
+    const afterName = start + marker.length;
+    if (afterName >= source.length || !/[A-Za-z0-9_$]/.test(source[afterName])) break;
+    start = source.indexOf(marker, start + marker.length);
+  }
   if (start < 0) return undefined;
   const afterName = start + marker.length;
-  if (afterName < source.length && /[A-Za-z0-9_$]/.test(source[afterName])) return undefined;
   const open = source.indexOf('{', afterName);
   if (open < 0) return undefined;
   let depth = 0;
