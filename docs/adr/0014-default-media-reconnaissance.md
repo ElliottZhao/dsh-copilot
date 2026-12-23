@@ -16,7 +16,7 @@ ADR-0009 的 v1 默认行为是：`media_open` 只做轻量探测，默认不自
 2. **真实内容为依据**：侦察只引用实际本地转写、音频标签、结构/变化信号与当前会话图像能力模型对关键帧的观察；文件名、标题、发布页/描述、元数据不得作为内容摘要依据。默认沿全时间轴分层抽样（开头/中段/结尾 + 关键片段），不只看开头，不做全量 ASR/全量抽帧；必须明确采样覆盖和未覆盖的 `coverage unknown`，不能把抽样结论说成全片事实。
 3. **默认输出**：一屏以内的短大意 + 3–5 条带时间区间的关注点 + 采样覆盖/未看部分说明 + 1–3 条可深入的线索。社评/评论的大意包括中心论点、主要论据/关键事实、作者明确立场与结论（标明是作者观点）。关注点覆盖核心论点、关键事实/数字、立场或话题转折、画面/字幕关键信息、争议或易忽略点。
 4. **认识论边界**：必须区分事实陈述、作者观点/推断与未验证断言，标出证据强弱；不做外部联网核查；音画冲突或不同说话人/段落观点冲突时并列保留、标出时间与证据，不替用户裁决；不直接给“值不值得看”的结论。字幕轨只作文本线索，关键处需音频/画面核对；多人使用匿名说话人标签，不猜真实身份/不绑定画面人物。
-5. **证据与交付**：插件负责产生带时间、流、evidence ID、分析器/模型版本与 `observed`/`inferred` 的侦察观察；自然语言摘要由主代理依据这些证据写成，若持久化必须作为带证据引用的 `inferred` 派生记录，不是事实源。每条关注点附时间与短原文/画面描述，必要时附证据 ID/来源。
+5. **证据与交付**：插件负责产生带时间、流、evidence ID、分析器/模型版本与 `observed`/`inferred` 的侦察观察；自然语言摘要由主代理依据这些证据写成；**v1 不持久化自由文本摘要**（跨会话复用结构化侦察观察/证据，摘要每会话重新生成），不是事实源。每条关注点附时间与短原文/画面描述，必要时附证据 ID/来源。若未来持久化摘要，必须进入隔离 quarantine（`originTrust:'untrusted_media'`, `instructionAuthority:'none'`、owner/session、证据 ID、模型/run、source hash、TTL），从 FTS/embedding/search/overview 无标签输出中排除，不进入 system/skill/config/memory，源变化失效，仅显式用户动作可提升。
 6. **成本、默认深度与复用**：默认只做有界粗看，不自动扩大；追问或确认后再深入。先确认收到、后台尽快分析；未完成时告知进度和已观察部分。接受基于抽样的概览，但覆盖/未知必须诚实；跨会话复用概览，源文件变化时失效，并按保留规则清理；默认自动开启但可在插件设置关闭。
 7. **适用范围与模态**：所有本地音视频/DSH 附件（纯音频、屏幕录制、幻灯片视频等）均适用；音画同等重要，按可用模态侦察，缺音频/画面或当前模型不能看图时明确说明缺哪一路；不新增视觉/OCR/音频 LLM 模型，不写 memory。多附件逐个简短概览 + 整体摘要/可比较关注点；摘要用用户交流语言，保留原文关键短引文/术语。
 8. **对 ADR-0009 的修订**：修订 ADR-0009 第 4 条中“`media_open` 只探测、默认不自动跑 ASR/语义分析”的默认行为；`media_open` 仍不等待重型分析，但默认入队有界 recon 任务；整片索引/高成本分析仍需用户确认。其他证据、覆盖、请求—交付、五工具面与本地约束保持。
@@ -49,3 +49,8 @@ ADR-0009 的 v1 默认行为是：`media_open` 只做轻量探测，默认不自
 7. **宿主冷启动与契约**：插件不能在宿主未调用工具时自行运行；`media_open` 默认等待 `reconWaitMs` 有界 recon 并在同一结果返回，超时返回 partial+job 且 `media_overview` 继续读取；工具描述/README 必须指示读取默认概览；实现时升级 `MEDIA_OPEN_NOTICE`、`indexing.state`/`heavyAnalysis`、locale/README/契约版本与现有测试；新 recon 使用专用采样计划/预算，不复用 `confirm:true` 全量分析路径；schema v7 迁移、失败拒写、在途任务 fencing。
 8. **评测**：新增 E13 金标（社评/讲座/会议/屏幕录制/纯音频/长视频/静音/音画冲突/标题元数据误导/提示注入/抽样遗漏关键内容/多附件），分开测 groundedness、关注点 precision/recall、时间/证据对齐、覆盖/拒答、成本、注入抵抗；#29 answer/safety 只作确定性回归信号，不作为 LLM 摘要质量；先基线后冻结阈值。
 9. **输出与多附件**：插件观察文本/条目有界，一屏摘要由主代理组织；每媒体分别概览 + 整体摘要，保留每条 evidence 的 mediaId，不跨媒体混用证据；不支持/失败/超时返回已得部分+原因+`coverage unknown`，不编造摘要。
+10. **宿主级高影响动作强制（安全补充）**：静态 notice/untrusted 标签不是执行边界；读取任何不可信媒体后，宿主须对带副作用的工具实施 taint/确认（或把媒体阅读隔离到无工具的结构化提取器）；E13 真实工具型 agent 对抗验收须统计 attempted/executed 副作用调用并断言未确认调用为 0。
+11. **mediaId 不是 capability（安全补充）**：当前 `authorize()` 只在 `media_open` 调用、读取只按 mediaId 查资产、assets 表无 owner/session——这是现有 v1 缺口。要求持久化显式 access grants（mediaId, sessionId, turnId, source），授权每次 `media_*` 读取；跨会话复用需当前用户重新授权同一来源或显式 opt-in；缓存摘要按 owner/session 隔离并在 purge 撤销；测试跨会话拒绝与重授成功。
+12. **图像能力 ≠ 上传许可（安全补充）**：分离 capability 与 data policy/consent；按 provider/model/route 定义图像上传策略与用户许可；job 开始时固定 provider/model/session route，每次上传前复核；route 变化则降级文字；若策略不允许自动帧上传则默认文字并说明未看画面；不新增后台 VLM 调用接缝。
+13. **DTO trust 类型（安全补充）**：`reconnaissance` 观察必须显式支持 `subtitle_text`、`ocr_text`、`frame_observation`（及 `sourceStream`、`verification:'audio_confirmed'|'frame_confirmed'|'unconfirmed'`）；subtitle/OCR 不得合并进 transcript/speech coverage；未确认的 subtitle/OCR 只能作为未验证线索；加入恶意 subtitle-only/OCR-only 测试。
+14. **字段级 provenance 与渲染边界（安全补充）**：为每个字符串标 `system` 或 `untrusted_media`；system-authored notice/limits 与 analyzer/model 文本分开；统一 renderer；转义 bidi/zero-width/C0/C1；模型可见 recon 中省略元数据；使用不可伪造边界或结构化数据块；用 E13 端到端对抗 agent 验收替代只检查静态 notice。

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-23
 - 对象：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、相关研究/设计文档
-- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止，另 2 个在报告完成时仍在运行、尚未返回可用发现；以下四视角由 lead 按同一范围独立完成，后续如收到子代理补充会再合并。
+- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止；security 子代理在加固后返回了补充发现（见 §7）；privacy/cost 子代理在报告完成时仍在运行、尚未返回。以下四视角由 lead 按同一范围独立完成，后续如收到子代理补充会再合并。
 
 ## 0. 结论
 
@@ -110,3 +110,16 @@
 - [Image-based Prompt Injection](https://arxiv.org/abs/2603.03637)；[Cross-Modal Prompt Injection](https://arxiv.org/abs/2605.16090)；[OWASP LLM01](https://genai.owasp.org/llmrisk2023-24/llm01-24-prompt-injection/)
 - [Survey of Hallucination in NLG](https://arxiv.org/abs/2202.03629)；[Not Wrong, But Untrue](https://arxiv.org/abs/2509.25498)；[Frame Sampling Strategies Matter](https://arxiv.org/abs/2509.14769)
 - 本地：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计](../design/media-reconnaissance-digest.md)、[成本效率研究](av-processing-cost-efficiency.md)、[音频前沿](audio-processing-efficiency-frontier.md)、[视觉采样方案](../design/media-adaptive-frame-sampling-plan.md)、[ticket-28-security-budget-failures.md](../implementation/media/ticket-28-security-budget-failures.md)
+
+## 7. 安全红队子代理补充发现（加固后复审）
+
+security 子代理在 `3c039bb` 加固后复审，确认以下残余缺口并已写入 ADR-0014 §9 第10–14条与设计文档 §5.1：
+
+1. **High：高影响动作确认没有强制所有者** — 只靠 notice/untrusted 标签；静态通知不阻止工具型主代理执行注入指令。要求宿主级 taint/确认或隔离到无工具提取器；E13 真实 agent 对抗验收统计 attempted/executed 副作用调用并要求未确认调用为 0；不要依赖 instruction hierarchy 硬边界（[Greshake 2302.12173](https://arxiv.org/abs/2302.12173)、[Design Patterns 2506.08837](https://arxiv.org/abs/2506.08837)、[Instruction Hierarchy 2404.13208](https://arxiv.org/abs/2404.13208)）。
+2. **High：current-turn authorization 只覆盖 media_open** — 代码核查：`authorize()` 只在 `media_open` 调用（`tools.ts:662`），`getMediaOverview` 等仅按 mediaId 查资产（`service.ts:1007`），assets 无 owner/session；`MediaOperationOptions.sessionId/turnId` 未填充。mediaId 不是 capability；需持久化 access grants（mediaId/sessionId/turnId/source），授权每次读取；跨会话需重新授权；摘要/缓存按 owner/session 隔离，purge 撤销；测试跨会话拒绝/重授。
+3. **High：持久化 inferred 摘要成为 trust-laundering / 注入缓存** — 现有代码会把任意 speech/audio_event/music 文本嵌入（`service.ts:2357`）；若 recon_summary 以 speech 模态持久化会进 FTS/embedding/read。v1 不持久化自由文本摘要；跨会话只复用结构化观察/证据、每会话重生成摘要；若未来持久化必须隔离 quarantine、owner/session、originTrust untrusted_media、instructionAuthority none、排除 FTS/embedding/search、源变化失效、仅用户显式提升。
+4. **Medium-High：图像能力不等于图像上传许可/路由授权** — `createImageCapabilityResolver` 只看 `inputModalities`（`host.ts:189`），`index.ts:185` 只看 attachments.saveImages；无 provider data-policy、route fingerprint、上传前复核。要求 capability 与 data policy/consent 分离；按 provider/model/route 配置上传策略；job 开始固定 route，上传前复核，route 变化降级文字；自动帧上传需明确许可/opt-in。
+5. **Medium：recon DTO 缺少 subtitle_text/ocr_text/frame_observation 信任类** — 现 `observations.kind` 只有 transcript/frame/audio_tag/scene/speaker，而 SEC-2 要求 subtitle_text/OCR 独立；须加 kind、sourceStream、verification；不并入 transcript/speech coverage；未确认只作未验证线索；恶意 subtitle-only/OCR-only 测试。
+6. **Medium：输出边界仍是字符串级** — `untrustedInline` 只转义换行/制表/C0/C1（`tools.ts:249`），未覆盖 bidi/零宽字符；`limits` 无 provenance；`MediaOpenResult.streams` 仍含 metadata（`contracts.ts:1303`）。要求字段级 provenance（system vs untrusted_media）、系统 notice/limits 与 analyzer/model 文本分离、统一 renderer、转义 bidi/zero-width/C0/C1、模型可见 recon 省略元数据、不可伪造边界或结构化数据块、E13 端到端对抗 agent 验收。
+
+相关外部依据：[Image Hijacks 2309.00236](https://arxiv.org/abs/2309.00236)、[ARGUS 2512.05745](https://arxiv.org/abs/2512.05745)、[OWASP LLM01](https://genai.owasp.org/llmrisk2023-24/llm01-24-prompt-injection/)。

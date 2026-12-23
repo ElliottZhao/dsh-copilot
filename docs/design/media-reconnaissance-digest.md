@@ -87,12 +87,14 @@ reconnaissance: {
   sampled: { audioWindows: MediaInterval[]; frameTimesMs: number[]; sampledAudioMs: number; totalDurationMs: number },
   coverageUnknown: boolean,
   observations: Array<{
-    kind: 'transcript' | 'frame' | 'audio_tag' | 'scene' | 'speaker';
+    kind: 'transcript' | 'frame' | 'frame_observation' | 'subtitle_text' | 'ocr_text' | 'audio_tag' | 'scene' | 'speaker';
     streamId: string;
     interval: MediaInterval;
     evidenceIds: string[];
     text?: string;        // 逐字转写/标签/短观察；不是模型总结
     basis: 'observed' | 'inferred';
+    sourceStream?: string;
+    verification?: 'audio_confirmed' | 'frame_confirmed' | 'unconfirmed';
     analyzerId?: string; analyzerVersion?: string; model?: string; runId?: string;
   }>,
   limits: string[];       // 采样覆盖率/未验证/失败/能力不足说明
@@ -101,7 +103,7 @@ reconnaissance: {
 ```
 
 - `reconnaissance` 的原始观察来自现有 transcript/frame/audio_tag/scene evidence；每条都必须有 evidenceId 与时间；`basis` 区分观察/推断。
-- 若后续把主代理的短摘要持久化：单独存为 `recon_summary`/`visual_observation` 的 `basis:'inferred'` 派生记录，含模型/版本/runId、输入 evidenceIds、生成时间；可被新观察补充但不覆盖旧证据；不能作为唯一事实源。
+- **v1 不持久化自由文本摘要**：跨会话复用结构化侦察观察/证据，摘要每会话由主代理依据证据重新生成。若未来持久化摘要：必须进入隔离 quarantine 表（`originTrust:'untrusted_media'`, `instructionAuthority:'none'`、owner/session、输入 evidenceIds、模型/run、source hash、TTL），从 FTS/embedding/search/overview 无标签输出中排除，不进入 system/skill/config/memory，源变化失效，仅显式用户动作可提升；不能作为事实源。
 - 插件返回的 `reconnaissance` 可以附带**抽取式线索**（如重复关键词/主题候选/时间分布），但不得伪装为语义结论；自然语言大意由主代理依据观察与 evidence ID 写，或在评测后作为 inferred 派生记录保存。
 
 ### 4.2 覆盖与诚实性
@@ -131,6 +133,11 @@ reconnaissance: {
 - **宿主冷启动与契约（SYS-1/2/3）**：插件不能在宿主未调用工具时自行运行；`media_open` 默认等待 `reconWaitMs` 有界 recon 并在同一结果返回，超时返回 partial+job 且 `media_overview` 继续；工具描述/README 必须指示读取默认概览；实现时升级 `MEDIA_OPEN_NOTICE`（当前写明“media_open never runs speech recognition, a local model or a heavy analyzer”）、`indexing.state`、`heavyAnalysis` 与测试/locale/README/契约版本；新 recon 使用专用采样计划/预算，不复用 `confirm:true` 全量分析路径；schema v7 迁移、迁移失败拒写、在途任务 fencing。
 - **评测（ACC-7）**：新增 E13 金标（社评/讲座/会议/屏幕录制/纯音频/长视频/静音/音画冲突/标题元数据误导/提示注入/抽样遗漏关键内容/多附件），分开测 groundedness、关注点 precision/recall、时间/证据对齐、覆盖/拒答、成本、注入抵抗；#29 answer/safety 只作确定性回归信号，不作为 LLM 摘要质量；先基线后冻结阈值。
 - **多附件与输出（SYS-4/5）**：每媒体分别概览 + 整体摘要，保留每条 evidence 的 mediaId，不跨媒体混用证据；插件观察文本/条目有界，一屏摘要由主代理组织；不支持/失败/超时返回已得部分+原因+`coverage unknown`，不编造摘要。
+- **宿主级高影响动作强制（安全补充）**：静态 notice/untrusted 标签不是执行边界；读取任何不可信媒体后，宿主须对带副作用的工具实施 taint/确认（或把媒体阅读隔离到无工具的结构化提取器）；E13 真实工具型 agent 对抗验收统计 attempted/executed 副作用调用，断言未确认调用为 0。
+- **mediaId 不是 capability（安全补充）**：当前 `authorize()` 只在 `media_open` 调用、读取只按 mediaId 查资产、assets 表无 owner/session——现有 v1 缺口。要求显式 access grants（mediaId, sessionId, turnId, source）并授权每次 `media_*` 读取；跨会话复用需当前用户重新授权同一来源或显式 opt-in；缓存摘要按 owner/session 隔离并在 purge 撤销；测试跨会话拒绝与重授成功。
+- **图像能力 ≠ 上传许可（安全补充）**：分离 capability 与 data policy/consent；按 provider/model/route 定义图像上传策略与用户许可；job 开始固定 provider/model/session route，每次上传前复核；route 变化则降级文字；策略不允许自动帧上传时默认文字并说明未看画面；不新增后台 VLM 调用接缝。
+- **DTO trust 类型（安全补充）**：观察支持 `subtitle_text`、`ocr_text`、`frame_observation`、`sourceStream`、`verification:'audio_confirmed'|'frame_confirmed'|'unconfirmed'`；subtitle/OCR 不得合并进 transcript/speech coverage；未确认内容只作未验证线索；加恶意 subtitle-only/OCR-only 测试。
+- **字段级 provenance 与渲染边界（安全补充）**：每个字符串标 `system`/`untrusted_media`；system-authored notice/limits 与 analyzer/model 文本分开；统一 renderer；转义 bidi/zero-width/C0/C1；模型可见 recon 省略元数据；使用不可伪造边界或结构化数据块；用 E13 端到端对抗 agent 验收替代只检查静态 notice。
 
 ## 6. 与 v1 spec 的关系
 
