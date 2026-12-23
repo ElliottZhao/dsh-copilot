@@ -7,7 +7,7 @@ mod types;
 
 pub use error::{MediaError, MediaResult};
 pub use migrations::{configure, migrate, schema_version, CURRENT_SCHEMA_VERSION};
-pub use types::{AppendEvidence, EvidenceTiming, InspectOutcome};
+pub use types::{AppendEvidence, ArtifactBytes, EvidenceTiming, InspectOutcome};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

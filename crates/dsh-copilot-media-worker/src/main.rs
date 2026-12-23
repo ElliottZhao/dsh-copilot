@@ -31,10 +31,12 @@ fn main() {
         }
     };
     let test_hooks = std::env::var("DSH_MEDIA_WORKER_TEST_HOOKS").map(|value| value == "1").unwrap_or(false);
+    let media_db = std::env::var_os("DSH_MEDIA_DB_PATH").filter(|value| !value.is_empty()).map(std::path::PathBuf::from);
     let exit_code = run_stdio(ServerOptions {
         token,
         max_frame_bytes: DEFAULT_MAX_FRAME_BYTES,
         test_hooks,
+        media_db,
     });
     std::process::exit(exit_code);
 }
