@@ -31,13 +31,24 @@ test('review #1: memory control requires a host-resolved caller and ignores self
     const user = { userId: 'bob', sessionId: 'bs', projectId: 'bp', taskId: 'task-1' };
     const globalDenied = await service.applyMemoryControl({ pause: 'learning', scope: 'global' }, user);
     assert.equal(globalDenied.ok, false);
-    // The trusted Settings console uses the explicit owner-console seam, never request-supplied caller data.
+    // The owner-console seam is unavailable until the host installs an authenticated authority verifier.
+    await assert.rejects(async () => service.applyMemoryControlForPage({ pause: 'learning', scope: 'global' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    assert.throws(() => service.getMemoryControlStateForPage(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    service.setOwnerConsoleAuthority(() => false);
+    await assert.rejects(async () => service.applyMemoryControlForPage({ pause: 'learning', scope: 'global' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    service.setOwnerConsoleAuthority(() => true);
     const page = await service.applyMemoryControlForPage({ pause: 'learning', scope: 'global', ttl: 1000 });
     assert.equal(page.ok, true, JSON.stringify(page));
     assert.equal(page.audit.actor, 'owner');
     const state = service.getMemoryControlStateForPage();
     assert.equal(state.paused.learning, true);
     assert.equal(service.getQualityOpsForPage().candidateCount, 0);
+    // Owner-console operations work on non-user scopes (task-scope record correction).
+    const bridged = await service.rememberCandidate({ kind: 'fact', content: 'Owner console task-scope claim.', scope: 'task' }, caller);
+    assert.equal(bridged.accepted, true, JSON.stringify(bridged));
+    const corrected = await service.applyMemoryControlForPage({ action: 'correct', ref: bridged.record.logicalId, content: 'Owner console corrected task claim.', reason: 'owner console correction' });
+    assert.equal(corrected.ok, true, JSON.stringify(corrected));
+    assert.equal(corrected.record.claim, 'Owner console corrected task claim.');
   });
 });
 

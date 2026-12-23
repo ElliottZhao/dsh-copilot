@@ -6,6 +6,7 @@ import { getLedgerDatabase } from './ledger-database.ts';
 import { getRecordHeader, getRecordVersionRow } from './memory-record-store.ts';
 import { admitMemoryRecord } from './memory-record-service.ts';
 import { recordVerificationEvidence } from './promotion-policy-service.ts';
+import { hashText } from './safety.ts';
 
 const KIND_AUTHORITY: Readonly<Record<string, string>> = {
   preference: 'user_preference',
@@ -87,21 +88,67 @@ export function bridgeLegacyCommitment(host: MemoryServiceHost, row: CommitmentR
 export function legacyBridgeView(host: MemoryServiceHost, row: CommitmentRow): Partial<MemoryRecord> | undefined {
   try {
     const db = getLedgerDatabase(host.requireLedger());
-    const mapping = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(row.id) as { logical_id?: string } | undefined;
-    if (mapping?.logical_id === undefined) return undefined;
+    let mapping = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(row.id) as { logical_id?: string } | undefined;
+    if (mapping?.logical_id === undefined) {
+      // Backfill: existing legacy rows written before the bridge existed are migrated lazily on read.
+      bridgeLegacyCommitment(host, row);
+      mapping = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(row.id) as { logical_id?: string } | undefined;
+      if (mapping?.logical_id === undefined) return undefined;
+    }
     promoteLegacyActivation(host, row, mapping.logical_id);
     const header = getRecordHeader(db, mapping.logical_id);
     if (header === undefined) return undefined;
     const version = getRecordVersionRow(db, header.latest_version_id);
     if (version === undefined) return undefined;
     const tier = version.evidence_tier;
+    const nowMs = host.clock().getTime();
+    const expiresActive = version.expires_at === null || version.expires_at === undefined || Date.parse(String(version.expires_at)) > nowMs;
     const recallEligible = version.governance === 'active' && version.validity === 'current'
-      && (tier === 'provisional' || tier === 'established') && version.retention_status === 'active';
+      && (tier === 'provisional' || tier === 'established') && version.retention_status === 'active' && expiresActive;
+    // Keep legacy search results consistent with the versioned record after corrections/revisions.
+    const latestClaim = String(version.claim ?? '');
     return {
       logicalId: mapping.logical_id, versionId: version.version_id,
       evidenceTier: tier, governance: version.governance, validity: version.validity,
       recallEligible, authorityClass: version.authority_class, pinned: version.pinned === 1,
-      contextSummary: String(version.claim ?? '').slice(0, 240),
+      contextSummary: latestClaim.slice(0, 240),
+      ...(latestClaim.length > 0 ? { content: latestClaim, excerpt: latestClaim.slice(0, 240) } : {}),
     };
   } catch { return undefined; }
+}
+
+/** Push the latest versioned claim back into the legacy row + retrieval index (dual-write compatibility). */
+export function syncLegacyRowFromBridge(host: MemoryServiceHost, logicalId: string): void {
+  try {
+    const ledger = host.requireLedger();
+    const db = getLedgerDatabase(ledger);
+    const mapping = db.prepare('SELECT commitment_id FROM legacy_record_bridge WHERE logical_id = ?').get(logicalId) as { commitment_id?: string } | undefined;
+    if (mapping?.commitment_id === undefined) return;
+    const header = getRecordHeader(db, logicalId);
+    if (header === undefined) return;
+    const version = getRecordVersionRow(db, header.latest_version_id);
+    if (version === undefined) return;
+    const claim = String(version.claim ?? '');
+    if (claim.length === 0) return;
+    const excerpt = claim.slice(0, 240);
+    const now = host.clock().toISOString();
+    db.prepare('UPDATE commitments SET content = ?, excerpt = ?, content_hash = ?, updated_at = ? WHERE id = ?').run(claim, excerpt, hashText(claim), now, mapping.commitment_id);
+    try { host.retrieval?.indexCommitment({ id: mapping.commitment_id, content: claim, excerpt }); } catch { /* index refresh is best-effort */ }
+  } catch { /* dual-write sync is best-effort */ }
+}
+
+/** Backfill lookup used by legacy-id correction/retraction/forget resolution. */
+export function ensureLegacyBridgeForRef(host: MemoryServiceHost, ref: string): string {
+  try {
+    const db = getLedgerDatabase(host.requireLedger());
+    const mapping = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(ref) as { logical_id?: string } | undefined;
+    if (mapping?.logical_id !== undefined) return mapping.logical_id;
+    const row = host.requireLedger().getCommitment(ref);
+    if (row !== undefined) {
+      bridgeLegacyCommitment(host, row);
+      const after = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(ref) as { logical_id?: string } | undefined;
+      if (after?.logical_id !== undefined) return after.logical_id;
+    }
+  } catch { /* fall through to identity */ }
+  return ref;
 }

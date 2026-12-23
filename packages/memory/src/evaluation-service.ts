@@ -421,11 +421,15 @@ async function runEvaluationCore(host: EvaluationHost, taskId: string, options: 
   let verificationRunIds: string[] = [];
   try {
     const db = getLedgerDatabase(host.requireLedger());
-    const rows = db.prepare('SELECT id, passed, outcome_class FROM verification_runs WHERE task_id = ? AND invalidated = 0').all(taskId) as unknown as {
-      readonly id: string; readonly passed: number | null; readonly outcome_class: string;
-    }[];
+    // Only non-invalidated, bound, contract-backed verified_success runs may attach to an outcome.
+    // Unbound or merely completed_unverified/failed runs are never counted as task verification.
+    const rows = db.prepare(`SELECT id FROM verification_runs
+      WHERE task_id = ? AND invalidated = 0 AND passed = 1 AND outcome_class = 'verified_success'
+        AND contract_id IS NOT NULL
+        AND workspace_fingerprint IS NOT NULL AND workspace_fingerprint <> ''
+        AND commit_sha IS NOT NULL AND commit_sha <> ''`).all(taskId) as unknown as { readonly id: string }[];
     verificationRunIds = rows.map((row) => row.id);
-    if (outcomeClass === 'completed_unverified' && rows.some((row) => row.passed === 1 && row.outcome_class === 'verified_success')) {
+    if (outcomeClass === 'completed_unverified' && rows.length > 0) {
       outcomeClass = 'verified_success';
     }
   } catch { /* verification tables may be unavailable on an older ledger */ }

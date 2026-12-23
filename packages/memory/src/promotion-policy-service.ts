@@ -367,6 +367,20 @@ function persistPolicyVersion(
     validity: next.validity, sensitivity: prev.sensitivity, language: prev.language,
     retentionPolicy: prev.retention_policy, provenance,
   }));
+  // Candidate retention is only for unverified candidates. Promotion out of candidate clears the
+  // 14-day candidate TTL and restores the evidence-backed retention window (never outliving its source).
+  let retentionPolicy = prev.retention_policy;
+  let expiresAt = prev.expires_at;
+  if (prev.retention_policy === 'candidate-14d' && next.evidenceTier !== 'candidate') {
+    retentionPolicy = 'evidence-30d';
+    const nowMs = Date.parse(now);
+    let deadline = nowMs + 30 * 86400000;
+    if (typeof prev.source_evidence_expires_at === 'string') {
+      const sourceMs = Date.parse(prev.source_evidence_expires_at);
+      if (Number.isFinite(sourceMs) && sourceMs < deadline) deadline = sourceMs;
+    }
+    expiresAt = new Date(deadline).toISOString();
+  }
   const values: Record<string, unknown> = {
     ...prev,
     version_id: newVersionId,
@@ -377,6 +391,8 @@ function persistPolicyVersion(
     applicability_json: JSON.stringify(applicability),
     provenance_json: JSON.stringify(provenance),
     content_hash: contentHash,
+    retention_policy: retentionPolicy,
+    expires_at: expiresAt,
     created_at: now,
   };
   db.prepare('INSERT INTO memory_record_versions(' + VERSION_COLUMNS.join(', ') + ') VALUES (' + VERSION_COLUMNS.map(() => '?').join(', ') + ')')
