@@ -9,6 +9,7 @@ use dsh_copilot_contracts::memory::{
     MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest,
     MemoryRememberRequest, MemoryTransferRequest,
 };
+use dsh_copilot_contracts::memory_world::MemoryWorldRequest;
 use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::ports::{
     EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
@@ -287,6 +288,15 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let result = self.inner.outbox_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn world(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryWorldRequest = parse(&request_json, "invalid memory world request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.world_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 }

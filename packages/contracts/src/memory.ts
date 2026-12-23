@@ -480,3 +480,5 @@ export interface MemoryAdministration {
   manageControl(input: MemoryControlAdminRequest, ctx: CallCtx): Promise<MemoryControlAdminResult>;
   inspectAudit(input: MemoryAuditAdminRequest, ctx: CallCtx): Promise<MemoryAuditAdminResult>;
 }
+
+export * from './memory-world.ts';
