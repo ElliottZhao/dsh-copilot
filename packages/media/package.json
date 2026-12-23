@@ -48,7 +48,10 @@
     "verify:host:25": "node eval/ticket-25-embedding.mjs",
     "verify:host:22": "node eval/ticket-22-media-inspect.mjs",
     "verify:host:27": "node eval/ticket-27-retention-cleanup.mjs",
-    "verify:host:28": "node eval/ticket-28-security-budget-failures.mjs"
+    "verify:host:28": "node eval/ticket-28-security-budget-failures.mjs",
+    "verify:host:29": "node eval/ticket-29-acceptance.mjs",
+    "eval:gold": "node eval/run-gold-eval.mjs",
+    "eval:gold:freeze": "node eval/freeze-thresholds.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
