@@ -32,7 +32,7 @@ fn message_for(name: &str) -> WireMessage {
         "event" => WireMessage::Event(Event { id: 7, job_id: "job-golden-1".into(), seq: 1, data: json!({"n": 2, "text": "golden-event"}) }),
         "credit" => WireMessage::Credit(Credit { job_id: "job-golden-1".into(), events: 8, bytes: 65536 }),
         "cancel" => WireMessage::Cancel(Cancel { id: Some(7), job_id: Some("job-golden-1".into()), reason: Some("user".into()) }),
-        "pull" => WireMessage::Pull(Pull { id: 8, job_id: "job-golden-1".into(), artifact_id: "artifact-golden-1".into(), offset: 0, max_bytes: 1024 }),
+        "pull" => WireMessage::Pull(Pull { id: 8, job_id: "job-golden-1".into(), artifact_id: "artifact-golden-1".into(), offset: 0, max_bytes: 1024, deadline_ms: None }),
         "blob" => WireMessage::Blob(Blob { id: 8, artifact_id: "artifact-golden-1".into(), offset: 0, total_bytes: 4, data: vec![0, 1, 2, 255], eof: true }),
         "done" => WireMessage::Done(Done { id: 7, job_id: Some("job-golden-1".into()), result: json!({"artifactId": "artifact-golden-1", "bytes": 4}) }),
         "fail" => WireMessage::Fail(Fail { id: Some(7), job_id: Some("job-golden-1".into()), error: error(DomainErrorCode::Cancelled, "request cancelled") }),

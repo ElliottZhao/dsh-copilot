@@ -130,6 +130,8 @@ pub struct Pull {
     pub artifact_id: String,
     pub offset: u64,
     pub max_bytes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,6 +378,28 @@ pub fn encode_cbor(message: &WireMessage) -> Result<Vec<u8>, ProtocolError> {
     ciborium::into_writer(&canonicalize(value), &mut canonical)
         .map_err(|error| ProtocolError::Encode(error.to_string()))?;
     Ok(canonical)
+}
+
+/// Byte length of the canonical CBOR encoding of any serializable value.
+pub fn canonical_cbor_len<T: Serialize + ?Sized>(value: &T) -> Result<usize, ProtocolError> {
+    let mut raw = Vec::new();
+    ciborium::into_writer(value, &mut raw)
+        .map_err(|error| ProtocolError::Encode(error.to_string()))?;
+    let value: Value = ciborium::from_reader(raw.as_slice())
+        .map_err(|error| ProtocolError::Encode(error.to_string()))?;
+    let mut canonical = Vec::new();
+    ciborium::into_writer(&canonicalize(value), &mut canonical)
+        .map_err(|error| ProtocolError::Encode(error.to_string()))?;
+    Ok(canonical.len())
+}
+
+/// Compile-time worker identity reported in the ready handshake.
+pub fn build_info() -> BuildInfo {
+    BuildInfo {
+        name: "dsh-copilot-media-worker".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        target: format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
+    }
 }
 
 /// Decode a protocol message from CBOR payload bytes, rejecting unknown fields and trailing data.

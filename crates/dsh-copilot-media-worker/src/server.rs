@@ -1,0 +1,986 @@
+//! Stdio RPC worker: handshake, request dispatch, job events with credit backpressure,
+//! dual-clock cancellation/deadlines, artifact pulls and test-hook fault injection.
+
+use std::collections::HashMap;
+use std::io::{BufReader, Write};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use dsh_copilot_contracts::core::ArtifactRef;
+use dsh_copilot_contracts::error::{default_retryable, DomainErrorCode, DomainErrorInfo};
+use serde_json::{json, Map, Value as JsonValue};
+use sha2::{Digest, Sha256};
+
+use crate::log;
+use crate::protocol::*;
+
+const MAX_EVENTS_PER_JOB: u64 = 10_000;
+const MAX_EVENT_PAD_BYTES: u64 = 64 * 1024;
+const MAX_PING_DELAY_MS: u64 = 3_600_000;
+const MAX_EVENT_DELAY_MS: u64 = 3_600_000;
+const MAX_JOB_ID_CHARS: usize = 128;
+
+pub struct ServerOptions {
+    pub token: String,
+    pub max_frame_bytes: usize,
+    pub test_hooks: bool,
+}
+
+struct RequestState {
+    job_id: Option<String>,
+    cancel_requested: bool,
+    deadline: Option<Instant>,
+    terminal: bool,
+}
+
+struct JobState {
+    req_id: ReqId,
+    terminal: bool,
+    events_credit: u64,
+    bytes_credit: u64,
+    artifact_ids: Vec<String>,
+}
+
+struct Artifact {
+    bytes: Vec<u8>,
+}
+
+struct EffectState {
+    counter: u64,
+    failed_once: bool,
+}
+
+#[derive(Default)]
+struct State {
+    requests: HashMap<ReqId, RequestState>,
+    jobs: HashMap<String, JobState>,
+    artifacts: HashMap<String, Arc<Artifact>>,
+    effects: HashMap<String, EffectState>,
+    next_effect_counter: u64,
+    completed_jobs: u64,
+}
+
+struct Shared {
+    max_frame_bytes: usize,
+    test_hooks: bool,
+    state: Mutex<State>,
+    cv: Condvar,
+    control_tx: Sender<Vec<u8>>,
+    data_tx: Sender<Vec<u8>>,
+    shutdown_tx: Sender<()>,
+    started: Instant,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum EndReason {
+    Cancelled,
+    Deadline,
+}
+
+impl EndReason {
+    fn code(self) -> DomainErrorCode {
+        match self {
+            EndReason::Cancelled => DomainErrorCode::Cancelled,
+            EndReason::Deadline => DomainErrorCode::DeadlineExceeded,
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            EndReason::Cancelled => "media worker request was cancelled",
+            EndReason::Deadline => "media worker request exceeded its deadline",
+        }
+    }
+}
+
+fn object_params(req: &Req) -> Result<Map<String, JsonValue>, (DomainErrorCode, &'static str)> {
+    match &req.params {
+        None | Some(JsonValue::Null) => Ok(Map::new()),
+        Some(JsonValue::Object(map)) => Ok(map.clone()),
+        Some(_) => Err((DomainErrorCode::InvalidInput, "media worker params must be an object")),
+    }
+}
+
+fn param_u64(map: &Map<String, JsonValue>, name: &str) -> Result<Option<u64>, (DomainErrorCode, &'static str)> {
+    match map.get(name) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or((DomainErrorCode::InvalidInput, "media worker params contain an invalid integer")),
+    }
+}
+
+fn param_bool(map: &Map<String, JsonValue>, name: &str) -> Result<bool, (DomainErrorCode, &'static str)> {
+    match map.get(name) {
+        None | Some(JsonValue::Null) => Ok(false),
+        Some(JsonValue::Bool(value)) => Ok(*value),
+        Some(_) => Err((DomainErrorCode::InvalidInput, "media worker params contain an invalid boolean")),
+    }
+}
+
+fn deadline_from(deadline_ms: Option<u64>) -> Result<Option<Instant>, (DomainErrorCode, &'static str)> {
+    match deadline_ms {
+        None => Ok(None),
+        Some(ms) => Instant::now()
+            .checked_add(Duration::from_millis(ms))
+            .map(Some)
+            .ok_or((DomainErrorCode::InvalidInput, "media worker deadline is out of range")),
+    }
+}
+
+impl Shared {
+    fn send(&self, message: WireMessage) {
+        let is_data = message_flags(&message) == FLAG_DATA;
+        match encode_message(&message, self.max_frame_bytes) {
+            Ok(bytes) => {
+                let sender = if is_data { &self.data_tx } else { &self.control_tx };
+                let _ = sender.send(bytes);
+            }
+            Err(error) => log::error_event("encode_failed", error.category()),
+        }
+    }
+
+    fn send_fail(&self, id: Option<ReqId>, job_id: Option<String>, code: DomainErrorCode, message: &'static str) {
+        let error = DomainErrorInfo {
+            code,
+            message: message.to_string(),
+            retryable: default_retryable(code),
+            details: None,
+        };
+        self.send(WireMessage::Fail(Fail { id, job_id, error }));
+    }
+
+    fn started_ms(&self) -> u64 {
+        self.started.elapsed().as_millis().min(u64::MAX as u128) as u64
+    }
+}
+
+fn mark_job_terminal_if_owner(state: &mut State, req_id: ReqId, job_id: &Option<String>) {
+    if let Some(job_id) = job_id.as_ref() {
+        let mut completed = false;
+        if let Some(job) = state.jobs.get_mut(job_id) {
+            if job.req_id == req_id && !job.terminal {
+                job.terminal = true;
+                completed = true;
+            }
+        }
+        if completed {
+            state.completed_jobs += 1;
+        }
+    }
+}
+
+/// Complete a request with a result. Cancellation/deadline wins the race if it was recorded before
+/// this terminal transition; exactly one terminal frame is emitted per request/job.
+fn finish_request(shared: &Shared, req_id: ReqId, result: JsonValue) {
+    let (job_id, outcome) = {
+        let mut state = shared.state.lock().expect("state lock");
+        let Some(request) = state.requests.get_mut(&req_id) else { return; };
+        if request.terminal {
+            return;
+        }
+        let end = if request.cancel_requested {
+            Some(EndReason::Cancelled)
+        } else if request.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            Some(EndReason::Deadline)
+        } else {
+            None
+        };
+        request.terminal = true;
+        let job_id = request.job_id.clone();
+        mark_job_terminal_if_owner(&mut state, req_id, &job_id);
+        (job_id, end.map(Err).unwrap_or(Ok(result)))
+    };
+    match outcome {
+        Ok(result) => shared.send(WireMessage::Done(Done { id: req_id, job_id, result })),
+        Err(end) => shared.send_fail(Some(req_id), job_id, end.code(), end.message()),
+    }
+}
+
+fn fail_request(shared: &Shared, req_id: ReqId, end: EndReason) {
+    finish_request_failure(shared, req_id, end.code(), end.message());
+}
+
+fn finish_request_failure(shared: &Shared, req_id: ReqId, code: DomainErrorCode, message: &'static str) {
+    let job_id = {
+        let mut state = shared.state.lock().expect("state lock");
+        let Some(request) = state.requests.get_mut(&req_id) else { return; };
+        if request.terminal {
+            return;
+        }
+        request.terminal = true;
+        let job_id = request.job_id.clone();
+        mark_job_terminal_if_owner(&mut state, req_id, &job_id);
+        job_id
+    };
+    shared.send_fail(Some(req_id), job_id, code, message);
+}
+
+/// Wait until the delay elapsed, a cancel frame arrives, or the request deadline passes.
+/// The condvar is woken by cancel/credit; deadlines use timed waits so no background timer is needed.
+fn wait_for_delay(shared: &Shared, req_id: ReqId, delay: Duration) -> Result<(), EndReason> {
+    let started = Instant::now();
+    let mut state = shared.state.lock().expect("state lock");
+    loop {
+        let (cancelled, deadline) = match state.requests.get(&req_id) {
+            Some(request) => (request.cancel_requested, request.deadline),
+            None => return Err(EndReason::Cancelled),
+        };
+        if cancelled {
+            return Err(EndReason::Cancelled);
+        }
+        let now = Instant::now();
+        if deadline.is_some_and(|deadline| now >= deadline) {
+            return Err(EndReason::Deadline);
+        }
+        let remaining = delay.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        let wait = match deadline {
+            Some(deadline) => remaining.min(deadline.saturating_duration_since(now)),
+            None => remaining,
+        };
+        let wait = wait.max(Duration::from_millis(1));
+        let (guard, _) = shared.cv.wait_timeout(state, wait).expect("condvar wait");
+        state = guard;
+    }
+}
+
+/// Wait for both one event credit and enough byte credit for the event payload. Credits are
+/// consumed atomically under the state lock before returning.
+fn wait_for_event_credit(shared: &Shared, req_id: ReqId, job_id: &str, cost: u64) -> Result<(), EndReason> {
+    let mut state = shared.state.lock().expect("state lock");
+    loop {
+        let (cancelled, deadline) = match state.requests.get(&req_id) {
+            Some(request) => (request.cancel_requested, request.deadline),
+            None => return Err(EndReason::Cancelled),
+        };
+        if cancelled {
+            return Err(EndReason::Cancelled);
+        }
+        let now = Instant::now();
+        if deadline.is_some_and(|deadline| now >= deadline) {
+            return Err(EndReason::Deadline);
+        }
+        let Some(job) = state.jobs.get_mut(job_id) else {
+            return Err(EndReason::Cancelled);
+        };
+        if job.events_credit >= 1 && job.bytes_credit >= cost {
+            job.events_credit -= 1;
+            job.bytes_credit -= cost;
+            return Ok(());
+        }
+        let wait = match deadline {
+            Some(deadline) => deadline.saturating_duration_since(now).max(Duration::from_millis(1)),
+            None => Duration::from_secs(3600),
+        };
+        let (guard, _) = shared.cv.wait_timeout(state, wait).expect("condvar wait");
+        state = guard;
+    }
+}
+
+fn handle_req(shared: Arc<Shared>, req: Req) {
+    match req.method.as_str() {
+        "status" | "ping" => {
+            {
+                let mut state = shared.state.lock().expect("state lock");
+                if state.requests.contains_key(&req.id) {
+                    drop(state);
+                    shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+                    return;
+                }
+                let deadline = match deadline_from(req.deadline_ms) {
+                    Ok(deadline) => deadline,
+                    Err((code, message)) => {
+                        drop(state);
+                        shared.send_fail(Some(req.id), None, code, message);
+                        return;
+                    }
+                };
+                state.requests.insert(req.id, RequestState {
+                    job_id: req.job_id.clone(),
+                    cancel_requested: false,
+                    deadline,
+                    terminal: false,
+                });
+            }
+            let method = req.method.clone();
+            std::thread::spawn(move || {
+                if method == "status" { handle_status(&shared, &req); } else { handle_ping(&shared, &req); }
+            });
+        }
+        "stream" => {
+            let Some(job_id) = req.job_id.clone() else {
+                shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "media worker stream requires a host-generated jobId");
+                return;
+            };
+            if job_id.len() > MAX_JOB_ID_CHARS {
+                shared.send_fail(Some(req.id), Some(job_id), DomainErrorCode::InvalidInput, "media worker jobId is too long");
+                return;
+            }
+            {
+                let mut state = shared.state.lock().expect("state lock");
+                if state.requests.contains_key(&req.id) {
+                    drop(state);
+                    shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+                    return;
+                }
+                if state.jobs.contains_key(&job_id) {
+                    drop(state);
+                    shared.send_fail(Some(req.id), Some(job_id), DomainErrorCode::Conflict, "media worker jobId is already in use");
+                    return;
+                }
+                let deadline = match deadline_from(req.deadline_ms) {
+                    Ok(deadline) => deadline,
+                    Err((code, message)) => {
+                        drop(state);
+                        shared.send_fail(Some(req.id), Some(job_id), code, message);
+                        return;
+                    }
+                };
+                state.requests.insert(req.id, RequestState {
+                    job_id: Some(job_id.clone()),
+                    cancel_requested: false,
+                    deadline,
+                    terminal: false,
+                });
+                state.jobs.insert(job_id.clone(), JobState {
+                    req_id: req.id,
+                    terminal: false,
+                    events_credit: 0,
+                    bytes_credit: 0,
+                    artifact_ids: Vec::new(),
+                });
+            }
+            let job_id_for_thread = job_id.clone();
+            std::thread::spawn(move || handle_stream(&shared, &req, &job_id_for_thread));
+        }
+        "test.effect" if shared.test_hooks => {
+            if req.idempotency_key.is_none() {
+                shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "side-effecting methods require an idempotencyKey");
+                return;
+            }
+            {
+                let mut state = shared.state.lock().expect("state lock");
+                if state.requests.contains_key(&req.id) {
+                    drop(state);
+                    shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+                    return;
+                }
+                let deadline = match deadline_from(req.deadline_ms) {
+                    Ok(deadline) => deadline,
+                    Err((code, message)) => {
+                        drop(state);
+                        shared.send_fail(Some(req.id), None, code, message);
+                        return;
+                    }
+                };
+                state.requests.insert(req.id, RequestState {
+                    job_id: None,
+                    cancel_requested: false,
+                    deadline,
+                    terminal: false,
+                });
+            }
+            std::thread::spawn(move || handle_effect(&shared, &req));
+        }
+        "test.spawnDescendant" if shared.test_hooks => {
+            {
+                let mut state = shared.state.lock().expect("state lock");
+                if state.requests.contains_key(&req.id) {
+                    drop(state);
+                    shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+                    return;
+                }
+                let deadline = match deadline_from(req.deadline_ms) {
+                    Ok(deadline) => deadline,
+                    Err((code, message)) => {
+                        drop(state);
+                        shared.send_fail(Some(req.id), None, code, message);
+                        return;
+                    }
+                };
+                state.requests.insert(req.id, RequestState {
+                    job_id: None,
+                    cancel_requested: false,
+                    deadline,
+                    terminal: false,
+                });
+            }
+            std::thread::spawn(move || handle_spawn_descendant(&shared, &req));
+        }
+        _ => {
+            shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::Unsupported, "unknown media worker method");
+        }
+    }
+}
+
+fn handle_status(shared: &Shared, req: &Req) {
+    let (active_jobs, completed_jobs) = {
+        let state = shared.state.lock().expect("state lock");
+        let active = state.jobs.values().filter(|job| !job.terminal).count() as u64;
+        (active, state.completed_jobs)
+    };
+    let result = json!({
+        "worker": "dsh-copilot-media-worker",
+        "protocolVersion": PROTOCOL_VERSION,
+        "schemaVersion": SCHEMA_VERSION,
+        "workerPid": std::process::id(),
+        "uptimeMs": shared.started_ms(),
+        "activeJobs": active_jobs,
+        "completedJobs": completed_jobs,
+    });
+    finish_request(shared, req.id, result);
+}
+
+fn handle_ping(shared: &Shared, req: &Req) {
+    let params = match object_params(req) {
+        Ok(params) => params,
+        Err((code, message)) => return finish_request_failure(shared, req.id, code, message),
+    };
+    let delay_ms = match param_u64(&params, "delayMs") {
+        Ok(value) => value.unwrap_or(0),
+        Err((code, message)) => return finish_request_failure(shared, req.id, code, message),
+    };
+    if delay_ms > MAX_PING_DELAY_MS {
+        return finish_request_failure(shared, req.id, DomainErrorCode::InvalidInput, "media worker ping delayMs is too large");
+    }
+    if delay_ms > 0 {
+        if let Err(end) = wait_for_delay(shared, req.id, Duration::from_millis(delay_ms)) {
+            return fail_request(shared, req.id, end);
+        }
+    }
+    let mut result = json!({
+        "pong": true,
+        "workerPid": std::process::id(),
+        "uptimeMs": shared.started_ms(),
+    });
+    if let Some(echo) = params.get("echo") {
+        result["echo"] = echo.clone();
+    }
+    finish_request(shared, req.id, result);
+}
+
+fn build_event_data(seq: u64, pad_bytes: usize) -> JsonValue {
+    if pad_bytes == 0 {
+        json!({"seq": seq})
+    } else {
+        json!({"seq": seq, "payload": "x".repeat(pad_bytes)})
+    }
+}
+
+fn hash_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn artifact_bytes(len: usize, seed: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+    for _ in 0..len {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        out.push((state >> 33) as u8);
+    }
+    out
+}
+
+fn handle_stream(shared: &Shared, req: &Req, job_id: &str) {
+    let params = match object_params(req) {
+        Ok(params) => params,
+        Err((code, message)) => return finish_request_failure(shared, req.id, code, message),
+    };
+    let events = match param_u64(&params, "events") { Ok(value) => value.unwrap_or(1), Err((code, message)) => return finish_request_failure(shared, req.id, code, message) };
+    let event_bytes = match param_u64(&params, "eventBytes") { Ok(value) => value.unwrap_or(0), Err((code, message)) => return finish_request_failure(shared, req.id, code, message) };
+    let delay_ms = match param_u64(&params, "delayMs") { Ok(value) => value.unwrap_or(0), Err((code, message)) => return finish_request_failure(shared, req.id, code, message) };
+    let artifact_bytes_param = match param_u64(&params, "artifactBytes") { Ok(value) => value.unwrap_or(0), Err((code, message)) => return finish_request_failure(shared, req.id, code, message) };
+    let seed = match param_u64(&params, "artifactSeed") { Ok(value) => value.unwrap_or(0), Err((code, message)) => return finish_request_failure(shared, req.id, code, message) };
+    if events > MAX_EVENTS_PER_JOB {
+        return finish_request_failure(shared, req.id, DomainErrorCode::InvalidInput, "media worker stream events exceeds the limit");
+    }
+    if event_bytes > MAX_EVENT_PAD_BYTES {
+        return finish_request_failure(shared, req.id, DomainErrorCode::InvalidInput, "media worker eventBytes exceeds the limit");
+    }
+    if delay_ms > MAX_EVENT_DELAY_MS {
+        return finish_request_failure(shared, req.id, DomainErrorCode::InvalidInput, "media worker stream delayMs is too large");
+    }
+    if artifact_bytes_param > MAX_ARTIFACT_BYTES {
+        return finish_request_failure(shared, req.id, DomainErrorCode::InvalidInput, "media worker artifactBytes exceeds the limit");
+    }
+    let artifact_ref = if artifact_bytes_param > 0 {
+        let len = artifact_bytes_param as usize;
+        let bytes = artifact_bytes(len, seed);
+        let sha256 = hash_hex(&bytes);
+        let artifact_id = format!("artifact-{}", req.id);
+        let artifact = Arc::new(Artifact { bytes });
+        {
+            let mut state = shared.state.lock().expect("state lock");
+            state.artifacts.insert(artifact_id.clone(), artifact);
+            if let Some(job) = state.jobs.get_mut(job_id) {
+                job.artifact_ids.push(artifact_id.clone());
+            }
+        }
+        Some(ArtifactRef {
+            artifact_id,
+            media_type: "application/octet-stream".into(),
+            bytes: artifact_bytes_param,
+            sha256,
+        })
+    } else {
+        None
+    };
+
+    shared.send(WireMessage::Accepted(Accepted { id: req.id, job_id: job_id.to_string() }));
+
+    for seq in 1..=events {
+        if delay_ms > 0 {
+            if let Err(end) = wait_for_delay(shared, req.id, Duration::from_millis(delay_ms)) {
+                return fail_request(shared, req.id, end);
+            }
+        }
+        let data = build_event_data(seq, event_bytes as usize);
+        let cost = match canonical_cbor_len(&data) {
+            Ok(cost) => cost as u64,
+            Err(error) => {
+                log::error_event("encode_failed", error.category());
+                return finish_request_failure(shared, req.id, DomainErrorCode::Internal, "media worker could not encode an event");
+            }
+        };
+        if let Err(end) = wait_for_event_credit(shared, req.id, job_id, cost) {
+            return fail_request(shared, req.id, end);
+        }
+        shared.send(WireMessage::Event(Event {
+            id: req.id,
+            job_id: job_id.to_string(),
+            seq,
+            data,
+        }));
+    }
+
+    let result = match artifact_ref {
+        Some(artifact) => json!({ "artifact": artifact }),
+        None => json!({}),
+    };
+    finish_request(shared, req.id, result);
+}
+
+fn handle_effect(shared: &Shared, req: &Req) {
+    let Some(key) = req.idempotency_key.clone() else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::InvalidInput, "side-effecting methods require an idempotencyKey");
+    };
+    let params = match object_params(req) {
+        Ok(params) => params,
+        Err((code, message)) => return finish_request_failure(shared, req.id, code, message),
+    };
+    let fail_once = match param_bool(&params, "failRetryableOnce") {
+        Ok(value) => value,
+        Err((code, message)) => return finish_request_failure(shared, req.id, code, message),
+    };
+    let outcome = {
+        let mut state = shared.state.lock().expect("state lock");
+        let existed = state.effects.contains_key(&key);
+        if !existed {
+            state.next_effect_counter += 1;
+            let counter = state.next_effect_counter;
+            state.effects.insert(key.clone(), EffectState { counter, failed_once: false });
+        }
+        let record = state.effects.get_mut(&key).expect("effect record");
+        let counter = record.counter;
+        if fail_once && !record.failed_once {
+            record.failed_once = true;
+            None
+        } else {
+            Some(json!({"counter": counter, "deduplicated": existed}))
+        }
+    };
+    match outcome {
+        Some(result) => finish_request(shared, req.id, result),
+        None => finish_request_failure(shared, req.id, DomainErrorCode::Busy, "media worker test effect failed transiently"),
+    }
+}
+
+fn handle_spawn_descendant(shared: &Shared, req: &Req) {
+    use std::process::{Command, Stdio};
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::Internal, "media worker could not resolve itself"),
+    };
+    match Command::new(executable)
+        .arg("--descendant")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => finish_request(shared, req.id, json!({"pid": child.id()})),
+        Err(_) => finish_request_failure(shared, req.id, DomainErrorCode::Internal, "media worker could not spawn a descendant"),
+    }
+}
+
+fn handle_credit(shared: &Shared, credit: Credit) {
+    let mut state = shared.state.lock().expect("state lock");
+    if let Some(job) = state.jobs.get_mut(&credit.job_id) {
+        job.events_credit = job.events_credit.saturating_add(credit.events);
+        job.bytes_credit = job.bytes_credit.saturating_add(credit.bytes);
+        shared.cv.notify_all();
+    } else {
+        log::event("credit_ignored_unknown_job");
+    }
+}
+
+fn handle_cancel(shared: &Shared, cancel: Cancel) {
+    let mut state = shared.state.lock().expect("state lock");
+    let mut targets: Vec<ReqId> = Vec::new();
+    if let Some(id) = cancel.id {
+        targets.push(id);
+    }
+    if let Some(job_id) = cancel.job_id {
+        if let Some(job) = state.jobs.get(&job_id) {
+            if !targets.contains(&job.req_id) {
+                targets.push(job.req_id);
+            }
+        }
+    }
+    let mut changed = false;
+    for id in targets {
+        if let Some(request) = state.requests.get_mut(&id) {
+            if !request.terminal && !request.cancel_requested {
+                request.cancel_requested = true;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        shared.cv.notify_all();
+    }
+}
+
+fn handle_pull_request(shared: Arc<Shared>, pull: Pull) {
+    {
+        let mut state = shared.state.lock().expect("state lock");
+        if state.requests.contains_key(&pull.id) {
+            drop(state);
+            shared.send_fail(Some(pull.id), Some(pull.job_id), DomainErrorCode::InvalidInput, "duplicate request id");
+            return;
+        }
+        if pull.max_bytes == 0 || pull.max_bytes > MAX_PULL_MAX_BYTES {
+            drop(state);
+            shared.send_fail(Some(pull.id), Some(pull.job_id), DomainErrorCode::InvalidInput, "media worker pull maxBytes is out of range");
+            return;
+        }
+        if !state.jobs.contains_key(&pull.job_id) {
+            drop(state);
+            shared.send_fail(Some(pull.id), Some(pull.job_id), DomainErrorCode::NotFound, "media worker job was not found");
+            return;
+        }
+        let deadline = match deadline_from(pull.deadline_ms) {
+            Ok(deadline) => deadline,
+            Err((code, message)) => {
+                drop(state);
+                shared.send_fail(Some(pull.id), Some(pull.job_id), code, message);
+                return;
+            }
+        };
+        state.requests.insert(pull.id, RequestState {
+            job_id: Some(pull.job_id.clone()),
+            cancel_requested: false,
+            deadline,
+            terminal: false,
+        });
+    }
+    std::thread::spawn(move || pull_worker(&shared, &pull));
+}
+
+fn finish_pull_failure(shared: &Shared, pull: &Pull, code: DomainErrorCode, message: &'static str) {
+    {
+        let mut state = shared.state.lock().expect("state lock");
+        let Some(request) = state.requests.get_mut(&pull.id) else { return; };
+        if request.terminal {
+            return;
+        }
+        request.terminal = true;
+    }
+    shared.send_fail(Some(pull.id), Some(pull.job_id.clone()), code, message);
+}
+
+fn pull_worker(shared: &Shared, pull: &Pull) {
+    let mut state = shared.state.lock().expect("state lock");
+    loop {
+        let (cancelled, deadline) = match state.requests.get(&pull.id) {
+            Some(request) => (request.cancel_requested, request.deadline),
+            None => return,
+        };
+        if cancelled {
+            drop(state);
+            return finish_pull_failure(shared, pull, EndReason::Cancelled.code(), EndReason::Cancelled.message());
+        }
+        let now = Instant::now();
+        if deadline.is_some_and(|deadline| now >= deadline) {
+            drop(state);
+            return finish_pull_failure(shared, pull, EndReason::Deadline.code(), EndReason::Deadline.message());
+        }
+        let Some(job) = state.jobs.get(&pull.job_id) else {
+            drop(state);
+            return finish_pull_failure(shared, pull, DomainErrorCode::NotFound, "media worker job was not found");
+        };
+        if !job.artifact_ids.iter().any(|id| id == &pull.artifact_id) {
+            drop(state);
+            return finish_pull_failure(shared, pull, DomainErrorCode::NotFound, "media worker artifact was not found");
+        }
+        let Some(artifact) = state.artifacts.get(&pull.artifact_id).cloned() else {
+            drop(state);
+            return finish_pull_failure(shared, pull, DomainErrorCode::NotFound, "media worker artifact was not found");
+        };
+        let total = artifact.bytes.len() as u64;
+        if pull.offset > total {
+            drop(state);
+            return finish_pull_failure(shared, pull, DomainErrorCode::InvalidInput, "media worker pull offset is out of range");
+        }
+        if pull.offset == total {
+            let outcome = {
+                let request = state.requests.get_mut(&pull.id).expect("pull request");
+                if request.terminal { return; }
+                request.terminal = true;
+                (Vec::new(), true, total)
+            };
+            drop(state);
+            shared.send(WireMessage::Blob(Blob {
+                id: pull.id, artifact_id: pull.artifact_id.clone(), offset: pull.offset,
+                total_bytes: outcome.2, data: outcome.0, eof: outcome.1,
+            }));
+            return;
+        }
+        let remaining = total - pull.offset;
+        let available = state.jobs.get(&pull.job_id).expect("job").bytes_credit;
+        if available == 0 {
+            let wait = match deadline {
+                Some(deadline) => deadline.saturating_duration_since(now).max(Duration::from_millis(1)),
+                None => Duration::from_secs(3600),
+            };
+            let (guard, _) = shared.cv.wait_timeout(state, wait).expect("condvar wait");
+            state = guard;
+            continue;
+        }
+        let length = remaining.min(pull.max_bytes as u64).min(available) as usize;
+        let eof = pull.offset + length as u64 >= total;
+        let (data, total_bytes) = {
+            let job = state.jobs.get_mut(&pull.job_id).expect("job");
+            job.bytes_credit -= length as u64;
+            let request = state.requests.get_mut(&pull.id).expect("pull request");
+            if request.terminal { return; }
+            request.terminal = true;
+            (artifact.bytes[pull.offset as usize..pull.offset as usize + length].to_vec(), total)
+        };
+        drop(state);
+        shared.send(WireMessage::Blob(Blob {
+            id: pull.id, artifact_id: pull.artifact_id.clone(), offset: pull.offset,
+            total_bytes, data, eof,
+        }));
+        return;
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        difference |= a ^ b;
+    }
+    difference == 0
+}
+
+struct Negotiated {
+    protocol_version: u32,
+    capabilities: Vec<String>,
+}
+
+fn negotiate(options: &ServerOptions, message: WireMessage) -> Result<Negotiated, (DomainErrorCode, &'static str)> {
+    let WireMessage::Hello(hello) = message else {
+        return Err((DomainErrorCode::ProtocolMismatch, "media worker expected a hello handshake frame"));
+    };
+    if !constant_time_eq(hello.token.as_bytes(), options.token.as_bytes()) {
+        return Err((DomainErrorCode::Unauthenticated, "media worker rejected the handshake token"));
+    }
+    if hello.protocol_min > hello.protocol_max {
+        return Err((DomainErrorCode::ProtocolMismatch, "media worker protocol version range is invalid"));
+    }
+    let low = hello.protocol_min.max(MIN_PROTOCOL_VERSION);
+    let high = hello.protocol_max.min(MAX_PROTOCOL_VERSION);
+    if low > high {
+        return Err((DomainErrorCode::ProtocolMismatch, "media worker protocol version range is not supported"));
+    }
+    if hello.schema_version != SCHEMA_VERSION {
+        return Err((DomainErrorCode::ProtocolMismatch, "media worker schema version is not supported"));
+    }
+    let capabilities: Vec<String> = SUPPORTED_CAPABILITIES
+        .iter()
+        .filter(|supported| hello.capabilities.iter().any(|offered| offered == **supported))
+        .map(|capability| (*capability).to_string())
+        .collect();
+    for required in REQUIRED_CAPABILITIES.iter().map(|value| value.to_string()).chain(hello.required_capabilities.iter().cloned()) {
+        if !capabilities.iter().any(|capability| capability == &required) {
+            return Err((DomainErrorCode::ProtocolMismatch, "media worker required capabilities are not supported"));
+        }
+    }
+    Ok(Negotiated { protocol_version: high, capabilities })
+}
+
+fn writer_loop(control_rx: Receiver<Vec<u8>>, data_rx: Receiver<Vec<u8>>, shutdown_rx: Receiver<()>) {
+    fn write_frame(bytes: &[u8]) -> bool {
+        let stdout = std::io::stdout();
+        let mut lock = stdout.lock();
+        lock.write_all(bytes).is_ok() && lock.flush().is_ok()
+    }
+    loop {
+        crossbeam_channel::select_biased! {
+            recv(shutdown_rx) -> _ => {
+                for bytes in control_rx.try_iter() {
+                    if !write_frame(&bytes) { return; }
+                }
+                for bytes in data_rx.try_iter() {
+                    if !write_frame(&bytes) { return; }
+                }
+                return;
+            }
+            recv(control_rx) -> message => match message {
+                Ok(bytes) => { if !write_frame(&bytes) { return; } }
+                Err(_) => return,
+            },
+            recv(data_rx) -> message => match message {
+                Ok(bytes) => { if !write_frame(&bytes) { return; } }
+                Err(_) => return,
+            },
+        }
+    }
+}
+
+/// Run the worker protocol on stdin/stdout until EOF or a fatal protocol violation.
+pub fn run_stdio(options: ServerOptions) -> i32 {
+    log::event("started");
+    let (control_tx, control_rx) = unbounded::<Vec<u8>>();
+    let (data_tx, data_rx) = bounded::<Vec<u8>>(64);
+    let (shutdown_tx, shutdown_rx) = bounded::<()>(1);
+    let writer = std::thread::spawn(move || writer_loop(control_rx, data_rx, shutdown_rx));
+    let shared = Arc::new(Shared {
+        max_frame_bytes: options.max_frame_bytes,
+        test_hooks: options.test_hooks,
+        state: Mutex::new(State::default()),
+        cv: Condvar::new(),
+        control_tx,
+        data_tx,
+        shutdown_tx,
+        started: Instant::now(),
+    });
+
+    let stdin = std::io::stdin();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut exit_code = 0i32;
+
+    let first = read_frame(&mut reader, options.max_frame_bytes);
+    let handshake = match first {
+        Ok(Some(frame)) => {
+            if frame.flags != FLAG_CONTROL {
+                Err((DomainErrorCode::InvalidInput, "media worker handshake frame must be control"))
+            } else {
+                match decode_cbor(&frame.payload) {
+                    Ok(message) => negotiate(&options, message),
+                    Err(error) => {
+                        log::error_event("frame_rejected", error.category());
+                        Err((DomainErrorCode::InvalidInput, "media worker handshake payload is malformed"))
+                    }
+                }
+            }
+        }
+        Ok(None) => {
+            log::event("eof_before_handshake");
+            let _ = shared.shutdown_tx.send(());
+            let _ = writer.join();
+            return 1;
+        }
+        Err(error) => {
+            let category = match &error { FrameReadError::Protocol(protocol) => protocol.category(), FrameReadError::UnexpectedEof => "unexpected_eof", FrameReadError::Io(_) => "io_error" };
+            log::error_event("frame_rejected", category);
+            Err((DomainErrorCode::InvalidInput, "media worker handshake frame is malformed"))
+        }
+    };
+
+    match handshake {
+        Ok(negotiated) => {
+            shared.send(WireMessage::Ready(Ready {
+                protocol_version: negotiated.protocol_version,
+                schema_version: SCHEMA_VERSION,
+                build: build_info(),
+                capabilities: negotiated.capabilities,
+                worker_pid: std::process::id(),
+            }));
+            log::event("ready");
+
+            loop {
+                match read_frame(&mut reader, options.max_frame_bytes) {
+                    Ok(Some(frame)) => {
+                        if frame.flags != FLAG_CONTROL {
+                            log::error_event("frame_rejected", "wrong_flags");
+                            shared.send_fail(None, None, DomainErrorCode::InvalidInput, "media worker received a malformed frame");
+                            exit_code = 2;
+                            break;
+                        }
+                        match decode_cbor(&frame.payload) {
+                            Ok(WireMessage::Req(req)) => handle_req(shared.clone(), req),
+                            Ok(WireMessage::Credit(credit)) => handle_credit(&shared, credit),
+                            Ok(WireMessage::Cancel(cancel)) => handle_cancel(&shared, cancel),
+                            Ok(WireMessage::Pull(pull)) => handle_pull_request(shared.clone(), pull),
+                            Ok(WireMessage::Hello(_)) => {
+                                shared.send_fail(None, None, DomainErrorCode::ProtocolMismatch, "media worker received a duplicate handshake");
+                                exit_code = 2;
+                                break;
+                            }
+                            Ok(_) => {
+                                shared.send_fail(None, None, DomainErrorCode::InvalidInput, "media worker received a worker-to-host message from the host");
+                                exit_code = 2;
+                                break;
+                            }
+                            Err(error) => {
+                                log::error_event("frame_rejected", error.category());
+                                shared.send_fail(None, None, DomainErrorCode::InvalidInput, "media worker received a malformed frame");
+                                exit_code = 2;
+                                break;
+                            }
+                        }
+                    }
+                    Ok(None) => {
+                        log::event("shutdown");
+                        break;
+                    }
+                    Err(error) => {
+                        let category = match &error { FrameReadError::Protocol(protocol) => protocol.category(), FrameReadError::UnexpectedEof => "unexpected_eof", FrameReadError::Io(_) => "io_error" };
+                        log::error_event("frame_rejected", category);
+                        if !matches!(error, FrameReadError::Io(_)) {
+                            shared.send_fail(None, None, DomainErrorCode::InvalidInput, "media worker received a malformed frame");
+                        }
+                        exit_code = 2;
+                        break;
+                    }
+                }
+            }
+        }
+        Err((code, message)) => {
+            let category = match code { DomainErrorCode::Unauthenticated => "unauthenticated", _ => "protocol_mismatch" };
+            log::error_event("handshake_rejected", category);
+            shared.send_fail(None, None, code, message);
+            exit_code = 2;
+        }
+    }
+
+    shared.cv.notify_all();
+    let _ = shared.shutdown_tx.send(());
+    let _ = writer.join();
+    exit_code
+}

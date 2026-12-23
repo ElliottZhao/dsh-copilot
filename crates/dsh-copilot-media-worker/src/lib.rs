@@ -1,3 +1,6 @@
 //! Plugin-owned Rust media worker: protocol, isolation, logging and stdio RPC server.
 
+pub mod isolation;
+pub mod log;
 pub mod protocol;
+pub mod server;
