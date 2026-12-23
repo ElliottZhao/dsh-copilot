@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::{
-    MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaMusicAdminAction as MusicAction,
-    MediaMusicAdminRequest, MediaOpenRequest, MediaSourceRequest,
+    MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaInspectModality, MediaInspectRequest,
+    MediaMusicAdminAction as MusicAction, MediaMusicAdminRequest, MediaOpenRequest, MediaSourceRequest,
 };
 use dsh_copilot_media_worker::media::{AppendEvidence, EvidenceTiming, MediaCore};
 use serde_json::{json, Value};
@@ -158,5 +158,105 @@ fn music_domain_registers_works_recordings_links_and_exports_fragment_observatio
     assert_eq!(persisted["assets"][0]["recordingIds"], json!([recording_id]));
     assert_eq!(persisted["fragments"], exported["fragments"]);
     drop(reopened);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+fn deferred_inspect(ctx: &MediaCallCtx, request_id: &str) -> MediaCallCtx {
+    let mut next = ctx.clone();
+    next.call.request_id = request_id.to_string();
+    next
+}
+
+fn inspect_request(media_id: &str, defer_delivery: Option<bool>) -> MediaInspectRequest {
+    MediaInspectRequest {
+        media_id: media_id.into(),
+        range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 0, end_ms: 1500 }),
+        modalities: Some(vec![MediaInspectModality::Frames]),
+        fps: Some(1.0), resolution: Some("80x60".into()), size: None, crop: None, defer_delivery,
+    }
+}
+
+fn request_row(db: &Path, request_id: &str) -> (String, Option<String>, i64, Option<String>) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.query_row("SELECT status, delivered_json, coverage_unknown, error_code FROM media_requests WHERE request_id=?1", [request_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap()
+}
+
+#[test]
+fn inspect_requests_use_the_host_request_id_and_defer_until_the_host_confirms_delivery() {
+    use dsh_copilot_contracts::media::{MediaInspectDeliveryAction as DeliveryAction, MediaInspectDeliveryAdminRequest as DeliveryRequest};
+    let opened = open_fixture();
+    let source = opened.dir.join("tiny.mkv");
+    let base_ctx = ctx_for(&source, "inspect-host-1");
+
+    // Non-deferred inspect keeps its historical delivered record, now keyed by the host request id.
+    let immediate = opened.core.inspect(inspect_request(&opened.media_id, None), base_ctx.clone()).expect("inspect");
+    assert!(immediate.result.frames.len() >= 1);
+    let row = request_row(&opened.db, "inspect-host-1");
+    assert_eq!(row.0, "delivered");
+    assert!(row.1.is_some());
+    assert_eq!(row.2, 0);
+    assert_eq!(row.3, None);
+
+    // Deferred delivery must not claim frames were delivered before the host attaches them.
+    let deferred = opened.core.inspect(inspect_request(&opened.media_id, Some(true)), deferred_inspect(&base_ctx, "inspect-host-2")).expect("deferred inspect");
+    assert!(deferred.result.frames.len() >= 1);
+    let row = request_row(&opened.db, "inspect-host-2");
+    assert_eq!(row.0, "gap");
+    assert!(row.1.is_none(), "deferred delivery starts without a delivered payload");
+    assert_eq!(row.2, 1, "deferred delivery is coverage unknown until confirmed");
+    assert_eq!(row.3, None);
+
+    let confirm = |request_id: &str, delivered: Value| opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: request_id.into(), delivered: Some(delivered), error_code: None });
+    let confirmed = confirm("inspect-host-2", json!({ "coverageUnknown": false, "modalities": ["frames"], "frames": [{ "index": 0 }] })).expect("confirm delivery");
+    assert!(confirmed.ok);
+    assert_eq!(confirmed.request_id, "inspect-host-2");
+    let row = request_row(&opened.db, "inspect-host-2");
+    assert_eq!(row.0, "delivered");
+    assert!(row.1.unwrap().contains("\"frames\""));
+    assert_eq!(row.2, 0);
+    assert_eq!(row.3, None);
+
+    let partial = confirm("inspect-host-2", json!({ "coverageUnknown": true, "modalities": ["frames"] })).expect("confirm partial");
+    assert!(partial.ok);
+    assert_eq!(request_row(&opened.db, "inspect-host-2").0, "partial");
+    let gap = confirm("inspect-host-2", json!({ "coverageUnknown": true, "modalities": [] })).expect("confirm gap");
+    assert!(gap.ok);
+    let row = request_row(&opened.db, "inspect-host-2");
+    assert_eq!(row.0, "gap");
+    assert_eq!(row.2, 1);
+
+    // Rejection keeps the request undelivered and maps the stable error code to the request status.
+    for (request_id, error_code, status) in [
+        ("inspect-host-2", "MEDIA_CANCELLED", "cancelled"),
+        ("inspect-host-2", "MEDIA_TIMEOUT", "timeout"),
+        ("inspect-host-2", "MEDIA_BUDGET_EXCEEDED", "budget_exceeded"),
+        ("inspect-host-2", "MEDIA_UNAVAILABLE", "failed"),
+    ] {
+        let rejected = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Reject, request_id: request_id.into(), delivered: None, error_code: Some(error_code.into()) }).expect("reject delivery");
+        assert!(rejected.ok);
+        assert_eq!(rejected.request_id, request_id);
+        assert_eq!(rejected.code, Some(serde_json::from_value::<DomainErrorCode>(json!(error_code)).unwrap()));
+        let row = request_row(&opened.db, request_id);
+        assert_eq!(row.0, status);
+        assert!(row.1.is_none(), "a rejected delivery never claims delivered data");
+        assert_eq!(row.2, 1);
+        assert_eq!(row.3.as_deref(), Some(error_code));
+    }
+
+    let missing = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: "inspect-host-missing".into(), delivered: Some(json!({ "coverageUnknown": false, "modalities": [] })), error_code: None }).expect_err("confirming an unknown request is not silent");
+    assert_eq!(missing.code, DomainErrorCode::MediaNotFound);
+    let missing_reject = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Reject, request_id: "inspect-host-missing".into(), delivered: None, error_code: Some("MEDIA_CANCELLED".into()) }).expect("rejecting an unknown request stays idempotent");
+    assert!(missing_reject.ok);
+    let invalid = confirm("inspect-host-2", json!({ "modalities": ["frames"] })).expect_err("coverageUnknown must be explicit");
+    assert_eq!(invalid.code, DomainErrorCode::MediaInvalidInput);
+    let no_payload = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: "inspect-host-2".into(), delivered: None, error_code: None }).expect_err("delivered is required for confirm");
+    assert_eq!(no_payload.code, DomainErrorCode::MediaInvalidInput);
+    let bad_id = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: "".into(), delivered: Some(json!({ "coverageUnknown": false, "modalities": [] })), error_code: None }).expect_err("request id must be bounded");
+    assert_eq!(bad_id.code, DomainErrorCode::MediaInvalidInput);
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let rows: i64 = conn.query_row("SELECT count(*) FROM media_requests WHERE request_id='inspect-host-2'", [], |row| row.get(0)).unwrap();
+    assert_eq!(rows, 1, "delivery updates never duplicate the request row");
+    drop(conn);
+    drop(opened.core);
     let _ = fs::remove_dir_all(&opened.dir);
 }

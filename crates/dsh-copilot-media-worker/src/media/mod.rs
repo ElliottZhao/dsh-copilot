@@ -555,7 +555,9 @@ impl MediaCore {
         let frames_requested = requested_modalities.contains(&MediaInspectModality::Frames);
         let audio_requested = requested_modalities.contains(&MediaInspectModality::Audio);
         let fps = input.fps.unwrap_or(INSPECT_DEFAULT_FPS);
-        let request_id = self.next_id("req");
+        // The host reports this request id back on media_inspect and finalizes delivery under the same key.
+        let host_request_id = ctx.call.request_id.trim().to_string();
+        let request_id = if !host_request_id.is_empty() && host_request_id.chars().count() <= 128 { host_request_id } else { self.next_id("req") };
         let requested = json!({ "mediaId": input.media_id, "range": range, "modalities": requested_modalities, "fps": if frames_requested { Some(fps) } else { None }, "resolution": input.resolution, "size": input.size, "crop": input.crop, "imageCapability": ctx.image_capability });
         let requested_hash = hash_text(&requested.to_string());
         let outcome = (|| -> Result<InspectOutcome> {
@@ -652,7 +654,14 @@ impl MediaCore {
             let result = MediaInspectResult { media_id: asset.media_id.clone(), status, range, frames: frames.clone(), missing: missing.clone(), image_delivery, reused, notice: "Frames are referenced by canonical time and evidence id through ArtifactRef; the host pulls and verifies bytes before attaching them. Missing frames are coverage unknown.".into() };
             let delivered = json!({ "frames": frames.iter().map(|frame| json!({"index": frame.index, "atMs": frame.at_ms, "width": frame.width, "height": frame.height, "artifactId": frame.artifact.artifact_id})).collect::<Vec<_>>(), "missing": missing, "imageDelivery": image_delivery });
             let record_status = match status { MediaInspectStatus::Ok => "delivered", MediaInspectStatus::Partial => "partial", MediaInspectStatus::Gap => "gap" };
-            conn.execute("INSERT INTO media_requests(request_id,media_id,tool,status,requested_ms_json,delivered_json,coverage_unknown,error_code,created_at,requested_hash,reused) VALUES (?1,?2,'media_inspect',?3,?4,?5,?6,NULL,?7,?8,?9)", params![request_id, asset.media_id, record_status, requested.to_string(), delivered.to_string(), coverage_unknown as i64, self.now(), requested_hash, reused as i64]).map_err(|_| MediaError::write_failed())?;
+            // Two-phase delivery: frames that the host may attach are not claimed delivered until it confirms or rejects them.
+            let deferred_delivery = input.defer_delivery == Some(true) && frames_requested && !frames.is_empty();
+            let (record_status, delivered_json, record_coverage_unknown) = if deferred_delivery {
+                ("gap".to_string(), None, 1i64)
+            } else {
+                (record_status.to_string(), Some(delivered.to_string()), coverage_unknown as i64)
+            };
+            conn.execute("INSERT INTO media_requests(request_id,media_id,tool,status,requested_ms_json,delivered_json,coverage_unknown,error_code,created_at,requested_hash,reused) VALUES (?1,?2,'media_inspect',?3,?4,?5,?6,NULL,?7,?8,?9) ON CONFLICT(request_id) DO UPDATE SET media_id=excluded.media_id, tool=excluded.tool, status=excluded.status, requested_ms_json=excluded.requested_ms_json, delivered_json=excluded.delivered_json, coverage_unknown=excluded.coverage_unknown, error_code=excluded.error_code, created_at=excluded.created_at, requested_hash=excluded.requested_hash, reused=excluded.reused", params![request_id, asset.media_id, record_status, requested.to_string(), delivered_json, record_coverage_unknown, self.now(), requested_hash, reused as i64]).map_err(|_| MediaError::write_failed())?;
             Ok(InspectOutcome { result, artifacts })
         })();
         match outcome {
@@ -667,7 +676,7 @@ impl MediaCore {
     fn record_failed_request(&self, conn: &Connection, media_id: &str, request_id: &str, requested: &Value, requested_hash: &str, error: &MediaError) {
         let status = match error.code { DomainErrorCode::MediaCancelled => "cancelled", DomainErrorCode::MediaTimeout => "timeout", DomainErrorCode::MediaBudgetExceeded => "budget_exceeded", _ => "failed" };
         let code = code_str(error.code);
-        let _ = conn.execute("INSERT INTO media_requests(request_id,media_id,tool,status,requested_ms_json,delivered_json,coverage_unknown,error_code,created_at,requested_hash,reused) VALUES (?1,?2,'media_inspect',?3,?4,NULL,1,?5,?6,?7,0)", params![request_id, media_id, status, requested.to_string(), code, self.now(), requested_hash]);
+        let _ = conn.execute("INSERT INTO media_requests(request_id,media_id,tool,status,requested_ms_json,delivered_json,coverage_unknown,error_code,created_at,requested_hash,reused) VALUES (?1,?2,'media_inspect',?3,?4,NULL,1,?5,?6,?7,0) ON CONFLICT(request_id) DO UPDATE SET media_id=excluded.media_id, tool=excluded.tool, status=excluded.status, requested_ms_json=excluded.requested_ms_json, delivered_json=NULL, coverage_unknown=1, error_code=excluded.error_code, created_at=excluded.created_at, requested_hash=excluded.requested_hash, reused=0", params![request_id, media_id, status, requested.to_string(), code, self.now(), requested_hash]);
     }
 
     /// Delete derived media state atomically, leaving a tombstone and minimal audit; originals are never touched.

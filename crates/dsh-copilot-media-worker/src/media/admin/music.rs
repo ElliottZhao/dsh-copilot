@@ -249,7 +249,6 @@ impl MediaCore {
                 let evidence_id: String = row.get(0).map_err(|_| MediaError::storage())?;
                 let stream_id: String = row.get(1).map_err(|_| MediaError::storage())?;
                 let modality: String = row.get(2).map_err(|_| MediaError::storage())?;
-                let kind: String = row.get(3).map_err(|_| MediaError::storage())?;
                 let start_ms: Option<i64> = row.get(4).map_err(|_| MediaError::storage())?;
                 let end_ms: Option<i64> = row.get(5).map_err(|_| MediaError::storage())?;
                 let payload_json: String = row.get(6).map_err(|_| MediaError::storage())?;

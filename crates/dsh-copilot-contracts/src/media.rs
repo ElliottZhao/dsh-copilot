@@ -524,6 +524,9 @@ pub struct MediaInspectRequest {
     pub size: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<MediaInspectCrop>,
+    /// Host-owned two-phase delivery: when true the worker records the request as pending coverage until the host confirms or rejects what it attached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_delivery: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
