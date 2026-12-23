@@ -1,0 +1,27 @@
+{
+  "name": "dsh-copilot-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Host-agnostic, versioned domain contracts shared by dsh-copilot TypeScript adapters and Rust cores.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./memory": { "types": "./dist/memory.d.ts", "default": "./dist/memory.js" },
+    "./media": { "types": "./dist/media.d.ts", "default": "./dist/media.js" },
+    "./ports": { "types": "./dist/ports.d.ts", "default": "./dist/ports.js" },
+    "./manifest": { "types": "./dist/manifest.d.ts", "default": "./dist/manifest.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "golden", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "pnpm build && tsc -p tsconfig.test.json --noEmit && node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,5 @@
+//! Host-agnostic, versioned contracts shared with the TypeScript contract package.
+
+pub mod error;
+pub mod manifest;
+pub mod version;
