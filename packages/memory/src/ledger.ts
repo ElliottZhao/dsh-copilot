@@ -20,6 +20,7 @@ import { CORRECT_FORGET_SCHEMA_V10_SQL } from './correct-forget-schema.ts';
 import { WORLD_MODEL_SCHEMA_V10_SQL } from './world-model-schema.ts';
 import { COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
 import { DEFAULT_CONTENT_COMPLIANCE_POLICY, prepareCompliantWrite, type ComplianceViolation, type ContentCompliancePolicy } from './compliance.ts';
+import { VIEWS_CONTROL_SCHEMA_V10_SQL } from './views-control-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -52,7 +53,7 @@ interface Migration {
 }
 
 /** The single v9->v10 schema body; also used by the atomic post-migration completeness gate. */
-const V10_SCHEMA_SQL = EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL;
+const V10_SCHEMA_SQL = EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL + '\n' + VIEWS_CONTROL_SCHEMA_V10_SQL;
 
 /** Idempotently add every T17 compliance column (the same table may already exist on a retried/partial ledger). */
 function applyComplianceColumns(rawDb: SqliteDatabase): void {

@@ -633,6 +633,17 @@ export function recordVerificationEvidence(host: PromotionPolicyHost, rawInput: 
       return finish(decision, before);
     }
 
+    const controlHost = host as unknown as { isMemoryControlPaused?: (kind: string, scope: MemoryScope) => boolean };
+    if (controlHost.isMemoryControlPaused?.('learning', scope) === true) {
+      const decision = insertPolicyDecision(host, {
+        kind: 'denied', decisionCode: 'learning_paused', applied: false, logicalId: recordRow.logical_id, memoryVersionId,
+        fromVersionId: recordRow.version_id, toVersionId: recordRow.version_id, fromEvidenceTier: before.evidenceTier,
+        toEvidenceTier: target.evidenceTier, fromGovernance: before.governance, toGovernance: target.governance,
+        fromValidity: before.validity, toValidity: target.validity, triggerKind: kind, triggerRef: evidenceId, evidenceRefs: [evidenceId],
+        reason: 'learning is paused for this scope; automatic evidence-ladder transitions are deferred', scope,
+      });
+      return finish(decision, before);
+    }
     if (target.evidenceTier === 'established' && before.evidenceTier === 'provisional') {
       const autonomy = readAutonomyState(host, scope);
       if (autonomy.suspended) {

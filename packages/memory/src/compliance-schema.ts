@@ -50,6 +50,9 @@ export const COMPLIANCE_TABLE_RETENTION_DEFAULTS: Readonly<Record<string, string
   page_revisions: 'evidence-30d',
   memory_record_privacy_audit: 'privacy-audit',
   memory_record_deletion_audit: 'numeric-audit',
+  memory_controls: 'state',
+  memory_control_audit: 'indefinite',
+  memory_learning_aggregates: 'derived',
 });
 
 export interface ComplianceColumnDefinition {

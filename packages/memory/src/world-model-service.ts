@@ -986,9 +986,12 @@ export function getWorldInjectionQuota(host: WorldModelHost, scopeInput: MemoryS
   const scope = typeof scopeInput === 'string' ? { type: scopeInput, id: '*' } : { type: (scopeInput as MemoryScope).type, id: (scopeInput as MemoryScope).id };
   if (scope.id === undefined) scope.id = '*';
   const state = autonomyStateForScope(host, scope as MemoryScope);
-  const quota = state.suspended || state.effectiveAutonomyScale <= 0
-    ? 0 : Math.min(MAX_WORLD_PREDICTION_INJECTIONS, Math.floor(MAX_WORLD_PREDICTION_INJECTIONS * state.effectiveAutonomyScale + 1e-9));
-  return { scope: scope as MemoryScope, autonomyScale: state.autonomyScale, effectiveAutonomyScale: state.effectiveAutonomyScale, suspended: state.suspended, maxPredictions: MAX_WORLD_PREDICTION_INJECTIONS, quota };
+  const controlHost = host as unknown as { isMemoryControlPaused?: (kind: string, scope: MemoryScope) => boolean };
+  const controlPaused = controlHost.isMemoryControlPaused?.('prediction', scope as MemoryScope) === true;
+  const effectiveScale = controlPaused ? 0 : state.effectiveAutonomyScale;
+  const quota = state.suspended || effectiveScale <= 0
+    ? 0 : Math.min(MAX_WORLD_PREDICTION_INJECTIONS, Math.floor(MAX_WORLD_PREDICTION_INJECTIONS * effectiveScale + 1e-9));
+  return { scope: scope as MemoryScope, autonomyScale: state.autonomyScale, effectiveAutonomyScale: effectiveScale, suspended: state.suspended || controlPaused, maxPredictions: MAX_WORLD_PREDICTION_INJECTIONS, quota };
 }
 
 function primaryScopeFor(caller: MemoryCaller): MemoryScope {

@@ -76,6 +76,7 @@ export const POLICY_DECISION_CODES = Object.freeze({
   AUTONOMY_SUSPENDED: 'autonomy_suspended',
   WEAK_UPDATE_ONLY: 'weak_update_only',
   INFERRED_CRITERIA_NOT_HARD_GATE: 'inferred_criteria_not_hard_gate',
+  LEARNING_PAUSED: 'learning_paused',
   NO_CHANGE: 'no_change',
 });
 

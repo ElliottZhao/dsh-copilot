@@ -84,6 +84,7 @@ export {
 } from './compliance.ts';
 export type { ContentCompliancePolicy, ComplianceViolation, PreparedComplianceWrite } from './compliance.ts';
 export { COMPLIANCE_SCHEMA_TABLES, COMPLIANCE_TABLE_RETENTION_DEFAULTS, COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
+export * from './views-control-contracts.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
