@@ -4,6 +4,7 @@
 pub mod download;
 pub mod hardware;
 pub mod manifest;
+pub mod supervisor;
 
 pub use hardware::{HardwareProbe, HardwareSnapshot, SystemHardwareProbe};
 pub use manifest::ModelManifest;

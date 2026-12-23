@@ -175,3 +175,89 @@ fn sha256_file_verification_and_mismatch_are_reported_as_media_errors() {
     assert_eq!(error.code, DomainErrorCode::MediaHashMismatch);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn shell_spec(script: &str, gpu_required: bool) -> dsh_copilot_media_worker::runtime::supervisor::RuntimeLaunchSpec {
+    let (exe, args) = if cfg!(windows) {
+        (std::path::PathBuf::from(std::env::var_os("COMSPEC").unwrap_or_else(|| "C:\\Windows\\System32\\cmd.exe".into())), vec!["/C".to_string(), script.to_string()])
+    } else {
+        (std::path::PathBuf::from("/bin/sh"), vec!["-c".to_string(), script.to_string()])
+    };
+    dsh_copilot_media_worker::runtime::supervisor::RuntimeLaunchSpec {
+        runtime_id: "test-runtime".into(), model_id: "test-model".into(), executable_path: exe, args,
+        cwd: std::env::temp_dir(), gpu_required,
+        vram_estimate_bytes: 100 * 1024 * 1024, vram_safety_margin_bytes: 50 * 1024 * 1024, idle_ttl_ms: 40,
+    }
+}
+
+fn hw_with_free_mib(free_mib: u64) -> dsh_copilot_media_worker::runtime::hardware::HardwareSnapshot {
+    dsh_copilot_media_worker::runtime::hardware::HardwareSnapshot {
+        probed_at: "t".into(), platform: "win32".into(), arch: "x64".into(), ram_total_bytes: 1, ram_free_bytes: 1,
+        disk_total_bytes: Some(1), disk_free_bytes: Some(1),
+        gpus: vec![dsh_copilot_media_worker::runtime::hardware::GpuInfo { index: 0, name: "Fake GPU".into(), total_vram_bytes: Some(8192 * 1024 * 1024), free_vram_bytes: Some(free_mib * 1024 * 1024), used_vram_bytes: None, driver_version: None }],
+        gpu_status: "available".into(), gpu_backend: "fake".into(), gpu_error_code: None,
+    }
+}
+
+#[test]
+fn runtime_supervisor_gates_every_launch_on_live_free_vram_and_runs_smoke() {
+    use std::sync::{Arc, Mutex};
+    use dsh_copilot_contracts::core::CancelSignal;
+    use dsh_copilot_contracts::error::DomainErrorCode;
+    use dsh_copilot_media_worker::runtime::supervisor::RuntimeSupervisor;
+    let hw = Arc::new(Mutex::new(hw_with_free_mib(3072)));
+    let reader = hw.clone();
+    let supervisor = RuntimeSupervisor::new(Box::new(move || Some(reader.lock().unwrap().clone())));
+    let cancel = CancelSignal::new();
+    let spec = shell_spec("echo whisper.cpp version: 1.9.2", true);
+    let result = supervisor.run(&spec, 5000, &cancel).expect("smoke command runs");
+    assert_eq!(result.exit_code, Some(0));
+    assert!(result.stdout_tail.contains("whisper.cpp version: 1.9.2"));
+    assert_eq!(result.vram_free_before_bytes, Some(3072 * 1024 * 1024));
+    assert_eq!(result.vram_required_bytes, Some(150 * 1024 * 1024));
+
+    *hw.lock().unwrap() = hw_with_free_mib(149);
+    let denied = supervisor.run(&spec, 5000, &cancel).unwrap_err();
+    assert_eq!(denied.code, DomainErrorCode::MediaInsufficientVram);
+    assert_eq!(supervisor.snapshot().state, "error");
+    assert_eq!(supervisor.snapshot().last_error_code.as_deref(), Some("MEDIA_INSUFFICIENT_VRAM"));
+
+    *hw.lock().unwrap() = hw_with_free_mib(150);
+    let admitted = supervisor.run(&spec, 5000, &cancel).expect("exactly at the margin is allowed");
+    assert_eq!(admitted.exit_code, Some(0));
+    supervisor.dispose();
+}
+
+#[test]
+fn runtime_supervisor_timeout_and_cancel_terminate_the_child_and_idle_ttl_unloads() {
+    use std::time::Duration;
+    use dsh_copilot_contracts::core::CancelSignal;
+    use dsh_copilot_contracts::error::DomainErrorCode;
+    use dsh_copilot_media_worker::runtime::supervisor::RuntimeSupervisor;
+    let supervisor = std::sync::Arc::new(RuntimeSupervisor::new(Box::new(|| Some(hw_with_free_mib(3072)))));
+    let cancel = CancelSignal::new();
+    let sleeper = shell_spec("ping -n 30 127.0.0.1 > nul", false);
+    let timed_out = supervisor.run(&sleeper, 200, &cancel).unwrap_err();
+    assert_eq!(timed_out.code, DomainErrorCode::MediaTimeout);
+
+    let cancel2 = CancelSignal::new();
+    let canceler = cancel2.clone();
+    let runner = supervisor.clone();
+    let sleeper2 = sleeper.clone();
+    let handle = std::thread::spawn(move || runner.run(&sleeper2, 10000, &cancel2));
+    std::thread::sleep(Duration::from_millis(120));
+    canceler.cancel();
+    let cancelled = handle.join().unwrap().unwrap_err();
+    assert_eq!(cancelled.code, DomainErrorCode::MediaCancelled);
+
+    let lease = supervisor.acquire(&shell_spec("ping -n 30 127.0.0.1 > nul", false), &cancel).expect("acquires");
+    assert!(lease.pid.is_some());
+    assert_eq!(supervisor.snapshot().state, "running");
+    supervisor.release(lease);
+    assert!(!supervisor.tick_idle(), "not yet due");
+    std::thread::sleep(Duration::from_millis(120));
+    assert!(supervisor.tick_idle(), "idle TTL expiry unloads the child");
+    assert_eq!(supervisor.snapshot().state, "idle");
+    assert!(supervisor.snapshot().pid.is_none());
+    supervisor.dispose();
+    assert_eq!(supervisor.snapshot().state, "disposed");
+}
