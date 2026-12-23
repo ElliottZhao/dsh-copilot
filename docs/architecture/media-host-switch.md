@@ -1,0 +1,38 @@
+# 媒体宿主适配器切换（Issue #78）
+
+- 状态：已切换并删除旧 TS 媒体领域实现与旧测试。没有双写、没有生产回退开关、没有第六个工具。
+- 生产路径：`apply(ctx, config, runtimeOptions)` → 每个插件实例一个 `MediaWorkerSupervisor` → `RustMediaModule`（五用例 + artifact pull）/`RustMediaAdministration`（Settings runtime/maintain）→ 插件拥有的 Rust worker 子进程 → 独占 `media.sqlite` 与 sidecar。
+
+## 职责分层
+
+| 层 | 文件 | 只做什么 |
+|---|---|---|
+| Cordis/生命周期 | `src/index.ts` | 构造 supervisor/adapter/facade；注入 dataDir、DB path、pinned manifest 路径与固定 PATH/ffmpeg 覆盖；`ctx.effect` 管理 worker close/provide 与工具注册；缺失可选宿主服务只记 degraded。 |
+| 工具 schema/render/翻译 | `src/tools.ts` | 固定 `media_open/overview/search/read/inspect`；参数白名单/边界校验；旧工具入参 → `MediaOpenRequest/...`（startMs/endMs → half-open range）；工具超时 + caller AbortSignal → signal/deadline；错误 → `MediaError` 码/envelope；不可信文本转义 render；inspect 仅在 supported 时 pull→saveImages→hostImage 块，否则 `text_degraded`。 |
+| 身份/来源/图像能力 | `src/host.ts` | 只从 live Session 当前 turn 直接 user message/DSH file attachment 生成 Actor + MediaInputGrant + turnId；`ctx.llm.resolveModelInfo` 解析当前 session route 的 inputModalities；不读取模型参数作为授权。 |
+| Settings remote-methods | `src/service.ts` | `ctx.copilotMedia` 薄 facade：校验固定 id/boolean/参数个数，九个 direct remote 方法翻译为 `MediaAdministration.runtime` 动作；`status()` 合并 worker 的只读展示 detail。无 SQL/spawn/fetch/领域状态机。 |
+| 领域协议适配 | `src/adapters/` | `RustMediaModule`/`RustMediaAdministration` 仅序列化 ctx/deadline/signal/idempotencyKey、调用 `MediaWorker`、映射 DomainError → MediaError 码、pull artifact。 |
+| 基础设施 | `src/infrastructure/media-worker/` | CBOR 长度前缀协议、握手、credit、取消、supervisor/进程树清理、artifact 拉取；无业务 SQL/领域逻辑。 |
+| 领域内核 | `crates/dsh-copilot-media-worker/` | 全部媒体规则：来源授权校验、哈希/去重、ffprobe/ffmpeg、证据/覆盖/采样/read/inspect、FTS/embedding 检索、maintenance、manifest/下载/校验/解压/运行时监督。 |
+
+## 错误/安全/输出
+
+- DomainError 码 `MEDIA_*` 经适配器原样/稳定映射为 `MediaError`（CANCELLED→MEDIA_CANCELLED、DEADLINE_EXCEEDED→MEDIA_TIMEOUT、UNAVAILABLE→MEDIA_UNAVAILABLE 等）；工具错误带 `contractVersion/ok:false/tool/status:error/error{code,category,message,retryable}/coverageUnknown`。
+- 参数未知键、非法范围/模态/fps/查询长度保持 `MEDIA_INVALID_INPUT`/`MEDIA_QUERY_TOO_LONG`；越权/跨 turn/伪造附件由 Rust 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝；错误不含源路径。
+- `media_inspect` 的帧字节只经 `ArtifactRef` 拉取并校验 SHA-256；只有图像能力 supported 且宿主附件端口成功 `saveImages` 才有 host image block；unsupported/unknown 明确 text_degraded，不返回占位图。
+- 工具输出以新领域 DTO + 固定信封返回；旧 TS 超富展示字段（open streams/container/probe/analysis 目录、overview structural items/semantic、read 完整 provenance/speaker annotation、inspect requested/delivered/planIds/audio）未全部投影，已作为已知契约缺口记录，未伪造默认值。
+
+## 删除与保留
+
+- 删除：`store.ts`、`sqlite.ts`、旧 `service.ts` 领域体、`search.ts`、`speakers.ts`、`speech.ts`、`tags.ts`、`embedding.ts`、`diarization*.ts`、`analyzers.ts`、`probe.ts`、`inspect.ts`、`models.ts`、`runtime.ts`、`manifest.ts`、`hardware.ts`、`downloader.ts`。
+- 删除：全部旧 TS 领域测试、旧 TS 黄金测试/黄金 fixture、依赖旧实现的 `eval/` 脚本。
+- 保留并由架构测试扫描：`src/contracts.ts`（宿主错误/配置/通知/兼容 DTO 类型，无 SQL/spawn）、`src/service.ts`（薄远程门面，方法映射已更新）、`src/infrastructure/media-worker/`（唯一允许 spawn 的基础设施）。
+- 新增宿主契约测试：`packages/media/test/host-switch.test.mjs`（五工具真实 worker 链路、跨 turn/伪造来源拒绝、attachment 来源、图像能力 text degrade、附件 saveImages、错误码、九 remote 方法与 status 展示投影、卸载清理）。保留协议/监督/适配器测试：`media-worker-{protocol,supervisor,plugin}.test.mjs`、`rust-media-{module,administration}.test.mjs`、`client.test.mjs`。
+
+## 诚实未完成
+
+- whisper.cpp/sherpa-onnx/ONNX 推理适配器、inspect audio。
+- `MediaAdministration.index/analyze/music/inspectDelivery`。
+- 完整旧 maintenance/retention/一致性修复/framecache 回收、下载进度事件。
+- 上述富工具展示字段兼容投影。
+- 未执行真实 DSH clean-profile 验收；未声称旧 124/150 条逐条等价迁移，旧测试随旧实现删除，改由 Rust 领域/RPC 测试 + TS 真实 worker 适配器/宿主接线契约测试覆盖当前能力。

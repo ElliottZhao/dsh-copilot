@@ -592,6 +592,9 @@ pub struct MediaRuntimeStatus {
     pub tag_available: bool,
     pub semantic_search_available: bool,
     pub notice: String,
+    /// Optional worker-produced presentation detail for host Settings; domain callers never require it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

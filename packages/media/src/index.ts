@@ -1,41 +1,20 @@
-/** dsh-copilot-media Host plugin entry: MediaService, five tools, Settings read-only RPC and lifecycle wiring. */
+/** dsh-copilot-media Host plugin entry: five tools, Settings remote-methods and lifecycle wiring over the Rust media worker. */
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
 import {
   MEDIA_DATA_DIR_NAME,
-  MEDIA_MUSIC_DOMAIN_SCHEMA_VERSION,
-  MEDIA_MUSIC_ID_PREFIXES,
-  MEDIA_TAG_NOTICE,
-  MEDIA_TAG_UNCONFIGURED_NOTE,
   MediaError,
   resolveMediaConfig,
   type MediaConfig,
-  type MediaDependencies,
-  type MediaModelManifest,
-  type MediaOpenResult,
-  type MediaOverviewResult,
-  type MediaReadResult,
-  type MediaRequestRecord,
-  type MediaInspectResult,
-  type MediaSamplingPlan,
   type MediaHostImageRef,
-  type MediaRuntimeStatus,
-  type MediaServiceStatus,
-  type MediaUnavailableResult,
 } from './contracts.ts';
 import { MediaService } from './service.ts';
-import { createMediaTools, type MediaToolExecContext, type ToolDefinitionLike } from './tools.ts';
-import { createFfprobeProbe } from './probe.ts';
-import { createFfmpegStructuralAnalyzers } from './analyzers.ts';
-import { createSystemHardwareProbe } from './hardware.ts';
-import { authorizationFromExec, createImageCapabilityResolver } from './host.ts';
-import { createManagedSpeechAnalyzer } from './speech.ts';
-import { createManagedTagAnalyzer } from './tags.ts';
-import { createManagedDiarizationAnalyzer } from './diarization.ts';
-import { createFfmpegFrameExtractor } from './inspect.ts';
-import type { MediaInspectImageUpload } from './tools.ts';
-import { createManagedEmbeddingAdapter } from './embedding.ts';
+import { createMediaTools, type MediaInspectImageUpload, type MediaToolExecContext, type MediaToolHost, type ToolDefinitionLike } from './tools.ts';
+import { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext } from './host.ts';
+import { RustMediaModule } from './adapters/rust-media-module.ts';
+import { RustMediaAdministration } from './adapters/rust-media-administration.ts';
 import { MediaWorkerSupervisor } from './infrastructure/media-worker/index.ts';
 
 export const name = 'dsh-copilot-media';
@@ -45,8 +24,6 @@ export {
   DEFAULT_MEDIA_CONFIG,
   MEDIA_CONTRACT_VERSION,
   MEDIA_COVERAGE_NOTE,
-  MEDIA_MUSIC_DOMAIN_SCHEMA_VERSION,
-  MEDIA_MUSIC_ID_PREFIXES,
   MEDIA_OPEN_NOTICE,
   MEDIA_OVERVIEW_NOTICE,
   MEDIA_SEARCH_DEFAULT_ITEMS,
@@ -74,56 +51,15 @@ export {
 } from './contracts.ts';
 export { MediaService } from './service.ts';
 export { createMediaTools } from './tools.ts';
-export type { MediaToolExecContext, MediaToolHost, ToolDefinitionLike } from './tools.ts';
-export { createFfprobeProbe, normalizeFfprobeJson } from './probe.ts';
-export { createFfmpegStructuralAnalyzers } from './analyzers.ts';
-export { buildFfmpegWindowArgs, buildWhisperCppArgs, createManagedSpeechAnalyzer, createWhisperCppSpeechAnalyzer, parseWhisperCppJson, runToolProcess } from './speech.ts';
-export { FRAME_EXTRACTOR_ID, FRAME_EXTRACTOR_VERSION, buildInspectFfmpegArgs, createFfmpegFrameExtractor, parseFfprobeFrameFacts, parseShowinfoPts, planFrameTargets, readImageDimensions, selectInspectFrames } from './inspect.ts';
-export type { FfmpegFrameExtractorOptions, FfprobeFrameFact, SelectedInspectFrame } from './inspect.ts';
-export type { ParsedWhisperCpp, ToolProcessOptions, ToolProcessResult, WhisperCppSpeechAnalyzerOptions } from './speech.ts';
-export { AST_TAG_ANALYZER_ID, AST_TAG_MODEL, AST_TAG_MODEL_ID, CLAP_TAG_ANALYZER_ID, CLAP_TAG_MODEL, CLAP_TAG_MODEL_ID, MEDIA_TAG_ROUTES, MEDIA_TAG_ROUTE_POLICY, buildFfmpegTagWindowArgs, createAstOnnxTagAnalyzer, createClapZeroShotTagAnalyzer, createManagedTagAnalyzer, normalizeTagClassifierOutput, tagLabelModality } from './tags.ts';
-export type { NormalizeTagOutputOptions, OnnxTagAnalyzerOptions } from './tags.ts';
-export { buildDiarizationFfmpegArgs, createManagedDiarizationAnalyzer, createSherpaOnnxDiarizationAnalyzer, parseDiarizationWorkerOutput } from './diarization.ts';
-export type { DiarizationWorkerJob, SherpaOnnxDiarizationAnalyzerOptions } from './diarization.ts';
-export { createSystemHardwareProbe } from './hardware.ts';
-export { loadBuiltInMediaManifest, parseMediaManifest } from './manifest.ts';
-export { MediaModelManager } from './models.ts';
-export { MediaRuntimeSupervisor, createDefaultKillTree } from './runtime.ts';
-export type { MediaRuntimeLaunchSpec, MediaRuntimeLease, MediaRuntimeRunResult, MediaRuntimeSupervisorOptions, MediaRuntimeSupervisorSnapshot } from './runtime.ts';
-export { assertOwnedArtifactPath, defaultMediaFetch, downloadPinnedFile, findVerifiedExtractedEntry, hashFile, removeOwnedArtifactPath, safeExtractZip, safeExtractZipAsync } from './downloader.ts';
-export { authorizationFromExec, createImageCapabilityResolver, extractPathCandidates } from './host.ts';
-export { CURRENT_MEDIA_SCHEMA_VERSION, MEDIA_SCHEMA_MIGRATIONS } from './store.ts';
-export {
-  MEDIA_EMBEDDING_ADAPTER_ID,
-  MEDIA_EMBEDDING_ADAPTER_VERSION,
-  MEDIA_EMBEDDING_DIMENSION,
-  MEDIA_EMBEDDING_DTYPE,
-  MEDIA_EMBEDDING_MODEL_ID,
-  MEDIA_EMBEDDING_MODEL_REVISION,
-  MEDIA_EMBEDDING_MODEL_SHA256,
-  MEDIA_EMBEDDING_PROVIDER,
-  MEDIA_EMBEDDING_ROUTE_POLICY,
-  MEDIA_EMBEDDING_TEXT_VERSION,
-  createLocalClapEmbeddingAdapter,
-  createManagedEmbeddingAdapter,
-  mediaEmbeddingCosine,
-  mediaEmbeddingIdentityKey,
-  mediaEmbeddingInputHash,
-  mediaEmbeddingSignature,
-  mediaEmbeddingTextFromPayload,
-  mediaEmbeddingVectorJson,
-  normalizeMediaEmbeddingVector,
-  parseMediaEmbeddingVector,
-  toMediaEmbeddingIndexModelInfo,
-} from './embedding.ts';
-export type { LocalClapEmbeddingAdapterOptions } from './embedding.ts';
+export type { MediaToolExecContext, MediaToolHost, MediaToolModule, ToolDefinitionLike } from './tools.ts';
+export { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext, extractPathCandidates } from './host.ts';
+export { RustMediaModule, createRustMediaModule } from './adapters/rust-media-module.ts';
+export { RustMediaAdministration, createRustMediaAdministration } from './adapters/rust-media-administration.ts';
 
-/** Optional dependencies supplied by deterministic tests/evaluation (production passes none and uses real adapters). */
+/** Optional host-only overrides (data directory, extra worker environment). Domain behavior cannot be overridden in TypeScript. */
 export interface MediaRuntimeOptions {
-  readonly dependencies?: MediaDependencies;
   readonly dataDir?: string;
-  /** Trusted test/evaluation injection; production always loads the pinned package manifest. */
-  readonly manifest?: MediaModelManifest;
+  readonly workerEnvironment?: Readonly<Record<string, string>>;
 }
 
 function expandHome(path: string): string {
@@ -153,39 +89,40 @@ interface InjectHostLike {
   inject(deps: readonly string[], callback: (child: Context) => void): unknown;
 }
 
+function workerEnvironment(dataDir: string, maxSourceBytes: number, overrides: Readonly<Record<string, string>>): Record<string, string> {
+  const manifest = fileURLToPath(new URL('../model-manifest.json', import.meta.url));
+  const env: Record<string, string> = {
+    DSH_MEDIA_DB_PATH: join(dataDir, 'media.sqlite'),
+    DSH_MEDIA_MODEL_MANIFEST: manifest,
+    DSH_MEDIA_MAX_SOURCE_BYTES: String(maxSourceBytes),
+    ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
+    ...(process.env.DSH_MEDIA_FFMPEG === undefined ? {} : { DSH_MEDIA_FFMPEG: process.env.DSH_MEDIA_FFMPEG }),
+    ...(process.env.DSH_MEDIA_FFPROBE === undefined ? {} : { DSH_MEDIA_FFPROBE: process.env.DSH_MEDIA_FFPROBE }),
+    ...overrides,
+  };
+  return env;
+}
+
 /**
- * Apply the dsh-copilot-media plugin. Required resources (SQLite store + MediaService) initialize even if
- * optional Host services are absent; missing tools/attachments/llm only degrade features, never Host startup.
+ * Apply the dsh-copilot-media plugin. The plugin owns one lazy Rust worker supervisor. All media
+ * domain rules, SQLite access and native sidecars live in that worker; this entry only wires the
+ * host lifecycle, tool schemas/renders, identity/source grants, image consent/attachment writes and
+ * Settings remote-methods.
  */
 export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptions: MediaRuntimeOptions = {}): Promise<void> {
   const resolvedConfig = resolveMediaConfig(config);
-  const injected = runtimeOptions.dependencies ?? {};
   const dataDir = runtimeOptions.dataDir ?? resolveMediaDataDir();
-  const dependencies: MediaDependencies = {
-    ...injected,
-    probe: injected.probe ?? createFfprobeProbe(),
-    analyzers: injected.analyzers ?? createFfmpegStructuralAnalyzers(),
-    hardware: injected.hardware ?? createSystemHardwareProbe({ ...(injected.clock === undefined ? {} : { clock: injected.clock }) }),
-    speechAnalyzer: injected.speechAnalyzer ?? createManagedSpeechAnalyzer(dataDir),
-    tagAnalyzer: injected.tagAnalyzer ?? createManagedTagAnalyzer(dataDir),
-    embeddingAdapter: injected.embeddingAdapter ?? createManagedEmbeddingAdapter(dataDir),
-    diarizationAnalyzer: injected.diarizationAnalyzer ?? createManagedDiarizationAnalyzer(dataDir),
-    frameExtractor: injected.frameExtractor ?? createFfmpegFrameExtractor(),
-  };
-  const service = new MediaService({ dataDir, config: resolvedConfig, dependencies, ...(runtimeOptions.manifest === undefined ? {} : { manifest: runtimeOptions.manifest }) });
-
-  // Scheduler and store are owned by the plugin lifecycle: starting the plugin starts maintenance,
-  // dispose/stop/dispose clears the timer and closes the SQLite handle after registrations/listeners unwind.
-  service.startMaintenance();
-  ctx.effect(() => () => { service.stopMaintenance(); return service.close(); }, 'dsh-copilot-media: store');
-
-  ctx.effect(() => ctx.provide('copilotMedia', service), 'dsh-copilot-media: service');
 
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
   // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
-  const mediaWorker = new MediaWorkerSupervisor();
+  const mediaWorker = new MediaWorkerSupervisor({ env: workerEnvironment(dataDir, resolvedConfig.sourceMaxBytes, runtimeOptions.workerEnvironment ?? {}) });
+  const mediaModule = new RustMediaModule(mediaWorker);
+  const mediaAdministration = new RustMediaAdministration(mediaWorker);
+  const service = new MediaService({ administration: mediaAdministration, toolTimeoutMs: resolvedConfig.toolTimeoutMs });
+
   ctx.effect(() => () => mediaWorker.close(), 'dsh-copilot-media: media-worker');
   ctx.effect(() => ctx.provide('copilotMediaWorker', mediaWorker), 'dsh-copilot-media: media-worker service');
+  ctx.effect(() => ctx.provide('copilotMedia', service), 'dsh-copilot-media: service');
 
   const host = ctx as unknown as InjectHostLike;
   const imageCapability = createImageCapabilityResolver(ctx);
@@ -194,8 +131,9 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     if (attachmentStore === undefined || typeof attachmentStore.saveImages !== 'function') return 'unknown';
     return imageCapability(exec, signal);
   };
-  const tools = createMediaTools(service, {
-    authorize: (exec: MediaToolExecContext) => authorizationFromExec(ctx, exec),
+
+  const toolHost: MediaToolHost = {
+    createContext: (exec, options) => createMediaCallContext(ctx, exec, options),
     resolveImageCapability,
     toolTimeoutMs: () => resolvedConfig.toolTimeoutMs,
     publishInspectImages: async (_exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]> => {
@@ -217,10 +155,10 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
       }
       return refs;
     },
-  });
+  };
+  const tools = createMediaTools(mediaModule, toolHost);
 
-  const initialTools = host.get('tools');
-  if (initialTools === undefined) service.addDegraded('missing-service:tools');
+  if (host.get('tools') === undefined) service.addDegraded('missing-service:tools');
   if (host.get('attachments') === undefined) service.addDegraded('missing-service:attachments');
   if (host.get('llm') === undefined) service.addDegraded('missing-service:llm');
 
@@ -250,5 +188,3 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
 
 export { MediaWorkerSupervisor, defaultMediaWorkerBinaryPath, methodPolicy, MediaWorkerFrameDecoder, encodeMessage, decodeMessage, encodeCbor, decodeCbor, encodeRawFrame, killProcessTree } from './infrastructure/media-worker/index.ts';
 export type { MediaWorkerSupervisorOptions } from './infrastructure/media-worker/supervisor.ts';
-
-export type { MediaOpenResult, MediaOverviewResult, MediaReadResult, MediaRequestRecord, MediaInspectResult, MediaSamplingPlan, MediaRuntimeStatus, MediaServiceStatus, MediaUnavailableResult };

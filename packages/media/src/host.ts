@@ -1,6 +1,9 @@
 /** Host adapter helpers: current-turn user authorization, attachment resolution and model image-capability seam. */
+import { randomUUID } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
+import type { Actor, CallPurpose } from 'dsh-copilot-contracts';
+import type { MediaCallCtx, MediaInputGrant } from 'dsh-copilot-contracts/media';
 import type { MediaAttachmentGrant, MediaImageCapability, MediaTurnAuthorization } from './contracts.ts';
 import type { MediaToolExecContext } from './tools.ts';
 
@@ -165,6 +168,54 @@ export async function authorizationFromExec(ctx: Context, exec: MediaToolExecCon
     }
   }
   return { turnId, localPaths: [...localPaths], attachments: [...attachments.values()], cwd };
+}
+
+export interface MediaCallContextOptions {
+  readonly requestId?: string;
+  readonly signal?: AbortSignal;
+  readonly deadline?: string;
+  readonly imageCapability: MediaImageCapability;
+  readonly purpose?: CallPurpose;
+}
+
+/**
+ * Build the host-issued MediaCallCtx. Actor and grants come only from the live agent/session and the
+ * current-turn user message derived above; tool arguments, paths and media ids are never authority.
+ */
+export function createMediaCallContext(ctx: Context, exec: MediaToolExecContext, options: MediaCallContextOptions): Promise<MediaCallCtx> {
+  return (async () => {
+    const agent = agentFromExec(exec);
+    const session = agent?.session;
+    const authorization: MediaTurnAuthorization = await authorizationFromExec(ctx, exec);
+    const actorId = typeof agent?.id === 'string' && agent.id.length > 0 ? agent.id
+      : (typeof session?.id === 'string' && session.id.length > 0 ? session.id : 'unavailable');
+    const scopes = typeof session?.id === 'string' && session.id.length > 0 ? [{ kind: 'session' as const, id: session.id }] : [];
+    const actor: Actor = {
+      principal: { id: actorId, kind: 'agent' },
+      scopes,
+      isSubagent: false,
+      agentId: actorId,
+      ...(authorization.cwd === null ? {} : { cwd: authorization.cwd }),
+      roles: ['media-user'],
+    };
+    const inputs: MediaInputGrant[] = [];
+    for (const localPath of authorization.localPaths) {
+      inputs.push({ kind: 'local_path', locator: localPath, hostPath: localPath });
+    }
+    for (const attachment of authorization.attachments) {
+      inputs.push({
+        kind: 'dsh_attachment', locator: attachment.attachmentId, hostPath: attachment.path, attachmentId: attachment.attachmentId,
+        ...(attachment.name === null ? {} : { displayName: attachment.name }),
+        ...(attachment.declaredBytes === null ? {} : { declaredBytes: attachment.declaredBytes }),
+      });
+    }
+    return {
+      actor, purpose: options.purpose ?? 'tool', requestId: options.requestId ?? randomUUID(), turnId: authorization.turnId, inputs,
+      imageCapability: options.imageCapability,
+      ...(options.deadline === undefined ? {} : { deadline: options.deadline }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    };
+  })();
 }
 
 function routeFromSession(session: SessionLike | undefined): { provider: string; model: string } | undefined {

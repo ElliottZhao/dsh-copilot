@@ -1,6 +1,6 @@
 # 旧服务公共方法映射表（Spec #67 / #68）
 
-本表把旧 `MemoryService`（340 个公共方法/访问器）与 `MediaService`（59 个）逐一映射到新的用例、管理角色或明确的宿主适配器职责。
+本表把Memory 侧仍保留旧 `MemoryService`（340 个公共方法/访问器）的历史映射；媒体侧 #78 已切换，`MediaService` 现在是只含 15 个公共方法/访问器的薄宿主 facade，映射到 `MediaAdministration.runtime` 与明确 host-adapter 职责。
 
 机器可读、被架构测试强制校验的唯一来源是 [`service-method-mapping.json`](service-method-mapping.json)；本 Markdown 面向评审阅读。旧方法名仅出现在本表和对应 JSON 中，作为迁移输入，不构成新的公共接口。
 
@@ -11,7 +11,7 @@
 | 服务 | 旧公共方法数 | 映射到的角色数 |
 |---|---:|---:|
 | MemoryService | 340 | 18 |
-| MediaService | 59 | 14 |
+| MediaService（#78 切换后薄 facade） | 15 | 3 |
 
 ## MemoryService
 
@@ -483,164 +483,32 @@ Cordis 插件生命周期、配置、组合根接线与外部运行时协调；�
 | `getDeletionEpoch` | `host-adapter:runtime-coordination` |
 | `fenceRetrievalSync` | `host-adapter:runtime-coordination` |
 
+## MediaService（Issue #78 切换后薄 facade）
 
-## MediaService
+来源：`packages/media/src/service.ts`。旧 59 项领域/管理方法的映射已随旧 TS 领域实现删除；下表按当前源码由架构测试逐一校验。
 
-来源：`packages/media/src/service.ts`。
+### 1. `MediaAdministration.runtime`（11）
 
-### 1. `MediaModule.open`（1）
+- `getStatus`
+- `getRuntimeStatus`
+- `status`
+- `downloadArtifact`
+- `retryDownload`
+- `cancelDownload`
+- `selectTier`
+- `selectRuntime`
+- `removeArtifact`
+- `removeAllArtifacts`
+- `runSmokeTest`
 
-打开并探测一个经过授权的本地路径/DSH 附件，返回媒体资产与覆盖目录。
+### 2. `host-adapter:diagnostics`（2）
 
-| 旧公共方法 | 新归属 |
-|---|---|
-| `openMedia` | `MediaModule.open` |
+- `addDegraded`
+- `removeDegraded`
 
-### 2. `MediaModule.overview`（1）
+### 3. `host-adapter:plugin-lifecycle`（2）
 
-返回媒体时间范围的结构/语义摘要、覆盖与待办提示。
+- `setToolsRegistered`
+- `toolTimeoutMs`
 
-| 旧公共方法 | 新归属 |
-|---|---|
-| `getMediaOverview` | `MediaModule.overview` |
-
-### 3. `MediaModule.search`（1）
-
-按作用域与过滤条件检索媒体证据（词法/混合/语义）。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `searchMedia` | `MediaModule.search` |
-
-### 4. `MediaModule.read`（2）
-
-按范围读取有证据引用的转写/结构/标签/说话人内容，并支持游标续读。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `readMedia` | `MediaModule.read` |
-| `getEvidence` | `MediaModule.read` |
-
-### 5. `MediaModule.inspect`（1）
-
-按需采样帧或音频片段；返回 ArtifactRef，不自行写附件。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `inspectMedia` | `MediaModule.inspect` |
-
-### 6. `MediaAdministration.runtime`（11）
-
-模型/运行时状态、下载、重试、取消、档位/运行时选择、移除与 smoke test。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `getStatus` | `MediaAdministration.runtime` |
-| `getRuntimeStatus` | `MediaAdministration.runtime` |
-| `status` | `MediaAdministration.runtime` |
-| `downloadArtifact` | `MediaAdministration.runtime` |
-| `retryDownload` | `MediaAdministration.runtime` |
-| `cancelDownload` | `MediaAdministration.runtime` |
-| `selectTier` | `MediaAdministration.runtime` |
-| `selectRuntime` | `MediaAdministration.runtime` |
-| `removeArtifact` | `MediaAdministration.runtime` |
-| `removeAllArtifacts` | `MediaAdministration.runtime` |
-| `runSmokeTest` | `MediaAdministration.runtime` |
-
-### 7. `MediaAdministration.index`（6）
-
-全文与向量索引状态、重建、丢弃。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `getEmbeddingIndexStatus` | `MediaAdministration.index` |
-| `rebuildEmbeddingIndex` | `MediaAdministration.index` |
-| `dropEmbeddingIndex` | `MediaAdministration.index` |
-| `getSearchIndexStatus` | `MediaAdministration.index` |
-| `rebuildSearchIndex` | `MediaAdministration.index` |
-| `dropSearchIndex` | `MediaAdministration.index` |
-
-### 8. `MediaAdministration.analyze`（9）
-
-昂贵分析的重跑、取消、恢复与任务状态。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `rerunLightAnalysis` | `MediaAdministration.analyze` |
-| `cancelDiarizationJob` | `MediaAdministration.analyze` |
-| `resumeDiarizationJob` | `MediaAdministration.analyze` |
-| `rerunSpeakerAnalysis` | `MediaAdministration.analyze` |
-| `rerunDiarizationAnalysis` | `MediaAdministration.analyze` |
-| `rerunTagAnalysis` | `MediaAdministration.analyze` |
-| `cancelSpeechJob` | `MediaAdministration.analyze` |
-| `resumeSpeechJob` | `MediaAdministration.analyze` |
-| `rerunSpeechAnalysis` | `MediaAdministration.analyze` |
-
-### 9. `MediaAdministration.maintain`（14）
-
-清理/清除、来源状态刷新、完整性检查/修复、维护运行、迁移状态、任务/请求/采样计划读取。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `deleteMedia` | `MediaAdministration.maintain` |
-| `purgeMedia` | `MediaAdministration.maintain` |
-| `listCleanupAudit` | `MediaAdministration.maintain` |
-| `getSourceState` | `MediaAdministration.maintain` |
-| `refreshSourceState` | `MediaAdministration.maintain` |
-| `refreshSourceStates` | `MediaAdministration.maintain` |
-| `runMaintenance` | `MediaAdministration.maintain` |
-| `getMaintenanceStatus` | `MediaAdministration.maintain` |
-| `checkConsistency` | `MediaAdministration.maintain` |
-| `repairConsistency` | `MediaAdministration.maintain` |
-| `getMigrationStatus` | `MediaAdministration.maintain` |
-| `listTasks` | `MediaAdministration.maintain` |
-| `listRequests` | `MediaAdministration.maintain` |
-| `listSamplingPlans` | `MediaAdministration.maintain` |
-
-### 10. `MediaAdministration.music`（4）
-
-音乐作品/录音登记、关联与领域导出。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `registerMusicWork` | `MediaAdministration.music` |
-| `registerMusicRecording` | `MediaAdministration.music` |
-| `linkMusicRecordingToAsset` | `MediaAdministration.music` |
-| `exportMusicDomain` | `MediaAdministration.music` |
-
-### 11. `MediaAdministration.inspectDelivery`（2）
-
-宿主确认/拒绝尚未完成的 inspect 图像交付请求。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `confirmInspectDelivery` | `MediaAdministration.inspectDelivery` |
-| `rejectInspectDelivery` | `MediaAdministration.inspectDelivery` |
-
-### 12. `host-adapter:diagnostics`（2）
-
-诊断/运行指标与降级原因采集，由宿主适配器/端口负责。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `addDegraded` | `host-adapter:diagnostics` |
-| `removeDegraded` | `host-adapter:diagnostics` |
-
-### 13. `host-adapter:plugin-lifecycle`（4）
-
-Cordis 插件生命周期、配置、组合根接线与外部运行时协调；不是领域状态机。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `setToolsRegistered` | `host-adapter:plugin-lifecycle` |
-| `close` | `host-adapter:plugin-lifecycle` |
-| `startMaintenance` | `host-adapter:plugin-lifecycle` |
-| `stopMaintenance` | `host-adapter:plugin-lifecycle` |
-
-### 14. `host-adapter:attachment-writeback`（1）
-
-拉取并校验 ArtifactRef 字节，再调用宿主 attachments.saveImages 的唯一写回职责。
-
-| 旧公共方法 | 新归属 |
-|---|---|
-| `getInspectFrameImage` | `host-adapter:attachment-writeback` |
+其余媒体领域方法（open/overview/search/read/inspect、索引/分析/音乐/交付/维护等）已从 TS 删除，生产实现为 Rust worker 的 `MediaModule`/`MediaAdministration`，由 `src/adapters/rust-media-*.ts` 翻译调用；见 [media-host-switch.md](media-host-switch.md)。

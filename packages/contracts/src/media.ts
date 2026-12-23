@@ -384,6 +384,8 @@ export interface MediaRuntimeStatus {
   readonly tagAvailable: boolean;
   readonly semanticSearchAvailable: boolean;
   readonly notice: string;
+  /** Optional worker-produced presentation detail for host Settings; never required by domain callers. */
+  readonly detail?: JsonValue;
 }
 
 export interface MediaRuntimeAdminRequest {
