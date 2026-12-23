@@ -177,9 +177,15 @@ test('media worker process supervision lives in the separately named runtime inf
   assert.doesNotMatch(entry, /from\s+['"](?:node:)?child_process['"]/, 'plugin entry must not import child_process');
 });
 
-test('media worker Rust binary has no networking, no host runtime dependency, and no raw stdout/log prints', () => {
+test('media worker Rust binary is a local stdio child: pinned-download HTTPS client only, no listeners or host addon', () => {
   const cargo = read('crates/dsh-copilot-media-worker/Cargo.toml');
-  assert.doesNotMatch(cargo, /\b(?:reqwest|hyper|axum|warp|tonic|tiny_http|napi|napi-derive|tauri|cordis|dsh-error)\b/i, 'worker must stay a local stdio child, not a daemon or host addon');
+  assert.doesNotMatch(cargo, /\b(?:hyper|axum|warp|tonic|tiny_http|napi|napi-derive|tauri|cordis|dsh-error)\b/i, 'worker must stay a local stdio child, not a daemon or host addon');
+  assert.match(cargo, /^reqwest\s*=/m, 'the pinned model download client is the only outbound HTTP dependency');
+  const downloadSource = read('crates/dsh-copilot-media-worker/src/runtime/download.rs');
+  assert.match(downloadSource, /pinned/i, 'the outbound HTTP client belongs to the pinned download module only');
+  for (const file of walk('crates/dsh-copilot-media-worker/src').filter((name) => name.endsWith('.rs') && !name.endsWith('runtime/download.rs'))) {
+    assert.doesNotMatch(read(file), /reqwest::/, file + ' must not use the outbound HTTP client outside pinned download');
+  }
   const workerSources = walk('crates/dsh-copilot-media-worker/src').filter((file) => file.endsWith('.rs'));
   assert.ok(workerSources.length >= 5, 'worker protocol, isolation, logging, server and entry sources are present');
   for (const file of workerSources) {
