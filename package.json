@@ -45,7 +45,9 @@
     "build:native": "pnpm --filter dsh-copilot-memory build:native",
     "smoke:memory-native": "node packages/memory/scripts/smoke-native.mjs",
     "build:media-worker": "node packages/media/scripts/build-media-worker.mjs --release",
-    "test:cargo:media": "cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline"
+    "test:cargo:media": "cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline",
+    "verify:package": "node scripts/acceptance/verify-package-contents.mjs",
+    "bench:acceptance": "node scripts/acceptance/bench-acceptance.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
