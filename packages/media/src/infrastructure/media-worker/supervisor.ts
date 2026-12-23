@@ -131,10 +131,10 @@ export function defaultMediaWorkerBinaryPath(): string {
 }
 
 export function methodPolicy(method: string): { readonly idempotent: boolean; readonly requiresIdempotencyKey: boolean } {
-  if (method === 'status' || method === 'ping' || method === 'stream') {
+  if (method === 'status' || method === 'ping' || method === 'stream' || method === 'media.overview') {
     return { idempotent: true, requiresIdempotencyKey: false };
   }
-  if (method === 'test.effect') {
+  if (method === 'test.effect' || method === 'media.open' || method === 'media.read' || method === 'media.inspect') {
     return { idempotent: false, requiresIdempotencyKey: true };
   }
   // Future side-effecting methods must declare their policy here; unknown methods go to the

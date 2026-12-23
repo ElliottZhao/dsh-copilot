@@ -1,0 +1,48 @@
+{
+  "fixture": "large-2s.mkv",
+  "open": {
+    "status": "opened",
+    "contentHash": "d3233295b7da5d6d94fcd3ad34eaf41d578dcd41375b41b4188a38961ac99ecf",
+    "sizeBytes": 87798,
+    "durationMs": 2064,
+    "deduplicated": false
+  },
+  "overview": {
+    "durationMs": 2064,
+    "coverage": {
+      "audioMs": 2064,
+      "speechMs": 0,
+      "tagMs": 0,
+      "speakerMs": 0,
+      "videoMs": 2064,
+      "coverageUnknown": false
+    },
+    "structuralStatus": "available",
+    "semanticStatus": "not_analyzed"
+  },
+  "read": [
+    {
+      "modality": "audio_event",
+      "kind": "audio_activity",
+      "startMs": 0,
+      "endMs": 2064,
+      "text": "sound activity interval (energy threshold)"
+    }
+  ],
+  "inspect": {
+    "status": "ok",
+    "frames": [
+      {
+        "atMs": 0,
+        "width": 80,
+        "height": 60
+      },
+      {
+        "atMs": 1000,
+        "width": 80,
+        "height": 60
+      }
+    ],
+    "missing": []
+  }
+}

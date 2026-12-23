@@ -3,16 +3,18 @@
 
 use std::collections::HashMap;
 use std::io::{BufReader, Write};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
-use dsh_copilot_contracts::core::ArtifactRef;
+use dsh_copilot_contracts::core::{ArtifactRef, CancelSignal};
 use dsh_copilot_contracts::error::{default_retryable, DomainErrorCode, DomainErrorInfo};
 use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
 use crate::log;
+use crate::media::{MediaCore, MediaCoreConfig, MediaError};
 use crate::protocol::*;
 
 const MAX_EVENTS_PER_JOB: u64 = 10_000;
@@ -25,11 +27,14 @@ pub struct ServerOptions {
     pub token: String,
     pub max_frame_bytes: usize,
     pub test_hooks: bool,
+    /// Host-owned SQLite path. When absent the protocol methods remain available and media.* fails closed.
+    pub media_db: Option<PathBuf>,
 }
 
 struct RequestState {
     job_id: Option<String>,
     cancel_requested: bool,
+    cancel_signal: CancelSignal,
     deadline: Option<Instant>,
     terminal: bool,
 }
@@ -70,6 +75,7 @@ struct Shared {
     data_tx: Sender<Vec<u8>>,
     shutdown_tx: Sender<()>,
     started: Instant,
+    media: Result<Arc<MediaCore>, MediaError>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -283,6 +289,9 @@ fn wait_for_event_credit(shared: &Shared, req_id: ReqId, job_id: &str, cost: u64
 }
 
 fn handle_req(shared: Arc<Shared>, req: Req) {
+    if req.method.starts_with("media.") {
+        return handle_media_req(shared, req);
+    }
     match req.method.as_str() {
         "status" | "ping" => {
             {
@@ -302,6 +311,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                 };
                 state.requests.insert(req.id, RequestState {
                     job_id: req.job_id.clone(),
+                    cancel_signal: CancelSignal::new(),
                     cancel_requested: false,
                     deadline,
                     terminal: false,
@@ -343,6 +353,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                 };
                 state.requests.insert(req.id, RequestState {
                     job_id: Some(job_id.clone()),
+                    cancel_signal: CancelSignal::new(),
                     cancel_requested: false,
                     deadline,
                     terminal: false,
@@ -380,6 +391,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                 };
                 state.requests.insert(req.id, RequestState {
                     job_id: None,
+                    cancel_signal: CancelSignal::new(),
                     cancel_requested: false,
                     deadline,
                     terminal: false,
@@ -405,6 +417,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                 };
                 state.requests.insert(req.id, RequestState {
                     job_id: None,
+                    cancel_signal: CancelSignal::new(),
                     cancel_requested: false,
                     deadline,
                     terminal: false,
@@ -415,6 +428,97 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
         _ => {
             shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::Unsupported, "unknown media worker method");
         }
+    }
+}
+
+fn handle_media_req(shared: Arc<Shared>, req: Req) {
+    if matches!(req.method.as_str(), "media.open" | "media.read" | "media.inspect") && req.idempotency_key.is_none() {
+        shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::MediaInvalidInput, "side-effecting media methods require an idempotencyKey");
+        return;
+    }
+    let cancel_signal = CancelSignal::new();
+    {
+        let mut state = shared.state.lock().expect("state lock");
+        if state.requests.contains_key(&req.id) {
+            drop(state);
+            shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+            return;
+        }
+        let deadline = match deadline_from(req.deadline_ms) {
+            Ok(deadline) => deadline,
+            Err((code, message)) => { drop(state); shared.send_fail(Some(req.id), req.job_id.clone(), code, message); return; }
+        };
+        state.requests.insert(req.id, RequestState {
+            job_id: req.job_id.clone(), cancel_signal: cancel_signal.clone(), cancel_requested: false, deadline, terminal: false,
+        });
+    }
+    std::thread::spawn(move || run_media_req(&shared, &req, &cancel_signal));
+}
+
+fn media_decode_failure<T>(shared: &Shared, req: &Req, value: serde_json::Result<T>, message: &'static str) -> Option<T> {
+    match value { Ok(value) => Some(value), Err(_) => { finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, message); None } }
+}
+
+fn media_finish_serialized<T: serde::Serialize>(shared: &Shared, req_id: ReqId, value: &T) {
+    match serde_json::to_value(value) {
+        Ok(value) => finish_request(shared, req_id, value),
+        Err(_) => finish_request_failure(shared, req_id, DomainErrorCode::MediaInternalError, "media result could not be encoded"),
+    }
+}
+
+fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
+    use dsh_copilot_contracts::media::{MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest};
+    let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media method params must contain input and ctx");
+    };
+    let (Some(input_value), Some(ctx_value)) = (params.get("input").cloned(), params.get("ctx").cloned()) else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media method params must contain input and ctx");
+    };
+    let mut ctx: dsh_copilot_contracts::media::MediaCallCtx = match serde_json::from_value(ctx_value) {
+        Ok(ctx) => ctx,
+        Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media call context is invalid"),
+    };
+    ctx.call.signal = Some(cancel_signal.clone());
+    if req.deadline_ms.is_some() {
+        let deadline = chrono::Utc::now() + chrono::Duration::milliseconds(req.deadline_ms.unwrap_or(0).min(i64::MAX as u64) as i64);
+        ctx.call.deadline = Some(deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
+    let core = match &shared.media {
+        Ok(core) => core.clone(),
+        Err(error) => return finish_request_failure(shared, req.id, error.code, error.message),
+    };
+    match req.method.as_str() {
+        "media.open" => {
+            let Some(input) = media_decode_failure::<MediaOpenRequest>(shared, req, serde_json::from_value(input_value), "media open input is invalid") else { return; };
+            match core.open_media(input, ctx) { Ok(result) => media_finish_serialized(shared, req.id, &result), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+        }
+        "media.overview" => {
+            let Some(input) = media_decode_failure::<MediaOverviewRequest>(shared, req, serde_json::from_value(input_value), "media overview input is invalid") else { return; };
+            match core.overview(input, ctx) { Ok(result) => media_finish_serialized(shared, req.id, &result), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+        }
+        "media.read" => {
+            let Some(input) = media_decode_failure::<MediaReadRequest>(shared, req, serde_json::from_value(input_value), "media read input is invalid") else { return; };
+            match core.read(input, ctx) { Ok(result) => media_finish_serialized(shared, req.id, &result), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+        }
+        "media.inspect" => {
+            let Some(input) = media_decode_failure::<MediaInspectRequest>(shared, req, serde_json::from_value(input_value), "media inspect input is invalid") else { return; };
+            match core.inspect(input, ctx) {
+                Ok(outcome) => {
+                    if let Some(job_id) = req.job_id.as_ref() {
+                        let mut state = shared.state.lock().expect("state lock");
+                        let artifact_ids: Vec<String> = outcome.artifacts.iter().map(|artifact| artifact.reference.artifact_id.clone()).collect();
+                        for artifact in outcome.artifacts {
+                            state.artifacts.insert(artifact.reference.artifact_id.clone(), Arc::new(Artifact { bytes: artifact.bytes }));
+                        }
+                        let job = state.jobs.entry(job_id.clone()).or_insert_with(|| JobState { req_id: req.id, terminal: true, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new() });
+                        for artifact_id in artifact_ids { if !job.artifact_ids.contains(&artifact_id) { job.artifact_ids.push(artifact_id); } }
+                    }
+                    media_finish_serialized(shared, req.id, &outcome.result);
+                }
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        _ => finish_request_failure(shared, req.id, DomainErrorCode::Unsupported, "unknown media worker method"),
     }
 }
 
@@ -652,6 +756,7 @@ fn handle_cancel(shared: &Shared, cancel: Cancel) {
         if let Some(request) = state.requests.get_mut(&id) {
             if !request.terminal && !request.cancel_requested {
                 request.cancel_requested = true;
+                request.cancel_signal.cancel();
                 changed = true;
             }
         }
@@ -689,6 +794,7 @@ fn handle_pull_request(shared: Arc<Shared>, pull: Pull) {
         };
         state.requests.insert(pull.id, RequestState {
             job_id: Some(pull.job_id.clone()),
+            cancel_signal: CancelSignal::new(),
             cancel_requested: false,
             deadline,
             terminal: false,
@@ -869,6 +975,10 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
     let (data_tx, data_rx) = bounded::<Vec<u8>>(64);
     let (shutdown_tx, shutdown_rx) = bounded::<()>(1);
     let writer = std::thread::spawn(move || writer_loop(control_rx, data_rx, shutdown_rx));
+    let media = match options.media_db.clone() {
+        Some(path) => MediaCore::open_with_config(MediaCoreConfig::new(path)).map(Arc::new),
+        None => Err(MediaError::new(DomainErrorCode::MediaStoreUnavailable, "media store is unavailable")),
+    };
     let shared = Arc::new(Shared {
         max_frame_bytes: options.max_frame_bytes,
         test_hooks: options.test_hooks,
@@ -878,6 +988,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         data_tx,
         shutdown_tx,
         started: Instant::now(),
+        media,
     });
 
     let stdin = std::io::stdin();
