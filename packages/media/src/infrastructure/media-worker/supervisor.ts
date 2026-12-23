@@ -302,7 +302,8 @@ export class MediaWorkerSupervisor implements MediaWorker {
       }
     }
     for (const [key, value] of Object.entries(this.extraEnv)) env[key] = value;
-    // Only a per-spawn random token is handed to the worker; no credentials, cwd or user paths.
+    // The child receives only SystemRoot/WINDIR/TEMP/TMP (Windows), the explicit allow-listed extraEnv
+    // (media DB path, manifest path, PATH and optional ffmpeg overrides), and a per-spawn random token.
     env.DSH_MEDIA_WORKER_TOKEN = token;
     return env;
   }

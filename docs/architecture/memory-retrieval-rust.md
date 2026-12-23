@@ -75,7 +75,7 @@
 ## 6. 黄金对照与契约测试
 
 - 既有 `legacy-v10.sqlite` / `legacy-v9.sqlite` 与 `legacy-recall.expected.json` 10 例仍通过（`tests/engine.rs` 9 个旧测试全绿）。
-- 新增 `test-support/fixtures/retrieval-corpus-v10.sqlite` 与 `retrieval-golden.expected.json`：由旧 TS `MemoryService.search` 固定生成，覆盖同分同时间按 id 平局、中文长/短/混合查询、默认图深度邻居、limit 截断与 total；`tests/retrieval.rs` 从冻结文件复制运行并要求逐字段相等（独立脚本 `generate-retrieval-golden.mjs` 只作来源记录，测试不运行旧 TS）。
+- 新增 `test-support/fixtures/retrieval-corpus-v10.sqlite` 与 `retrieval-golden.expected.json`：由旧 TS `MemoryService.search` 固定生成，覆盖同分同时间按 id 平局、中文长/短/混合查询、默认图深度邻居、limit 截断与 total；`tests/retrieval.rs` 从冻结文件复制运行并要求逐字段相等。旧生成脚本（`generate-retrieval-golden.mjs`）因 import 已删除模块而移除，冻结数据来源与刷新约束见 `test-support/fixtures/README.md`，测试不运行旧 TS。
 - Rust 新增 8 个检索测试：真实 FTS5 中文混合、真实 sqlite-vec 0.1.9 加载+vec0 表/行数+KNN、图递归 CTE 深度/关系/实体桥接、深查重排成功/非法/超时、verify 漂移+rebuild 修复、forget 三路级联、预算/取消。
 - TS `packages/memory/test/memory-core-retrieval.test.mjs` 5 个真实 addon 测试：MemoryModels 异步 callback 的向量 KNN/模型维度/space 不匹配、深查重排、800ms 慢端口降级（返回本地词法结果）、forget 级联后 verify/rebuild、AbortSignal 取消挂起模型调用。
 - 旧 TS/旧测试仍全绿，生产未加回退开关；旧检索算法未删除，待 #73 一次切换。

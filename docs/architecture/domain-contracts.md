@@ -34,7 +34,7 @@ Rust crate 模块对应 `core`、`error`、`ports`、`memory`、`media`、`versi
 
 | 方法 | 职责 | 主要请求形状 |
 |---|---|---|
-| `ingest` | 接收已规范化会话 turn 或记忆信封，产生证据/保留来源定位；捕获队列属于此用例 | `action: 'turn' \| 'envelope'` |
+| `ingest` | 接收记忆信封，产生证据/保留来源定位；会话 turn 先由宿主转成 `session_log` 信封（独立的 turn-ingest 命令已移除） | `action: 'envelope'` |
 | `recall` | 作用域化召回与读取；请求 scope 只能收窄 `Actor.scopes` | query/scopes/kinds/limit/deep/asOf |
 | `remember` | 候选或受控承诺提议；模型推断不能直接写生效承诺 | `action: 'candidate' \| 'proposal'` |
 | `govern` | 审阅、确认、拒绝、撤回、归档、纠正、遗忘及治理状态机 | review/get/confirm/reject/retract/archive/correct/forget |
@@ -87,6 +87,8 @@ Rust crate 模块对应 `core`、`error`、`ports`、`memory`、`media`、`versi
 
 TS 端口在 `packages/contracts/src/ports.ts`，Rust 对应在 `crates/dsh-copilot-contracts/src/ports.rs`；所有端口 DTO 字段纳入黄金样本等价校验。
 
+`OutboundPolicy` 的 TS 生产接入：`packages/media/src/tools.ts` 的 `media_inspect` 在拉取帧字节或调用 `attachments.saveImages` 之前，先调用宿主注入的 `outboundPolicy.check({ kind: 'image', principalId, purpose: 'display_inline', sourceKind: 'derived_artifact', mediaId, mediaType }, ctx)`。未注入策略、策略抛错或 `allowed !== true` 时一律不 pull、不上传，`imageDelivery` 降级为 `text_degraded`。策略入口是 `MediaRuntimeOptions.outboundPolicy`（`packages/media/src/index.ts`）；默认插件不内置用户同意/许可实现，因此默认不会上传派生帧，必须由宿主/操作者显式提供允许决策。
+
 ## 4. 版本化与双端等价校验
 
 三个版本独立演进：`CORE_CONTRACT_VERSION=1`、`MEMORY_CONTRACT_VERSION=1`、`MEDIA_CONTRACT_VERSION=1`（TS 记忆/媒体子路径还导出 `MEMORY_DOMAIN_CONTRACT_VERSION`/`MEDIA_DOMAIN_CONTRACT_VERSION` 别名，避免与旧媒体工具 envelope 的 `MEDIA_CONTRACT_VERSION` 同名混淆）；Rust 为 `CORE_CONTRACT_VERSION`/`MEMORY_CONTRACT_VERSION`/`MEDIA_CONTRACT_VERSION`。黄金 manifest 的 `schemaVersion` 描述清单本身的形状，和这三个接口版本独立。
@@ -106,8 +108,8 @@ TS 端口在 `packages/contracts/src/ports.ts`，Rust 对应在 `crates/dsh-copi
 
 - `packages/contracts/src/**/*.ts` 只能相对导入本地模块；包没有 `dependencies`/`peerDependencies`/`optionalDependencies`；不得出现 `HarnessError`。`memory.ts`/`media.ts` 互不导入，且没有 `execute(...)` 入口。
 - Rust 契约 crate 的依赖仅 `serde`/`serde_json`，源码不引用 Cordis/napi/tauri/dsh-error/reqwest 等宿主或运行时依赖。
-- 宿主适配器区：根 `src/index.ts`、两个包的 `src/index.ts`，以及未来的 `src/adapters/**`、`packages/{memory,media}/src/adapters/**`。这些文件不得出现业务 SQL（SELECT/INSERT/UPDATE/DELETE/CREATE TABLE/ALTER/PRAGMA 等）、`child_process` spawn/exec/fork、HTTP/fetch 调用或 sqlite/http 网络依赖。测试内含正负样本自检，确保扫描器真的能抓到违规；当前三个 Cordis 入口被真实扫描并通过。
-- 静态测试还验证旧 `MemoryService`（340）与 `MediaService`（59）的每个公共方法/访问器在 `service-method-mapping.json` 中恰好出现一次，目标属于新用例/管理角色或 `host-adapter:*`。
+- 宿主适配器区：根 `src/**/*.ts` 与 `packages/{contracts,memory,media}/src/**/*.ts`（独立命名的 `packages/media/src/infrastructure/media-worker/**` 进程监督基础设施除外，它另有 SQL/网络/端口隔离断言）。这些文件不得出现业务 SQL（SELECT/INSERT/UPDATE/DELETE/CREATE TABLE/ALTER/PRAGMA 等）、`child_process` spawn/exec/fork、HTTP/fetch 调用或 sqlite/http 网络依赖。测试内含正负样本自检，确保扫描器真的能抓到违规。媒体下载的重定向必须走自定义 pinned-host 策略（禁止 `Policy::limited` 跟随任意主机，只允许 HTTPS 同主机）。
+- 静态测试对仍在维护的旧 `MediaService`（59）公共方法/访问器验证其在 `service-method-mapping.json` 中恰好出现一次，目标属于新用例/管理角色或 `host-adapter:*`。旧 `MemoryService` 已在 #73 删除，映射中的 340 条只作为历史记录：测试只断言其源文件保持缺失，不再声称逐方法验证。
 
 边界语义：宿主适配器只做翻译、身份/来源生成、schema/渲染、端口实现与错误映射；不得判断“是否该抽取/已授权/预算耗尽”，不得写业务 SQL 或实现领域状态机。媒体 worker 仍需被插件实例拥有和回收，但进程监督/传输属于**独立命名的基础设施运行时模块**，不应藏进业务 adapter 区以绕过本测试；该模块后续须有自己的故障注入与越界测试，且绝不能承载业务 SQL。ADR-0015 的目标仍是 Rust 核心独占 SQLite 与业务状态机。
 

@@ -433,7 +433,6 @@ export function createMemoryTools(module: MemoryModule, runtime: HostContextRunt
     async execute(args, exec) {
       try {
         const raw = requireObject(args);
-        validateScopeArgument(raw);
         const id = raw.id;
         if (typeof id !== 'string' || id.length === 0 || id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
         if (typeof raw.content !== 'string' || raw.content.trim().length === 0 || raw.content.length > MAX_MEMORY_CONTENT_CHARS) throw new MemoryError('MEMORY_INVALID_INPUT', 'content must be a non-empty bounded string');
@@ -484,7 +483,6 @@ export function createMemoryTools(module: MemoryModule, runtime: HostContextRunt
     async execute(args, exec) {
       try {
         const raw = requireObject(args);
-        validateScopeArgument(raw);
         const id = raw.id;
         if (typeof id !== 'string' || id.length === 0 || id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
         if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0 || raw.reason.length > 500) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty bounded string');

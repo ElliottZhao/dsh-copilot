@@ -194,7 +194,7 @@ const OVERVIEW_SUCCESS_SCHEMA: Record<string, unknown> = {
 
 const SEARCH_SUCCESS_SCHEMA: Record<string, unknown> = {
   type: 'object', additionalProperties: true,
-  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'status', 'hits', 'total', 'returned', 'truncated', 'effectiveMode', 'degraded', 'notice'],
+  required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'hits', 'total', 'returned', 'truncated', 'effectiveMode', 'degraded', 'notice'],
   properties: {
     contractVersion: CONTRACT, ok: { type: 'boolean', const: true }, tool: { type: 'string', const: 'media_search' },
     status: { type: 'string', enum: ['ok', 'no_hits'] }, mediaId: { type: 'string' }, hits: { type: 'array' },
@@ -202,9 +202,6 @@ const SEARCH_SUCCESS_SCHEMA: Record<string, unknown> = {
     effectiveMode: { type: 'string' }, degraded: { type: 'array', items: { type: 'string' } }, notice: { type: 'string' },
   },
 };
-// Remove the accidental duplicate required key before DSH schema validation.
-SEARCH_SUCCESS_SCHEMA.required = ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'hits', 'total', 'returned', 'truncated', 'effectiveMode', 'degraded', 'notice'];
-
 const READ_SUCCESS_SCHEMA: Record<string, unknown> = {
   type: 'object', additionalProperties: true,
   required: ['contractVersion', 'ok', 'tool', 'status', 'mediaId', 'items', 'total', 'returned', 'truncated', 'nextCursor', 'coverage', 'notice'],

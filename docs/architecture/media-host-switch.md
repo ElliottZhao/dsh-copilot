@@ -10,8 +10,8 @@
 | 层 | 文件 | 只做什么 |
 |---|---|---|
 | Cordis/生命周期 | `src/index.ts` | 构造 supervisor/adapter/facade；注入 dataDir、DB path、pinned manifest 路径与固定 PATH/ffmpeg 覆盖；`ctx.effect` 管理 worker close/provide 与工具注册；缺失可选宿主服务只记 degraded。 |
-| 工具 schema/render/翻译 | `src/tools.ts` | 固定 `media_open/overview/search/read/inspect`；参数白名单/边界校验；旧工具入参 → `MediaOpenRequest/...`（startMs/endMs → half-open range）；工具超时 + caller AbortSignal → signal/deadline；错误 → `MediaError` 码/envelope；不可信文本转义 render；inspect 仅在 supported 时 pull→saveImages→hostImage 块，否则 `text_degraded`。 |
-| 身份/来源/图像能力 | `src/host.ts` | 只从 live Session 当前 turn 直接 user message/DSH file attachment 生成 Actor + MediaInputGrant + turnId；`ctx.llm.resolveModelInfo` 解析当前 session route 的 inputModalities；不读取模型参数作为授权。 |
+| 工具 schema/render/翻译 | `src/tools.ts` | 固定 `media_open/overview/search/read/inspect`；参数白名单/边界校验；旧工具入参 → `MediaOpenRequest/...`（startMs/endMs → half-open range）；工具超时 + caller AbortSignal → signal/deadline；错误 → `MediaError` 码/envelope；不可信文本转义 render；inspect 仅在图像能力 supported 且宿主 `OutboundPolicy` 明确允许时 pull→saveImages→hostImage 块，否则 `text_degraded`。 |
+| 身份/来源/图像能力 | `src/host.ts` | 只从 live Session 当前 turn 直接 user message/DSH file attachment 生成 Actor + MediaInputGrant + turnId；没有 `turn/start` 时授予空集合（fail-closed），缺 `source.kind === 'user'` 的消息不授权；`ctx.llm.resolveModelInfo` 解析当前 session route 的 inputModalities；不读取模型参数作为授权。 |
 | Settings remote-methods | `src/service.ts` | `ctx.copilotMedia` 薄 facade：校验固定 id/boolean/参数个数，九个 direct remote 方法翻译为 `MediaAdministration.runtime` 动作；`status()` 合并 worker 的只读展示 detail。无 SQL/spawn/fetch/领域状态机。 |
 | 领域协议适配 | `src/adapters/` | `RustMediaModule`/`RustMediaAdministration` 仅序列化 ctx/deadline/signal/idempotencyKey、调用 `MediaWorker`、映射 DomainError → MediaError 码、pull artifact。 |
 | 基础设施 | `src/infrastructure/media-worker/` | CBOR 长度前缀协议、握手、credit、取消、supervisor/进程树清理、artifact 拉取；无业务 SQL/领域逻辑。 |
@@ -21,7 +21,7 @@
 
 - DomainError 码 `MEDIA_*` 经适配器原样/稳定映射为 `MediaError`（CANCELLED→MEDIA_CANCELLED、DEADLINE_EXCEEDED→MEDIA_TIMEOUT、UNAVAILABLE→MEDIA_UNAVAILABLE 等）；工具错误带 `contractVersion/ok:false/tool/status:error/error{code,category,message,retryable}/coverageUnknown`。
 - 参数未知键、非法范围/模态/fps/查询长度保持 `MEDIA_INVALID_INPUT`/`MEDIA_QUERY_TOO_LONG`；越权/跨 turn/伪造附件由 Rust 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝；错误不含源路径。
-- `media_inspect` 的帧字节只经 `ArtifactRef` 拉取并校验 SHA-256；只有图像能力 supported 且宿主附件端口成功 `saveImages` 才有 host image block；unsupported/unknown 明确 text_degraded，不返回占位图。
+- `media_inspect` 的帧字节只经 `ArtifactRef` 拉取并校验 SHA-256；拉取/上传前必须由宿主注入的 `OutboundPolicy.check` 明确 `allowed: true`（purpose `display_inline`、sourceKind `derived_artifact`）。无策略、拒绝或异常一律不 pull、不 `saveImages`，降级 `text_degraded`；默认插件没有内置策略，因此默认不上传。无图像能力或宿主附件端口失败同样明确 text_degraded，不返回占位图。
 - 工具输出以新领域 DTO + 固定信封返回；旧 TS 超富展示字段（open streams/container/probe/analysis 目录、overview structural items/semantic、read 完整 provenance/speaker annotation、inspect requested/delivered/planIds/audio）未全部投影，已作为已知契约缺口记录，未伪造默认值。
 
 ## 删除与保留

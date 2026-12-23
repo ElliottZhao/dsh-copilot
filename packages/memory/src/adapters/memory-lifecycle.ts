@@ -174,7 +174,6 @@ export function attachMemoryLifecycle(
           sourceId: sessionId + ':turn:' + turn,
           sourceLocator: 'session://' + sessionId + '/events/' + endSeq,
           recordedAt: runtime.now(),
-          ...(typeof slice[0]?.time === 'number' ? {} : {}),
           scope,
           blocks: blocks.map((block, ordinal) => ({
             ordinal, content: block.content, locator: block.locator,

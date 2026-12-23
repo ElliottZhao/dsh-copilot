@@ -91,14 +91,16 @@ test('adapter scanner catches SQL, spawn, and fetch but allows pure translation 
 
 test('Cordis entries and future adapter folders contain no business SQL, spawn, or fetch', () => {
   const adapterFiles = [
-    'src/index.ts',
-    'packages/memory/src/index.ts',
-    'packages/media/src/index.ts',
-    ...walk('src/adapters').filter((file) => file.endsWith('.ts')),
-    ...walk('packages/memory/src/adapters').filter((file) => file.endsWith('.ts')),
-    ...walk('packages/media/src/adapters').filter((file) => file.endsWith('.ts')),
+    // Every thin host-adapter module is covered, not only index.ts and src/adapters/**. The separately named
+    // media worker infrastructure runtime (process supervision/transport) has its own isolation test below.
+    ...['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src']
+      .flatMap((dir) => walk(dir))
+      .filter((file) => file.endsWith('.ts') && !file.startsWith('packages/media/src/infrastructure/media-worker/')),
   ];
   assert.ok(adapterFiles.length >= 3, 'host adapter entries must be scanned');
+  assert.ok(adapterFiles.includes('packages/media/src/tools.ts'), 'host tool definitions must be scanned');
+  assert.ok(adapterFiles.includes('packages/media/src/host.ts'), 'host authorization helpers must be scanned');
+  assert.ok(adapterFiles.includes('packages/memory/src/adapters/memory-host-service.ts'), 'memory host service must be scanned');
   for (const file of adapterFiles) {
     assert.deepEqual(scanAdapterSource(read(file)), [], file + ' contains an adapter boundary violation');
   }
@@ -208,7 +210,10 @@ test('media worker Rust binary is a local stdio child: pinned-download HTTPS cli
   assert.doesNotMatch(cargo, /\b(?:hyper|axum|warp|tonic|tiny_http|napi|napi-derive|tauri|cordis|dsh-error)\b/i, 'worker must stay a local stdio child, not a daemon or host addon');
   assert.match(cargo, /^reqwest\s*=/m, 'the pinned model download client is the only outbound HTTP dependency');
   const downloadSource = read('crates/dsh-copilot-media-worker/src/runtime/download.rs');
-  assert.match(downloadSource, /pinned/i, 'the outbound HTTP client belongs to the pinned download module only');
+  assert.match(downloadSource, /Policy::custom\s*\(/, 'redirects must use a custom pinned-host policy');
+  assert.doesNotMatch(downloadSource, /Policy::limited\s*\(/, 'limited() would follow redirects to arbitrary hosts');
+  assert.match(downloadSource, /fn is_allowed_redirect\(/, 'the redirect host/scheme predicate must exist');
+  assert.match(downloadSource, /next\.scheme\(\) == "https" && next\.host_str\(\) == Some\(pinned_host\)/, 'redirects must stay on https and the pinned host');
   for (const file of walk('crates/dsh-copilot-media-worker/src').filter((name) => name.endsWith('.rs') && !name.endsWith('runtime/download.rs'))) {
     assert.doesNotMatch(read(file), /reqwest::/, file + ' must not use the outbound HTTP client outside pinned download');
   }
@@ -221,7 +226,23 @@ test('media worker Rust binary is a local stdio child: pinned-download HTTPS cli
   }
   const logging = read('crates/dsh-copilot-media-worker/src/log.rs');
   assert.match(logging, /stderr\(\)/, 'worker diagnostics must be written to stderr');
-  assert.doesNotMatch(stripComments(read('crates/dsh-copilot-media-worker/src/server.rs')), /\{:\?\}|\{error\}|\{err\}/, 'worker logs must stay static/sanitized');
+  // Every log call may pass only string literals, the closed category variable, or error.category(); any
+  // path/token/transcript value would have to be passed as an argument and is rejected here.
+  let logCalls = 0;
+  for (const file of ['crates/dsh-copilot-media-worker/src/server.rs', 'crates/dsh-copilot-media-worker/src/main.rs']) {
+    for (const line of stripComments(read(file)).split(/\r?\n/)) {
+      const marker = line.indexOf('log::event(') >= 0 ? 'log::event(' : (line.indexOf('log::error_event(') >= 0 ? 'log::error_event(' : undefined);
+      if (marker === undefined) continue;
+      logCalls += 1;
+      const start = line.indexOf(marker) + marker.length;
+      const end = line.lastIndexOf(')');
+      assert.ok(end > start, file + ' has an unterminated log call: ' + line);
+      const args = line.slice(start, end);
+      const scrubbed = args.replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/error\.category\(\)/g, '').replace(/\bcategory\b/g, '').replace(/[\s,]/g, '');
+      assert.equal(scrubbed, '', file + ' passes a dynamic value to a sanitized log call: ' + line.trim());
+    }
+  }
+  assert.ok(logCalls >= 5, 'worker logging call sites were actually scanned');
   assert.ok(exists('crates/dsh-copilot-media-worker/tests/golden-v1.json'), 'shared golden wire frames are required');
 });
 
