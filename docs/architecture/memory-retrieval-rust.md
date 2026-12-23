@@ -16,6 +16,7 @@
 | `src/retrieval/fusion.rs` | RRF_K=60，FTS/vector 权重 1、graph 0.9；source trust、freshness、status 校准与全部平局规则。 |
 | `src/retrieval/search.rs` | 完整检索管线：FTS5 → 失败时确定性 fallback → 可选向量 → 图 → 融合；输出 `total`、stale 标记与退化标签。 |
 | `src/engine.rs` | 既有单写线程 + 有界读线程不变；新增模型阶段编排：读线程准备 → 宿主 `MemoryModels.embed/rerank` → 写线程校验写入 → 读线程最终分页。 |
+| `src/governance/write.rs` | 合并后的 #70 治理写入口：`insert_commitment` 同事务调用 FTS 行更新与 graph sync，覆盖 candidate/proposal/correction/supersession/task promotion 新承诺。 |
 | `src/napi_bridge.rs` | `recallWithModels` / `maintainWithModels` 接收异步 JS callback（只传模型请求/结果），`govern forget` 路由到级联。 |
 | `packages/memory/src/adapters/napi-memory-module.ts` | 仅翻译 `MemoryModels` 端口、embedding/rerank 配置、`AbortSignal`；不含检索 SQL/评分算法。支持 `models`、`embedding`、`rerank`、`sqliteVecPath`。 |
 | `packages/memory/scripts/build-native.mjs` | cargo 构建后从 lockfile 锁定的 npm `sqlite-vec` 资产复制到 `native/sqlite-vec/vec0.{dll,so,dylib}`；强制包版本 `0.1.9`；`package.json#files` 随包分发。 |
@@ -81,19 +82,19 @@
 
 ```sh
 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline
-# engine 9 + retrieval 8 + merged governance/retention 4 + portability 4 + background 2 + transfer_stream 3 全部通过
+# engine 9 + retrieval 8 + merged governance 5 + governance/retention 4 + portability 4 + background 2 + transfer_stream 3 + skills 1 + task_experience 1 全部通过
 
 node --test packages/memory/test/memory-core-contract.test.mjs packages/memory/test/memory-core-plugin.test.mjs packages/memory/test/memory-core-retrieval.test.mjs
 # 旧 6 + 新 5 全部通过（真实 Node 26.14 addon + sqlite-vec DLL）
 
 pnpm --filter dsh-copilot-memory test
-# build（release addon + 固定 vec 资产）后 memory 436/436 通过（旧 TS 检索/混合检索/embedding + 新治理/保留/流转测试）
+# build（release addon + 固定 vec 资产）后 memory 437/437 通过（旧 TS 检索/混合检索/embedding + 新治理/保留/流转测试）
 
 pnpm typecheck
 # contracts + memory + media + root 全通过
 
 pnpm test
-# contracts + architecture boundaries + memory 436 + media 全部通过
+# contracts + architecture boundaries + memory 437 + media 全部通过
 ```
 
 ## 8. 已知边界/后续扩展

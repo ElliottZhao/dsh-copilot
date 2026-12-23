@@ -513,10 +513,14 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<WriteReply, DomainErrorInfo> {
             control.checkpoint()?;
             match command {
-                WriteCommand::Ingest { request, ctx, runtime } => crate::ingest::execute_ingest(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Ingest),
-                WriteCommand::Remember { request, ctx, runtime } => crate::remember::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember),
+                WriteCommand::Ingest { request, ctx, runtime } => {
+                    crate::ingest::execute_ingest(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Ingest)
+                }
+                WriteCommand::Remember { request, ctx, runtime } => {
+                    crate::governance::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember)
+                }
                 WriteCommand::Govern { request, ctx, runtime } => {
-                    let value = crate::govern::execute_govern(&mut conn, request, &ctx, runtime, &control)?;
+                    let value = crate::governance::transitions::execute_govern(&mut conn, request, &ctx, runtime, &control)?;
                     sync_after_mutation(&conn)?;
                     Ok(WriteReply::Govern(value))
                 }

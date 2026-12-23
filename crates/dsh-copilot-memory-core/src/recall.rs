@@ -40,6 +40,18 @@ pub(crate) struct CommitmentRowData {
     pub recorded_at: String,
     pub updated_at: String,
     pub sensitivity: String,
+    pub predicate: Option<String>,
+    pub policy_id: Option<String>,
+    pub confidence: Option<f64>,
+    pub entrenchment: Option<f64>,
+    pub salience: Option<f64>,
+    pub retention_policy: Option<String>,
+    pub derivation_json: Option<String>,
+    pub supersedes_id: Option<String>,
+    pub superseded_by_id: Option<String>,
+    pub reason: Option<String>,
+    pub generator_version: String,
+    pub retention_status: String,
 }
 
 pub(crate) fn commitment_from_row(row: &Row<'_>) -> rusqlite::Result<CommitmentRowData> {
@@ -61,10 +73,22 @@ pub(crate) fn commitment_from_row(row: &Row<'_>) -> rusqlite::Result<CommitmentR
         recorded_at: row.get(14)?,
         updated_at: row.get(15)?,
         sensitivity: row.get(16)?,
+        predicate: row.get(17)?,
+        policy_id: row.get(18)?,
+        confidence: row.get(19)?,
+        entrenchment: row.get(20)?,
+        salience: row.get(21)?,
+        retention_policy: row.get(22)?,
+        derivation_json: row.get(23)?,
+        supersedes_id: row.get(24)?,
+        superseded_by_id: row.get(25)?,
+        reason: row.get(26)?,
+        generator_version: row.get(27)?,
+        retention_status: row.get(28)?,
     })
 }
 
-pub(crate) const COMMITMENT_COLUMNS: &str = "id, kind, status, scope_type, scope_id, content, excerpt, evidence_id, source_trust, policy_version, user_confirmed, valid_from, valid_to, asserted_at, recorded_at, updated_at, sensitivity";
+pub(crate) const COMMITMENT_COLUMNS: &str = "id, kind, status, scope_type, scope_id, content, excerpt, evidence_id, source_trust, policy_version, user_confirmed, valid_from, valid_to, asserted_at, recorded_at, updated_at, sensitivity, predicate, policy_id, confidence, entrenchment, salience, retention_policy, derivation_json, supersedes_id, superseded_by_id, reason, generator_version, retention_status";
 
 pub(crate) fn kind_text(kind: MemoryKind) -> &'static str {
     match kind {
@@ -212,7 +236,7 @@ pub(crate) fn record_for_commitment(
         historical,
         user_confirmed: row.user_confirmed == 1,
     };
-    Ok(MemoryRecord {
+    let record = MemoryRecord {
         id: row.id.clone(),
         kind: parse_kind(&row.kind),
         status,
@@ -234,7 +258,9 @@ pub(crate) fn record_for_commitment(
         actionable: status == MemoryStatus::Active && !expired && !not_yet_valid,
         pinned: false,
         flags,
-    })
+        rev: None,
+    };
+    Ok(record)
 }
 
 pub(crate) fn execute_recall(

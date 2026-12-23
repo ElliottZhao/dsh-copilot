@@ -63,6 +63,8 @@ pub struct MemoryEnvelopeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitivity: Option<MemorySensitivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_trust: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<ScopeRef>,
     pub blocks: Vec<MemoryEnvelopeBlockInput>,
 }
@@ -120,6 +122,9 @@ pub struct MemoryRecord {
     pub actionable: bool,
     pub pinned: bool,
     pub flags: MemoryRecordFlags,
+    /// Monotonic revision of this commitment; absent on recall cards to keep the legacy read DTO stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +201,20 @@ pub struct MemoryProposalInput {
     pub confidence: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt_auto_activate: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<MemorySensitivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_trust: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asserted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,17 +248,38 @@ pub enum MemoryGovernRequest {
         limit: Option<u32>,
     },
     Get { id: String },
-    Confirm { id: String, reason: String },
-    Reject { id: String, reason: String },
-    Retract { id: String, reason: String },
-    Archive { id: String, reason: String },
-    Correct { id: String, content: String, reason: String },
+    Confirm { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Reject { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Retract { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Archive { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Correct { id: String, content: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Supersede { id: String, content: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
     Forget {
         id: String,
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<MemoryForgetTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_rev: Option<u32>,
     },
+    RecordTaskExperience { input: TaskExperienceInput },
+    SearchTaskExperiences { query: String, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    PromoteTaskExperience { input: TaskExperiencePromotionInput },
+    DraftSkill { task_experience_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String> },
+    ConfirmSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] approve_model_invocation: Option<bool>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    UpdateSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RejectSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RetractSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RevokeSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    SetSkillModelInvocable { id: String, allowed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RollbackSkill { id: String, version: u32, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    ListSkills { #[serde(default, skip_serializing_if = "Option::is_none")] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    GetSkill { id_or_name: String },
+    ListSkillOutbox { #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    AcknowledgeSkillOutbox { outbox_id: String, status: String, #[serde(default, skip_serializing_if = "Option::is_none")] receipt: Option<Value> },
+    GetEnvelope { id: String },
+    ListEnvelopes { #[serde(default, skip_serializing_if = "Option::is_none")] scopes: Option<Vec<ScopeRef>>, #[serde(default, skip_serializing_if = "Option::is_none")] source_kind: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    MarkEnvelopeStale { id: String, reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -265,6 +305,136 @@ pub struct MemoryGovernResult {
     pub code: Option<crate::error::DomainErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceLineage {
+    pub task_id: String,
+    pub root_session_id: String,
+    pub root_turn: i64,
+    pub parent_session_id: String,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    pub depth: u32,
+    pub ancestor_run_ids: Vec<String>,
+    pub activation_index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceEvidenceRef {
+    pub session_id: String,
+    pub seq: i64,
+    pub event_type: String,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub excerpt: String,
+    pub time: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceInput {
+    pub lineage: TaskExperienceLineage,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    pub stop_reason: String,
+    pub outcome: String,
+    pub result_summary: String,
+    pub validated_findings: Vec<String>,
+    pub failure_modes: Vec<String>,
+    pub lessons: Vec<String>,
+    pub evidence_refs: Vec<TaskExperienceEvidenceRef>,
+    pub started_at: String,
+    pub ended_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_run_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceRecord {
+    pub id: String,
+    pub record_type: String,
+    pub layer: String,
+    pub label: String,
+    pub status: String,
+    pub outcome: String,
+    pub task_scope: ScopeRef,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub lineage: TaskExperienceLineage,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    pub stop_reason: String,
+    pub result_summary: String,
+    pub validated_findings: Vec<String>,
+    pub failure_modes: Vec<String>,
+    pub lessons: Vec<String>,
+    pub evidence_refs: Vec<TaskExperienceEvidenceRef>,
+    pub candidate: bool,
+    pub historical: bool,
+    pub trusted: bool,
+    pub source_kind: String,
+    pub outcome_class: String,
+    pub verification_run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    pub active: bool,
+    pub recorded_at: String,
+    pub started_at: String,
+    pub ended_at: String,
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_commitment_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion_method: Option<String>,
+    pub promotion: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceRule { pub id: String, pub verified: bool }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperiencePromotionInput {
+    pub id: String,
+    pub kind: MemoryKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_confirmed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<TaskExperienceRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -11,7 +11,8 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::collections::{HashMap, HashSet};
 
-const QUALIFIED_COMMITMENT_COLUMNS: &str = "c.id, c.kind, c.status, c.scope_type, c.scope_id, c.content, c.excerpt, c.evidence_id, c.source_trust, c.policy_version, c.user_confirmed, c.valid_from, c.valid_to, c.asserted_at, c.recorded_at, c.updated_at, c.sensitivity";
+const QUALIFIED_COMMITMENT_COLUMNS: &str = "c.id, c.kind, c.status, c.scope_type, c.scope_id, c.content, c.excerpt, c.evidence_id, c.source_trust, c.policy_version, c.user_confirmed, c.valid_from, c.valid_to, c.asserted_at, c.recorded_at, c.updated_at, c.sensitivity, c.predicate, c.policy_id, c.confidence, c.entrenchment, c.salience, c.retention_policy, c.derivation_json, c.supersedes_id, c.superseded_by_id, c.reason, c.generator_version, c.retention_status";
+const COMMITMENT_COLUMN_COUNT: usize = 29;
 
 #[derive(Debug, Clone)]
 pub struct SearchInput {
@@ -160,7 +161,7 @@ fn fts_candidates(
     values.push(Value::Integer(pool as i64));
     let mapped = match statement.query_map(params_from_iter(values.iter()), |row| {
         let row_data = commitment_from_row(row)?;
-        let bm25: f64 = row.get(17)?;
+        let bm25: f64 = row.get(COMMITMENT_COLUMN_COUNT)?;
         Ok((row_data, bm25))
     }) {
         Ok(rows) => rows,

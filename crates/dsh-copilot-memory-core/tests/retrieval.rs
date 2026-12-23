@@ -840,6 +840,7 @@ async fn forget_cascades_fts_vec0_graph_and_verify_then_rebuild_remain_consisten
                 id: "mem_a".to_string(),
                 reason: "ticket-71-cascade".to_string(),
                 target: None,
+                expected_rev: None,
             },
             ctx(),
             runtime("2026-12-23T11:00:00.000Z", &["audit_1"]),

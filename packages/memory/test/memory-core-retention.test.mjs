@@ -64,15 +64,14 @@ test('napi govern lifecycle, forget cascade, export/import, copies and maintenan
   assert.equal(corrected.record.content, 'Native governance keeps durable, audited history.');
   const old = await module.govern({ action: 'get', id }, ctx('get-old'));
   assert.equal(old.record.status, 'superseded');
-  const invalid = await module.govern({ action: 'reject', id, reason: 'should be refused' }, ctx('reject-active'));
-  assert.equal(invalid.ok, false);
-  assert.equal(invalid.code, 'MEMORY_INVALID_TRANSITION');
+  const invalid = await rejection(module.govern({ action: 'reject', id, reason: 'should be refused' }, ctx('reject-active')));
+  assertDomain(invalid, 'MEMORY_INVALID_TRANSITION');
 
   const exported = await module.transfer({ action: 'export' }, ctx('export'));
   assert.equal(exported.ok, true);
   assert.equal(exported.document.format, 'dsh-copilot-memory-transfer');
   assert.equal(exported.document.data.commitments.length, 2, 'superseded original plus corrected active memory');
-  assert.equal(exported.document.data.evidence.length, 2);
+  assert.equal(exported.document.data.evidence.length, 3, 'candidate primary plus referenced original evidence, and the correction evidence');
 
   const backup = await module.transfer({ action: 'create-backup' }, ctx('backup'));
   assert.equal(backup.ok, true);
@@ -136,7 +135,7 @@ test('napi govern lifecycle, forget cascade, export/import, copies and maintenan
   const legacyImported = await legacyTarget.transfer({ action: 'import', document: legacyPayload }, ctx('legacy-import'));
   assert.equal(legacyImported.ok, true, JSON.stringify(legacyImported));
   assert.equal(legacyImported.imported.commitments, 1);
-  assert.equal(legacyImported.imported.evidence, 1);
+  assert.equal(legacyImported.imported.evidence, 2);
   assert.equal((await legacyTarget.recall({ query: 'Native governance', scopes: project, includeHistory: true }, ctx('legacy-recall'))).total, 1);
   await legacyTarget.close();
   rmSync(dir, { recursive: true, force: true });
@@ -151,7 +150,7 @@ test('napi chunked transfer is resumable, idempotent, abortable and rejects bad 
   await source.remember({ action: 'candidate', input: { content: 'Chunked memory transfer survives interruption.', kind: 'fact', scope: { kind: 'project', id: 'proj-alpha' }, evidenceRefs: [ingested.evidenceIds[0]] } }, ctx('remember'));
   const begun = await source.beginExport('export-js', ctx('begin-export'));
   assert.equal(begun.ok, true);
-  assert.equal(begun.totalStaged, 3);
+  assert.equal(begun.totalStaged, 4);
   const entries = [];
   let cursor = 0;
   for (let guard = 0; guard < 10; guard += 1) {
@@ -163,7 +162,7 @@ test('napi chunked transfer is resumable, idempotent, abortable and rejects bad 
     cursor = chunk.nextCursor;
     if (chunk.done) break;
   }
-  assert.equal(entries.length, 3);
+  assert.equal(entries.length, 4);
   await source.close();
 
   const targetPath = join(dir, 'target.sqlite');
@@ -171,22 +170,22 @@ test('napi chunked transfer is resumable, idempotent, abortable and rejects bad 
   const staged = await target.beginImport({ sessionId: 'import-js', format: 'dsh-copilot-memory-transfer', formatVersion: 1, exportedAt: clock.now() }, ctx('begin-import'));
   assert.equal(staged.state, 'staging');
   const part = await target.importChunk('import-js', 1, entries.slice(2), ctx('chunk-1'));
-  assert.equal(part.accepted, 1);
+  assert.equal(part.accepted, 2);
   const partAgain = await target.importChunk('import-js', 1, entries.slice(2), ctx('chunk-1-again'));
-  assert.equal(partAgain.totalStaged, 1);
+  assert.equal(partAgain.totalStaged, 2);
   const conflict = assertDomain(await rejection(target.importChunk('import-js', 1, [], ctx('chunk-conflict'))), 'CONFLICT');
   assert.equal(conflict.message.includes('Chunked memory'), false);
   await target.close();
   target = await NapiMemoryModule.open({ databasePath: targetPath, clock, ids: sequentialIds() });
   const resumed = await target.importStatus('import-js', ctx('status'));
   assert.equal(resumed.state, 'staging');
-  assert.equal(resumed.totalStaged, 1);
-  assert.equal((await target.importChunk('import-js', 0, entries.slice(0, 2), ctx('chunk-0'))).totalStaged, 3);
+  assert.equal(resumed.totalStaged, 2);
+  assert.equal((await target.importChunk('import-js', 0, entries.slice(0, 2), ctx('chunk-0'))).totalStaged, 4);
   const committed = await target.commitImport('import-js', ctx('commit'));
   assert.equal(committed.ok, true);
   assert.equal(committed.state, 'committed');
   assert.equal(committed.imported.commitments, 1);
-  assert.equal(committed.imported.evidence, 1);
+  assert.equal(committed.imported.evidence, 2);
   const again = await target.commitImport('import-js', ctx('commit-again'));
   assert.equal(again.imported.commitments, 1);
   const recalled = await target.recall({ query: 'Chunked', scopes: project }, ctx('recall'));
