@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -7,11 +6,11 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller,
 } from '../test-support/harness.mjs';
 
 const BASE_TIME = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', taskId: 'task-1', projectId: 'git-project-demo', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', taskId: 'task-1', projectId: 'git-project-demo', cwd: '/tmp/demo' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);

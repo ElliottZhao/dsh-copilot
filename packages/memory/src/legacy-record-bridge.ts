@@ -3,10 +3,12 @@ import type { MemoryCaller, MemoryKind, MemoryRecord } from './contracts.ts';
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import type { CommitmentRow } from './ledger.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
-import { getRecordHeader, getRecordVersionRow } from './memory-record-store.ts';
+import { getRecordHeader, getRecordVersionRow, type MemoryRecordVersionRow } from './memory-record-store.ts';
+import type { MemoryLedger } from './ledger.ts';
 import { admitMemoryRecord } from './memory-record-service.ts';
 import { recordVerificationEvidence } from './promotion-policy-service.ts';
 import { hashText } from './safety.ts';
+import { hostIssuedCaller } from './caller.ts';
 
 const KIND_AUTHORITY: Readonly<Record<string, string>> = {
   preference: 'user_preference',
@@ -20,21 +22,33 @@ function syntheticCaller(row: CommitmentRow): MemoryCaller {
   if (row.scope_type === 'project') base.projectId = row.scope_id;
   if (row.scope_type === 'task') base.taskId = row.scope_id;
   if (row.scope_type === 'session') base.sessionId = row.scope_id;
-  return base as unknown as MemoryCaller;
+  return hostIssuedCaller(base as unknown as MemoryCaller);
+}
+
+function retireLegacyRow(host: MemoryServiceHost, row: CommitmentRow): void {
+  try {
+    const db = getLedgerDatabase(host.requireLedger());
+    db.prepare("UPDATE commitments SET status = 'retracted', updated_at = ? WHERE id = ? AND status IN ('active', 'disputed', 'candidate')").run(host.clock().toISOString(), row.id);
+  } catch { /* retirement is best-effort; the legacy view still hides it when evidence is gone */ }
 }
 
 function promoteLegacyActivation(host: MemoryServiceHost, row: CommitmentRow, logicalId: string): void {
-  if (row.status !== 'active' && row.status !== 'disputed' && row.user_confirmed !== 1) return;
+  // Only a legacy commitment that is ACTIVE and retention-active may carry its pre-versioned
+  // activation into provisional recall. Disputed / candidate / inactive rows stay candidate;
+  // this is an explicit legacy_activation evidence kind, never hardVerified verification_pass.
+  if (row.status !== 'active' || row.retention_status !== 'active') return;
   try {
     const db = getLedgerDatabase(host.requireLedger());
     const header = getRecordHeader(db, logicalId);
     if (header === undefined) return;
     const current = getRecordVersionRow(db, header.latest_version_id);
     if (current === undefined || current.evidence_tier !== 'candidate') return;
+    if (current.retention_status !== 'active' || current.validity !== 'current' || current.governance !== 'active') return;
+    if (current.expires_at !== null && current.expires_at !== undefined && Date.parse(String(current.expires_at)) <= host.clock().getTime()) return;
     recordVerificationEvidence(host, {
-      memoryVersionId: header.latest_version_id, kind: 'verification_pass',
-      independenceKey: 'legacy_bridge:' + row.id, coveragePath: 'legacy_bridge', hardVerified: true,
-      sourceRef: 'legacy:' + row.id, note: 'explicit legacy commitment activation bridged through the policy engine',
+      memoryVersionId: header.latest_version_id, kind: 'legacy_activation',
+      independenceKey: 'legacy_bridge:' + row.id, coveragePath: 'legacy_bridge', hardVerified: false,
+      sourceRef: 'legacy:' + row.id, note: 'legacy commitment was active before versioned records; carried over with audit, not independent verification',
     });
   } catch { /* bridging is best-effort and must not block the legacy write */ }
 }
@@ -48,12 +62,12 @@ export function bridgeLegacyCommitment(host: MemoryServiceHost, row: CommitmentR
     const ledger = host.requireLedger();
     const db = getLedgerDatabase(ledger);
     const existing = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(row.id) as { logical_id?: string } | undefined;
-    if (existing?.logical_id !== undefined) { promoteLegacyActivation(host, row, existing.logical_id); return; }
     const evidenceId = row.evidence_id;
-    if (evidenceId === null || evidenceId === undefined) return;
+    if (evidenceId === null || evidenceId === undefined) { retireLegacyRow(host, row); return; }
     const evidence = ledger.getEvidence(evidenceId);
-    if (evidence === undefined || evidence.retention_status !== 'active' || evidence.sensitivity === 'secret') return;
-    if (evidence.scope_type !== row.scope_type || evidence.scope_id !== row.scope_id) return;
+    if (evidence === undefined || evidence.retention_status !== 'active') { retireLegacyRow(host, row); return; }
+    if (evidence.sensitivity === 'secret' || evidence.scope_type !== row.scope_type || evidence.scope_id !== row.scope_id) return;
+    if (existing?.logical_id !== undefined) { promoteLegacyActivation(host, row, existing.logical_id); return; }
     const createdAt = host.clock().toISOString();
     const claim = row.content.slice(0, 1800);
     const locator = (evidence.source_ref || ('legacy:' + row.id)).slice(0, 240);
@@ -87,7 +101,8 @@ export function bridgeLegacyCommitment(host: MemoryServiceHost, row: CommitmentR
 
 export function legacyBridgeView(host: MemoryServiceHost, row: CommitmentRow): Partial<MemoryRecord> | undefined {
   try {
-    const db = getLedgerDatabase(host.requireLedger());
+    const ledger = host.requireLedger();
+    const db = getLedgerDatabase(ledger);
     let mapping = db.prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(row.id) as { logical_id?: string } | undefined;
     if (mapping?.logical_id === undefined) {
       // Backfill: existing legacy rows written before the bridge existed are migrated lazily on read.
@@ -103,8 +118,19 @@ export function legacyBridgeView(host: MemoryServiceHost, row: CommitmentRow): P
     const tier = version.evidence_tier;
     const nowMs = host.clock().getTime();
     const expiresActive = version.expires_at === null || version.expires_at === undefined || Date.parse(String(version.expires_at)) > nowMs;
+    // Every cited evidence row must still be active/retained; an expired source retires the claim.
+    let evidenceActive = true;
+    try {
+      const refs = JSON.parse(String(version.evidence_refs_json ?? '[]')) as unknown;
+      if (Array.isArray(refs)) for (const ref of refs) {
+        const id = ref !== null && typeof ref === 'object' ? (ref as { evidenceId?: unknown }).evidenceId : undefined;
+        if (typeof id !== 'string') continue;
+        const ev = ledger.getEvidence(id);
+        if (ev === undefined || ev.retention_status !== 'active') evidenceActive = false;
+      }
+    } catch { /* malformed evidence refs are treated as evidence-active by the version fields */ }
     const recallEligible = version.governance === 'active' && version.validity === 'current'
-      && (tier === 'provisional' || tier === 'established') && version.retention_status === 'active' && expiresActive;
+      && (tier === 'provisional' || tier === 'established') && version.retention_status === 'active' && expiresActive && evidenceActive;
     // Keep legacy search results consistent with the versioned record after corrections/revisions.
     const latestClaim = String(version.claim ?? '');
     return {
@@ -117,7 +143,7 @@ export function legacyBridgeView(host: MemoryServiceHost, row: CommitmentRow): P
   } catch { return undefined; }
 }
 
-/** Push the latest versioned claim back into the legacy row + retrieval index (dual-write compatibility). */
+/** Push the latest versioned claim/state back into the legacy row + retrieval index (dual-write compatibility). */
 export function syncLegacyRowFromBridge(host: MemoryServiceHost, logicalId: string): void {
   try {
     const ledger = host.requireLedger();
@@ -132,9 +158,66 @@ export function syncLegacyRowFromBridge(host: MemoryServiceHost, logicalId: stri
     if (claim.length === 0) return;
     const excerpt = claim.slice(0, 240);
     const now = host.clock().toISOString();
-    db.prepare('UPDATE commitments SET content = ?, excerpt = ?, content_hash = ?, updated_at = ? WHERE id = ?').run(claim, excerpt, hashText(claim), now, mapping.commitment_id);
+    const nowMs = host.clock().getTime();
+    const tier = version.evidence_tier;
+    const expiresActive = version.expires_at === null || version.expires_at === undefined || Date.parse(String(version.expires_at)) > nowMs;
+    const recallEligible = version.governance === 'active' && version.validity === 'current' && (tier === 'provisional' || tier === 'established')
+      && version.retention_status === 'active' && expiresActive && evidenceStillActive(ledger, version);
+    const ended = version.governance === 'retired' || version.validity === 'invalidated' || version.validity === 'expired' || !expiresActive || !evidenceStillActive(ledger, version);
+    if (recallEligible) {
+      db.prepare("UPDATE commitments SET content = ?, excerpt = ?, content_hash = ?, updated_at = ?, status = 'active' WHERE id = ?").run(claim, excerpt, hashText(claim), now, mapping.commitment_id);
+    } else if (ended) {
+      db.prepare("UPDATE commitments SET content = ?, excerpt = ?, content_hash = ?, updated_at = ?, status = 'retracted' WHERE id = ?").run(claim, excerpt, hashText(claim), now, mapping.commitment_id);
+    } else {
+      db.prepare('UPDATE commitments SET content = ?, excerpt = ?, content_hash = ?, updated_at = ? WHERE id = ?').run(claim, excerpt, hashText(claim), now, mapping.commitment_id);
+    }
     try { host.retrieval?.indexCommitment({ id: mapping.commitment_id, content: claim, excerpt }); } catch { /* index refresh is best-effort */ }
   } catch { /* dual-write sync is best-effort */ }
+}
+
+function evidenceStillActive(ledger: MemoryLedger, version: MemoryRecordVersionRow): boolean {
+  try {
+    const refs = JSON.parse(String(version.evidence_refs_json ?? '[]')) as unknown;
+    if (!Array.isArray(refs)) return true;
+    for (const ref of refs) {
+      const id = ref !== null && typeof ref === 'object' ? (ref as { evidenceId?: unknown }).evidenceId : undefined;
+      if (typeof id !== 'string') continue;
+      const evidence = ledger.getEvidence(id);
+      if (evidence === undefined || evidence.retention_status !== 'active') return false;
+    }
+    return true;
+  } catch { return true; }
+}
+
+/** Delete the legacy shadow rows for a forgotten versioned record. Returns the purged legacy ids. */
+export function forgetLegacyShadowRows(db: ReturnType<typeof getLedgerDatabase>, logicalId: string): readonly string[] {
+  try {
+    const rows = db.prepare('SELECT commitment_id FROM legacy_record_bridge WHERE logical_id = ?').all(logicalId) as { commitment_id?: string }[];
+    const ids: string[] = [];
+    for (const entry of rows) {
+      const id = entry.commitment_id;
+      if (typeof id !== 'string' || id.length === 0) continue;
+      ids.push(id);
+      try { db.prepare('DELETE FROM commitment_revisions WHERE commitment_id = ?').run(id); } catch { /* table absent */ }
+      try { db.prepare('DELETE FROM commitment_evidence WHERE commitment_id = ?').run(id); } catch { /* table absent */ }
+      try { db.prepare('DELETE FROM commitments WHERE id = ?').run(id); } catch { /* table absent */ }
+      try { db.prepare('UPDATE task_experiences SET promoted_commitment_id = NULL WHERE promoted_commitment_id = ?').run(id); } catch { /* optional table */ }
+      db.prepare('DELETE FROM legacy_record_bridge WHERE commitment_id = ?').run(id);
+    }
+    db.prepare('DELETE FROM legacy_record_bridge WHERE logical_id = ?').run(logicalId);
+    return ids;
+  } catch { return []; }
+}
+
+/** Purge legacy shadow commitments + derived indexes for a forgotten versioned record (never its evidence rows). */
+export function forgetLegacyShadowForRecord(host: MemoryServiceHost, logicalId: string): readonly string[] {
+  try {
+    const ledger = host.requireLedger();
+    const db = getLedgerDatabase(ledger);
+    const ids = forgetLegacyShadowRows(db, logicalId);
+    for (const id of ids) { try { host.retrieval?.purgeCommitment(id, []); } catch { /* derived index cleanup is best-effort */ } }
+    return ids;
+  } catch { return []; }
 }
 
 /** Backfill lookup used by legacy-id correction/retraction/forget resolution. */

@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,11 +10,11 @@ import {
   CLARIFICATION_GATE_QUESTION_TEXT, clarificationGateAllowsIrreversibleAction, computeAutonomyScale,
 } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, admitProvisional, hostCaller,
 } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -45,7 +44,7 @@ async function seedRecord(service, overrides = {}) {
   }, caller);
   assert.equal(env.ok, true, JSON.stringify(env));
   const evidenceId = env.envelope.evidenceIds[0];
-  const admitted = await service.admitMemoryRecord({
+  const admitted = await admitProvisional(service, {
     claim: 'Policy fixture claim ' + seq,
     memoryType: 'fact',
     recordKind: 'commitment',
@@ -115,14 +114,14 @@ test('evidence tier, governance and validity are orthogonal; recallEligible requ
     assert.equal(provisional.recallEligible, true);
 
     // Admission cannot self-assert governance or an established tier: those are policy-engine only.
-    const governanceAttempt = await service.admitMemoryRecord({
+    const governanceAttempt = await admitProvisional(service, {
       claim: 'Admission must not self-assert governance', memoryType: 'fact', recordKind: 'commitment', scope: 'task',
       context: { taskGoal: 'g', situation: 's', trigger: 't', beforeState: 'b', action: 'a', outcome: 'o' },
       evidenceRefs: [{ evidenceId: candidate.evidenceRefs[0].evidenceId, locator: '/x', relation: 'supports', independenceKey: 'x' }],
       confidenceInterval: { low: 0.5, high: 0.9, n: 1, method: 'test' }, explicitKeep: true, governance: 'disputed',
     }, caller);
     assert.equal(governanceAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
-    const tierAttempt = await service.admitMemoryRecord({
+    const tierAttempt = await admitProvisional(service, {
       claim: 'Admission must not self-assert established', memoryType: 'fact', recordKind: 'commitment', scope: 'task',
       context: { taskGoal: 'g', situation: 's', trigger: 't', beforeState: 'b', action: 'a', outcome: 'o' },
       evidenceRefs: [{ evidenceId: candidate.evidenceRefs[0].evidenceId, locator: '/x', relation: 'supports', independenceKey: 'x' }],

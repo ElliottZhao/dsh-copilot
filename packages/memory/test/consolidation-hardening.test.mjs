@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanupHome, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';

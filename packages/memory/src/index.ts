@@ -13,6 +13,7 @@ import { createMemoryTools } from './tools.ts';
 import { createMemorySkillProvider } from './skills.ts';
 import { attachLifecycle } from './lifecycle.ts';
 import { CallerScopeRuntime, resolveHostCwd } from './caller.ts';
+import { attachMemoryServiceHostRuntime } from './host-authority.ts';
 import {
   ExternalEmbeddingRuntime,
   SILICONFLOW_CREDENTIAL_REF,
@@ -269,23 +270,10 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     ...(runtimeOptions.clock === undefined ? {} : { clock: runtimeOptions.clock }),
     ...(runtimeOptions.idGenerator === undefined ? {} : { idGenerator: runtimeOptions.idGenerator }),
   });
-  // Host authentication for owner-console Remote methods: owner peers (and trusted in-process host
-  // calls with no Remote invocation) are allowed; every non-owner principal is rejected.
-  service.setOwnerConsoleAuthority(() => {
-    let invocation: { peer?: { principal?: { kind?: string } } } | undefined;
-    try { invocation = (ctx as unknown as { invocation?: { peer?: { principal?: { kind?: string } } } }).invocation; } catch { return true; }
-    if (invocation === undefined) return true;
-    const kind = invocation.peer?.principal?.kind;
-    return kind === undefined || kind === 'owner';
-  });
-  // Internal webhook worker seam: only host-installed authority (or an owner Remote principal) may deliver/emit/read deliveries.
-  service.setWebhookWorkerAuthority(() => {
-    let invocation: { peer?: { principal?: { kind?: string } } } | undefined;
-    try { invocation = (ctx as unknown as { invocation?: { peer?: { principal?: { kind?: string } } } }).invocation; } catch { return true; }
-    if (invocation === undefined) return true;
-    const kind = invocation.peer?.principal?.kind;
-    return kind === undefined || kind === 'owner';
-  });
+  // Host wiring: make the DSH call-derived context (with its authenticated per-call `invocation`)
+  // visible as `this.ctx` inside Remote methods. Authority is read from THAT invocation only; no
+  // in-process caller can turn it on through a setter and a missing invocation always denies.
+  attachMemoryServiceHostRuntime(service, ctx);
   if (ledger === undefined) {
     service.addDegraded('ledger-unavailable');
     if (ledgerFailureCode === 'MEMORY_MIGRATION_FAILED') service.addDegraded('ledger-migration-failed');

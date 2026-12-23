@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import * as memoryPlugin from '../dist/index.js';
+import { autoAdjudicateNewRecord } from '../dist/conflict-service.js';
+import { hostIssuedCaller } from '../dist/caller.js';
 
 export { memoryPlugin };
 
@@ -152,4 +154,29 @@ export function cleanupHome(home) {
   } catch {
     // A failed assertion can skip the plugin's own teardown; the OS cleans the unique temp dir later.
   }
+}
+
+/** Host-issued caller fixture used by tests that exercise trusted (non-agent) admission paths. */
+export function hostCaller(fields) {
+  return hostIssuedCaller(fields);
+}
+
+/** Explicit test migration for legacy tests that asked admission for a provisional record.
+ * It uses only the real public API: candidate admission, then policy-engine verification evidence.
+ * Only requests that asked for provisional are migrated; other tiers pass through untouched. */
+export async function admitProvisional(service, input, caller, options = {}) {
+  if (input === null || typeof input !== 'object' || input.evidenceTier !== 'provisional') return service.admitMemoryRecord(input, caller);
+  const { evidenceTier: _requested, ...rest } = input;
+  const admitted = await service.admitMemoryRecord(rest, caller);
+  if (admitted?.ok !== true || admitted.record === undefined || admitted.record.recordKind === null || options.raw === true) return admitted;
+  const promotion = service.recordVerificationEvidence({
+    memoryVersionId: admitted.record.versionId,
+    kind: 'verification_pass',
+    independenceKey: options.independenceKey ?? ('test-admit:' + admitted.record.logicalId),
+    coveragePath: options.coveragePath ?? ('tests/admit:' + admitted.record.logicalId),
+    hardVerified: true,
+    note: 'explicit test helper: candidate admitted, then verified through the public policy path',
+  });
+  try { autoAdjudicateNewRecord(service, promotion.record, caller); } catch { /* mirrors service admission reconciliation */ }
+  return { ...admitted, record: promotion.record, candidate: admitted.candidate };
 }

@@ -1,6 +1,7 @@
 /** Spec #37 T16 (ticket #53) minimal content-safe operations CLI dispatcher (used by packages/memory/cli.mjs). */
 import type { MemoryOpsCliDeps, MemoryOpsCliResult } from './ops-contracts.ts';
 import { safeErrorDiagnostic } from './diagnostics.ts';
+import { grantMemoryHostWorkerAuthority } from './host-authority.ts';
 
 export const MEMORY_OPS_CLI_USAGE = [
   'dsh-copilot-memory ops CLI',
@@ -19,8 +20,8 @@ function fail(message: string, exitCode = 2): MemoryOpsCliResult {
 export async function runMemoryOpsCli(command: string, deps: MemoryOpsCliDeps): Promise<MemoryOpsCliResult> {
   const normalized = command.trim().toLowerCase();
   try {
-    // The local operator CLI is a trusted host worker; gate the public instance methods accordingly.
-    if (typeof deps.service.setWebhookWorkerAuthority === 'function') deps.service.setWebhookWorkerAuthority(() => true);
+    // The local operator CLI is the host worker seam (an internal module grant, never a public setter).
+    grantMemoryHostWorkerAuthority(deps.service);
     if (normalized === 'help' || normalized === '--help' || normalized === '-h') return { exitCode: 0, stdout: MEMORY_OPS_CLI_USAGE + '\n', stderr: '' };
     if (normalized === 'metrics') return { exitCode: 0, stdout: JSON.stringify(deps.service.getMemoryMetrics(), null, 2) + '\n', stderr: '' };
     if (normalized === 'webhooks' || normalized === 'webhooks-list') {

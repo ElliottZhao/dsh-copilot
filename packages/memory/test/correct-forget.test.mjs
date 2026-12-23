@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,11 +8,11 @@ import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { rawLedgerDatabase } from '../test-support/db-faults.mjs';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -39,7 +38,7 @@ async function seedRecord(service, overrides = {}) {
   }, caller);
   assert.equal(env.ok, true, JSON.stringify(env));
   const evidenceId = env.envelope.evidenceIds[0];
-  const admitted = await service.admitMemoryRecord({
+  const admitted = await admitProvisional(service, {
     claim: 'Original claim fixture ' + seq,
     memoryType: 'fact',
     recordKind: 'commitment',
@@ -372,7 +371,7 @@ test('deleteTaskData clears task progress/step/trajectory/reflection/counterfact
     }, taskCaller);
     assert.equal(evidenceEnv.ok, true);
     const evidenceId = evidenceEnv.envelope.evidenceIds[0];
-    const durable = await service.admitMemoryRecord({
+    const durable = await admitProvisional(service, {
       claim: 'Durable task fact survives evaluation data deletion', memoryType: 'fact', recordKind: 'commitment', scope: 'task',
       context: { taskGoal: 'Survive', situation: 'Deletion', trigger: 'Task done', beforeState: 'Stored', action: 'Delete evaluations', outcome: 'Still stored' },
       evidenceRefs: [{ evidenceId, locator: '/del/source.md#L1', relation: 'supports', independenceKey: 'del:1' }],
@@ -411,7 +410,7 @@ test('deleteTaskData clears task progress/step/trajectory/reflection/counterfact
       taskId, sessionId, turn: 1, model: 'fake-model', questionVersion: 'q1', rubricVersion: 'r1', generator: 'g1',
     });
     service.recordDecisionOutcome({ runId: judged.run.id, observed: true, split: 'fit' });
-    const progressAdmit = await service.admitMemoryRecord({ claim: 'XXX 工作启动', memoryType: 'fact', scope: 'task', explicitKeep: true }, taskCaller);
+    const progressAdmit = await admitProvisional(service, { claim: 'XXX 工作启动', memoryType: 'fact', scope: 'task', explicitKeep: true }, taskCaller);
     assert.equal(progressAdmit.route, 'task_state');
     const observation = service.recordObservation({ statement: 'Delete task observation text', evidenceIds: [evidenceId], scope: 'task', taskId }, taskCaller);
 
@@ -547,7 +546,7 @@ test('apply() tool seam: memory_correct/memory_retract proposals are adjudicated
       }, callerU);
       assert.equal(env.ok, true);
       const evidenceId = env.envelope.evidenceIds[0];
-      const admitted = await service.admitMemoryRecord({
+      const admitted = await admitProvisional(service, {
         claim: 'Tool original claim', memoryType: 'fact', recordKind: 'commitment', scope: 'user',
         context: { taskGoal: 'Tool correction', situation: 'Seam test', trigger: 'Evidence', beforeState: 'Old', action: 'Correct', outcome: 'Updated' },
         evidenceRefs: [{ evidenceId, locator: '/tool.md#L1', relation: 'supports', independenceKey: 'tool:1' }],
@@ -605,7 +604,7 @@ test('apply() tool seam: memory_correct/memory_retract proposals are adjudicated
 test('user natural correction/retraction is high authority: applied without evidence over a pinned record where an agent proposal is refused', async () => {
   await withService(async ({ service }) => {
     const { record, evidenceId } = await seedRecord(service);
-    const pinned = await service.admitMemoryRecord({
+    const pinned = await admitProvisional(service, {
       claim: 'User explicitly pins: always use pnpm scripts', memoryType: 'preference', recordKind: 'commitment', scope: 'task',
       context: { taskGoal: 'Respect user preference', situation: 'Pinned test', trigger: 'User explicit statement', beforeState: 'Unpinned', action: 'Pin', outcome: 'Pinned' },
       evidenceRefs: [{ evidenceId, locator: '/cf/source.md#L1', relation: 'supports', independenceKey: 'pin:1' }],

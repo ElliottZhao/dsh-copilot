@@ -9,6 +9,7 @@ import { boundedText, hashText } from './safety.ts';
 import { containsSecretLikeText } from './secrets.ts';
 import { nowIso, safeBoundedStringList } from './service-utils.ts';
 import { requireCaller, visibleScopeKeys, scopeKeyOf } from './scope.ts';
+import { hostIssuedCaller, isHostIssuedCaller } from './caller.ts';
 import { recordVerificationEvidence } from './promotion-policy-service.ts';
 import { getRecordHeader, getRecordVersionRow, recordRowToContextRecord, type MemoryRecordVersionRow } from './memory-record-store.ts';
 import type { ContextMemoryRecord } from './record-contracts.ts';
@@ -514,10 +515,10 @@ export async function draftAutomatedMemorySkill(host: MemoryServiceHost, rawInpu
       sensitivity: 'normal', retention_status: 'active', created_at: now,
     });
   });
-  const caller: MemoryCaller = {
+  const caller: MemoryCaller = hostIssuedCaller({
     userId: 'owner', sessionId: experience.lineage.rootSessionId.length > 0 ? experience.lineage.rootSessionId : experience.childSessionId,
     taskId: experience.taskId, ...(scope.type === 'project' && scope.id.length > 0 ? { projectId: scope.id } : experience.projectId === undefined ? {} : { projectId: experience.projectId }),
-  };
+  });
   const story = storyFields(scope, classKey);
   const claim = ruleClaim(scope, classKey);
   const admitted = await admitMemoryRecord(host, {
@@ -578,7 +579,7 @@ export function recordMemorySkillReuse(host: MemoryServiceHost, rawInput: Memory
   if (typeof rawInput.succeeded !== 'boolean') throw new MemoryError('MEMORY_INVALID_INPUT', 'succeeded must be a boolean');
   // Reuse success is evidence, so it needs an authenticated (non-agent) host caller and a real recorded outcome.
   const resolvedCaller = requireCaller(caller);
-  if (resolvedCaller.isSubagent === true || typeof resolvedCaller.agentId === 'string' || resolvedCaller.userId === 'agent' || resolvedCaller.userId === 'model') {
+  if (!isHostIssuedCaller(resolvedCaller) || resolvedCaller.isSubagent === true || typeof resolvedCaller.agentId === 'string' || resolvedCaller.userId === 'agent' || resolvedCaller.userId === 'model') {
     throw new MemoryError('MEMORY_POLICY_ENGINE_ONLY', 'an agent/model caller cannot self-report skill reuse evidence');
   }
   const outcomeRefInput = typeof rawInput.outcomeRef === 'string' ? rawInput.outcomeRef.trim() : '';

@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -7,12 +6,12 @@ import { join } from 'node:path';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
-import { cleanupHome, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, makeTempHome, mountMemory, withEnv, admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const DAY = 86_400_000;
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -109,7 +108,7 @@ test('context MemoryRecord is versioned, context-rich and readable as a frozen M
   await withRecordService({}, async ({ service }) => {
     const evidence = await ingestEvidence(service);
     const input = recordInput(evidence);
-    const admitted = await service.admitMemoryRecord(input, caller);
+    const admitted = await admitProvisional(service, input, caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     assert.equal(admitted.accepted, true);
     assert.equal(admitted.route, 'record');
@@ -181,7 +180,7 @@ test('context MemoryRecord is versioned, context-rich and readable as a frozen M
 test('revision and merge create immutable versions while old references still resolve', async () => {
   await withRecordService({}, async ({ service, clock }) => {
     const firstEvidence = await ingestEvidence(service, { sourceId: 'source-rev', independenceKey: 'rev:1' });
-    const first = (await service.admitMemoryRecord(recordInput(firstEvidence), caller)).record;
+    const first = (await admitProvisional(service, recordInput(firstEvidence), caller)).record;
     clock.advance(1000);
     const revisedResult = await service.reviseMemoryRecord({
       logicalId: first.logicalId,
@@ -224,7 +223,7 @@ test('revision and merge create immutable versions while old references still re
     assert.ok(history.map((entry) => entry.versionId).includes(revised.versionId));
 
     const secondEvidence = await ingestEvidence(service, { sourceId: 'source-merge', independenceKey: 'merge:2' });
-    const second = (await service.admitMemoryRecord(recordInput(secondEvidence, {
+    const second = (await admitProvisional(service, recordInput(secondEvidence, {
       claim: 'Filter changes reset pagination to the first page.',
       context: { ...recordInput(secondEvidence).context, action: 'Reset pagination after changing filters' },
     }), caller)).record;
@@ -259,7 +258,7 @@ test('recordKind maps deterministically and unknown or mixed types remain unclas
     ];
     const records = [];
     for (const [memoryType, recordKind] of cases) {
-      const admitted = await service.admitMemoryRecord(recordInput(evidence, {
+      const admitted = await admitProvisional(service, recordInput(evidence, {
         claim: 'Mapped ' + memoryType + ' record preserves its semantic type.', memoryType, explicitKeep: true,
       }), caller);
       assert.equal(admitted.ok, true, JSON.stringify(admitted));
@@ -268,7 +267,7 @@ test('recordKind maps deterministically and unknown or mixed types remain unclas
       assert.equal(admitted.record.memoryType, memoryType);
       records.push(admitted.record);
     }
-    const unknown = await service.admitMemoryRecord(recordInput(evidence, {
+    const unknown = await admitProvisional(service, recordInput(evidence, {
       claim: 'Mixed-type claim must not be forced into a typed record.', memoryType: 'mixed', evidenceTier: 'provisional', explicitKeep: true,
     }), caller);
     assert.equal(unknown.ok, true, JSON.stringify(unknown));
@@ -277,7 +276,7 @@ test('recordKind maps deterministically and unknown or mixed types remain unclas
     assert.equal(unknown.record.evidenceTier, 'candidate', 'unclassified candidates cannot skip the evidence ladder');
     assert.equal(unknown.record.recallEligible, false);
     assert.deepEqual(unknown.candidate, unknown.record);
-    const mismatch = await service.admitMemoryRecord(recordInput(evidence, {
+    const mismatch = await admitProvisional(service, recordInput(evidence, {
       claim: 'Fact type with a mismatched rule kind remains a candidate.', memoryType: 'fact', recordKind: 'rule', explicitKeep: true,
     }), caller);
     assert.equal(mismatch.route, 'candidate');
@@ -287,7 +286,7 @@ test('recordKind maps deterministically and unknown or mixed types remain unclas
     assert.equal(candidateView.recordKind, null);
     const before = (await service.listMemoryRecords(caller, { includeHistory: true })).length;
     for (const memoryType of ['reflection', 'observation', 'page', 'profile']) {
-      const rejected = await service.admitMemoryRecord(recordInput(evidence, {
+      const rejected = await admitProvisional(service, recordInput(evidence, {
         claim: 'A derived ' + memoryType + ' value is not a long-term MemoryRecord.', memoryType, explicitKeep: true,
       }), caller);
       assert.equal(rejected.ok, false);
@@ -313,7 +312,7 @@ test('secret and PII; policies block or redact with contentless scoped audit', a
   const rawPiiEmail = 'alice@example.com';
   await withRecordService({}, async ({ service }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-privacy-block' });
-    const blockedSecret = await service.admitMemoryRecord(recordInput(evidence, {
+    const blockedSecret = await admitProvisional(service, recordInput(evidence, {
       claim: 'Use ' + rawSecret + ' to authenticate.', explicitKeep: true,
     }), caller);
     assert.equal(blockedSecret.ok, false);
@@ -324,13 +323,13 @@ test('secret and PII; policies block or redact with contentless scoped audit', a
     assert.equal(blockedSecret.audit.category, 'secret');
     assert.ok(blockedSecret.audit.matchCount >= 1);
     assert.ok(!JSON.stringify(blockedSecret.audit).includes(rawSecret));
-    const blockedPii = await service.admitMemoryRecord(recordInput(evidence, {
+    const blockedPii = await admitProvisional(service, recordInput(evidence, {
       claim: 'Contact ' + rawPiiEmail + ' for access.', explicitKeep: true,
     }), caller);
     assert.equal(blockedPii.ok, false);
     assert.equal(blockedPii.code, 'MEMORY_CONTENT_BLOCKED');
     assert.equal(blockedPii.audit.category, 'pii');
-    const blockedSensitivity = await service.admitMemoryRecord(recordInput(evidence, {
+    const blockedSensitivity = await admitProvisional(service, recordInput(evidence, {
       claim: 'A plain statement marked secret sensitivity is never stored.', sensitivity: 'secret', explicitKeep: true,
     }), caller);
     assert.equal(blockedSensitivity.ok, false);
@@ -353,7 +352,7 @@ test('secret and PII; policies block or redact with contentless scoped audit', a
     const evidence = await ingestEvidence(service, { sourceId: 'source-privacy-redact' });
     const base = recordInput(evidence);
     const rawClaim = 'Email alice@example.com or call 13800138000; use ' + rawSecretRedact + ' and ' + rawApiKey + '.';
-    const admitted = await service.admitMemoryRecord({
+    const admitted = await admitProvisional(service, {
       ...base,
       claim: rawClaim,
       context: { ...base.context, situation: 'Contact alice@example.com or 13800138000 for pagination details' },
@@ -410,7 +409,7 @@ test('system-generated phone-shaped UUID evidence ids are identifiers, not PII',
     const base = recordInput(evidence, {
       evidenceRefs: [{ evidenceId: evidence.evidenceId, locator: evidence.ref.locator, relation: 'supports' }],
     });
-    const admitted = await service.admitMemoryRecord(base, caller);
+    const admitted = await admitProvisional(service, base, caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     assert.equal(admitted.accepted, true, JSON.stringify(admitted));
     assert.equal(admitted.record.evidenceRefs[0].evidenceId, evidence.evidenceId);
@@ -435,7 +434,7 @@ test('real mainland mobile numbers in user text stay PII and are blocked next to
       'Reference 550e8400-e29b-41d4-a716-13800138000a and call +86 13912345678.',
     ];
     for (const claim of claims) {
-      const blocked = await service.admitMemoryRecord(recordInput(evidence, { claim }), caller);
+      const blocked = await admitProvisional(service, recordInput(evidence, { claim }), caller);
       assert.equal(blocked.ok, false, JSON.stringify(blocked));
       assert.equal(blocked.accepted, false);
       assert.equal(blocked.code, 'MEMORY_CONTENT_BLOCKED');
@@ -454,13 +453,13 @@ test('apply host config exposes contentPolicy redaction through ctx.copilotMemor
   try {
     const { service } = mounted;
     const evidence = await ingestEvidence(service, { sourceId: 'source-host' });
-    const redacted = await service.admitMemoryRecord(recordInput(evidence, {
+    const redacted = await admitProvisional(service, recordInput(evidence, {
       claim: 'Host policy redacts token ' + 'ghp_' + 'C'.repeat(24) + ' during admission.', explicitKeep: true,
     }), caller);
     assert.equal(redacted.ok, true, JSON.stringify(redacted));
     assert.match(redacted.record.claim, /\[REDACTED_SECRET\]/u);
     assert.ok(!redacted.record.claim.includes('ghp_' + 'C'.repeat(24)));
-    const piiBlocked = await service.admitMemoryRecord(recordInput(evidence, {
+    const piiBlocked = await admitProvisional(service, recordInput(evidence, {
       claim: 'Reach alice@example.com through host policy.', explicitKeep: true,
     }), caller);
     assert.equal(piiBlocked.ok, false);
@@ -479,7 +478,7 @@ test('retention caps record TTL at source evidence lifetime, preserves sensitivi
     const evidence = await ingestEvidence(service, { sourceId: 'source-ttl' });
     const start = Date.parse(T0);
     const sourceLimit = new Date(start + 30 * DAY).toISOString();
-    const candidate = await service.admitMemoryRecord(recordInput(evidence, {
+    const candidate = await admitProvisional(service, recordInput(evidence, {
       claim: 'Candidate pagination hint expires after fourteen days.', sensitivity: 'private',
       evidenceTier: 'candidate', retentionPolicy: 'candidate-14d', explicitKeep: true,
     }), caller);
@@ -490,7 +489,7 @@ test('retention caps record TTL at source evidence lifetime, preserves sensitivi
     assert.equal(candidate.record.expiresAt, new Date(start + 14 * DAY).toISOString());
     assert.equal(candidate.record.sourceEvidenceExpiresAt, sourceLimit);
     assert.ok(candidate.record.expiresAt <= candidate.record.sourceEvidenceExpiresAt, 'record TTL must not outlive source evidence');
-    const provisional = await service.admitMemoryRecord(recordInput(evidence, {
+    const provisional = await admitProvisional(service, recordInput(evidence, {
       claim: 'Provisional indefinite record is still bounded by its source evidence.', evidenceTier: 'provisional',
       retentionPolicy: 'indefinite', explicitKeep: true,
     }), caller);
@@ -531,12 +530,12 @@ test('retention caps record TTL at source evidence lifetime, preserves sensitivi
 test('v2 export, fresh import, scope isolation, hard delete and export-copy rewrite close over records', async () => {
   await withRecordService({}, async ({ service, clock }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-export' });
-    const first = (await service.admitMemoryRecord(recordInput(evidence, {
+    const first = (await admitProvisional(service, recordInput(evidence, {
       claim: 'Original exportable pagination fact.', evidenceTier: 'provisional', retentionPolicy: 'indefinite',
     }), caller)).record;
     clock.advance(1000);
     const revised = (await service.reviseMemoryRecord({ logicalId: first.logicalId, claim: 'Revised exportable pagination fact.', actor: 'agent' }, caller)).record;
-    await service.admitMemoryRecord({ claim: 'Export task started.', memoryType: 'fact', scope: 'task', explicitKeep: true }, caller);
+    await admitProvisional(service, { claim: 'Export task started.', memoryType: 'fact', scope: 'task', explicitKeep: true }, caller);
     assert.ok((await service.listTaskStates(caller)).length === 1);
     assert.equal(await service.getMemoryRecord(first.logicalId, otherCaller), undefined);
     assert.equal(await service.getMemoryUnitView(first.logicalId, otherCaller), undefined);
@@ -609,17 +608,17 @@ test('pinned fields require explicit user or host authority and cannot be change
   await withRecordService({}, async ({ service }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-pin' });
     const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
-    const agentPin = await service.admitMemoryRecord(recordInput(evidence, {
+    const agentPin = await admitProvisional(service, recordInput(evidence, {
       claim: 'Agent attempt to pin a normative preference.', actor: 'agent', authorityClass: 'user_preference', pinned: true, explicitKeep: true,
     }), agentCaller);
     assert.equal(agentPin.ok, false);
     assert.equal(agentPin.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
-    const wrongAuthority = await service.admitMemoryRecord(recordInput(evidence, {
+    const wrongAuthority = await admitProvisional(service, recordInput(evidence, {
       claim: 'Project rule cannot create a pinned normative commitment.', actor: 'user', authorityClass: 'project_rule', pinned: true, explicitKeep: true,
     }), caller);
     assert.equal(wrongAuthority.ok, false);
     assert.equal(wrongAuthority.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
-    const userPin = await service.admitMemoryRecord(recordInput(evidence, {
+    const userPin = await admitProvisional(service, recordInput(evidence, {
       claim: 'User explicitly pins stable cursor pagination preference.', actor: 'user', authorityClass: 'user_preference', pinned: true, explicitKeep: true,
     }), caller);
     assert.equal(userPin.ok, true, JSON.stringify(userPin));
@@ -649,7 +648,7 @@ test('deleting legacy evidence cascades linked context records and rewrites expo
     const legacy = await service.rememberCandidate({ kind: 'fact', content: 'Legacy commitment evidence that will be hard deleted.', scope: 'task' }, caller);
     assert.equal(legacy.accepted, true, JSON.stringify(legacy));
     const legacyEvidenceId = legacy.record.evidence.id;
-    const admitted = await service.admitMemoryRecord(recordInput({
+    const admitted = await admitProvisional(service, recordInput({
       ref: { evidenceId: legacyEvidenceId, locator: 'legacy://commitment/' + legacy.record.id, relation: 'supports', independenceKey: 'legacy:1' },
     }, { claim: 'Context record depends on evidence owned by the legacy commitment.', explicitKeep: true }), caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
@@ -675,7 +674,7 @@ test('deleting legacy evidence cascades linked context records and rewrites expo
 test('incomplete context is rejected while task progress enters only ephemeral TaskState', async () => {
   await withRecordService({}, async ({ service, clock }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-context' });
-    const valid = await service.admitMemoryRecord(recordInput(evidence, { claim: 'Durable contextual fact stays in the record ledger.' }), caller);
+    const valid = await admitProvisional(service, recordInput(evidence, { claim: 'Durable contextual fact stays in the record ledger.' }), caller);
     assert.equal(valid.ok, true);
     const before = (await service.listMemoryRecords(caller)).length;
     const incompleteInputs = [
@@ -685,14 +684,14 @@ test('incomplete context is rejected while task progress enters only ephemeral T
       (() => { const input = recordInput(evidence); const { beforeState, ...context } = input.context; return { ...input, context }; })(),
     ];
     for (const input of incompleteInputs) {
-      const result = await service.admitMemoryRecord(input, caller);
+      const result = await admitProvisional(service, input, caller);
       assert.equal(result.ok, false);
       assert.equal(result.code, 'MEMORY_CONTEXT_INCOMPLETE');
       assert.equal(result.accepted, false);
       assert.equal(result.record, undefined);
     }
     assert.equal((await service.listMemoryRecords(caller)).length, before, 'bare or incomplete statements never enter long-term memory');
-    const progress = await service.admitMemoryRecord({
+    const progress = await admitProvisional(service, {
       claim: 'XXX 工作启动', memoryType: 'fact', scope: 'task', explicitKeep: true,
     }, caller);
     assert.equal(progress.ok, true, JSON.stringify(progress));
@@ -708,7 +707,7 @@ test('incomplete context is rejected while task progress enters only ephemeral T
     assert.equal(states.length, 1);
     assert.equal(states[0].statement, 'XXX 工作启动');
     assert.deepEqual(await service.listTaskStates(otherCaller), []);
-    const inProgress = await service.admitMemoryRecord({
+    const inProgress = await admitProvisional(service, {
       claim: 'XXX 工作 进行中', memoryType: 'fact', scope: 'task', explicitKeep: true,
     }, caller);
     assert.equal(inProgress.route, 'task_state');
@@ -724,7 +723,7 @@ test('incomplete context is rejected while task progress enters only ephemeral T
 test('durability uses explicitKeep OR the trust-impact-verifiability product with strict threshold', async () => {
   await withRecordService({}, async ({ service }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-durability' });
-    const above = await service.admitMemoryRecord(recordInput(evidence, {
+    const above = await admitProvisional(service, recordInput(evidence, {
       claim: 'Cold-start reliable verifiable fact enters on the first observation.',
       explicitKeep: false, sourceTrust: 0.9, expectedDecisionImpact: 0.8, verifiability: 0.8, durabilityThreshold: 0.5,
       evidenceTier: 'candidate',
@@ -734,7 +733,7 @@ test('durability uses explicitKeep OR the trust-impact-verifiability product wit
     assert.equal(above.durability.explicitKeep, false);
     assert.ok(Math.abs(above.durability.product - 0.576) < 1e-12);
     assert.equal(above.durability.admitted, true);
-    const equal = await service.admitMemoryRecord(recordInput(evidence, {
+    const equal = await admitProvisional(service, recordInput(evidence, {
       claim: 'Threshold equality is not strictly greater and is discarded.',
       explicitKeep: false, sourceTrust: 0.5, expectedDecisionImpact: 0.5, verifiability: 0.5, durabilityThreshold: 0.125,
     }), caller);
@@ -743,19 +742,19 @@ test('durability uses explicitKeep OR the trust-impact-verifiability product wit
     assert.equal(equal.route, 'discarded');
     assert.equal(equal.code, 'MEMORY_DURABILITY_BELOW_THRESHOLD');
     assert.equal(equal.record, undefined);
-    const below = await service.admitMemoryRecord(recordInput(evidence, {
+    const below = await admitProvisional(service, recordInput(evidence, {
       claim: 'Low trust and verifiability noise must not enter the ledger.',
       explicitKeep: false, durability: { sourceTrust: 0.2, expectedDecisionImpact: 0.3, verifiability: 0.4, threshold: 0.5 },
     }), caller);
     assert.equal(below.route, 'discarded');
     assert.equal(below.durability.admitted, false);
-    const kept = await service.admitMemoryRecord(recordInput(evidence, {
+    const kept = await admitProvisional(service, recordInput(evidence, {
       claim: 'Explicit keep overrides a low durability product.', explicitKeep: true, sourceTrust: 0, expectedDecisionImpact: 0, verifiability: 0,
     }), caller);
     assert.equal(kept.route, 'record');
     assert.equal(kept.durability.explicitKeep, true);
     assert.equal(kept.durability.product, 0);
-    const coldStart = await service.admitMemoryRecord(recordInput(evidence, {
+    const coldStart = await admitProvisional(service, recordInput(evidence, {
       claim: 'A first-seen verifiable host fact enters without awaiting repeated observations.',
       explicitKeep: false, pinned: false, authorityClass: 'untrusted_observation', actor: 'agent',
       epistemicStatus: 'unverified', verificationRefs: [], sourceTrust: undefined,

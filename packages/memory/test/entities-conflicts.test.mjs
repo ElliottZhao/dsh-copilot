@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,11 +7,11 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { evaluateConflict, CONFLICT_POLICY_TABLE, CONFLICT_POLICY_VERSION } from '../dist/index.js';
-import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'owner', sessionId: 's2', projectId: 'proj-2', taskId: 'task-2', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'owner', sessionId: 's2', projectId: 'proj-2', taskId: 'task-2', cwd: '/tmp/other' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -63,7 +62,7 @@ async function admitRecord(ctx, overrides = {}) {
   }, who);
   assert.equal(env.ok, true, JSON.stringify(env));
   const evidenceId = env.envelope.evidenceIds[0];
-  const admitted = await service.admitMemoryRecord({
+  const admitted = await admitProvisional(service, {
     claim,
     memoryType: overrides.memoryType ?? 'fact',
     recordKind: overrides.recordKind ?? 'commitment',

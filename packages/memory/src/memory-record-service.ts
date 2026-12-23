@@ -20,6 +20,7 @@ import type { MemoryServiceHost } from './memory-service-host.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import type { MemoryLedger } from './ledger.ts';
 import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
+import { isHostIssuedCaller } from './caller.ts';
 import { auditSpaceRecord, spaceAccessFor } from './team-acl-service.ts';
 import { resolveAuthorizedScope } from './scope-authorization.ts';
 import { hashText } from './safety.ts';
@@ -38,7 +39,7 @@ import { deleteMediaRefsForEvidence } from './media-ref-service.ts';
 import { createHash } from 'node:crypto';
 import { cascadeMemoryForget, evidenceIdsForForgottenVersions } from './correct-forget-cascade.ts';
 import { safeErrorCode } from './diagnostics.ts';
-import { syncLegacyRowFromBridge } from './legacy-record-bridge.ts';
+import { syncLegacyRowFromBridge, forgetLegacyShadowForRecord } from './legacy-record-bridge.ts';
 
 const PIN_AUTHORITIES = new Set(['host_policy', 'user_directive', 'user_preference']);
 const PIN_ACTORS = new Set(['user', 'owner', 'host', 'policy_engine']);
@@ -464,7 +465,9 @@ function evaluateAdmission(
     authorityClass = mapping.recordKind === 'prediction' ? 'prediction' : mapping.recordKind === 'rule' ? 'procedural_advice' : 'untrusted_observation';
   }
   // Authority is derived only from the host-resolved caller. Model/client-supplied actor strings are ignored.
-  const trustedHostAdmission = caller.isSubagent !== true && typeof caller.agentId !== 'string' && caller.userId !== 'agent' && caller.userId !== 'model';
+  // Trust is carried by the host-issued caller brand (WeakSet), never by caller shape: a raw
+  // `{ userId: 'owner' }` object created in-process is treated as agent-supplied.
+  const trustedHostAdmission = isHostIssuedCaller(caller) && caller.isSubagent !== true && typeof caller.agentId !== 'string' && caller.userId !== 'agent' && caller.userId !== 'model';
   // An agent/subagent caller cannot self-assert a normative authority class on admission.
   if (!trustedHostAdmission) {
     authorityClass = mapping.recordKind === 'prediction' ? 'prediction' : mapping.recordKind === 'rule' ? 'procedural_advice' : 'untrusted_observation';
@@ -741,7 +744,7 @@ export function admitMemoryRecord(
     const result = finishRecordEvaluation(host, ledger, evaluation, { supersedes: [], mergedFrom: [] });
     if (result.ok && result.record !== undefined && spaceId !== undefined) {
       auditSpaceRecord(host, spaceId, resolvedCaller.userId, 'record_admitted', { logicalId: result.record.logicalId, versionId: result.record.versionId });
-      try { (host as unknown as { emitMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).emitMemoryWebhookEvent?.('memory.record.admitted', { spaceId, logicalId: result.record.logicalId }); } catch { /* webhook enqueue is fail-open */ }
+      try { (host as unknown as { enqueueMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).enqueueMemoryWebhookEvent?.('memory.record.admitted', { spaceId, logicalId: result.record.logicalId }); } catch { /* webhook enqueue is fail-open */ }
     }
     return result;
   } catch (error) {
@@ -837,7 +840,7 @@ export async function reviseMemoryRecord(
     return failure('MEMORY_POLICY_ENGINE_ONLY', 'evidenceTier, governance and validity transitions are written only by the policy engine');
   }
   const pinnedProvided = Object.prototype.hasOwnProperty.call(input, 'pinned') && input.pinned !== undefined;
-  const trustedCaller = resolvedCaller.isSubagent !== true && typeof resolvedCaller.agentId !== 'string'
+  const trustedCaller = isHostIssuedCaller(resolvedCaller) && resolvedCaller.isSubagent !== true && typeof resolvedCaller.agentId !== 'string'
     && resolvedCaller.userId !== 'agent' && resolvedCaller.userId !== 'model';
   // authorityClass is normative authority: an agent/model revision can never promote itself to host_policy.
   const changesAuthority = input.authorityClass !== undefined && input.authorityClass !== previous.authorityClass;
@@ -1255,6 +1258,16 @@ export async function forgetMemoryRecord(
       nonzeroCascade = Object.fromEntries(Object.entries(cascadeCounts).filter(([, value]) => value > 0));
       db.prepare('DELETE FROM memory_record_versions WHERE logical_id = ?').run(logicalId);
       db.prepare('DELETE FROM memory_records WHERE logical_id = ?').run(logicalId);
+      // A deleted versioned record must not survive through its legacy shadow commitment/mapping.
+      const shadowIds = forgetLegacyShadowForRecord(host, logicalId as string);
+      const shadowCleanup = { entityMentions: 0, entityAliases: 0, entities: 0, conflictCases: 0, worldExperiments: 0 };
+      for (const shadowId of shadowIds) {
+        try { const p = purgeMemoryEntitiesForMemory(db, 'commitment', shadowId, []); shadowCleanup.entityMentions += p.mentions; shadowCleanup.entityAliases += p.aliases; shadowCleanup.entities += p.entities; } catch { /* derived cleanup is best-effort */ }
+        try { shadowCleanup.conflictCases += purgeConflictCasesReferencing(db, [shadowId], []); } catch { /* derived cleanup is best-effort */ }
+        try { shadowCleanup.worldExperiments += purgeWorldExperimentsForMemory(db, shadowId, []); } catch { /* derived cleanup is best-effort */ }
+      }
+      for (const [key, value] of Object.entries(shadowCleanup)) if (value > 0) cascadeCounts[key] = (cascadeCounts[key] ?? 0) + value;
+      nonzeroCascade = Object.fromEntries(Object.entries(cascadeCounts).filter(([, value]) => value > 0));
       const counts: MemoryRecordDeletionCounts = { records: 1, versions, ...nonzeroCascade };
       db.prepare('INSERT INTO memory_record_deletion_audit(id, logical_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(host.newId('mdel'), logicalId, header!.scope_type, header!.scope_id, safeLabel(caller?.userId, 'user', 64), 'hard_delete_record', 'deleted', now, JSON.stringify(counts));
@@ -1276,7 +1289,7 @@ export async function forgetMemoryRecord(
   } catch { /* linked-skill revocation is fail-open after the authoritative record delete */ }
   if (forgottenSpaceId !== undefined) {
     auditSpaceRecord(host, forgottenSpaceId, resolvedCaller.userId, 'record_forgotten', { logicalId, versions });
-    try { (host as unknown as { emitMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).emitMemoryWebhookEvent?.('memory.record.forgotten', { spaceId: forgottenSpaceId, logicalId }); } catch { /* webhook enqueue is fail-open */ }
+    try { (host as unknown as { enqueueMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).enqueueMemoryWebhookEvent?.('memory.record.forgotten', { spaceId: forgottenSpaceId, logicalId }); } catch { /* webhook enqueue is fail-open */ }
   }
   const copies = rewriteExportCopiesForRecord(ledger, logicalId);
   const warnings = [...copies.warnings];

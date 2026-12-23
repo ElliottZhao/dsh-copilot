@@ -111,7 +111,7 @@ export function canAccessTeamScope(host: MemoryServiceHost, scopeType: string, s
 }
 
 function emitEvent(host: MemoryServiceHost, type: string, data: Readonly<Record<string, unknown>>): void {
-  try { (host as unknown as { emitMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).emitMemoryWebhookEvent?.(type, data); } catch { /* webhook enqueue is fail-open */ }
+  try { (host as unknown as { enqueueMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).enqueueMemoryWebhookEvent?.(type, data); } catch { /* webhook enqueue is fail-open */ }
 }
 
 function recordSpaceAudit(

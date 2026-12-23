@@ -15,6 +15,8 @@ export const PROMOTION_EVIDENCE_KINDS = [
   'independent_evidence',
   'negative_evidence',
   'user_correction',
+  /** Legacy pre-versioned governance activation carried over by the bridge; never independent verification. */
+  'legacy_activation',
 ] as const;
 export type PromotionEvidenceKind = (typeof PROMOTION_EVIDENCE_KINDS)[number];
 

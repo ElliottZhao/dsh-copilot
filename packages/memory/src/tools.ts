@@ -322,9 +322,14 @@ function cardValue(record: MemoryRecord): Record<string, unknown> {
     governanceStatus: record.governance ?? (record.flags.disputed ? 'disputed' : record.status === 'retracted' ? 'retired' : record.status === 'archived' || record.status === 'superseded' ? 'superseded' : 'active'),
     authorityClass: record.authorityClass ?? '',
     pinned: record.pinned === true,
-    lastOutcome: { label: 'unknown', ref: null },
+    // Real record state, not a fixed placeholder: flags/status decide what the last known outcome is,
+    // and only an active record offers correction/retraction/pause on the ordinary surface.
+    lastOutcome: record.flags.expired ? { label: 'expired', ref: null }
+      : record.flags.disputed ? { label: 'disputed', ref: null }
+        : record.flags.historical ? { label: record.status, ref: null }
+          : record.status === 'candidate' ? { label: 'pending', ref: null } : { label: 'unknown', ref: null },
     tokenCost: Math.ceil((record.excerpt ?? '').length / 4),
-    actions: ['correct', 'retract', 'forget', 'pause'],
+    actions: record.status === 'active' ? ['correct', 'retract', 'forget', 'pause'] : ['forget'],
   };
 }
 

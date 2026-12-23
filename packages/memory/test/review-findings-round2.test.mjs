@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -7,9 +6,12 @@ import { join } from 'node:path';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
+import { Context, getTraceable } from '@deepseek-ai/cordis';
+import { attachMemoryServiceHostRuntime } from '../dist/host-authority.js';
+import { hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
 const otherCaller = { userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
 async function withService(fn) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-review2-'));
@@ -35,19 +37,29 @@ test('review #1: memory control requires a host-resolved caller and ignores self
     // The owner-console seam is unavailable until the host installs an authenticated authority verifier.
     await assert.rejects(async () => service.applyMemoryControlForPage({ pause: 'learning', scope: 'global' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
     assert.throws(() => service.getMemoryControlStateForPage(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
-    service.setOwnerConsoleAuthority(() => false);
+    // There is no public authority setter. Only the DSH call-derived Context carries the authenticated invocation.
+    assert.equal(typeof service.setOwnerConsoleAuthority, 'undefined');
+    const hostCtx = new Context();
+    attachMemoryServiceHostRuntime(service, hostCtx);
+    const viewFor = (kind) => getTraceable(hostCtx.extend({ invocation: { peer: { principal: { kind } } } }), service);
+    const noInvocationView = getTraceable(hostCtx, service);
+    await assert.rejects(async () => noInvocationView.applyMemoryControlForPage({ pause: 'learning', scope: 'global' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    await assert.rejects(async () => viewFor('agent').applyMemoryControlForPage({ pause: 'learning', scope: 'global' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    await assert.rejects(async () => service.applyMemoryControlForPage({ pause: 'learning', scope: 'global', role: 'owner', actor: 'owner', caller: { userId: 'owner' } }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    // A forged raw child-context invocation property is not the host tracker's per-call view either.
     await assert.rejects(async () => service.applyMemoryControlForPage({ pause: 'learning', scope: 'global' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
-    service.setOwnerConsoleAuthority(() => true);
-    const page = await service.applyMemoryControlForPage({ pause: 'learning', scope: 'global', ttl: 1000 });
+    const ownerView = viewFor('owner');
+    const page = await ownerView.applyMemoryControlForPage({ pause: 'learning', scope: 'global', ttl: 1000 });
     assert.equal(page.ok, true, JSON.stringify(page));
     assert.equal(page.audit.actor, 'owner');
-    const state = service.getMemoryControlStateForPage();
+    assert.throws(() => service.getMemoryControlStateForPage(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    const state = ownerView.getMemoryControlStateForPage();
     assert.equal(state.paused.learning, true);
-    assert.equal(service.getQualityOpsForPage().candidateCount, 0);
+    assert.equal(ownerView.getQualityOpsForPage().candidateCount, 0);
     // Owner-console operations work on non-user scopes (task-scope record correction).
     const bridged = await service.rememberCandidate({ kind: 'fact', content: 'Owner console task-scope claim.', scope: 'task' }, caller);
     assert.equal(bridged.accepted, true, JSON.stringify(bridged));
-    const corrected = await service.applyMemoryControlForPage({ action: 'correct', ref: bridged.record.logicalId, content: 'Owner console corrected task claim.', reason: 'owner console correction' });
+    const corrected = await ownerView.applyMemoryControlForPage({ action: 'correct', ref: bridged.record.logicalId, content: 'Owner console corrected task claim.', reason: 'owner console correction' });
     assert.equal(corrected.ok, true, JSON.stringify(corrected));
     assert.equal(corrected.record.claim, 'Owner console corrected task claim.');
   });

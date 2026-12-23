@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -7,10 +6,11 @@ import { join } from 'node:path';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
+import { admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' });
 function manualClock(startIso) { let current = Date.parse(startIso); return { now() { return new Date(current); }, advance(ms) { current += ms; } }; }
 async function withService(fn, config = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-views-'));
@@ -43,9 +43,9 @@ test('AC-CAP-13-N1: learning feed exposes only whitelisted persistent MemoryReco
   await withService(async ({ service, clock }) => {
     assert.equal(typeof service.getLearningFeed, 'function');
     const ev = await evidence(service);
-    const provisional = await service.admitMemoryRecord(recordInput(ev), caller);
+    const provisional = await admitProvisional(service, recordInput(ev), caller);
     assert.equal(provisional.ok, true, JSON.stringify(provisional));
-    const candidate = await service.admitMemoryRecord(recordInput(ev, { claim: 'Unclassified candidate noise must never become a user-visible learning item.', evidenceTier: 'candidate', recordKind: 'mixed', memoryType: 'mixed' }), caller);
+    const candidate = await admitProvisional(service, recordInput(ev, { claim: 'Unclassified candidate noise must never become a user-visible learning item.', evidenceTier: 'candidate', recordKind: 'mixed', memoryType: 'mixed' }), caller);
     assert.equal(candidate.route, 'candidate', JSON.stringify(candidate));
     let feed = service.getLearningFeed(caller);
     assert.ok(feed.events.some((e) => e.kind === 'admitted' || e.kind === 'tier_changed'), 'candidate admission plus policy promotion is a learning event');
@@ -70,7 +70,7 @@ test('AC-CAP-13-N1/N6: memory detail is generated from decision history with ref
   await withService(async ({ service, clock }) => {
     assert.equal(typeof service.getMemoryDetail, 'function');
     const ev = await evidence(service);
-    const admitted = await service.admitMemoryRecord(recordInput(ev), caller);
+    const admitted = await admitProvisional(service, recordInput(ev), caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     const record = admitted.record;
     const receipt = service.recordRecallReceipt({ surface: 'memory_search', taskId: caller.taskId, sessionId: caller.sessionId, turn: 2, scope: record.scope, query: 'why remembered', injected: [{ logicalId: record.logicalId, versionId: record.versionId, recordKind: 'commitment', rank: 1, score: 0.9, tokens: 42, region: 'search.card', renderedChars: 120 }] });
@@ -115,13 +115,13 @@ test('AC-CAP-13-N2/N3: owner controls pause scopes and neverAsk with TTL, persis
     assert.deepEqual(result.state.paused, { learning: true, recall: true, prediction: true });
     assert.equal(service.isMemoryControlPaused('learning', { type: 'task', id: 'task-1' }), true);
     const ev = await evidence(service, { sourceId: 'paused-src' });
-    const blocked = await service.admitMemoryRecord(recordInput(ev, { claim: 'This admission must wait while learning is paused.' }), caller);
+    const blocked = await admitProvisional(service, recordInput(ev, { claim: 'This admission must wait while learning is paused.' }), caller);
     assert.equal(blocked.accepted, false);
     assert.equal(blocked.code, 'MEMORY_LEARNING_PAUSED');
     assert.equal((await service.listMemoryRecords(caller)).length, 0);
     clock.advance(5001);
     assert.equal(service.isMemoryControlPaused('learning', { type: 'task', id: 'task-1' }), false);
-    const afterTtl = await service.admitMemoryRecord(recordInput(ev, { claim: 'Learning resumes after the control TTL.' }), caller);
+    const afterTtl = await admitProvisional(service, recordInput(ev, { claim: 'Learning resumes after the control TTL.' }), caller);
     assert.equal(afterTtl.accepted, true, JSON.stringify(afterTtl));
     result = await service.applyMemoryControl({ pause: 'learning', scope: 'task' }, caller);
     assert.equal(result.state.paused.learning, true);
@@ -144,7 +144,7 @@ test('AC-CAP-13-N2/N3: owner controls pause scopes and neverAsk with TTL, persis
 test('AC-CAP-13-N1/N6 + AC-CAP-14-N6: correction, rollback, delete and export link the control plane to real records and never leak content', async () => {
   await withService(async ({ service, clock }) => {
     const ev = await evidence(service);
-    const admitted = await service.admitMemoryRecord(recordInput(ev, { claim: 'Original control claim alpha.' }), caller);
+    const admitted = await admitProvisional(service, recordInput(ev, { claim: 'Original control claim alpha.' }), caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     const record = admitted.record;
     clock.advance(1000);
@@ -193,11 +193,11 @@ test('AC-CAP-13-N1/N6 + AC-CAP-14-N6: correction, rollback, delete and export li
 test('AC-CAP-13-N3/N4 + AC-CAP-14-N6: quality ops aggregate mechanism drops without pending-approval noise; expired and negative records stay visible in detail', async () => {
   await withService(async ({ service, clock }) => {
     const ev = await evidence(service);
-    const rejected = await service.admitMemoryRecord(recordInput(ev, { claim: 'Low durability noise must not enter the feed.', explicitKeep: false, sourceTrust: 0.01, expectedDecisionImpact: 0.01, verifiability: 0.01 }), caller);
+    const rejected = await admitProvisional(service, recordInput(ev, { claim: 'Low durability noise must not enter the feed.', explicitKeep: false, sourceTrust: 0.01, expectedDecisionImpact: 0.01, verifiability: 0.01 }), caller);
     assert.equal(rejected.route, 'discarded', JSON.stringify(rejected));
-    const candidate = await service.admitMemoryRecord(recordInput(ev, { claim: 'Candidate-only noise stays aggregated.', evidenceTier: 'candidate', recordKind: 'mixed', memoryType: 'mixed' }), caller);
+    const candidate = await admitProvisional(service, recordInput(ev, { claim: 'Candidate-only noise stays aggregated.', evidenceTier: 'candidate', recordKind: 'mixed', memoryType: 'mixed' }), caller);
     assert.equal(candidate.route, 'candidate');
-    const active = await service.admitMemoryRecord(recordInput(ev, { claim: 'A provisional fact that later becomes retired.' }), caller);
+    const active = await admitProvisional(service, recordInput(ev, { claim: 'A provisional fact that later becomes retired.' }), caller);
     assert.equal(active.ok, true);
     clock.advance(1000);
     await service.recordVerificationEvidence({ memoryVersionId: active.record.versionId, kind: 'negative_evidence', independenceKey: 'neg-1', hardVerified: true });
@@ -244,7 +244,7 @@ test('AC-CAP-13-N2/N3: scoped pauses actually stop recall search, automatic lear
     search = await service.search({ query: 'Recall pause sentinel marker', scope: 'task' }, caller);
     assert.equal(search.items.length, 0, 'paused recall must stop returning matches for this scope');
     const ev = await evidence(service, { sourceId: 'policy-pause' });
-    const admitted = await service.admitMemoryRecord(recordInput(ev, { claim: 'A verified fact held at provisional while learning is paused.' }), caller);
+    const admitted = await admitProvisional(service, recordInput(ev, { claim: 'A verified fact held at provisional while learning is paused.' }), caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     await service.applyMemoryControl({ pause: 'learning', scope: 'task' }, caller);
     await service.recordVerificationEvidence({ memoryVersionId: admitted.record.versionId, kind: 'verification_pass', independenceKey: 'paused-pass-1', coveragePath: 'tests/path-a', hardVerified: true });
@@ -268,8 +268,8 @@ test('AC-CAP-13-N2/N3: scoped pauses actually stop recall search, automatic lear
 test('AC-CAP-13-N1/N4: conflicts, negative outcomes and use/credit methods stay visible in detail; conflict changes are feed events', async () => {
   await withService(async ({ service, clock }) => {
     const ev = await evidence(service, { sourceId: 'conflict-src' });
-    const first = await service.admitMemoryRecord(recordInput(ev, { claim: 'Prefer Chinese for replies.', memoryType: 'preference', authorityClass: 'user_preference' }), caller);
-    const second = await service.admitMemoryRecord(recordInput(ev, { claim: 'Prefer English for replies.', memoryType: 'preference', authorityClass: 'user_preference' }), caller);
+    const first = await admitProvisional(service, recordInput(ev, { claim: 'Prefer Chinese for replies.', memoryType: 'preference', authorityClass: 'user_preference' }), caller);
+    const second = await admitProvisional(service, recordInput(ev, { claim: 'Prefer English for replies.', memoryType: 'preference', authorityClass: 'user_preference' }), caller);
     assert.equal(first.ok && second.ok, true);
     const tie = service.adjudicateConflict({ type: 'normative', scope: 'task', claims: [
       { ref: first.record.versionId, claim: first.record.claim, authorityClass: 'user_preference' },

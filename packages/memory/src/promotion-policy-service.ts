@@ -301,6 +301,7 @@ interface PolicyCounts {
   readonly independentEvidenceKeys: number;
   readonly reuseSuccesses: number;
   readonly negativeEvidence: number;
+  readonly legacyActivations: number;
 }
 
 function readCounts(db: ReturnType<typeof getLedgerDatabase>, logicalId: string): PolicyCounts {
@@ -310,7 +311,8 @@ function readCounts(db: ReturnType<typeof getLedgerDatabase>, logicalId: string)
   const independentEvidenceKeys = new Set(strong.filter((row) => row.evidence_kind === 'independent_evidence').map((row) => row.independence_key)).size;
   const reuseSuccesses = new Set(strong.filter((row) => row.evidence_kind === 'reuse_success').map((row) => row.independence_key)).size;
   const negativeEvidence = new Set(strong.filter((row) => row.evidence_kind === 'verification_failure' || row.evidence_kind === 'counterexample' || row.evidence_kind === 'negative_evidence' || row.evidence_kind === 'user_correction').map((row) => row.independence_key)).size;
-  return { verificationPaths, independentEvidenceKeys, reuseSuccesses, negativeEvidence };
+  const legacyActivations = new Set(strong.filter((row) => row.evidence_kind === 'legacy_activation').map((row) => row.independence_key)).size;
+  return { verificationPaths, independentEvidenceKeys, reuseSuccesses, negativeEvidence, legacyActivations };
 }
 
 function latestRecord(db: ReturnType<typeof getLedgerDatabase>, logicalId: string, now: string): ContextMemoryRecord {
@@ -650,7 +652,14 @@ export function recordVerificationEvidence(host: PromotionPolicyHost, rawInput: 
     interface Target { evidenceTier: MemoryEvidenceTier; governance: MemoryGovernance; validity: MemoryValidity; decisionCode: string; kind: PolicyDecisionKind; reason: string }
     let target: Target | null = null;
 
-    if (kind === 'verification_pass') {
+    if (kind === 'legacy_activation') {
+      // Bridged legacy commitments that were ACTIVE under pre-versioned governance keep provisional
+      // recall; this is an explicit, audited carry-over, never independent verification and never
+      // enough for established. Disputed/inactive legacy rows are not promoted by the bridge.
+      if (before.evidenceTier === 'candidate' && counts.legacyActivations >= 1) {
+        target = { evidenceTier: 'provisional', governance: before.governance, validity: before.validity, decisionCode: POLICY_DECISION_CODES.PROMOTED_TO_PROVISIONAL, kind: 'promotion', reason: 'legacy active commitment activation carried over by the bridge (not independent verification)' };
+      }
+    } else if (kind === 'verification_pass') {
       if (before.evidenceTier === 'candidate' && counts.verificationPaths >= 1) {
         target = { evidenceTier: 'provisional', governance: before.governance, validity: before.validity, decisionCode: POLICY_DECISION_CODES.PROMOTED_TO_PROVISIONAL, kind: 'promotion', reason: 'single hard verification pass reaches provisional at most' };
       } else if (before.evidenceTier === 'provisional' && counts.verificationPaths >= DEFAULT_MIN_INDEPENDENT_VERIFICATION_PATHS) {

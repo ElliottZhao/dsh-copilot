@@ -8,5 +8,7 @@ export function registerMemoryServiceLedger(service: object, ledger: MemoryLedge
 }
 
 export function getMemoryServiceLedger(service: object): MemoryLedger | undefined {
-  return serviceLedgers.get(service);
+  let raw: object = service;
+  try { const original: unknown = Reflect.get(service, Symbol.for('cordis.original')); if (typeof original === 'object' && original !== null) raw = original; } catch { /* direct service instance */ }
+  return serviceLedgers.get(raw);
 }

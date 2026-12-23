@@ -86,7 +86,7 @@ import type {
   MemoryLedger,
 } from './ledger.ts';
 import { CURRENT_SCHEMA_VERSION, WAL_AUTOCHECKPOINT_PAGES } from './ledger.ts';
-import { registerMemoryServiceLedger } from './internal-bridge.ts';
+import { registerMemoryServiceLedger } from './internal-bridge.ts'; import { hostIssuedCaller } from './caller.ts';
 import { SKILL_PROVIDER_NAME } from './skill-files.ts';
 
 import { ExternalInferenceMonitor } from './external-inference.ts';
@@ -1560,12 +1560,12 @@ export class MemoryService {
   }
 
   private ownerCallerForRow(row: CommitmentRow): MemoryCaller {
-    return {
+    return hostIssuedCaller({
       userId: row.scope_type === 'user' ? row.scope_id : 'owner',
       ...(row.scope_type === 'project' ? { projectId: row.scope_id } : {}),
       ...(row.scope_type === 'session' ? { sessionId: row.scope_id } : {}),
       ...(row.scope_type === 'task' ? { taskId: row.scope_id } : {}),
-    };
+    });
   }
 
   /** Trusted local owner console rejection (Settings page); model callers use scoped reject. */
