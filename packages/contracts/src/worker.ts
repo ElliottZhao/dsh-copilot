@@ -56,6 +56,8 @@ export interface MediaWorkerRequestOptions {
   readonly autoCredit?: boolean;
   /** Host-clock grace beyond deadlineMs before the host enforces its own timeout. */
   readonly deadlineGraceMs?: number;
+  /** Explicit host-clock timeout override (diagnostics/tests); the worker deadline is unchanged. */
+  readonly hostTimeoutMs?: number;
 }
 
 export interface MediaWorkerCancelTarget {
@@ -75,6 +77,7 @@ export interface MediaWorkerPullOptions {
   readonly deadlineMs?: number;
   readonly maxBytes?: number;
   readonly deadlineGraceMs?: number;
+  readonly hostTimeoutMs?: number;
 }
 
 export interface MediaWorkerExitInfo {

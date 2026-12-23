@@ -67,7 +67,7 @@ export interface AcceptedMessage { readonly type: 'accepted'; readonly id: ReqId
 export interface EventMessage { readonly type: 'event'; readonly id: ReqId; readonly jobId: string; readonly seq: number; readonly data: JsonValue; }
 export interface CreditMessage { readonly type: 'credit'; readonly jobId: string; readonly events: number; readonly bytes: number; }
 export interface CancelMessage { readonly type: 'cancel'; readonly id?: ReqId; readonly jobId?: string; readonly reason?: string; }
-export interface PullMessage { readonly type: 'pull'; readonly id: ReqId; readonly jobId: string; readonly artifactId: string; readonly offset: number; readonly maxBytes: number; }
+export interface PullMessage { readonly type: 'pull'; readonly id: ReqId; readonly jobId: string; readonly artifactId: string; readonly offset: number; readonly maxBytes: number; readonly deadlineMs?: number; }
 export interface BlobMessage { readonly type: 'blob'; readonly id: ReqId; readonly artifactId: string; readonly offset: number; readonly totalBytes: number; readonly data: Uint8Array; readonly eof: boolean; }
 export interface DoneMessage { readonly type: 'done'; readonly id: ReqId; readonly jobId?: string; readonly result: JsonValue; }
 export interface FailMessage { readonly type: 'fail'; readonly id?: ReqId; readonly jobId?: string; readonly error: DomainErrorInfo; }
@@ -231,10 +231,10 @@ function validateMessage(value: unknown): WireMessage {
       };
     }
     case 'pull': {
-      assertKeys(value, ['type', 'id', 'jobId', 'artifactId', 'offset', 'maxBytes'], ['type', 'id', 'jobId', 'artifactId', 'offset', 'maxBytes'], 'pull');
+      assertKeys(value, ['type', 'id', 'jobId', 'artifactId', 'offset', 'maxBytes', 'deadlineMs'], ['type', 'id', 'jobId', 'artifactId', 'offset', 'maxBytes'], 'pull');
       const maxBytes = assertNonNegative(value.maxBytes, 'pull maxBytes');
       if (maxBytes === 0) invalid('media worker pull maxBytes must be positive');
-      return { type: 'pull', id: assertNonNegative(value.id, 'pull id'), jobId: assertString(value.jobId, 'pull jobId', 256), artifactId: assertString(value.artifactId, 'pull artifactId', 256), offset: assertNonNegative(value.offset, 'pull offset'), maxBytes };
+      return { type: 'pull', id: assertNonNegative(value.id, 'pull id'), jobId: assertString(value.jobId, 'pull jobId', 256), artifactId: assertString(value.artifactId, 'pull artifactId', 256), offset: assertNonNegative(value.offset, 'pull offset'), maxBytes, ...(value.deadlineMs === undefined ? {} : { deadlineMs: assertNonNegative(value.deadlineMs, 'pull deadlineMs') }) };
     }
     case 'blob': {
       assertKeys(value, ['type', 'id', 'artifactId', 'offset', 'totalBytes', 'data', 'eof'], ['type', 'id', 'artifactId', 'offset', 'totalBytes', 'data', 'eof'], 'blob');
