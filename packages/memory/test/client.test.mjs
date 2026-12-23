@@ -102,6 +102,8 @@ test('browser client registers one settings.section page and mounts only its own
     'copilotMemory/listExportCopiesForPage', 'copilotMemory/createExportForPage', 'copilotMemory/createLocalBackupForPage',
     'copilotMemory/deleteExportCopyForPage', 'copilotMemory/getExportCopyForPage', 'copilotMemory/runRetentionForPage',
     'copilotMemory/listDeletionAuditForPage', 'copilotMemory/rebuildRetrievalIndexForPage', 'copilotMemory/verifyRetrievalConsistencyForPage',
+    'copilotMemory/getLearningFeed', 'copilotMemory/getMemoryDetail', 'copilotMemory/getRecallReceipt', 'copilotMemory/listRecallReceipts', 'copilotMemory/getMemoryQualityOps',
+    'copilotMemory/getMemoryControlState', 'copilotMemory/listMemoryControlAudit', 'copilotMemory/applyMemoryControl',
   ]);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.service, 'copilotMemory');

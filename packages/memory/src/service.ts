@@ -333,6 +333,10 @@ import type {
   WorldRuleVerificationInput, WorldStateCard, WorldStateCardOptions,
 } from './world-model-contracts.ts';
 
+import { getLearningFeed as getLearningFeedView, getMemoryDetail as getMemoryDetailView } from './views-control-service.ts';
+import { applyMemoryControl as applyMemoryControlImpl, getMemoryControlState as getMemoryControlStateImpl, listMemoryControlAudit as listMemoryControlAuditImpl, getMemoryQualityOps as getMemoryQualityOpsImpl, isMemoryControlPaused as isMemoryControlPausedImpl, readMemoryControlConfigOverlay, isLearningAdmissionPaused, recordAdmissionOutcome } from './memory-control-service.ts';
+import type { MemoryControlInput, MemoryControlResult, MemoryControlState, MemoryControlAuditEntry, MemoryQualityOps, MemoryDetail, MemoryLearningFeed, MemoryControlPauseKind } from './views-control-contracts.ts';
+
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 export { SKILL_PROVIDER_NAME };
 
@@ -377,7 +381,7 @@ export class MemoryService {
 
   private readonly configSource: () => ResolvedMemoryConfig;
   /** Current resolved non-sensitive config (volatile fields are read anew on every access). */
-  get config(): ResolvedMemoryConfig { return this.configSource(); }
+  get config(): ResolvedMemoryConfig { const base = this.configSource(); try { const overlay = readMemoryControlConfigOverlay(this); return overlay === undefined ? base : { ...base, ...overlay }; } catch { return base; } }
   private externalEmbeddingRuntime: {
     readonly refresh: () => Promise<void>;
     readonly idle: () => Promise<void>;
@@ -682,7 +686,11 @@ export class MemoryService {
 
   // ---- recall receipts, use, attribution, credit and posterior (Spec #37 T04) ----
   recordRecallReceipt(input: RecallReceiptInput): RecallReceipt { return recordRecallReceipt(this, input); }
-  getRecallReceipt(recallEventId: string): RecallReceiptView | undefined { return getRecallReceipt(this, recallEventId); }
+  getRecallReceipt(recallEventId: string, callerOrOptions?: MemoryCaller | { readonly caller?: MemoryCaller }): RecallReceiptView | undefined {
+    const receipt = getRecallReceipt(this, recallEventId); if (receipt === undefined) return undefined;
+    const caller = callerOrOptions !== undefined && callerOrOptions !== null && typeof callerOrOptions === 'object' && 'userId' in callerOrOptions && typeof callerOrOptions.userId === 'string' ? callerOrOptions as MemoryCaller : (callerOrOptions as { caller?: MemoryCaller } | undefined)?.caller;
+    if (caller !== undefined && !visibleScopeKeys(caller).has(scopeKeyOf(receipt.scope.type, receipt.scope.id))) return undefined; return receipt;
+  }
   listRecallReceipts(filter: RecallReceiptFilter = {}): readonly RecallReceipt[] { return listRecallReceipts(this, filter); }
   recordMemoryUse(input: MemoryUseInput): MemoryUseResult { return recordMemoryUse(this, input); }
   listMemoryUses(filter: MemoryUseFilter = {}): readonly MemoryUseRecord[] { return listMemoryUses(this, filter); }
@@ -1223,7 +1231,10 @@ export class MemoryService {
     caller: MemoryCaller,
     options: { readonly localOnly?: boolean | undefined } = {},
   ): Promise<MemorySearchResult> {
-    return search(this, query, caller, options);
+    const result = await search(this, query, caller, options);
+    const items = result.items.filter((record) => !isMemoryControlPausedImpl(this, 'recall', record.scope));
+    if (items.length === result.items.length) return result;
+    return { ...result, items, total: Math.max(0, result.total - (result.items.length - items.length)) };
   }
 
   async get(
@@ -1682,11 +1693,13 @@ export class MemoryService {
 
   /** Admit a context-rich record; task-progress statements route only to TaskState. */
   async admitMemoryRecord(input: MemoryRecordAdmissionInput, caller: MemoryCaller): Promise<MemoryRecordAdmissionResult> {
+    if (isLearningAdmissionPaused(this, input.scope, caller)) return { ok: true, accepted: false, route: 'discarded', code: 'MEMORY_LEARNING_PAUSED', reason: 'learning is paused for this scope' };
     const result = await admitMemoryRecord(this, input, caller);
     if (result.record !== undefined && result.accepted) {
       indexRecordEntities(this, result.record);
       try { autoAdjudicateNewRecord(this, result.record, caller); } catch { /* automatic cross-claim reconciliation is fail-open */ }
     }
+    recordAdmissionOutcome(this, input.scope, caller, result);
     return result;
   }
 
@@ -1802,6 +1815,15 @@ export class MemoryService {
   listVerificationSkillDependencies(filter: { readonly logicalId?: string | undefined; readonly skillId?: string | undefined; readonly status?: string | undefined; readonly limit?: number | undefined } = {}): readonly VerificationSkillDependency[] { return listVerificationSkillDependencies(this, filter); }
   listVerificationAudit(filter: VerificationAuditFilter = {}): readonly VerificationAuditEntry[] { return listVerificationAudit(this, filter); }
 
+  // ---- five views + control plane (Spec #37 T14 / ticket #51) ----
+  getLearningFeed(callerOrOptions?: unknown, options?: unknown): MemoryLearningFeed { return getLearningFeedView(this, callerOrOptions, options); }
+  getMemoryDetail(ref: string | MemoryCaller, callerOrOptions?: unknown, options?: unknown): MemoryDetail | undefined { return typeof ref === 'string' ? getMemoryDetailView(this, ref, callerOrOptions, options) : getMemoryDetailView(this, typeof callerOrOptions === 'string' ? callerOrOptions : '', ref, options); }
+  getMemoryQualityOps(callerOrOptions?: unknown, options?: unknown): MemoryQualityOps { return getMemoryQualityOpsImpl(this, callerOrOptions, options); }
+  getQualityOps(callerOrOptions?: unknown, options?: unknown): MemoryQualityOps { return getMemoryQualityOpsImpl(this, callerOrOptions, options); }
+  getMemoryControlState(callerOrOptions?: unknown): MemoryControlState { return getMemoryControlStateImpl(this, callerOrOptions); }
+  listMemoryControlAudit(filterOrCaller?: unknown, filter?: unknown): readonly MemoryControlAuditEntry[] { return listMemoryControlAuditImpl(this, filterOrCaller, filter); }
+  isMemoryControlPaused(kind: MemoryControlPauseKind, scopeOrCaller?: unknown): boolean { return isMemoryControlPausedImpl(this, kind, scopeOrCaller); }
+  async applyMemoryControl(input: MemoryControlInput | string, callerOrOptions?: unknown): Promise<MemoryControlResult> { return applyMemoryControlImpl(this, input, callerOrOptions); }
   async status(): Promise<MemoryStatusInfo> {
     return this.getStatus();
   }
@@ -1934,41 +1956,22 @@ export class MemoryService {
 }
 
 // The Typert Gateway reads these versioned markers from the service prototype in source mode.
+const remote = (method: string) => Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' }) });
 Object.defineProperty(MemoryService.prototype, REMOTE_DESCRIPTOR, {
   configurable: true,
   value: Object.freeze({
     version: 1,
     methods: Object.freeze([
-      Object.freeze({ method: 'status', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listMemories', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listReviewQueue', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'getMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'confirmMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'rejectMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'correctMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'retractMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'searchMemories', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listTaskExperiencesForReview', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listSkillsForReview', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'draftSkillFromTaskExperience', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'confirmSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'updateSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'rejectSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'retractSkill', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'setSkillModelInvocable', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'getSkillAudit', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'forgetMemory', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'exportMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'importMemoriesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listExportCopiesForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'createExportForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'createLocalBackupForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'deleteExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'getExportCopyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'runRetentionForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'listDeletionAuditForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'rebuildRetrievalIndexForPage', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'verifyRetrievalConsistencyForPage', invocation: Object.freeze({ kind: 'direct' }) }),
+      remote('status'), remote('listMemories'), remote('listReviewQueue'), remote('getMemory'),
+      remote('confirmMemory'), remote('rejectMemory'), remote('correctMemory'), remote('retractMemory'),
+      remote('searchMemories'), remote('listTaskExperiencesForReview'), remote('listSkillsForReview'), remote('draftSkillFromTaskExperience'),
+      remote('confirmSkill'), remote('updateSkill'), remote('rejectSkill'), remote('retractSkill'),
+      remote('setSkillModelInvocable'), remote('getSkillAudit'), remote('forgetMemory'), remote('exportMemoriesForPage'),
+      remote('importMemoriesForPage'), remote('listExportCopiesForPage'), remote('createExportForPage'), remote('createLocalBackupForPage'),
+      remote('deleteExportCopyForPage'), remote('getExportCopyForPage'), remote('runRetentionForPage'), remote('listDeletionAuditForPage'),
+      remote('rebuildRetrievalIndexForPage'), remote('verifyRetrievalConsistencyForPage'), remote('getLearningFeed'), remote('getMemoryDetail'),
+      remote('getRecallReceipt'), remote('listRecallReceipts'), remote('getMemoryQualityOps'), remote('getMemoryControlState'), remote('listMemoryControlAudit'),
+      remote('applyMemoryControl'),
     ]),
   }),
 });
