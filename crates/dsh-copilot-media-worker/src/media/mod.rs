@@ -2,6 +2,7 @@
 
 mod error;
 mod migrations;
+pub mod search;
 mod sidecar;
 mod types;
 
@@ -797,4 +798,3 @@ fn read_image_dimensions(data: &[u8]) -> Option<(u64, u64)> {
 
 struct CachedFrame { artifact_id: String, evidence_id: String, at_ms: u64, media_type: String, width: u64, height: u64, byte_length: u64, sha256: String, file_name: String, plan_id: String }
 struct PendingFrame { artifact_id: String, evidence_id: String, file_name: String, at_ms: u64, width: u64, height: u64, bytes: Vec<u8>, sha256: String }
-

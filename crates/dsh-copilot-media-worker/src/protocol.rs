@@ -31,7 +31,10 @@ pub const SUPPORTED_CAPABILITIES: [&str; 7] =
     ["status", "ping", "cancel", "credit", "events", "artifacts", "media"];
 pub const REQUIRED_CAPABILITIES: [&str; 2] = ["status", "ping"];
 /// Method names defined by the versioned media worker method manifest (#75 slice).
-pub const MEDIA_METHODS: [&str; 4] = ["media.open", "media.overview", "media.read", "media.inspect"];
+pub const MEDIA_METHODS: [&str; 8] = [
+    "media.open", "media.overview", "media.read", "media.inspect",
+    "media.search", "media.search.index", "media.search.consistency", "media.search.embedding",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
