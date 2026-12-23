@@ -970,11 +970,11 @@ function tokenize(text: string): Set<string> {
 
 interface AutonomyLite { readonly autonomyScale: number; readonly effectiveAutonomyScale: number; readonly suspended: boolean }
 
-function autonomyStateForScope(host: WorldModelHost, scope: MemoryScope): AutonomyLite {
+function autonomyStateForScope(host: WorldModelHost, scope: MemoryScope, source = 'prediction'): AutonomyLite {
   try {
     const db = getLedgerDatabase(host.requireLedger());
-    const read = (id: string): Record<string, unknown> | undefined => db.prepare('SELECT autonomy_scale, suspended FROM promotion_autonomy_state WHERE scope_type = ? AND scope_id = ?').get(scope.type, id) as unknown as Record<string, unknown> | undefined;
-    const row = read(scope.id) ?? read('*');
+    const read = (id: string, key: string): Record<string, unknown> | undefined => db.prepare('SELECT autonomy_scale, suspended FROM promotion_autonomy_state WHERE scope_type = ? AND scope_id = ? AND source = ?').get(scope.type, id, key) as unknown as Record<string, unknown> | undefined;
+    const row = read(scope.id, source) ?? (source === '*' ? undefined : read(scope.id, '*')) ?? read('*', source) ?? read('*', '*');
     if (row === undefined) return { autonomyScale: 1, effectiveAutonomyScale: 1, suspended: false };
     const suspended = Number(row.suspended) === 1;
     const autonomyScale = typeof row.autonomy_scale === 'number' && Number.isFinite(row.autonomy_scale) ? row.autonomy_scale : 1;
@@ -982,16 +982,17 @@ function autonomyStateForScope(host: WorldModelHost, scope: MemoryScope): Autono
   } catch { return { autonomyScale: 1, effectiveAutonomyScale: 1, suspended: false }; }
 }
 
-export function getWorldInjectionQuota(host: WorldModelHost, scopeInput: MemoryScope | MemoryScopeInput): WorldInjectionQuota {
+export function getWorldInjectionQuota(host: WorldModelHost, scopeInput: MemoryScope | MemoryScopeInput, sourceInput?: string): WorldInjectionQuota {
   const scope = typeof scopeInput === 'string' ? { type: scopeInput, id: '*' } : { type: (scopeInput as MemoryScope).type, id: (scopeInput as MemoryScope).id };
   if (scope.id === undefined) scope.id = '*';
-  const state = autonomyStateForScope(host, scope as MemoryScope);
+  const source = typeof sourceInput === 'string' && sourceInput.trim().length > 0 ? sourceInput.trim() : 'prediction';
+  const state = autonomyStateForScope(host, scope as MemoryScope, source);
   const controlHost = host as unknown as { isMemoryControlPaused?: (kind: string, scope: MemoryScope) => boolean };
   const controlPaused = controlHost.isMemoryControlPaused?.('prediction', scope as MemoryScope) === true;
   const effectiveScale = controlPaused ? 0 : state.effectiveAutonomyScale;
   const quota = state.suspended || effectiveScale <= 0
     ? 0 : Math.min(MAX_WORLD_PREDICTION_INJECTIONS, Math.floor(MAX_WORLD_PREDICTION_INJECTIONS * effectiveScale + 1e-9));
-  return { scope: scope as MemoryScope, autonomyScale: state.autonomyScale, effectiveAutonomyScale: effectiveScale, suspended: state.suspended || controlPaused, maxPredictions: MAX_WORLD_PREDICTION_INJECTIONS, quota };
+  return { scope: scope as MemoryScope, source, autonomyScale: state.autonomyScale, effectiveAutonomyScale: effectiveScale, suspended: state.suspended || controlPaused, maxPredictions: MAX_WORLD_PREDICTION_INJECTIONS, quota };
 }
 
 function primaryScopeFor(caller: MemoryCaller): MemoryScope {
@@ -1035,12 +1036,13 @@ export function selectInjectableWorldPredictions(host: WorldModelHost, caller: M
     qualifiedRows.push({ row, overlap, prediction: rowToPrediction(row) });
   }
   qualifiedRows.sort((a, b) => b.overlap - a.overlap || (a.row.deadline < b.row.deadline ? -1 : a.row.deadline > b.row.deadline ? 1 : 0) || (a.row.id < b.row.id ? -1 : 1));
+  const autonomySource = typeof options.source === 'string' && options.source.trim().length > 0 ? options.source.trim() : 'prediction';
   const quotaCache = new Map<string, number>();
   const quotaFor = (scope: MemoryScope): number => {
-    const key = scope.type + ':' + scope.id;
+    const key = scope.type + ':' + scope.id + ':' + autonomySource;
     const cached = quotaCache.get(key);
     if (cached !== undefined) return cached;
-    const value = getWorldInjectionQuota(host, scope).quota;
+    const value = getWorldInjectionQuota(host, scope, autonomySource).quota;
     quotaCache.set(key, value);
     return value;
   };
@@ -1059,7 +1061,7 @@ export function selectInjectableWorldPredictions(host: WorldModelHost, caller: M
   const quotaScope = selected[0]?.scope ?? qualifiedRows[0]?.prediction.scope ?? primaryScopeFor(resolved);
   return {
     predictions: selected, candidates, relevant: qualifiedRows.length, qualified: qualifiedRows.length,
-    quota: getWorldInjectionQuota(host, quotaScope), excluded,
+    quota: getWorldInjectionQuota(host, quotaScope, autonomySource), excluded,
   };
 }
 

@@ -579,7 +579,17 @@ export interface InferenceCostSummary {
   /** Each inference_costs row belongs to exactly one purpose bucket; rows are never double counted. */
   readonly totalTokens: number;
   readonly unknownTokenRows: number;
+  readonly unknownUsageRows: number;
+  readonly knownTokenRows: number;
   readonly failedOrSkippedRows: number;
+  readonly successRows: number;
+  readonly failureRows: number;
+  readonly timeoutRows: number;
+  readonly skippedRows: number;
+  readonly degradedRows: number;
+  readonly sumByPurposeRows: number;
+  readonly sumByPurposeTokens: number;
+  readonly mutuallyExclusive: true;
 }
 
 export type StrategyEstimator = 'online-progress' | 'MC' | 'TD' | 'GAE' | 'PAV' | 'MemQ' | 'Shapley';

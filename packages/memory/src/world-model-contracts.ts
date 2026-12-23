@@ -335,6 +335,7 @@ export interface WorldStateCardOptions {
 // ---- calibration-gated prediction injection ----
 export interface WorldInjectionQuota {
   readonly scope: MemoryScope;
+  readonly source: string;
   readonly autonomyScale: number;
   readonly effectiveAutonomyScale: number;
   readonly suspended: boolean;
@@ -351,6 +352,7 @@ export interface WorldPredictionSelectionOptions {
   readonly query?: string | undefined;
   readonly now?: Date | undefined;
   readonly limit?: number | undefined;
+  readonly source?: string | undefined;
 }
 
 export interface WorldPredictionSelection {

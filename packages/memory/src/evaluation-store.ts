@@ -684,11 +684,29 @@ export function summarizeInferenceCosts(rows: readonly InferenceCostRecord[]): I
   for (const [key, value] of mutableOutcome) byOutcome[key] = { ...value };
   let totalTokens = 0;
   let unknownTokenRows = 0;
+  let knownTokenRows = 0;
   let failedOrSkippedRows = 0;
+  let successRows = 0;
+  let failureRows = 0;
+  let timeoutRows = 0;
+  let skippedRows = 0;
+  let degradedRows = 0;
   for (const row of rows) {
     if (row.totalTokens === null && row.inputTokens === null && row.outputTokens === null) unknownTokenRows += 1;
-    else totalTokens += row.totalTokens ?? 0;
+    else { knownTokenRows += 1; totalTokens += row.totalTokens ?? 0; }
+    if (row.outcome === 'success') successRows += 1;
+    else if (row.outcome === 'failure') failureRows += 1;
+    else if (row.outcome === 'timeout') timeoutRows += 1;
+    else if (row.outcome === 'skipped') skippedRows += 1;
+    else if (row.outcome === 'degraded') degradedRows += 1;
     if (row.outcome === 'failure' || row.outcome === 'timeout' || row.outcome === 'skipped' || row.outcome === 'degraded') failedOrSkippedRows += 1;
   }
-  return { totalRows: rows.length, byPurpose, byOutcome, totalTokens, unknownTokenRows, failedOrSkippedRows };
+  const purposeBuckets = Object.values(byPurpose);
+  const sumByPurposeRows = purposeBuckets.reduce((sum, bucket) => sum + bucket.rows, 0);
+  const sumByPurposeTokens = purposeBuckets.reduce((sum, bucket) => sum + bucket.totalTokens, 0);
+  return {
+    totalRows: rows.length, byPurpose, byOutcome, totalTokens, unknownTokenRows, unknownUsageRows: unknownTokenRows,
+    knownTokenRows, failedOrSkippedRows, successRows, failureRows, timeoutRows, skippedRows, degradedRows,
+    sumByPurposeRows, sumByPurposeTokens, mutuallyExclusive: true,
+  };
 }

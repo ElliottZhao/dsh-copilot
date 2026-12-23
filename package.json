@@ -45,7 +45,8 @@
     "bench:memory:storage": "pnpm --filter dsh-copilot-memory benchmark:storage",
     "bench:memory:real": "pnpm --filter dsh-copilot-memory benchmark:real",
     "eval:memory:real": "pnpm --filter dsh-copilot-memory eval:real",
-    "eval:memory:learning-loop": "pnpm --filter dsh-copilot-memory eval:learning-loop"
+    "eval:memory:learning-loop": "pnpm --filter dsh-copilot-memory eval:learning-loop",
+    "eval:memory:growth-gate": "pnpm --filter dsh-copilot-memory eval:growth-gate"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

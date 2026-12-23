@@ -288,6 +288,7 @@ import {
   getAutonomyState, getPolicyState, listLegacyPolicyAudits, listPolicyDecisions, listPolicyEvidence,
   migrateLegacyPolicyState, recordVerificationEvidence, reportAutonomyState,
 } from './promotion-policy-service.ts';
+import { installAutonomyBudgetMethods } from './autonomy-budget-service.ts';
 import {
   clarificationGateAllowsIrreversibleAction, closeClarificationGate, expireClarificationGates, getClarificationGate,
   getZeroQuestionPolicy, listClarificationGates, requestClarificationGate, respondClarificationGate,
@@ -786,7 +787,7 @@ export class MemoryService {
   listWorldCalibrationStates(filter: WorldCalibrationFilter = {}): readonly WorldCalibrationState[] { return listWorldCalibrationStates(this, filter); }
   getWorldCalibrationState(filter: WorldCalibrationFilter): WorldCalibrationState | undefined { return getWorldCalibrationState(this, filter); }
   getWorldStateCard(caller: MemoryCaller, options: WorldStateCardOptions = {}): WorldStateCard { return getWorldStateCard(this, caller, options); }
-  getWorldInjectionQuota(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }): WorldInjectionQuota { return getWorldInjectionQuota(this, scope as MemoryScopeInput); }
+  getWorldInjectionQuota(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }, source?: string): WorldInjectionQuota { return getWorldInjectionQuota(this, scope as MemoryScopeInput, source); }
   selectInjectableWorldPredictions(caller: MemoryCaller, options: WorldPredictionSelectionOptions = {}): WorldPredictionSelection { return selectInjectableWorldPredictions(this, caller, options); }
   getInjectableWorldPredictions(caller: MemoryCaller, options: WorldPredictionSelectionOptions = {}): readonly WorldPrediction[] { return getInjectableWorldPredictions(this, caller, options); }
   rebuildMemoryMeta(): readonly MemoryMetaEntry[] { return rebuildMemoryMeta(this); }
@@ -1786,7 +1787,7 @@ export class MemoryService {
   listPolicyEvidence(filter: PolicyEvidenceFilter = {}): readonly PromotionEvidenceRecord[] { return listPolicyEvidence(this, filter); }
   getPolicyState(memoryVersionId: string): PolicyState | undefined { return getPolicyState(this, memoryVersionId); }
   reportAutonomyState(input: AutonomyStateInput): AutonomyState { return reportAutonomyState(this, input); }
-  getAutonomyState(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }): AutonomyState { return getAutonomyState(this, scope); }
+  getAutonomyState(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }, source?: string): AutonomyState { return getAutonomyState(this, scope, source); }
   getZeroQuestionPolicy(): ZeroQuestionPolicy { return getZeroQuestionPolicy(this); }
   requestClarificationGate(input: ClarificationGateRequest): ClarificationGateRequestResult { return requestClarificationGate(this, input); }
   respondClarificationGate(id: string, response: ClarificationGateResponseInput): ClarificationGate { return respondClarificationGate(this, id, response); }
@@ -1958,8 +1959,8 @@ export class MemoryService {
   get currentClock(): () => Date {
     return this.clock;
   }
-
 }
+installAutonomyBudgetMethods(MemoryService);
 
 // The Typert Gateway reads these versioned markers from the service prototype in source mode.
 const remote = (method: string) => Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' }) });
