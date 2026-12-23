@@ -301,6 +301,24 @@ window.__ModuleLoader__.load({
       auditHeading: 'Minimal deletion audit',
       auditLoading: 'Loading deletion audit…',
       auditEmpty: 'No permanent deletions recorded.',
+      viewsHeading: 'Learning, memory detail, recall receipts, controls and quality',
+      viewsHint: 'Five read-only views over real MemoryRecord history. Learning changes are shown without candidate approval buttons; corrections, forgetting and pausing route through the control plane.',
+      viewTabFeed: 'Learning feed', viewTabDetail: 'Memory detail', viewTabReceipt: 'Recall receipt', viewTabControls: 'Control plane', viewTabQuality: 'Quality & operations',
+      viewsRefresh: 'Refresh views', viewsLoading: 'Loading…', viewsUnavailable: 'Memory views are unavailable in this host.', viewsLoadFailed: 'Could not load the memory views.', viewsControlFailed: 'Memory control failed.', viewsActionDone: 'Memory control applied.', viewsEmptyFeed: 'No persistent memory changes to show.', viewsEmptyDetail: 'No memory detail is available in this visible scope.', viewsEmptyReceipt: 'No receipt matches that id in this visible scope.', viewsEmptyQuality: 'No quality metrics yet.', viewsUnknown: 'unknown', viewsExceptions: 'exceptions', viewsCounterexamples: 'counterexamples', viewsConditions: 'conditions', viewsConfidence: 'confidence', viewsGeneratedFrom: 'generated from', viewsWhyRef: 'why reference', viewsReceiptMissing: 'Receipt not found in this visible scope.', viewsNoConflicts: 'No conflict case references this version.',
+      viewsDetailButton: 'Why remembered / detail', viewsCorrect: 'Correct', viewsSave: 'Save', viewsCancel: 'Cancel', viewsForget: 'Forget', viewsForgetConfirm: 'Forget permanently', viewsForgetWarning: 'Hard deletion removes this record, its evidence excerpts, revisions and derived references. This cannot be undone.', viewsPauseScope: 'Pause learning for this scope', viewsRetract: 'Retract', viewsRollback: 'Roll back to this version', viewsPaused: 'Learning paused for this scope.', viewsResumed: 'Pause cleared for this scope.', viewsCorrected: 'Correction applied as a new immutable revision.', viewsForgotten: 'Memory forgotten and cascades completed.', viewsNeverAskSaved: 'neverAsk saved.', viewsExported: 'Export created from the canonical ledger.',
+      viewWhy: 'Why remembered', viewEvidence: 'Evidence', viewApplicability: 'Applicability', viewOutcome: 'Last outcome', viewVersion: 'Version', viewConflicts: 'Conflicts', viewOverturn: 'What would overturn it', viewDecisionTrace: 'Decision trace', viewContext: 'Context', viewTokenCost: 'Token cost', viewScope: 'Scope', viewEvidenceTier: 'Evidence tier', viewGovernance: 'Governance', viewValidity: 'Validity',
+      controlNeverAsk: 'neverAsk', controlNeverAskDefault: 'default', controlNeverAskToggle: 'Toggle neverAsk', controlPaused: 'Paused', controlPause: 'Pause', controlResume: 'Resume', controlScopePlaceholder: 'scope type:id (blank = global)', controlTtlPlaceholder: 'TTL in milliseconds', controlRefPlaceholder: 'memory logicalId or versionId', controlVersionPlaceholder: 'rollback versionId (optional)', controlExport: 'Export (canonical v2)', controlDelete: 'Delete memory', controlRetract: 'Retract memory', controlRollback: 'Roll back memory', controlAuditHeading: 'Control audit', controlAuditEmpty: 'No control actions audited yet.',
+      qualityCandidates: 'Candidate records (aggregate)', qualityDiscarded: 'Discarded / mechanism noise (aggregate)', qualityPolicyDenied: 'Policy rejections (aggregate)', qualityPrivacy: 'Privacy blocks and redactions', qualityJobs: 'Evaluation jobs', qualityCalibration: 'Calibration gates', qualityPromotions: 'Promotions and rollbacks', qualityRetained: 'Retention', qualityPendingApprovals: 'Pending approval items',
+      receiptIdPlaceholder: 'recallEventId', receiptLoad: 'Load receipt', receiptRead: 'Read expanded', receiptCited: 'Cited', receiptApplied: 'Applied', receiptOutcome: 'Outcome and method',
+      viewsHeading: '学习动态、记忆详情、召回回执、控制面与质量运维',
+      viewsHint: '五个只读视图映射真实 MemoryRecord 历史。学习动态不显示候选审批按钮；纠正、遗忘和暂停经控制面执行。',
+      viewTabFeed: '学习动态', viewTabDetail: '记忆详情', viewTabReceipt: '召回回执', viewTabControls: '控制面', viewTabQuality: '质量运维',
+      viewsRefresh: '刷新五视图', viewsLoading: '加载中…', viewsUnavailable: '当前宿主不支持记忆视图。', viewsLoadFailed: '无法加载记忆视图。', viewsControlFailed: '记忆控制失败。', viewsActionDone: '记忆控制已应用。', viewsEmptyFeed: '暂无持久记忆变化。', viewsEmptyDetail: '当前可见范围内没有记忆详情。', viewsEmptyReceipt: '当前可见范围内没有匹配的回执。', viewsEmptyQuality: '暂无质量指标。', viewsUnknown: '未知', viewsExceptions: '例外', viewsCounterexamples: '反例', viewsConditions: '适用条件', viewsConfidence: '置信度', viewsGeneratedFrom: '生成来源', viewsWhyRef: '解释引用', viewsReceiptMissing: '当前可见范围内找不到回执。', viewsNoConflicts: '没有冲突案例引用此版本。',
+      viewsDetailButton: '为什么记得 / 详情', viewsCorrect: '纠正', viewsSave: '保存', viewsCancel: '取消', viewsForget: '遗忘', viewsForgetConfirm: '永久遗忘', viewsForgetWarning: '彻底删除会移除本条记录、证据摘录、修订历史与派生引用，无法撤销。', viewsPauseScope: '暂停此范围学习', viewsRetract: '撤回', viewsRollback: '回滚到此版本', viewsPaused: '此范围学习已暂停。', viewsResumed: '此范围暂停已清除。', viewsCorrected: '纠正已写为新的不可变修订。', viewsForgotten: '记忆已遗忘并完成级联。', viewsNeverAskSaved: 'neverAsk 已保存。', viewsExported: '已从权威账本导出。',
+      viewWhy: '为什么记得', viewEvidence: '依据', viewApplicability: '适用范围', viewOutcome: '最近结果', viewVersion: '版本', viewConflicts: '冲突', viewOverturn: '什么会推翻它', viewDecisionTrace: '决策轨迹', viewContext: '上下文', viewTokenCost: 'Token 成本', viewScope: '范围', viewEvidenceTier: '证据档', viewGovernance: '治理状态', viewValidity: '有效性',
+      controlNeverAsk: 'neverAsk', controlNeverAskDefault: '默认', controlNeverAskToggle: '切换 neverAsk', controlPaused: '已暂停', controlPause: '暂停', controlResume: '恢复', controlScopePlaceholder: '范围 类型:id（留空=全局）', controlTtlPlaceholder: 'TTL 毫秒', controlRefPlaceholder: '记忆 logicalId 或 versionId', controlVersionPlaceholder: '回滚版本 versionId（可选）', controlExport: '导出（规范 v2）', controlDelete: '删除记忆', controlRetract: '撤回记忆', controlRollback: '回滚记忆', controlAuditHeading: '控制审计', controlAuditEmpty: '暂无控制审计。',
+      qualityCandidates: '候选记录（聚合）', qualityDiscarded: '丢弃 / 机制噪声（聚合）', qualityPolicyDenied: '策略拒绝（聚合）', qualityPrivacy: '隐私阻断与脱敏', qualityJobs: '评价作业', qualityCalibration: '校准门', qualityPromotions: '晋升与回滚', qualityRetained: '保留期', qualityPendingApprovals: '待拍板条目',
+      receiptIdPlaceholder: 'recallEventId', receiptLoad: '加载回执', receiptRead: '已读取', receiptCited: '已引用', receiptApplied: '已采用', receiptOutcome: '结果与方法',
       auditLine: '{at} · {id} · {actor} · {outcome}',
     };
     var zh = {
@@ -647,6 +665,14 @@ window.__ModuleLoader__.load({
       endpoint('listDeletionAuditForPage', [['limit', 'number']]),
       endpoint('rebuildRetrievalIndexForPage', []),
       endpoint('verifyRetrievalConsistencyForPage', []),
+      endpoint('getLearningFeed', []),
+      endpoint('getMemoryDetail', [['ref', 'string']]),
+      endpoint('getRecallReceipt', [['recallEventId', 'string']]),
+      endpoint('listRecallReceipts', [['filter', 'object']]),
+      endpoint('getMemoryQualityOps', []),
+      endpoint('getMemoryControlState', []),
+      endpoint('listMemoryControlAudit', [['limit', 'number']]),
+      endpoint('applyMemoryControl', [['input', 'object']]),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -928,6 +954,9 @@ window.__ModuleLoader__.load({
         var importTextState = React.useState('');
         var importText = importTextState[0];
         var setImportText = importTextState[1];
+        var viewsState = React.useState({ tab: 'feed', feed: null, detail: null, receipt: null, receipts: [], quality: null, controlState: null, audit: [], loading: false, error: '', message: '', selectedRef: '', correctRef: '', correctDraft: '', forgetRef: '', receiptId: '', controlScope: '', controlTtl: '', controlRef: '', controlVersion: '' });
+        var views = viewsState[0];
+        var setViews = viewsState[1];
         function reloadCredential() {
           var credentials = getService('credentials');
           if (!credentials || typeof credentials.describe !== 'function') {
@@ -1034,6 +1063,7 @@ window.__ModuleLoader__.load({
           reloadSkills();
           reloadCopies();
           reloadAudit();
+          reloadViews();
           var disposeCredentialEvent;
           try {
             if (ctx.remote && typeof ctx.remote.$on === 'function') {
@@ -1047,6 +1077,122 @@ window.__ModuleLoader__.load({
             if (typeof disposeCredentialEvent === 'function') { try { disposeCredentialEvent(); } catch (_) {} }
           };
         }, []);
+        function viewValue(result) {
+          if (Array.isArray(result)) return result;
+          if (result && typeof result === 'object' && result.ok === true && Object.prototype.hasOwnProperty.call(result, 'value')) return result.value;
+          return result;
+        }
+        function patchViews(patch) { setViews(function (previous) { return Object.assign({}, previous, patch); }); }
+        function reloadFeed() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.getLearningFeed !== 'function') { patchViews({ feed: null, loading: false, error: 'unavailable' }); return Promise.resolve(); }
+          return Promise.resolve(service.getLearningFeed()).then(function (result) {
+            var value = viewValue(result);
+            if (Array.isArray(value)) value = { events: value, items: value, total: value.length };
+            if (value && Array.isArray(value.events)) patchViews({ feed: value, loading: false, error: '' });
+            else patchViews({ feed: null, loading: false, error: 'failed' });
+          }, function () { patchViews({ feed: null, loading: false, error: 'failed' }); });
+        }
+        function reloadControls() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.getMemoryControlState !== 'function') return Promise.resolve();
+          return Promise.resolve(service.getMemoryControlState()).then(function (result) { var value = viewValue(result); if (value && typeof value === 'object' && 'neverAsk' in value) patchViews({ controlState: value }); }, function () {});
+        }
+        function reloadAudit() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listMemoryControlAudit !== 'function') return Promise.resolve();
+          return Promise.resolve(service.listMemoryControlAudit(20)).then(function (result) { var value = viewValue(result); if (Array.isArray(value)) patchViews({ audit: value }); }, function () {});
+        }
+        function reloadQuality() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.getMemoryQualityOps !== 'function') { patchViews({ quality: null }); return Promise.resolve(); }
+          return Promise.resolve(service.getMemoryQualityOps()).then(function (result) { var value = viewValue(result); if (value && typeof value === 'object' && 'candidateCount' in value) patchViews({ quality: value }); }, function () {});
+        }
+        function reloadReceipts() {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.listRecallReceipts !== 'function') return Promise.resolve();
+          return Promise.resolve(service.listRecallReceipts({ limit: 20 })).then(function (result) { var value = viewValue(result); if (Array.isArray(value)) patchViews({ receipts: value }); }, function () {});
+        }
+        function reloadDetail(ref) {
+          var target = ref || views.selectedRef;
+          if (!target) { patchViews({ detail: null }); return Promise.resolve(); }
+          var service = getService('copilotMemory');
+          if (!service || typeof service.getMemoryDetail !== 'function') { patchViews({ detail: null, error: 'unavailable' }); return Promise.resolve(); }
+          patchViews({ selectedRef: target, loading: true });
+          return Promise.resolve(service.getMemoryDetail(target)).then(function (result) {
+            var value = viewValue(result);
+            if (value && typeof value === 'object' && value.logicalId) patchViews({ detail: value, loading: false, error: '' });
+            else patchViews({ detail: null, loading: false, error: 'missing' });
+          }, function () { patchViews({ detail: null, loading: false, error: 'failed' }); });
+        }
+        function openDetail(ref) {
+          patchViews({ tab: 'detail', selectedRef: ref, detail: null, error: '', message: '' });
+          return reloadDetail(ref);
+        }
+        function reloadReceipt(id) {
+          var target = id || views.receiptId;
+          var service = getService('copilotMemory');
+          if (!service || typeof service.getRecallReceipt !== 'function') { patchViews({ receipt: null, error: 'unavailable' }); return Promise.resolve(); }
+          patchViews({ tab: 'receipt', loading: true, error: '' });
+          return Promise.resolve(service.getRecallReceipt(target)).then(function (result) {
+            var value = viewValue(result);
+            if (value && typeof value === 'object' && value.recallEventId) patchViews({ receipt: value, loading: false, error: '' });
+            else patchViews({ receipt: null, loading: false, error: 'missing' });
+          }, function () { patchViews({ receipt: null, loading: false, error: 'failed' }); });
+        }
+        function reloadViews() {
+          reloadFeed(); reloadControls(); reloadAudit(); reloadQuality(); reloadReceipts();
+        }
+        function selectViewTab(tab) {
+          patchViews({ tab: tab, error: '', message: '' });
+          if (tab === 'feed') reloadFeed();
+          else if (tab === 'detail' && views.selectedRef) reloadDetail(views.selectedRef);
+          else if (tab === 'receipt') reloadReceipts();
+          else if (tab === 'controls') { reloadControls(); reloadAudit(); }
+          else if (tab === 'quality') reloadQuality();
+        }
+        function runViewControl(input, successKey) {
+          var service = getService('copilotMemory');
+          if (!service || typeof service.applyMemoryControl !== 'function') { patchViews({ error: 'unavailable' }); return Promise.resolve(); }
+          patchViews({ loading: true, error: '', message: '' });
+          return Promise.resolve(service.applyMemoryControl(input)).then(function (raw) {
+            var result = viewValue(raw);
+            if (result && result.ok === false) { patchViews({ loading: false, error: t('viewsControlFailed') + ' ' + String(result.code || '') }); return; }
+            patchViews({ loading: false, message: t(successKey || 'viewsActionDone'), correctRef: '', correctDraft: '', forgetRef: '', controlRef: '', controlVersion: '' });
+            if (views.selectedRef) reloadDetail(views.selectedRef);
+            return Promise.all([reloadFeed(), reloadControls(), reloadAudit(), reloadQuality()]);
+          }, function () { patchViews({ loading: false, error: t('viewsControlFailed') }); });
+        }
+        function saveViewCorrection() {
+          if (!views.correctRef || !String(views.correctDraft || '').trim()) return;
+          runViewControl({ action: 'correct', ref: views.correctRef, content: views.correctDraft, reason: 'corrected via five-view control' }, 'viewsCorrected');
+        }
+        function confirmViewForget() {
+          if (!views.forgetRef) return;
+          runViewControl({ action: 'delete', ref: views.forgetRef, reason: 'forgotten via five-view control' }, 'viewsForgotten');
+        }
+        function parseViewScope(text) {
+          var value = String(text || '').trim();
+          if (value.length === 0) return undefined;
+          var index = value.indexOf(':');
+          if (index <= 0) return value;
+          return { type: value.slice(0, index), id: value.slice(index + 1) };
+        }
+        function controlPayload(action, extra) {
+          var payload = Object.assign({ action: action }, extra || {});
+          var scope = parseViewScope(views.controlScope);
+          if (scope !== undefined) payload.scope = scope;
+          var ttl = Number(views.controlTtl);
+          if (String(views.controlTtl || '').trim().length > 0 && Number.isFinite(ttl) && ttl >= 0) payload.ttl = ttl;
+          if (views.controlRef) payload.ref = views.controlRef;
+          if (views.controlVersion) payload.versionId = views.controlVersion;
+          return payload;
+        }
+        function pauseViewKind(kind) { runViewControl(controlPayload('pause', { pause: kind }), 'viewsPaused'); }
+        function resumeViewKind(kind) { runViewControl(controlPayload('resume', { resume: kind }), 'viewsResumed'); }
+        function toggleNeverAsk() { runViewControl({ neverAsk: !(views.controlState && views.controlState.neverAsk === true) }, 'viewsNeverAskSaved'); }
+        function exportView() { runViewControl(controlPayload('export', {}), 'viewsExported'); }
+        function controlRecordAction(action) { runViewControl(controlPayload(action, { reason: action + ' via five-view control' }), 'viewsActionDone'); }
         function saveCredential() {
           if (savingCredential || keyInput.length === 0 || credential.writable === false) return;
           var credentials = getService('credentials');
@@ -2062,11 +2208,250 @@ window.__ModuleLoader__.load({
           })));
           return h('section', { key: 'data-controls', style: style.section, 'aria-label': t('dataHeading'), 'data-memory-data-controls': 'true' }, children);
         }
+        function renderViewsCardActions(card, event) {
+          var children = [
+            h('button', { key: 'detail', type: 'button', style: style.button, 'data-memory-card-detail': card.logicalId, onClick: function () { openDetail(card.versionId || card.logicalId); } }, t('viewsDetailButton')),
+            h('button', { key: 'correct', type: 'button', style: style.button, 'data-memory-card-correct': card.logicalId, onClick: function () { patchViews({ correctRef: card.logicalId, correctDraft: card.claim, error: '', message: '' }); } }, t('viewsCorrect')),
+            h('button', { key: 'forget', type: 'button', style: style.button, 'data-memory-card-forget': card.logicalId, onClick: function () { patchViews({ forgetRef: card.logicalId, error: '', message: '' }); } }, t('viewsForget')),
+            h('button', { key: 'pause', type: 'button', style: style.button, 'data-memory-card-pause': card.logicalId, onClick: function () { runViewControl({ pause: 'learning', scope: card.scope }, 'viewsPaused'); } }, t('viewsPauseScope')),
+          ];
+          if (views.correctRef === card.logicalId) {
+            children.push(h('div', { key: 'correct-editor', style: { display: 'grid', gap: '6px', width: '100%' } }, [
+              h('textarea', { key: 'text', rows: 3, value: views.correctDraft, 'aria-label': t('viewsCorrect'), 'data-memory-card-correct-input': card.logicalId, style: Object.assign({}, style.input, { height: 'auto', padding: '6px 10px', font: 'inherit' }), onChange: function (event) { patchViews({ correctDraft: event.target.value }); } }),
+              h('div', { key: 'buttons', style: style.row }, [
+                h('button', { key: 'save', type: 'button', style: style.button, 'data-memory-card-correct-save': card.logicalId, disabled: views.loading || String(views.correctDraft || '').trim().length === 0, onClick: saveViewCorrection }, t('viewsSave')),
+                h('button', { key: 'cancel', type: 'button', style: style.button, onClick: function () { patchViews({ correctRef: '', correctDraft: '' }); } }, t('viewsCancel')),
+              ]),
+            ]));
+          }
+          if (views.forgetRef === card.logicalId) {
+            children.push(h('div', { key: 'forget-confirm', style: style.item, 'data-memory-card-forget-confirm': card.logicalId }, [
+              h('p', { key: 'warning', style: style.error }, t('viewsForgetWarning')),
+              h('div', { key: 'buttons', style: style.row }, [
+                h('button', { key: 'confirm', type: 'button', style: style.button, 'data-memory-card-forget-confirm-button': card.logicalId, disabled: views.loading, onClick: confirmViewForget }, t('viewsForgetConfirm')),
+                h('button', { key: 'cancel', type: 'button', style: style.button, onClick: function () { patchViews({ forgetRef: '' }); } }, t('viewsCancel')),
+              ]),
+            ]));
+          }
+          return children;
+        }
+        function renderViewsCardFields(card) {
+          var applicability = card.applicability || {};
+          var outcome = card.lastOutcome || {};
+          var scopeText = card.scope && card.scope.type ? card.scope.type + ':' + card.scope.id : t('viewsUnknown');
+          var listText = function (values) { return Array.isArray(values) && values.length > 0 ? values.join('; ') : t('viewsUnknown'); };
+          return [
+            h('p', { key: 'context-summary', style: style.meta, 'data-memory-card-context': 'true' }, card.contextSummary || t('viewsUnknown')),
+            h('p', { key: 'scope', style: style.meta, 'data-memory-card-scope': 'true' }, t('viewScope') + ': ' + scopeText),
+            h('p', { key: 'applicability', style: style.meta, 'data-memory-card-applicability': 'true' }, t('viewApplicability') + ': ' + listText(applicability.conditions) + ' | ' + t('viewsExceptions') + ': ' + listText(applicability.exceptions) + ' | ' + t('viewsCounterexamples') + ': ' + listText(applicability.counterexamples)),
+            h('p', { key: 'status', style: style.meta, 'data-memory-card-status': 'true' }, t('viewEvidenceTier') + ': ' + String(card.evidenceTier) + ' · ' + t('viewGovernance') + ': ' + String(card.governanceStatus) + ' · ' + t('viewValidity') + ': ' + String(card.validity)),
+            h('p', { key: 'outcome', style: style.meta, 'data-memory-card-outcome': 'true' }, t('viewOutcome') + ': ' + String(outcome.label || 'unknown') + ' · ' + String(outcome.method || 'none_observed') + ' · ' + t('viewsConfidence') + ': ' + (outcome.confidence === null || outcome.confidence === undefined ? t('viewsUnknown') : String(outcome.confidence)) + ' · ' + String(outcome.ref || '')),
+            h('p', { key: 'cost', style: style.meta, 'data-memory-card-token-cost': 'true' }, t('viewTokenCost') + ': ' + (card.tokenCost === null || card.tokenCost === undefined ? t('viewsUnknown') : String(card.tokenCost))),
+            h('p', { key: 'version', style: style.meta, 'data-memory-card-version': 'true' }, t('viewVersion') + ': ' + String(card.versionId || t('viewsUnknown')) + ' · ' + t('viewsWhyRef') + ': ' + String(card.whyRememberedRef || '')),
+          ];
+        }
+        function renderLearningFeed() {
+          if (views.error === 'unavailable') return h('p', { style: style.hint, 'data-memory-feed-unavailable': 'true' }, t('viewsUnavailable'));
+          if (!views.feed) return h('p', { style: style.hint, 'data-memory-feed-empty': 'true' }, views.loading ? t('viewsLoading') : t('viewsEmptyFeed'));
+          var events = Array.isArray(views.feed.events) ? views.feed.events : [];
+          if (events.length === 0) return h('p', { style: style.hint, 'data-memory-feed-empty': 'true' }, t('viewsEmptyFeed'));
+          return h('div', { style: { display: 'grid', gap: '8px' }, 'data-memory-feed-list': String(events.length) }, events.map(function (event, index) {
+            var card = event.card || event;
+            return h('article', { key: event.id || String(index), style: style.item, 'data-memory-feed-event': event.id, 'data-memory-feed-kind': event.kind, 'data-memory-feed-id': event.logicalId, 'data-memory-feed-version': event.versionId || '', 'data-memory-card': 'true' }, [
+              h('div', { key: 'tags', style: style.row }, [
+                h('span', { key: 'kind', style: style.tag, 'data-memory-feed-kind-label': event.kind }, String(event.kind)),
+                h('span', { key: 'time', style: style.meta }, String(event.recordedAt || '')),
+              ]),
+              h('h3', { key: 'claim', style: style.heading }, card.title || card.claim || ''),
+            ].concat(renderViewsCardFields(card)).concat(event.kind === 'forgotten' ? [] : [h('div', { key: 'actions', style: style.row }, renderViewsCardActions(card, event))]));
+          }));
+        }
+        function renderViewStage(stage, index) {
+          return h('div', { key: 'stage-' + index, style: style.item, 'data-memory-explanation-stage': stage.stage }, [
+            h('p', { key: 'stage', style: style.meta, 'data-memory-explanation-kind': stage.stage }, String(stage.stage) + ' · ' + String(stage.at || '-') + ' · ' + String(stage.actor || '-') + ' · ' + String(stage.policyVersion || '-') + (stage.decisionCode ? ' · ' + stage.decisionCode : '')),
+            h('p', { key: 'refs', style: style.meta, 'data-memory-explanation-refs': 'true' }, (stage.refs || []).join(', ')),
+            h('p', { key: 'versions', style: style.meta }, (stage.versionRefs || []).join(', ')),
+          ]);
+        }
+        function renderMemoryDetailView() {
+          var detail = views.detail;
+          if (!detail) return h('p', { style: style.hint, 'data-memory-detail-empty': 'true' }, views.loading ? t('viewsLoading') : (views.error === 'missing' || views.error === 'unavailable' ? t('viewsEmptyDetail') : t('viewsEmptyDetail')));
+          var why = detail.whyRemembered || detail.explanation || {};
+          var stages = Array.isArray(why.stages) ? why.stages : [];
+          var evidenceRows = Array.isArray(detail.evidence) ? detail.evidence : [];
+          var conflicts = Array.isArray(detail.conflicts) ? detail.conflicts : [];
+          var uses = Array.isArray(detail.uses) ? detail.uses : [];
+          var credits = Array.isArray(detail.credits) ? detail.credits : [];
+          var attributions = Array.isArray(detail.attributions) ? detail.attributions : [];
+          var versions = Array.isArray(detail.versionHistory) ? detail.versionHistory : [];
+          var changes = detail.versionDiff && Array.isArray(detail.versionDiff.changes) ? detail.versionDiff.changes : [];
+          var falsifiers = Array.isArray(detail.whatWouldOverturnIt) ? detail.whatWouldOverturnIt : [];
+          var children = [
+            h('div', { key: 'headings', style: style.row }, [
+              h('h3', { key: 'title', style: style.heading, 'data-memory-detail-claim': 'true' }, detail.title || detail.claim || ''),
+              h('button', { key: 'correct', type: 'button', style: style.button, 'data-memory-detail-correct': detail.logicalId, onClick: function () { patchViews({ correctRef: detail.logicalId, correctDraft: detail.claim, tab: 'detail' }); } }, t('viewsCorrect')),
+              h('button', { key: 'retract', type: 'button', style: style.button, 'data-memory-detail-retract': detail.logicalId, disabled: views.loading, onClick: function () { runViewControl({ action: 'retract', ref: detail.logicalId, reason: 'retracted from memory detail' }, 'viewsActionDone'); } }, t('viewsRetract')),
+              h('button', { key: 'forget', type: 'button', style: style.button, 'data-memory-detail-forget': detail.logicalId, onClick: function () { patchViews({ forgetRef: detail.logicalId, tab: 'detail' }); } }, t('viewsForget')),
+              h('button', { key: 'pause', type: 'button', style: style.button, 'data-memory-detail-pause': detail.logicalId, disabled: views.loading, onClick: function () { runViewControl({ pause: 'learning', scope: detail.scope }, 'viewsPaused'); } }, t('viewsPauseScope')),
+            ]),
+          ];
+          if (views.correctRef === detail.logicalId) children.push(h('div', { key: 'correct-editor', style: { display: 'grid', gap: '6px' }, 'data-memory-detail-correct-editor': detail.logicalId }, [
+            h('textarea', { key: 'text', rows: 3, value: views.correctDraft, 'data-memory-detail-correct-input': detail.logicalId, style: Object.assign({}, style.input, { height: 'auto', padding: '6px 10px', font: 'inherit' }), onChange: function (event) { patchViews({ correctDraft: event.target.value }); } }),
+            h('div', { key: 'buttons', style: style.row }, [
+              h('button', { key: 'save', type: 'button', style: style.button, 'data-memory-detail-correct-save': detail.logicalId, disabled: views.loading || String(views.correctDraft || '').trim().length === 0, onClick: saveViewCorrection }, t('viewsSave')),
+              h('button', { key: 'cancel', type: 'button', style: style.button, onClick: function () { patchViews({ correctRef: '', correctDraft: '' }); } }, t('viewsCancel')),
+            ]),
+          ]));
+          if (views.forgetRef === detail.logicalId) children.push(h('div', { key: 'forget-form', style: style.item, 'data-memory-detail-forget-confirm': detail.logicalId }, [
+            h('p', { key: 'warning', style: style.error }, t('viewsForgetWarning')),
+            h('div', { key: 'buttons', style: style.row }, [
+              h('button', { key: 'confirm', type: 'button', style: style.button, 'data-memory-detail-forget-confirm-button': detail.logicalId, disabled: views.loading, onClick: confirmViewForget }, t('viewsForgetConfirm')),
+              h('button', { key: 'cancel', type: 'button', style: style.button, onClick: function () { patchViews({ forgetRef: '' }); } }, t('viewsCancel')),
+            ]),
+          ]));
+          children.push(h('div', { key: 'facts', style: style.item, 'data-memory-detail-section': 'why' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewWhy')),
+            h('p', { key: 'claim-line', style: style.content, 'data-memory-detail-claim-text': 'true' }, detail.claim),
+            h('p', { key: 'context', style: style.meta, 'data-memory-detail-context': 'true' }, detail.contextSummary || t('viewsUnknown')),
+            h('p', { key: 'scope', style: style.meta }, t('viewScope') + ': ' + (detail.scope ? detail.scope.type + ':' + detail.scope.id : t('viewsUnknown'))),
+          ].concat(renderViewsCardFields(detail))));
+          children.push(h('div', { key: 'explanation', style: style.item, 'data-memory-detail-section': 'explanation' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewDecisionTrace')),
+            h('p', { key: 'generated', style: style.meta, 'data-memory-explanation-generated-from': String(why.generatedFrom || '') }, t('viewsGeneratedFrom') + ' (generatedFrom): ' + String(why.generatedFrom || '') + ' · ' + String(why.logicalId || '') + '@' + String(why.versionId || '')),
+            h('p', { key: 'refs', style: style.meta, 'data-memory-explanation-refs-list': 'true' }, (why.refs || []).join(', ')),
+          ].concat(stages.map(renderViewStage))));
+          children.push(h('div', { key: 'evidence', style: style.item, 'data-memory-detail-section': 'evidence' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewEvidence')),
+          ].concat(evidenceRows.map(function (item, index) { return h('p', { key: 'evidence-' + index, style: style.meta, 'data-memory-detail-evidence': item.evidenceId }, item.evidenceId + ' · ' + item.locator + ' · ' + item.relation + ' · ' + item.independenceKey + ' · ' + (item.available ? (item.excerpt || t('viewsUnknown')) : t('viewsUnavailable')) + ' · ' + String(item.retentionStatus || t('viewsUnknown'))); }))));
+          children.push(h('div', { key: 'applicability', style: style.item, 'data-memory-detail-section': 'applicability' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewApplicability')),
+            h('p', { key: 'conditions', style: style.meta }, t('viewsConditions') + ': ' + ((detail.applicability && detail.applicability.conditions) || []).join('; ')),
+            h('p', { key: 'exceptions', style: style.meta }, t('viewsExceptions') + ': ' + ((detail.applicability && detail.applicability.exceptions) || []).join('; ')),
+            h('p', { key: 'counterexamples', style: style.meta }, t('viewsCounterexamples') + ': ' + ((detail.applicability && detail.applicability.counterexamples) || []).join('; ')),
+          ]));
+          children.push(h('div', { key: 'result', style: style.item, 'data-memory-detail-section': 'result' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewOutcome')),
+            h('p', { key: 'outcome', style: style.meta, 'data-memory-detail-outcome': 'true' }, String((detail.lastOutcome || {}).label || 'unknown') + ' · ' + String((detail.lastOutcome || {}).method || 'none_observed') + ' · ' + t('viewsConfidence') + ': ' + ((detail.lastOutcome || {}).confidence === null || (detail.lastOutcome || {}).confidence === undefined ? t('viewsUnknown') : String((detail.lastOutcome || {}).confidence))),
+            h('p', { key: 'method', style: style.meta, 'data-memory-detail-method': 'true' }, JSON.stringify(detail.useCreditMethod || {})),
+          ].concat(uses.map(function (use, index) { return h('p', { key: 'use-' + index, style: style.meta, 'data-memory-detail-use': use.id }, String(use.useKind) + ' · ' + String(use.anchorRef || '-') + ' · ' + String(use.reporter)); })).concat(credits.map(function (credit, index) { return h('p', { key: 'credit-' + index, style: style.meta, 'data-memory-detail-credit': credit.id }, String(credit.signal) + ' · ' + String(credit.credit) + ' · ' + String(credit.method) + ' · ' + String(credit.rationale || '')); })).concat(attributions.map(function (attr, index) { return h('p', { key: 'attr-' + index, style: style.meta, 'data-memory-detail-attribution': attr.id }, String(attr.effectLabel) + ' · ' + String(attr.effectEvidence) + ' · ' + String(attr.contentTruth) + ' · ' + String(attr.method) + ' · ' + String(attr.confidence)); }))));
+          children.push(h('div', { key: 'overturn', style: style.item, 'data-memory-detail-section': 'overturn' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewOverturn')),
+          ].concat(falsifiers.map(function (item, index) { return h('p', { key: 'falsifier-' + index, style: style.meta, 'data-memory-detail-falsifier': item.kind }, String(item.kind) + ' · ' + (item.refs || []).join(', ') + ' · ' + (item.conditions || []).join('; ')); }))));
+          children.push(h('div', { key: 'version', style: style.item, 'data-memory-detail-section': 'version' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewVersion')),
+            h('p', { key: 'current', style: style.meta, 'data-memory-detail-version-id': String(detail.versionId || '') }, String(detail.versionId || '') + ' · ' + String(detail.claim || '')),
+          ].concat(versions.map(function (version, index) { return h('div', { key: 'version-' + index, style: style.meta, 'data-memory-detail-version-row': version.versionId }, [h('span', { key: 'text' }, String(version.version) + ' · ' + String(version.versionId) + ' · ' + String(version.evidenceTier) + ' · ' + String(version.governance) + ' · ' + String(version.validity) + ' · ' + String(version.claim)), version.versionId !== detail.versionId ? h('button', { key: 'rollback', type: 'button', style: style.button, 'data-memory-detail-rollback': version.versionId, disabled: views.loading, onClick: function () { runViewControl({ action: 'rollback', ref: detail.logicalId, versionId: version.versionId, reason: 'rolled back from memory detail' }, 'viewsActionDone'); } }, t('viewsRollback')) : null]); })).concat(changes.map(function (change, index) { return h('p', { key: 'change-' + index, style: style.meta, 'data-memory-detail-version-diff': change.field }, String(change.field) + ': ' + JSON.stringify(change.before) + ' → ' + JSON.stringify(change.after)); }))));
+          children.push(h('div', { key: 'conflicts', style: style.item, 'data-memory-detail-section': 'conflicts' }, [
+            h('h4', { key: 'heading', style: style.heading }, t('viewConflicts')),
+          ].concat(conflicts.length === 0 ? [h('p', { key: 'none', style: style.hint }, t('viewsNoConflicts'))] : conflicts.map(function (conflict, index) { return h('p', { key: 'conflict-' + index, style: style.meta, 'data-memory-detail-conflict': conflict.id }, String(conflict.type) + ' · ' + String(conflict.outcome) + ' · ' + String(conflict.resolution && conflict.resolution.rule) + ' · ' + String(conflict.resolution && conflict.resolution.reason) + ' · ' + (conflict.claimRefs || []).join(', ')); }))));
+          return h('div', { style: { display: 'grid', gap: '8px' }, 'data-memory-detail': detail.logicalId, 'data-memory-detail-version': String(detail.versionId || '') }, children);
+        }
+        function renderRecallReceiptView() {
+          var receipt = views.receipt;
+          var children = [
+            h('div', { key: 'loader', style: style.row }, [
+              h('input', { key: 'id', type: 'text', value: views.receiptId, placeholder: t('receiptIdPlaceholder'), 'aria-label': t('receiptIdPlaceholder'), 'data-memory-receipt-id-input': 'true', style: style.input, onChange: function (event) { patchViews({ receiptId: event.target.value }); } }),
+              h('button', { key: 'load', type: 'button', style: style.button, 'data-memory-receipt-load': 'true', onClick: function () { reloadReceipt(views.receiptId); } }, t('receiptLoad')),
+            ]),
+          ];
+          if (Array.isArray(views.receipts) && views.receipts.length > 0) children.push(h('div', { key: 'recent', style: style.row, 'data-memory-receipt-list': String(views.receipts.length) }, views.receipts.map(function (r) { return h('button', { key: r.recallEventId, type: 'button', style: style.button, 'data-memory-receipt-open': r.recallEventId, onClick: function () { patchViews({ receiptId: r.recallEventId }); reloadReceipt(r.recallEventId); } }, String(r.surface) + ' · ' + String(r.createdAt) + ' · ' + String(r.recallEventId)); })));
+          if (views.error === 'unavailable') children.push(h('p', { key: 'unavailable', style: style.hint }, t('viewsUnavailable')));
+          if (!receipt) { if (views.error === 'missing') children.push(h('p', { key: 'missing', style: style.hint, 'data-memory-receipt-empty': 'true' }, t('viewsEmptyReceipt'))); return h('div', { style: { display: 'grid', gap: '8px' }, 'data-memory-receipt-view': 'false' }, children); }
+          var items = Array.isArray(receipt.items) ? receipt.items : Array.isArray(receipt.injected) ? receipt.injected : [];
+          children.push(h('div', { key: 'receipt', style: style.item, 'data-memory-receipt-view': receipt.recallEventId }, [
+            h('p', { key: 'meta', style: style.meta, 'data-memory-receipt-meta': 'true' }, String(receipt.surface) + ' · ' + String(receipt.policyVersion) + ' · ' + String(receipt.createdAt) + ' · ' + String(receipt.taskId || '') + ' · turn ' + String(receipt.turn || '-') + ' · ' + String(receipt.recallEventId)),
+            h('p', { key: 'why', style: style.meta, 'data-memory-receipt-why': 'true' }, String((receipt.explanation && receipt.explanation.whySelected) || '')),
+            h('p', { key: 'versions', style: style.meta, 'data-memory-receipt-versions': 'true' }, ((receipt.explanation && receipt.explanation.versionRefs) || []).join(', ')),
+          ].concat(items.map(function (item, index) {
+            var itemOutcome = item.lastOutcome || null;
+            return h('div', { key: item.logicalId + '@' + item.versionId + '-' + index, style: style.item, 'data-memory-receipt-item': item.logicalId, 'data-memory-receipt-item-version': item.versionId || '' }, [
+              h('p', { key: 'title', style: style.content }, String(item.logicalId || '') + '@' + String(item.versionId || '')),
+              h('p', { key: 'why', style: style.meta, 'data-memory-receipt-item-why': 'true' }, String(item.whySelected || '')),
+              h('p', { key: 'uses', style: style.meta, 'data-memory-receipt-item-uses': 'true' }, t('receiptRead') + ': ' + String(item.readExpanded === true) + ' · ' + t('receiptCited') + ': ' + String(item.cited === true) + ' · ' + t('receiptApplied') + ': ' + String(item.applied === true) + ' · ' + String(item.observedUse || 'none_observed')),
+              h('p', { key: 'outcome', style: style.meta }, t('receiptOutcome') + ': ' + (itemOutcome ? String(itemOutcome.effectLabel) + ' · ' + String(itemOutcome.method) + ' · ' + String(itemOutcome.confidence) + ' · ' + String(itemOutcome.contentTruth || 'unknown') : t('viewsUnknown'))),
+              h('button', { key: 'detail', type: 'button', style: style.button, 'data-memory-receipt-item-detail': item.logicalId, onClick: function () { openDetail(item.versionId || item.logicalId); } }, t('viewsDetailButton')),
+            ]);
+          }))));
+          return h('div', { style: { display: 'grid', gap: '8px' }, 'data-memory-receipt-section': 'true' }, children);
+        }
+        function renderControlAudit() {
+          if (!Array.isArray(views.audit) || views.audit.length === 0) return h('p', { style: style.hint, 'data-memory-control-audit-empty': 'true' }, t('controlAuditEmpty'));
+          return h('div', { style: { display: 'grid', gap: '4px' }, 'data-memory-control-audit': String(views.audit.length) }, views.audit.map(function (entry) {
+            return h('p', { key: entry.id, style: style.meta, 'data-memory-control-audit-entry': entry.id, 'data-memory-control-audit-action': entry.action }, String(entry.createdAt) + ' · ' + String(entry.action) + ' · ' + String(entry.outcome) + ' · ' + String(entry.actor) + ' · ' + String(entry.actorRole) + ' · ' + String(entry.errorCode || ''));
+          }));
+        }
+        function renderControlsView() {
+          var state = views.controlState || { neverAsk: true, paused: { learning: false, recall: false, prediction: false }, pauseItems: [] };
+          var paused = state.paused || {};
+          var children = [
+            h('div', { key: 'state', style: style.item, 'data-memory-control-state': 'true' }, [
+              h('p', { key: 'never', style: style.meta, 'data-memory-control-never-ask-state': String(state.neverAsk) }, t('controlNeverAsk') + ': ' + String(state.neverAsk === true) + ' · ' + t('controlNeverAskDefault') + ': true'),
+              h('p', { key: 'paused', style: style.meta, 'data-memory-control-paused-state': 'true' }, t('controlPaused') + ': learning=' + String(paused.learning === true) + ' · recall=' + String(paused.recall === true) + ' · prediction=' + String(paused.prediction === true)),
+            ]),
+            h('div', { key: 'scope-controls', style: style.row }, [
+              h('input', { key: 'scope', type: 'text', value: views.controlScope, placeholder: t('controlScopePlaceholder'), 'data-memory-control-scope-input': 'true', style: style.input, onChange: function (event) { patchViews({ controlScope: event.target.value }); } }),
+              h('input', { key: 'ttl', type: 'text', value: views.controlTtl, placeholder: t('controlTtlPlaceholder'), 'data-memory-control-ttl-input': 'true', style: style.input, onChange: function (event) { patchViews({ controlTtl: event.target.value }); } }),
+              h('input', { key: 'ref', type: 'text', value: views.controlRef, placeholder: t('controlRefPlaceholder'), 'data-memory-control-ref-input': 'true', style: style.input, onChange: function (event) { patchViews({ controlRef: event.target.value }); } }),
+              h('input', { key: 'version', type: 'text', value: views.controlVersion, placeholder: t('controlVersionPlaceholder'), 'data-memory-control-version-input': 'true', style: style.input, onChange: function (event) { patchViews({ controlVersion: event.target.value }); } }),
+            ]),
+            h('div', { key: 'never', style: style.row }, [
+              h('button', { key: 'toggle', type: 'button', style: style.button, disabled: views.loading, 'data-memory-control-never-ask': 'true', onClick: toggleNeverAsk }, t('controlNeverAskToggle')),
+              h('button', { key: 'export', type: 'button', style: style.button, disabled: views.loading, 'data-memory-control-export': 'true', onClick: exportView }, t('controlExport')),
+              h('button', { key: 'delete', type: 'button', style: style.button, disabled: views.loading || !views.controlRef, 'data-memory-control-delete': 'true', onClick: function () { controlRecordAction('delete'); } }, t('controlDelete')),
+              h('button', { key: 'retract', type: 'button', style: style.button, disabled: views.loading || !views.controlRef, 'data-memory-control-retract': 'true', onClick: function () { controlRecordAction('retract'); } }, t('controlRetract')),
+              h('button', { key: 'rollback', type: 'button', style: style.button, disabled: views.loading || !views.controlRef, 'data-memory-control-rollback': 'true', onClick: function () { controlRecordAction('rollback'); } }, t('controlRollback')),
+            ]),
+            h('div', { key: 'pause-buttons', style: style.row }, ['learning', 'recall', 'prediction'].map(function (kind) { return h('button', { key: 'pause-' + kind, type: 'button', style: style.button, disabled: views.loading, 'data-memory-control-pause': kind, onClick: function () { pauseViewKind(kind); } }, t('controlPause') + ' ' + kind); })),
+            h('div', { key: 'resume-buttons', style: style.row }, ['learning', 'recall', 'prediction'].map(function (kind) { return h('button', { key: 'resume-' + kind, type: 'button', style: style.button, disabled: views.loading, 'data-memory-control-resume': kind, onClick: function () { resumeViewKind(kind); } }, t('controlResume') + ' ' + kind); })),
+            h('h4', { key: 'audit-heading', style: style.heading }, t('controlAuditHeading')),
+            renderControlAudit(),
+          ];
+          return h('div', { style: { display: 'grid', gap: '8px' }, 'data-memory-controls-view': 'true' }, children);
+        }
+        function renderQualityView() {
+          var q = views.quality;
+          if (!q) return h('p', { style: style.hint, 'data-memory-quality-empty': 'true' }, t('viewsEmptyQuality'));
+          var discarded = Array.isArray(q.discardedAggregates) ? q.discardedAggregates : [];
+          var rejected = Array.isArray(q.policyRejections) ? q.policyRejections : [];
+          return h('div', { style: { display: 'grid', gap: '6px' }, 'data-memory-quality': 'true', 'data-memory-quality-pending-approvals': '0' }, [
+            h('p', { key: 'candidate', style: style.meta, 'data-memory-quality-candidates': String(q.candidateCount || 0) }, t('qualityCandidates') + ': ' + String(q.candidateCount || 0)),
+            h('p', { key: 'discarded', style: style.meta, 'data-memory-quality-discarded': String(discarded.length) }, t('qualityDiscarded') + ': ' + discarded.map(function (entry) { return String(entry.category) + '/' + String(entry.code) + '=' + String(entry.count); }).join(' · ')),
+            h('p', { key: 'rejections', style: style.meta, 'data-memory-quality-rejections': String(rejected.length) }, t('qualityPolicyDenied') + ': ' + rejected.map(function (entry) { return String(entry.decisionCode) + '=' + String(entry.count); }).join(' · ')),
+            h('p', { key: 'privacy', style: style.meta, 'data-memory-quality-privacy': 'true' }, t('qualityPrivacy') + ': blocked=' + String((q.privacy || {}).blocked || 0) + ' · redacted=' + String((q.privacy || {}).redacted || 0)),
+            h('p', { key: 'jobs', style: style.meta, 'data-memory-quality-jobs': 'true' }, t('qualityJobs') + ': pending=' + String((q.jobs || {}).pending || 0) + ' · failed=' + String((q.jobs || {}).failed || 0) + ' · timeout=' + String((q.jobs || {}).timeout || 0)),
+            h('p', { key: 'calibration', style: style.meta, 'data-memory-quality-calibration': 'true' }, t('qualityCalibration') + ': states=' + String((q.calibration || {}).decisionStates || 0) + ' · gate=' + String((q.calibration || {}).decisionGateEligible || 0) + ' · worldGate=' + String((q.calibration || {}).worldGateEligible || 0)),
+            h('p', { key: 'promotions', style: style.meta, 'data-memory-quality-promotions': 'true' }, t('qualityPromotions') + ': applied=' + String((q.promotions || {}).applied || 0) + ' · demoted=' + String((q.promotions || {}).demoted || 0) + ' · rollbacks=' + String((q.promotions || {}).rollbacks || 0) + ' · precision=' + String((q.promotions || {}).automaticPrecision === null ? t('viewsUnknown') : (q.promotions || {}).automaticPrecision) + ' · rollbackRate=' + String((q.promotions || {}).rollbackRate === null ? t('viewsUnknown') : (q.promotions || {}).rollbackRate)),
+            h('p', { key: 'retained', style: style.meta, 'data-memory-quality-retained': 'true' }, t('qualityRetained') + ': records=' + String((q.retained || {}).records || 0) + ' · expired=' + String((q.retained || {}).expired || 0) + ' · versions=' + String((q.retained || {}).versions || 0)),
+            h('p', { key: 'approvals', style: style.hint, 'data-memory-quality-approvals': '0' }, t('qualityPendingApprovals') + ': 0'),
+          ]);
+        }
+        function renderViews() {
+          var tabs = [
+            ['feed', t('viewTabFeed')], ['detail', t('viewTabDetail')], ['receipt', t('viewTabReceipt')], ['controls', t('viewTabControls')], ['quality', t('viewTabQuality')],
+          ];
+          var children = [
+            h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } }, [
+              h('h2', { key: 'heading', style: style.heading }, t('viewsHeading')),
+              h('button', { key: 'refresh', type: 'button', style: style.button, 'data-memory-views-refresh': 'true', disabled: views.loading, onClick: reloadViews }, t('viewsRefresh')),
+            ]),
+            h('p', { key: 'hint', style: style.hint }, t('viewsHint')),
+            h('div', { key: 'tabs', style: style.row, role: 'tablist' }, tabs.map(function (tab) { return h('button', { key: tab[0], type: 'button', style: Object.assign({}, style.button, views.tab === tab[0] ? { fontWeight: 700 } : {}), 'data-memory-view-tab': tab[0], 'data-memory-view-active': views.tab === tab[0] ? 'true' : 'false', onClick: function () { selectViewTab(tab[0]); } }, tab[1]); })),
+          ];
+          if (views.error && views.error !== 'unavailable' && views.error !== 'missing') children.push(h('p', { key: 'error', style: style.error, role: 'alert', 'data-memory-views-error': 'true' }, views.error === 'failed' ? t('viewsLoadFailed') : views.error === 'unavailable' ? t('viewsUnavailable') : views.error));
+          if (views.message) children.push(h('p', { key: 'message', style: style.ok, role: 'status', 'data-memory-views-message': 'true' }, views.message));
+          if (views.tab === 'feed') children.push(h('div', { key: 'content', 'data-memory-view-content': 'feed' }, renderLearningFeed()));
+          else if (views.tab === 'detail') children.push(h('div', { key: 'content', 'data-memory-view-content': 'detail' }, renderMemoryDetailView()));
+          else if (views.tab === 'receipt') children.push(h('div', { key: 'content', 'data-memory-view-content': 'receipt' }, renderRecallReceiptView()));
+          else if (views.tab === 'controls') children.push(h('div', { key: 'content', 'data-memory-view-content': 'controls' }, renderControlsView()));
+          else children.push(h('div', { key: 'content', 'data-memory-view-content': 'quality' }, renderQualityView()));
+          return h('section', { style: style.section, 'aria-label': t('viewsHeading'), 'data-memory-views': 'true', 'data-memory-view': views.tab }, children);
+        }
         return h('div', { style: style.root, 'data-plugin': 'dsh-copilot-memory' }, [
           h('div', { key: 'intro', style: { display: 'grid', gap: '4px' } }, [
             h('h1', { key: 'title', style: { margin: 0, fontSize: '16px', fontWeight: 600, lineHeight: 1.5 } }, t('title')),
             h('p', { key: 'description', style: style.hint }, t('description')),
           ]),
+          h('div', { key: 'views', style: { display: 'contents' } }, renderViews()),
           h('section', { key: 'status', style: style.section, 'aria-label': t('statusHeading') }, [
             h('h2', { key: 'heading', style: style.heading }, t('statusHeading')),
             renderStatus(),

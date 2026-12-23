@@ -17,6 +17,7 @@ import { ENTITIES_CONFLICTS_SCHEMA_V10_SQL } from './entities-conflicts-schema.t
 import { PROCEDURAL_SKILLS_SCHEMA_V10_SQL } from './procedural-skills-schema.ts';
 import { CORRECT_FORGET_SCHEMA_V10_SQL } from './correct-forget-schema.ts';
 import { WORLD_MODEL_SCHEMA_V10_SQL } from './world-model-schema.ts';
+import { VIEWS_CONTROL_SCHEMA_V10_SQL } from './views-control-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -429,7 +430,7 @@ const MIGRATIONS: readonly Migration[] = [
     // verification (#37/T07) and observations/pages (#37/T10). All DDL blocks are idempotent and additive.
     version: 10,
     name: 'evaluation-shadow-and-context-records',
-    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL,
+    sql: EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL + '\n' + VIEWS_CONTROL_SCHEMA_V10_SQL,
   },
 ];
 
