@@ -65,13 +65,6 @@ pub(crate) fn kind_text(kind: MemoryKind) -> &'static str {
     match kind { MemoryKind::Fact => "fact", MemoryKind::Decision => "decision", MemoryKind::Preference => "preference", MemoryKind::Constraint => "constraint" }
 }
 
-pub(crate) fn status_text(status: MemoryStatus) -> &'static str {
-    match status {
-        MemoryStatus::Candidate => "candidate", MemoryStatus::Active => "active", MemoryStatus::Disputed => "disputed",
-        MemoryStatus::Superseded => "superseded", MemoryStatus::Retracted => "retracted", MemoryStatus::Archived => "archived", MemoryStatus::Rejected => "rejected",
-    }
-}
-
 pub(crate) fn parse_kind(value: &str) -> MemoryKind {
     match value { "decision" => MemoryKind::Decision, "preference" => MemoryKind::Preference, "constraint" => MemoryKind::Constraint, _ => MemoryKind::Fact }
 }

@@ -1,7 +1,7 @@
 //! Explicit v1-v10 memory ledger migration manifest and atomic completeness gate.
 use crate::error::{self, migration_failed};
 use dsh_copilot_contracts::error::DomainErrorCode;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -218,9 +218,4 @@ fn verify_v10_gate(conn: &Connection) -> Result<(), dsh_copilot_contracts::error
     conn.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS temp.dsh_fts5_probe USING fts5(x); DROP TABLE temp.dsh_fts5_probe;")
         .map_err(|_| error::ledger_unavailable("memory ledger requires sqlite fts5"))?;
     Ok(())
-}
-
-#[allow(dead_code)]
-fn _optional_extension_helper(conn: &Connection) -> Result<Option<i64>, rusqlite::Error> {
-    conn.query_row("PRAGMA user_version", [], |row| row.get(0)).optional()
 }

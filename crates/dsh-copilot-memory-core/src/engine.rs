@@ -16,7 +16,6 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-const BUSY_TIMEOUT_MSG: &str = "memory ledger is busy";
 
 static OPEN_PATHS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 

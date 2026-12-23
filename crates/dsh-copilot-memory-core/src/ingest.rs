@@ -60,14 +60,6 @@ fn safe_label(value: &str, max_chars: usize) -> bool {
     !value.is_empty() && value.chars().count() <= max_chars && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-'))
 }
 
-fn sensitivity_text(sensitivity: MemorySensitivity) -> &'static str {
-    match sensitivity {
-        MemorySensitivity::Normal => "normal",
-        MemorySensitivity::Private => "private",
-        MemorySensitivity::Secret => "secret",
-    }
-}
-
 fn default_trust(source_kind: &str) -> &'static str {
     if source_kind == "session_log" { "session_log" } else { "external_untrusted" }
 }
