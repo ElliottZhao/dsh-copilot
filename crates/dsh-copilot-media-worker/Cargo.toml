@@ -24,6 +24,9 @@ sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 hex = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
+unicode-normalization = "0.1.26"
+unicode-script = "0.5.9"
+unicode-general-category = "1.1.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

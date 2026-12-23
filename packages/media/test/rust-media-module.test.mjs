@@ -63,7 +63,11 @@ test('RustMediaModule maps authorization, cancellation and deadline failures to 
     await assert.rejects(module.inspect({ mediaId: opened.mediaId }, callCtx([], 'node-timeout-1', { deadline: '2000-01-01T00:00:00.000Z' })), (error) => error instanceof DomainError && error.code === 'MEDIA_TIMEOUT');
     const after = await module.read({ mediaId: opened.mediaId }, callCtx([], 'node-read-after'));
     assert.equal(after.total, before.total, 'failed calls keep committed evidence intact');
-    await assert.rejects(module.search({ mediaId: opened.mediaId, query: 'x' }, callCtx([], 'node-search-1')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
+    const searched = await module.search({ mediaId: opened.mediaId, query: 'x' }, callCtx([], 'node-search-1'));
+    assert.equal(searched.mediaId, opened.mediaId);
+    assert.equal(searched.status, 'no_hits');
+    assert.equal(searched.effectiveMode, 'lexical');
+    assert.deepEqual([...searched.degraded], ['embedding_not_configured']);
   } finally { await worker.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
