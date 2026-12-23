@@ -566,7 +566,7 @@ pub struct MediaInspectResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum MediaRuntimeAdminAction {
     Status,
     Download,

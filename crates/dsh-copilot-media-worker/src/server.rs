@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::log;
 use crate::media::{MediaCore, MediaCoreConfig, MediaError};
 use crate::protocol::*;
+use crate::runtime::RuntimeService;
 
 const MAX_EVENTS_PER_JOB: u64 = 10_000;
 const MAX_EVENT_PAD_BYTES: u64 = 64 * 1024;
@@ -76,6 +77,7 @@ struct Shared {
     shutdown_tx: Sender<()>,
     started: Instant,
     media: Result<Arc<MediaCore>, MediaError>,
+    runtime: Arc<RuntimeService>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -289,6 +291,10 @@ fn wait_for_event_credit(shared: &Shared, req_id: ReqId, job_id: &str, cost: u64
 }
 
 fn handle_req(shared: Arc<Shared>, req: Req) {
+    shared.runtime.tick_idle();
+    if req.method.starts_with("media.admin.") {
+        return handle_media_admin_req(shared, req);
+    }
     if req.method.starts_with("media.") {
         return handle_media_req(shared, req);
     }
@@ -453,6 +459,65 @@ fn handle_media_req(shared: Arc<Shared>, req: Req) {
         });
     }
     std::thread::spawn(move || run_media_req(&shared, &req, &cancel_signal));
+}
+
+
+fn handle_media_admin_req(shared: Arc<Shared>, req: Req) {
+    if req.idempotency_key.is_none() {
+        shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::MediaInvalidInput, "side-effecting media admin methods require an idempotencyKey");
+        return;
+    }
+    let cancel_signal = CancelSignal::new();
+    {
+        let mut state = shared.state.lock().expect("state lock");
+        if state.requests.contains_key(&req.id) {
+            drop(state);
+            shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+            return;
+        }
+        let deadline = match deadline_from(req.deadline_ms) {
+            Ok(deadline) => deadline,
+            Err((code, message)) => { drop(state); shared.send_fail(Some(req.id), req.job_id.clone(), code, message); return; }
+        };
+        state.requests.insert(req.id, RequestState { job_id: req.job_id.clone(), cancel_signal: cancel_signal.clone(), cancel_requested: false, deadline, terminal: false });
+    }
+    std::thread::spawn(move || run_media_admin_req(&shared, &req, &cancel_signal));
+}
+
+fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
+    let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media admin method params must contain input and ctx");
+    };
+    let (Some(input_value), Some(ctx_value)) = (params.get("input").cloned(), params.get("ctx").cloned()) else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media admin method params must contain input and ctx");
+    };
+    let mut ctx: dsh_copilot_contracts::core::CallCtx = match serde_json::from_value(ctx_value) {
+        Ok(ctx) => ctx,
+        Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media admin call context is invalid"),
+    };
+    ctx.signal = Some(cancel_signal.clone());
+    if let Some(deadline_ms) = req.deadline_ms {
+        let deadline = chrono::Utc::now() + chrono::Duration::milliseconds(deadline_ms.min(i64::MAX as u64) as i64);
+        ctx.deadline = Some(deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
+    match req.method.as_str() {
+        "media.admin.runtime" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaRuntimeAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin runtime input is invalid") else { return; };
+            match shared.runtime.runtime_admin(input, &ctx) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.admin.maintain" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaMaintenanceAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin maintain input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.maintenance(&input) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        _ => finish_request_failure(shared, req.id, DomainErrorCode::Unsupported, "unknown media admin worker method"),
+    }
 }
 
 fn media_decode_failure<T>(shared: &Shared, req: &Req, value: serde_json::Result<T>, message: &'static str) -> Option<T> {
@@ -1024,7 +1089,9 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         Some(path) => MediaCore::open_with_config(MediaCoreConfig::new(path)).map(Arc::new),
         None => Err(MediaError::new(DomainErrorCode::MediaStoreUnavailable, "media store is unavailable")),
     };
+    let runtime = RuntimeService::from_env(options.media_db.as_deref());
     let shared = Arc::new(Shared {
+        runtime,
         max_frame_bytes: options.max_frame_bytes,
         test_hooks: options.test_hooks,
         state: Mutex::new(State::default()),
@@ -1137,6 +1204,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
 
     shared.cv.notify_all();
     let _ = shared.shutdown_tx.send(());
+    shared.runtime.dispose();
     let _ = writer.join();
     exit_code
 }

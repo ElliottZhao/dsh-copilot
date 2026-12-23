@@ -42,3 +42,7 @@ TS 覆盖：同一真实 worker 二进制经 `MediaWorkerSupervisor` + `RustMedi
 - 取消测试覆盖领域层预取消/截止、worker RPC 超时、真实 worker 中长视频 (`large-2s.mkv`) inspect 在 ffmpeg 抽帧期间被 cancel 终止（已重复运行 3 次），并验证已提交证据仍可读；`media_requests` 对幂等键重放的业务去重仅靠内容/请求哈希与缓存复用，未做跨重启的完整幂等账本。
 - 源文件完整性仅在访问时比较 size/mtime；未实现旧 TS 的全部维护/一致性修复、清理缓存与 frame 目录回收。
 - 旧 TS 实现本票不删除；#78 切换时删除旧领域实现并让工具层改接 `RustMediaModule`（含附件 `saveImages` 与渲染）。
+
+## #77 关联（媒体运行时与模型管理）
+
+媒体运行时与模型管理的 worker 切片（manifest/硬件探测/下载/档位/运行时监督/维护/清理）见 [media-runtime-migration.md](media-runtime-migration.md)。仍未迁：speech/tags/speaker/embedding 推理适配器与 `MediaAdministration.index/analyze/music/inspectDelivery`。
