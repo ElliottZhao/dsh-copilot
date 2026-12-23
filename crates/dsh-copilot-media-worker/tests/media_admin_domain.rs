@@ -372,3 +372,69 @@ fn consistency_check_reports_and_repair_fixes_derived_search_cache_and_orphan_ro
     drop(opened.core);
     let _ = fs::remove_dir_all(&opened.dir);
 }
+
+#[test]
+fn analyze_admin_reruns_light_structure_and_manages_light_task_lifecycle() {
+    use dsh_copilot_contracts::media::{MediaAnalysisAdminAction as AnalysisAction, MediaAnalysisAdminRequest as AnalysisRequest, MediaAnalysisTarget as AnalysisTarget};
+    let opened = open_fixture();
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "analyze-rerun-1").call;
+    let evidence_count = || -> i64 { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('audio_activity','shot_cut')", [&opened.media_id], |row| row.get(0)).unwrap() };
+    let before = evidence_count();
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Light, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let first = opened.core.analyze_admin(&rerun, &call).expect("light rerun");
+    assert!(first.ok);
+    assert_eq!(first.status.as_deref(), Some("complete"));
+    assert_eq!(first.media_id.as_deref(), Some(opened.media_id.as_str()));
+    let first_job = first.job_id.clone().expect("task id");
+    assert!(first_job.starts_with("tsk_"));
+    let task = first.task.expect("task summary");
+    assert_eq!(task.job_id, first_job);
+    assert_eq!(task.kind, "light_analysis");
+    assert_eq!(task.status, "complete");
+    assert_eq!(task.progress, Some(1.0));
+    let after_first = evidence_count();
+    assert!(after_first > before, "light rerun appends a fresh structural analysis");
+    let analysis_runs: i64 = { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT count(*) FROM media_analysis_runs WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap() };
+    assert!(analysis_runs > 0);
+    let second = opened.core.analyze_admin(&rerun, &call).expect("second light rerun");
+    let second_job = second.job_id.clone().expect("task id");
+    assert_ne!(second_job, first_job, "rerun always creates a new task");
+    assert!(evidence_count() > after_first, "old evidence is retained and new evidence is appended");
+
+    // A queued task can be cancelled and resumed; resuming a light task re-runs the structural analysis under the same task id.
+    {
+        let conn = rusqlite::Connection::open(&opened.db).unwrap();
+        conn.execute("INSERT INTO media_tasks(task_id, media_id, kind, status, spec_hash, idempotency_key, progress, diagnostic_code, created_at, updated_at) VALUES ('tsk_manual_light', ?1, 'light_analysis', 'queued', 'spec', 'idem-manual-light', 0, NULL, 't', 't')", [&opened.media_id]).unwrap();
+        conn.execute("INSERT INTO media_tasks(task_id, media_id, kind, status, spec_hash, idempotency_key, progress, diagnostic_code, created_at, updated_at) VALUES ('tsk_manual_speech', ?1, 'speech_analysis', 'queued', 'spec2', 'idem-manual-speech', 0, NULL, 't', 't')", [&opened.media_id]).unwrap();
+    }
+    let cancel_request = |job_id: &str, target: AnalysisTarget| AnalysisRequest { action: AnalysisAction::Cancel, target, media_id: None, job_id: Some(job_id.into()), input: None };
+    let cancelled = opened.core.analyze_admin(&cancel_request("tsk_manual_light", AnalysisTarget::Light), &call).expect("cancel queued task");
+    assert!(cancelled.ok);
+    assert_eq!(cancelled.task.expect("cancelled task").status, "cancelled");
+    let stored: (String, Option<String>) = { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE task_id='tsk_manual_light'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap() };
+    assert_eq!(stored, ("cancelled".into(), Some("MEDIA_CANCELLED".into())));
+    let evidence_before_resume = evidence_count();
+    let resume_request = |job_id: &str, target: AnalysisTarget| AnalysisRequest { action: AnalysisAction::Resume, target, media_id: None, job_id: Some(job_id.into()), input: None };
+    let resumed = opened.core.analyze_admin(&resume_request("tsk_manual_light", AnalysisTarget::Light), &call).expect("resume light task");
+    assert!(resumed.ok);
+    assert_eq!(resumed.job_id.as_deref(), Some("tsk_manual_light"));
+    assert_eq!(resumed.task.expect("resumed task").status, "complete");
+    assert!(evidence_count() > evidence_before_resume);
+    let terminal_cancel = opened.core.analyze_admin(&cancel_request(&first_job, AnalysisTarget::Light), &call).expect("cancelling a terminal task is a no-op");
+    assert_eq!(terminal_cancel.task.expect("terminal task").status, "complete");
+
+    let speech_resume = opened.core.analyze_admin(&resume_request("tsk_manual_speech", AnalysisTarget::Speech), &call).expect_err("speech resume has no executor in this worker");
+    assert_eq!(speech_resume.code, DomainErrorCode::MediaNotImplemented);
+    let speech_rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let speech_error = opened.core.analyze_admin(&speech_rerun, &call).expect_err("speech analysis has no executor in this worker");
+    assert_eq!(speech_error.code, DomainErrorCode::MediaNotImplemented);
+    let invalid = AnalysisRequest { action: AnalysisAction::Cancel, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
+    assert_eq!(opened.core.analyze_admin(&invalid, &call).expect_err("cancel requires jobId").code, DomainErrorCode::MediaInvalidInput);
+    let missing = opened.core.analyze_admin(&cancel_request("tsk_missing", AnalysisTarget::Light), &call).expect_err("unknown task is rejected");
+    assert_eq!(missing.code, DomainErrorCode::MediaNotFound);
+    let no_media = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
+    assert_eq!(opened.core.analyze_admin(&no_media, &call).expect_err("rerun requires mediaId").code, DomainErrorCode::MediaInvalidInput);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
