@@ -240,6 +240,7 @@ export class CallerScopeRuntime {
       taskId: this.taskIdForSession(session.id),
       cwd,
       isSubagent: isSubagentSession(session),
+      ...(typeof agent?.id === 'string' && agent.id.length > 0 ? { agentId: agent.id } : {}),
     };
   }
 

@@ -103,7 +103,7 @@ export interface PredicatePolicy {
   readonly lowRisk: boolean;
 }
 
-export const MEMORY_SCOPE_TYPES = ['user', 'project', 'session', 'task'] as const;
+export const MEMORY_SCOPE_TYPES = ['user', 'project', 'session', 'task', 'team'] as const;
 export type MemoryScopeType = (typeof MEMORY_SCOPE_TYPES)[number];
 
 /** One resolved, caller-owned scope. Scope ids are produced by the host adapter, never by model arguments. */
@@ -132,6 +132,10 @@ export interface MemoryCaller {
   readonly taskId?: string | undefined;
   readonly cwd?: string | undefined;
   readonly isSubagent?: boolean | undefined;
+  /** Host-derived agent identity used only for team-space membership checks (optional). */
+  readonly agentId?: string | undefined;
+  /** Host-derived role names used only for team-space membership checks (optional). */
+  readonly roles?: readonly string[] | undefined;
 }
 
 export interface MemoryEvidenceRef {
@@ -149,6 +153,8 @@ export interface MemoryEvidenceRef {
   /** Present when the evidence row was produced by a Memory Envelope block (reverse link). */
   readonly envelopeId?: string | undefined;
   readonly blockId?: string | undefined;
+  /** P1 CAP-16: MediaRef evidence metadata attached to this evidence (never the media binary). */
+  readonly mediaRef?: import('./media-ref-contracts.ts').MediaRef | undefined;
 }
 
 /** Version of the Memory Envelope input/DTO contract (independent from the ledger schema version). */
@@ -178,6 +184,8 @@ export interface MemoryEnvelopeBlockInput {
   readonly validFrom?: string | undefined;
   readonly validTo?: string | undefined;
   readonly sourceTrust?: string | undefined;
+  /** P1 CAP-16: metadata-only MediaRef linked to this block/evidence (no binary bytes). */
+  readonly mediaRef?: import('./media-ref-contracts.ts').MediaRefInput | undefined;
 }
 
 /** Versioned input accepted by the explicit `ingestEnvelope` contract. It is not a commitment. */
@@ -217,6 +225,8 @@ export interface MemoryEnvelopeBlock {
   readonly retentionStatus: string;
   readonly evidenceId: string;
   readonly createdAt: string;
+  /** P1 CAP-16: MediaRef metadata linked to this block (absent when none was supplied). */
+  readonly mediaRef?: import('./media-ref-contracts.ts').MediaRef | undefined;
 }
 
 /** Immutable envelope audit DTO. `stale`/`retentionStatus` are lifecycle metadata only. */
@@ -287,6 +297,8 @@ export interface MemoryEnvelopeForgetCounts {
   readonly worldRules?: number | undefined;
   readonly observationsStale?: number | undefined;
   readonly pagesStale?: number | undefined;
+  /** T16: MediaRef metadata rows cleared with the evidence (original media is never touched). */
+  readonly mediaRefs?: number | undefined;
 }
 
 export interface MemoryEnvelopeForgetResult {
@@ -1410,6 +1422,11 @@ export interface MemoryExportSummary {
   readonly entities?: number | undefined;
   readonly conflictCases?: number | undefined;
   readonly worldExperiments?: number | undefined;
+  readonly memorySpaces?: number | undefined;
+  readonly spaceMembers?: number | undefined;
+  readonly memorySpaceAudit?: number | undefined;
+  readonly mediaRefs?: number | undefined;
+  readonly memoryWebhooks?: number | undefined;
   readonly excludedSecretSensitivity: number;
   readonly excludedSecretLikeContent: number;
 }
@@ -1471,6 +1488,12 @@ export interface MemoryExportPayload {
   readonly conflictCases?: readonly import('./entities-conflicts-contracts.ts').ConflictCase[] | undefined;
   /** T11 command/budget-only world experiments and their verification result refs. */
   readonly worldExperiments?: readonly Readonly<Record<string, unknown>>[] | undefined;
+  /** T16 P1: team spaces, membership, audit, metadata-only MediaRefs and content-free webhook subscriptions. */
+  readonly memorySpaces?: readonly import('./team-acl-contracts.ts').MemorySpace[] | undefined;
+  readonly spaceMembers?: readonly import('./team-acl-contracts.ts').SpaceMember[] | undefined;
+  readonly memorySpaceAudit?: readonly import('./team-acl-contracts.ts').MemorySpaceAuditEntry[] | undefined;
+  readonly mediaRefs?: readonly import('./media-ref-contracts.ts').MediaRef[] | undefined;
+  readonly memoryWebhooks?: readonly import('./ops-contracts.ts').MemoryWebhookSubscription[] | undefined;
   readonly summary: MemoryExportSummary;
 }
 
@@ -1550,6 +1573,8 @@ export interface MemoryDeletionCounts {
   readonly worldPredictions?: number | undefined;
   readonly worldRules?: number | undefined;
   readonly observationsStale?: number | undefined;
+  /** T16: MediaRef metadata rows cleared with the evidence (original media is never touched). */
+  readonly mediaRefs?: number | undefined;
 }
 
 export interface MemoryDeletionAuditEntry {

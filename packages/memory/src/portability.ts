@@ -420,6 +420,25 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     .filter((entry) => !containsExportPrivacy(entry));
   const worldExperiments = exportWorldExperimentRows(ledger).filter((entry) => !containsExportPrivacy(entry));
 
+  const memorySpaces = (db.prepare('SELECT * FROM memory_spaces ORDER BY created_at ASC, id ASC').all() as unknown as { id: string; space_type: string; owner_id: string; name: string; created_at: string; updated_at: string }[])
+    .map((row) => ({ id: row.id, type: row.space_type as import('./team-acl-contracts.ts').MemorySpaceType, ownerId: row.owner_id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at }))
+    .filter((entry) => !containsExportPrivacy(entry));
+  const exportedSpaceIds = new Set(memorySpaces.map((entry) => entry.id));
+  const spaceMembers = (db.prepare('SELECT * FROM memory_space_members ORDER BY created_at ASC, id ASC').all() as unknown as { space_id: string; principal_type: string; principal_id: string; role: string; created_at: string; revoked_at: string | null }[])
+    .filter((row) => exportedSpaceIds.has(row.space_id))
+    .map((row) => ({ spaceId: row.space_id, principalType: row.principal_type as import('./team-acl-contracts.ts').MemorySpaceMemberPrincipalType, principalId: row.principal_id, role: row.role as import('./team-acl-contracts.ts').MemorySpaceMemberRole, createdAt: row.created_at, revokedAt: row.revoked_at }))
+    .filter((entry) => !containsExportPrivacy(entry));
+  const memorySpaceAudit = (db.prepare('SELECT * FROM memory_space_audit ORDER BY created_at ASC, id ASC').all() as unknown as { id: string; space_id: string; actor: string; action: string; target_principal_type: string | null; target_principal_id: string | null; detail_json: string; created_at: string }[])
+    .filter((row) => exportedSpaceIds.has(row.space_id))
+    .map((row) => { let detail: Record<string, unknown> = {}; try { const parsed: unknown = JSON.parse(row.detail_json); if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) detail = parsed as Record<string, unknown>; } catch { /* keep empty */ } return { id: row.id, spaceId: row.space_id, actor: row.actor, action: row.action, ...(row.target_principal_type === null ? {} : { targetPrincipalType: row.target_principal_type }), ...(row.target_principal_id === null ? {} : { targetPrincipalId: row.target_principal_id }), detail, createdAt: row.created_at }; })
+    .filter((entry) => !containsExportPrivacy(entry));
+  const mediaRefs = (db.prepare('SELECT * FROM media_refs ORDER BY created_at ASC, id ASC').all() as unknown as { media_id: string; evidence_id: string | null; envelope_id: string | null; kind: string; locator: string; content_hash: string; mime: string; language: string; time_range_json: string | null; transcript_ref: string | null; scope_type: string; scope_id: string }[])
+    .map((row) => { let timeRange: import('./media-ref-contracts.ts').MediaTimeRange | null = null; try { const parsed: unknown = row.time_range_json === null ? null : JSON.parse(row.time_range_json); if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) timeRange = parsed as import('./media-ref-contracts.ts').MediaTimeRange; } catch { timeRange = null; } return { mediaId: row.media_id, kind: row.kind as import('./media-ref-contracts.ts').MediaKind, locator: row.locator, contentHash: row.content_hash, mime: row.mime, language: row.language, timeRange, ...(row.transcript_ref === null ? {} : { transcriptRef: row.transcript_ref }), ...(row.evidence_id === null ? {} : { evidenceId: row.evidence_id }), ...(row.envelope_id === null ? {} : { envelopeId: row.envelope_id }), scope: { type: row.scope_type as MemoryScope['type'], id: row.scope_id } }; })
+    .filter((entry) => !containsExportPrivacy(entry));
+  const memoryWebhooks = (db.prepare('SELECT * FROM memory_webhooks ORDER BY created_at ASC, id ASC').all() as unknown as { id: string; url: string; events_json: string; active: number; created_at: string; updated_at: string }[])
+    .map((row) => ({ id: row.id, url: row.url, events: parseJsonStringArray(row.events_json), active: row.active === 1, createdAt: row.created_at, updatedAt: row.updated_at }))
+    .filter((entry) => !containsExportPrivacy(entry));
+
   return {
     format: MEMORY_EXPORT_FORMAT,
     formatVersion: MEMORY_EXPORT_FORMAT_VERSION,
@@ -438,6 +457,11 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
     memoryEntities,
     conflictCases,
     worldExperiments,
+    memorySpaces,
+    spaceMembers,
+    memorySpaceAudit,
+    mediaRefs,
+    memoryWebhooks,
     summary: {
       commitments: commitments.length,
       evidence: evidence.length,
@@ -449,6 +473,11 @@ export function buildExportPayload(ledger: MemoryLedger, exportedAt: string): Me
       ...(entities.length > 0 ? { entities: entities.length } : {}),
       ...(conflictCases.length > 0 ? { conflictCases: conflictCases.length } : {}),
       ...(worldExperiments.length > 0 ? { worldExperiments: worldExperiments.length } : {}),
+      ...(memorySpaces.length > 0 ? { memorySpaces: memorySpaces.length } : {}),
+      ...(spaceMembers.length > 0 ? { spaceMembers: spaceMembers.length } : {}),
+      ...(memorySpaceAudit.length > 0 ? { memorySpaceAudit: memorySpaceAudit.length } : {}),
+      ...(mediaRefs.length > 0 ? { mediaRefs: mediaRefs.length } : {}),
+      ...(memoryWebhooks.length > 0 ? { memoryWebhooks: memoryWebhooks.length } : {}),
       excludedSecretSensitivity,
       excludedSecretLikeContent,
     },
@@ -518,6 +547,11 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const rawMemoryEntities = input.memoryEntities === undefined ? [] : input.memoryEntities;
   const rawConflictCases = input.conflictCases === undefined ? [] : input.conflictCases;
   const rawWorldExperiments = input.worldExperiments === undefined ? [] : input.worldExperiments;
+  const rawMemorySpaces = input.memorySpaces === undefined ? [] : input.memorySpaces;
+  const rawSpaceMembers = input.spaceMembers === undefined ? [] : input.spaceMembers;
+  const rawMemorySpaceAudit = input.memorySpaceAudit === undefined ? [] : input.memorySpaceAudit;
+  const rawMediaRefs = input.mediaRefs === undefined ? [] : input.mediaRefs;
+  const rawMemoryWebhooks = input.memoryWebhooks === undefined ? [] : input.memoryWebhooks;
   if (!Array.isArray(rawTaskExperiences)) fail('$.taskExperiences', 'bad-array', 'taskExperiences must be an array');
   if (!Array.isArray(rawMemorySkills)) fail('$.memorySkills', 'bad-array', 'memorySkills must be an array');
   if (!Array.isArray(rawMemoryRecords)) fail('$.memoryRecords', 'bad-array', 'memoryRecords must be an array');
@@ -526,6 +560,9 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   if (!Array.isArray(rawMemoryEntities)) fail('$.memoryEntities', 'bad-array', 'memoryEntities must be an array');
   if (!Array.isArray(rawConflictCases)) fail('$.conflictCases', 'bad-array', 'conflictCases must be an array');
   if (!Array.isArray(rawWorldExperiments)) fail('$.worldExperiments', 'bad-array', 'worldExperiments must be an array');
+  for (const [key, value] of [['memorySpaces', rawMemorySpaces], ['spaceMembers', rawSpaceMembers], ['memorySpaceAudit', rawMemorySpaceAudit], ['mediaRefs', rawMediaRefs], ['memoryWebhooks', rawMemoryWebhooks]] as const) {
+    if (!Array.isArray(value)) fail('$.' + key, 'bad-array', key + ' must be an array');
+  }
   if (typeof schemaVersion === 'number' && Number.isInteger(schemaVersion) && schemaVersion > currentSchemaVersion) {
     return { ok: false, code: 'MEMORY_IMPORT_VERSION_UNSUPPORTED', errors };
   }
@@ -543,10 +580,16 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
   const rawMemoryEntitiesList = Array.isArray(input.memoryEntities) ? input.memoryEntities as unknown[] : [];
   const rawConflictCasesList = Array.isArray(input.conflictCases) ? input.conflictCases as unknown[] : [];
   const rawWorldExperimentsList = Array.isArray(input.worldExperiments) ? input.worldExperiments as unknown[] : [];
+  const rawMemorySpacesList = Array.isArray(input.memorySpaces) ? input.memorySpaces as unknown[] : [];
+  const rawSpaceMembersList = Array.isArray(input.spaceMembers) ? input.spaceMembers as unknown[] : [];
+  const rawMemorySpaceAuditList = Array.isArray(input.memorySpaceAudit) ? input.memorySpaceAudit as unknown[] : [];
+  const rawMediaRefsList = Array.isArray(input.mediaRefs) ? input.mediaRefs as unknown[] : [];
+  const rawMemoryWebhooksList = Array.isArray(input.memoryWebhooks) ? input.memoryWebhooks as unknown[] : [];
   if (rawCommitments.length > 20_000 || rawEvidence.length > 50_000 || rawRevisions.length > 200_000 || rawRelations.length > 50_000
     || rawTaskExperiencesList.length > 20_000 || rawMemorySkillsList.length > 5_000 || rawMemoryRecordsList.length > 20_000
     || rawEntitiesList.length > 50_000 || rawEntityAliasesList.length > 100_000 || rawMemoryEntitiesList.length > 100_000
-    || rawConflictCasesList.length > 50_000 || rawWorldExperimentsList.length > 20_000) {
+    || rawConflictCasesList.length > 50_000 || rawWorldExperimentsList.length > 20_000
+    || rawMemorySpacesList.length > 10_000 || rawSpaceMembersList.length > 100_000 || rawMemorySpaceAuditList.length > 200_000 || rawMediaRefsList.length > 100_000 || rawMemoryWebhooksList.length > 10_000) {
     return {
       ok: false,
       code: 'MEMORY_IMPORT_INVALID',
@@ -918,6 +961,68 @@ export function validateImportPayload(input: unknown, existing: ImportExistingId
     if (!stringArrayOk(entry.verificationRunIds, 512)) fail(path + '.verificationRunIds', 'bad-array', 'verificationRunIds must be an array of bounded strings');
     if (entry.result !== null && entry.result !== undefined && !isPlainObject(entry.result)) fail(path + '.result', 'bad-json-object', 'result must be null or an object');
     if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'world experiment timestamps must be ISO timestamps');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+
+  // T16 P1: team spaces/membership/audit, metadata-only MediaRefs and content-free webhooks.
+  const exportSpaceIds = new Set<string>(); const memberKeys = new Set<string>(); const spaceAuditIds = new Set<string>();
+  const exportedMediaIds = new Set<string>(); const webhookIds = new Set<string>();
+  Array.from(rawMemorySpacesList).forEach((entry, index) => {
+    const path = '$.memorySpaces[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'space entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'space id is invalid');
+    else if (exportSpaceIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'space id is duplicated');
+    else exportSpaceIds.add(entry.id);
+    if (typeof entry.type !== 'string' || !['personal', 'project', 'team'].includes(entry.type)) fail(path + '.type', 'bad-type', 'space type is invalid');
+    for (const field of ['ownerId', 'name']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 200) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'space timestamps must be ISO timestamps');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawSpaceMembersList).forEach((entry, index) => {
+    const path = '$.spaceMembers[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'space member entry must be an object'); return; }
+    if (typeof entry.spaceId !== 'string' || !exportSpaceIds.has(entry.spaceId)) fail(path + '.spaceId', 'dangling-space-reference', 'space member must reference an exported space');
+    if (typeof entry.principalType !== 'string' || !['user', 'agent', 'role'].includes(entry.principalType)) fail(path + '.principalType', 'bad-type', 'principalType is invalid');
+    if (typeof entry.principalId !== 'string' || entry.principalId.length === 0 || entry.principalId.length > 128) fail(path + '.principalId', 'bad-field', 'principalId is invalid');
+    if (typeof entry.role !== 'string' || !['owner', 'writer', 'reader'].includes(entry.role)) fail(path + '.role', 'bad-role', 'space member role is invalid');
+    const key = String(entry.spaceId) + '\u0000' + String(entry.principalType) + '\u0000' + String(entry.principalId);
+    if (memberKeys.has(key)) fail(path, 'duplicate-id', 'space member is duplicated'); else memberKeys.add(key);
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'member createdAt must be an ISO timestamp');
+    if (entry.revokedAt !== null && entry.revokedAt !== undefined && isoDate(entry.revokedAt) === undefined) fail(path + '.revokedAt', 'bad-timestamp', 'member revokedAt must be null or an ISO timestamp');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawMemorySpaceAuditList).forEach((entry, index) => {
+    const path = '$.memorySpaceAudit[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'space audit entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'space audit id is invalid');
+    else if (spaceAuditIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'space audit id is duplicated'); else spaceAuditIds.add(entry.id);
+    if (typeof entry.spaceId !== 'string' || !exportSpaceIds.has(entry.spaceId)) fail(path + '.spaceId', 'dangling-space-reference', 'space audit must reference an exported space');
+    for (const field of ['actor', 'action']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 128) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    if (!isPlainObject(entry.detail)) fail(path + '.detail', 'bad-json-object', 'space audit detail must be an object');
+    if (isoDate(entry.createdAt) === undefined) fail(path + '.createdAt', 'bad-timestamp', 'space audit createdAt must be an ISO timestamp');
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawMediaRefsList).forEach((entry, index) => {
+    const path = '$.mediaRefs[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'media ref entry must be an object'); return; }
+    if (typeof entry.mediaId !== 'string' || entry.mediaId.length === 0 || entry.mediaId.length > 128) fail(path + '.mediaId', 'bad-id', 'mediaId is invalid');
+    if (typeof entry.kind !== 'string' || !['image', 'audio', 'video', 'file'].includes(entry.kind)) fail(path + '.kind', 'bad-kind', 'media kind is invalid');
+    for (const field of ['locator', 'contentHash', 'mime', 'language']) if (typeof entry[field] !== 'string' || (entry[field] as string).length === 0 || (entry[field] as string).length > 1024) fail(path + '.' + field, 'bad-field', field + ' must be a bounded non-empty string');
+    if (entry.timeRange !== null && entry.timeRange !== undefined && !isPlainObject(entry.timeRange)) fail(path + '.timeRange', 'bad-json-object', 'timeRange must be null or an object');
+    if (!isScope(entry.scope)) fail(path + '.scope', 'bad-scope', 'media ref scope is invalid');
+    for (const field of ['transcriptRef', 'evidenceId', 'envelopeId']) if (entry[field] !== undefined && entry[field] !== null && (typeof entry[field] !== 'string' || (entry[field] as string).length > 256)) fail(path + '.' + field, 'bad-field', field + ' must be a bounded string');
+    if (typeof entry.mediaId === 'string') { const key = entry.mediaId + '\u0000' + String(entry.evidenceId ?? ''); if (exportedMediaIds.has(key)) fail(path, 'duplicate-id', 'media ref is duplicated'); else exportedMediaIds.add(key); }
+    if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
+  });
+  Array.from(rawMemoryWebhooksList).forEach((entry, index) => {
+    const path = '$.memoryWebhooks[' + index + ']';
+    if (!isPlainObject(entry)) { fail(path, 'not-an-object', 'webhook entry must be an object'); return; }
+    if (typeof entry.id !== 'string' || entry.id.length === 0 || entry.id.length > 128) fail(path + '.id', 'bad-id', 'webhook id is invalid');
+    else if (webhookIds.has(entry.id)) fail(path + '.id', 'duplicate-id', 'webhook id is duplicated'); else webhookIds.add(entry.id);
+    if (typeof entry.url !== 'string' || entry.url.length === 0 || entry.url.length > 1024) fail(path + '.url', 'bad-field', 'webhook url is invalid');
+    if (!Array.isArray(entry.events) || Array.from(entry.events as unknown[]).some((event) => typeof event !== 'string' || !['memory.record.admitted', 'memory.record.forgotten', 'memory.record.copied', 'memory.space.created', 'memory.space.member_granted', 'memory.space.member_revoked', 'memory.media_ref.registered', 'memory.retention.completed'].includes(event))) fail(path + '.events', 'bad-array', 'webhook events are invalid');
+    if (typeof entry.active !== 'boolean') fail(path + '.active', 'bad-boolean', 'webhook active must be a boolean');
+    if (isoDate(entry.createdAt) === undefined || isoDate(entry.updatedAt) === undefined) fail(path, 'bad-timestamp', 'webhook timestamps must be ISO timestamps');
     if (containsExportPrivacy(entry)) fail(path, 'secret-content', 'credential-like or PII content is never importable');
   });
 

@@ -53,6 +53,13 @@ export const COMPLIANCE_TABLE_RETENTION_DEFAULTS: Readonly<Record<string, string
   memory_controls: 'state',
   memory_control_audit: 'indefinite',
   memory_learning_aggregates: 'derived',
+  // T16 P1: team ACL, multimodal MediaRef evidence and ops contracts (same single v10 migration).
+  memory_spaces: 'state',
+  memory_space_members: 'state',
+  memory_space_audit: 'indefinite',
+  media_refs: 'evidence-30d',
+  memory_webhooks: 'state',
+  memory_webhook_deliveries: 'evidence-30d',
 });
 
 export interface ComplianceColumnDefinition {

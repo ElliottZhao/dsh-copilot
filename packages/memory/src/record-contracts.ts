@@ -149,6 +149,10 @@ export interface ContextMemoryRecord {
   readonly redactionState: MemoryRecordRedactionState;
   /** Derived convenience: active ∧ current ∧ tier∈{provisional,established}. */
   readonly recallEligible: boolean;
+  /** P1 CAP-15: team space this record belongs to (scope is then `team:<spaceId>`). Absent for host-scoped records. */
+  readonly spaceId?: string | undefined;
+  /** P1 CAP-15: source record reference (`<logicalId>@<versionId>`) for a cross-space copy. */
+  readonly originRef?: string | undefined;
 }
 
 export interface MemoryUnitViewLastOutcome {
@@ -262,6 +266,8 @@ export interface MemoryRecordAdmissionInput {
   readonly durability?: MemoryRecordDurabilityInput | undefined;
   /** TaskState key for progress-only statements (defaults to caller task/session id). */
   readonly taskKey?: string | undefined;
+  /** P1 CAP-15: admit into an authorized team space. Requires writer/owner membership; scope becomes team:<spaceId>. */
+  readonly spaceId?: string | undefined;
 }
 
 export interface MemoryRecordRevisionInput extends Partial<Omit<MemoryRecordAdmissionInput, 'scope'>> {
@@ -353,6 +359,8 @@ export interface MemoryRecordDeletionCounts {
   readonly verificationRevalidations?: number | undefined;
   readonly verificationAuditEvents?: number | undefined;
   readonly verificationRuns?: number | undefined;
+  /** T16: MediaRef metadata rows cleared with the record's evidence. */
+  readonly mediaRefs?: number | undefined;
 }
 
 export interface MemoryRecordDeletionResult {

@@ -9,6 +9,7 @@ import type { SqliteDatabase } from './sqlite-backend.ts';
 import { countMemoryRecordEvidenceReferences, purgeMemoryRecordsForEvidence } from './memory-record-service.ts';
 import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
 import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
+import { deleteMediaRefsForEvidence, deleteMediaRefsForEnvelope } from './media-ref-service.ts';
 
 function parseDeletionJsonArray(value: unknown): unknown[] {
   if (typeof value !== 'string' || value.length === 0) return [];
@@ -298,6 +299,7 @@ export function purgeCommitment(
     const revisions = Number(db.prepare('DELETE FROM commitment_revisions WHERE commitment_id = ?').run(row.id).changes);
     const commitments = Number(db.prepare('DELETE FROM commitments WHERE id = ?').run(row.id).changes);
     let evidence = 0;
+    const mediaRefs = deleteMediaRefsForEvidence(db, deletedEvidenceIds);
     for (const evidenceId of deletedEvidenceIds) {
       // Defensive: remove any lingering link rows before the evidence row.
       db.prepare('DELETE FROM commitment_evidence WHERE evidence_id = ?').run(evidenceId);
@@ -328,6 +330,7 @@ export function purgeCommitment(
       ...(complianceDerived.worldRules > 0 ? { worldRules: complianceDerived.worldRules } : {}),
       ...(complianceDerived.observationsStale > 0 ? { observationsStale: complianceDerived.observationsStale } : {}),
       ...(complianceDerived.pagesStale > 0 ? { pagesStale: complianceDerived.pagesStale } : {}),
+      ...(mediaRefs > 0 ? { mediaRefs } : {}),
     };
 
     ledger.insertDeletionAudit({
@@ -368,6 +371,7 @@ export function purgeEnvelope(
   let removed = false;
   let blocked = false;
   let referencedEvidenceCount = 0;
+  let mediaRefsForEnvelope = 0;
   ledger.transaction(() => {
     const row = ledger.getEnvelope(envelopeId);
     if (row === undefined) return;
@@ -384,6 +388,8 @@ export function purgeEnvelope(
       referencedEvidenceCount = referenced.size;
       return;
     }
+    // MediaRef metadata is cleared only once the envelope is actually removable (a blocked forget must keep the refs).
+    mediaRefsForEnvelope = deleteMediaRefsForEnvelope(db, envelopeId);
     // Surviving commitments and revision snapshots must not keep premise or content references to
     // the evidence being removed.
     scrubRemovedReferences(db, null, evidenceIds);
@@ -430,6 +436,7 @@ export function purgeEnvelope(
       ...(complianceDerived.worldPredictions > 0 ? { worldPredictions: complianceDerived.worldPredictions } : {}),
       ...(complianceDerived.worldRules > 0 ? { worldRules: complianceDerived.worldRules } : {}),
       ...(complianceDerived.observationsStale > 0 ? { observationsStale: complianceDerived.observationsStale } : {}),
+      ...(mediaRefsForEnvelope > 0 ? { mediaRefs: mediaRefsForEnvelope } : {}),
     };
     removed = envelopesDeleted > 0;
   });

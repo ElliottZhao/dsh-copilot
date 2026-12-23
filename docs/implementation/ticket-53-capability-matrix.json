@@ -1,0 +1,2985 @@
+{
+  "policyVersion": "capability-acceptance/r0-v1",
+  "testRun": {
+    "testsTotal": 403,
+    "passed": 403,
+    "failed": 0,
+    "files": [
+      "boot.test.mjs",
+      "capture-lifecycle.test.mjs",
+      "client.test.mjs",
+      "commitment-governance.test.mjs",
+      "compliance-t17.test.mjs",
+      "conflict-temporality.test.mjs",
+      "consolidation-hardening.test.mjs",
+      "correct-forget.test.mjs",
+      "decision-calibration-metrics.test.mjs",
+      "decision-calibration.test.mjs",
+      "decision-inference-costs.test.mjs",
+      "entities-conflicts.test.mjs",
+      "eval-suite.test.mjs",
+      "evaluation-shadow-ops.test.mjs",
+      "evaluation-shadow-reader.test.mjs",
+      "evaluation-shadow.test.mjs",
+      "external-embeddings.test.mjs",
+      "external-runtime.test.mjs",
+      "followup-final-fixes.test.mjs",
+      "growth-gate.test.mjs",
+      "host-compatibility.test.mjs",
+      "host-verification.test.mjs",
+      "hybrid-retrieval.test.mjs",
+      "learning-loop-eval.test.mjs",
+      "lifecycle-refactor.test.mjs",
+      "lifecycle.test.mjs",
+      "media-ref.test.mjs",
+      "memory-envelope-acceptance.test.mjs",
+      "memory-envelope-history.test.mjs",
+      "memory-envelope-retention.test.mjs",
+      "memory-envelope-scope.test.mjs",
+      "memory-envelope.test.mjs",
+      "memory-records.test.mjs",
+      "memory-service.test.mjs",
+      "observations-pages.test.mjs",
+      "ops-portability.test.mjs",
+      "ops-recovery.test.mjs",
+      "procedural-skills.test.mjs",
+      "promotion-policy.test.mjs",
+      "recall-card-budget.test.mjs",
+      "recall-credit.test.mjs",
+      "recovery-process.test.mjs",
+      "reflection.test.mjs",
+      "rerank-llm-budget.test.mjs",
+      "retention-deletion-export.test.mjs",
+      "retrieval.test.mjs",
+      "review-fixes.test.mjs",
+      "scope-identity.test.mjs",
+      "service-decomposition.test.mjs",
+      "session-log-envelope.test.mjs",
+      "skills.test.mjs",
+      "storage-hardening.test.mjs",
+      "subagent-experience.test.mjs",
+      "team-acl.test.mjs",
+      "tool-output-schema.test.mjs",
+      "tools.test.mjs",
+      "views-control-client.test.mjs",
+      "views-control.test.mjs",
+      "world-model.test.mjs"
+    ],
+    "runner": "node --test --test-reporter=tap (per test file)"
+  },
+  "capabilities": [
+    {
+      "capability": "CAP-01",
+      "priority": "P0",
+      "title": "自动捕获 + 上下文记忆准入",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-01-N1",
+          "scope": "normal path: capture, context-rich admission and zero-approval ladder",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 17,
+          "matchedTests": [
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "capture includes direct user, final assistant and durable tool/file observations while excluding other material",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "compaction summaries and surface replacements trigger consolidation checks without becoming evidence",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "background extraction uses the host turn model route via ctx.llm with timeout and failure fallback",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "a dedicated extraction route overrides the turn route when explicitly configured",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "cold-start, restore and fork sessions read the live turn precisely without replaying seeded history",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "failed, cancelled and attempt-only turns never produce candidates",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "session/flush and agent/turn-stopping do no model or network work; background extraction never blocks",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "duplicate triggers are idempotent and a failed background job retries on the next completed signal",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "session/disposed only clears caches and lets bounded in-flight capture settle",
+              "status": "pass"
+            },
+            {
+              "file": "commitment-governance.test.mjs",
+              "name": "predicate policies are versioned and only explicit low-risk user-direct facts may auto-activate",
+              "status": "pass"
+            },
+            {
+              "file": "commitment-governance.test.mjs",
+              "name": "reject and confirm produce audited state transitions; candidates are never an actionable basis",
+              "status": "pass"
+            },
+            {
+              "file": "commitment-governance.test.mjs",
+              "name": "correct creates a new active record, supersedes the old one and preserves evidence and the audit chain",
+              "status": "pass"
+            },
+            {
+              "file": "commitment-governance.test.mjs",
+              "name": "turn ingestion keeps default drafts as candidates but may auto-activate only policy-eligible direct user drafts",
+              "status": "pass"
+            },
+            {
+              "file": "commitment-governance.test.mjs",
+              "name": "trusted review service and RPC methods list candidates and confirm/reject/correct with audit",
+              "status": "pass"
+            },
+            {
+              "file": "commitment-governance.test.mjs",
+              "name": "all seven commitment statuses are represented and only active is actionable",
+              "status": "pass"
+            },
+            {
+              "file": "memory-records.test.mjs",
+              "name": "context MemoryRecord is versioned, context-rich and readable as a frozen MemoryUnitView",
+              "status": "pass"
+            },
+            {
+              "file": "review-fixes.test.mjs",
+              "name": "F8 memory_remember links optional visible evidenceRefs and direct-user low-risk capture activates only through policy",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/capture-lifecycle.test.mjs",
+            "packages/memory/test/memory-records.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-01-N2",
+          "scope": "scope/authority: host-resolved scope and no forged promotion",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 9,
+          "matchedTests": [
+            {
+              "file": "scope-identity.test.mjs",
+              "name": "MemoryService requires explicit host-resolved scope and rejects invalid or missing scope/kind without leaking content",
+              "status": "pass"
+            },
+            {
+              "file": "scope-identity.test.mjs",
+              "name": "user, project, task and session scopes are strictly isolated across write, search, get, review and confirm",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-scope.test.mjs",
+              "name": "confirmed project and user envelopes use host-resolved ids and write matching evidence scopes",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-scope.test.mjs",
+              "name": "unconfirmed, forged or unavailable explicit project/user scopes are rejected with zero writes",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-scope.test.mjs",
+              "name": "default scope prefers task then session, never auto-promotes, and explicit task/session bind to host ids",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-scope.test.mjs",
+              "name": "getEnvelope and listEnvelopes are host-visible only and scope evidence through the existing pipeline",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-scope.test.mjs",
+              "name": "existing envelope state changes stay scoped: invisible and missing ids yield the same not-found result",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-scope.test.mjs",
+              "name": "forgetEnvelope is host-visible only: invisible and missing ids yield the same not-found result without deleting anything",
+              "status": "pass"
+            },
+            {
+              "file": "memory-records.test.mjs",
+              "name": "pinned fields require explicit user or host authority and cannot be changed by an agent",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/scope-identity.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-01-N3",
+          "scope": "failure/timeout/degrade: capture fail-open, retries and idempotence",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 5,
+          "matchedTests": [
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "failed, cancelled and attempt-only turns never produce candidates",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "duplicate triggers are idempotent and a failed background job retries on the next completed signal",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "session/flush and agent/turn-stopping do no model or network work; background extraction never blocks",
+              "status": "pass"
+            },
+            {
+              "file": "capture-lifecycle.test.mjs",
+              "name": "background extraction uses the host turn model route via ctx.llm with timeout and failure fallback",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope.test.mjs",
+              "name": "envelope, block and evidence writes roll back together when a mid-transaction write fails",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/capture-lifecycle.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-01-N4",
+          "scope": "stale/expired/delete: retention and cascade",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 8,
+          "matchedTests": [
+            {
+              "file": "memory-envelope-retention.test.mjs",
+              "name": "runRetention expires envelope blocks and evidence after evidenceRetentionDays while keeping metadata and active commitments",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-retention.test.mjs",
+              "name": "envelope retention is configurable, 0 disables it, zero-block envelopes expire metadata-only, and re-ingest after expiry creates a new version",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-retention.test.mjs",
+              "name": "forgetting commitments cascades unreferenced envelope blocks and orphan envelopes while shared evidence and envelopes survive",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-retention.test.mjs",
+              "name": "forgetEnvelope removes an unreferenced envelope, its blocks, evidence and plugin-owned export/backup copies with explicit counts and boundary",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-retention.test.mjs",
+              "name": "forgetEnvelope refuses while any envelope evidence is referenced by a commitment and makes zero partial deletions",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-retention.test.mjs",
+              "name": "re-ingesting a full snapshot after forget cascade-removed one block creates a new complete version",
+              "status": "pass"
+            },
+            {
+              "file": "memory-records.test.mjs",
+              "name": "retention caps record TTL at source evidence lifetime, preserves sensitivity and sweeps expired content",
+              "status": "pass"
+            },
+            {
+              "file": "retention-deletion-export.test.mjs",
+              "name": "retention: 14d unconfirmed candidate expiry, 30d evidence excerpt expiry, active has no fixed TTL",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/memory-envelope-retention.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-01-N5",
+          "scope": "version/migration/export: immutable history and v9->v10",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 10,
+          "matchedTests": [
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "duplicate active snapshot ingest reuses the envelope and evidence without new writes",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "new snapshots for one source chain previousEnvelopeId and stale older versions without rewriting them",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "markEnvelopeStale is idempotent, preserves the first reason and content, and fails safely for invalid reasons or invisible ids",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "same content from different source ids, locators or scopes stays independent corroboration",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "stale snapshots are never revived: re-ingesting same content creates a new version and restored old content also gets a new envelope",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "concurrent duplicate ingest of one active snapshot yields one envelope and one evidence set",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope-history.test.mjs",
+              "name": "ctx.copilotMemory exposes markEnvelopeStale through the host service seam without adding model tools",
+              "status": "pass"
+            },
+            {
+              "file": "memory-envelope.test.mjs",
+              "name": "a v8 ledger migrates to v9, keeps old evidence and commitments readable and does not backfill envelopes",
+              "status": "pass"
+            },
+            {
+              "file": "memory-records.test.mjs",
+              "name": "v2 export, fresh import, scope isolation, hard delete and export-copy rewrite close over records",
+              "status": "pass"
+            },
+            {
+              "file": "session-log-envelope.test.mjs",
+              "name": "replay, duplicate triggers and remount reuse the turn envelope while different turns stay independently current",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/memory-envelope-history.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-6-capture-lifecycle.md",
+        "docs/implementation/ticket-40-context-records.md",
+        "docs/implementation/ticket-4-commitment-governance.md",
+        "docs/implementation/ticket-3-scope-identity.md"
+      ]
+    },
+    {
+      "capability": "CAP-02",
+      "priority": "P0",
+      "title": "显式 reflect / 深综合",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-02-N1",
+          "scope": "normal: read-only scoped synthesis with citations",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "reflection.test.mjs",
+              "name": "memory_reflect is a read-only scoped synthesis with citations, uncertainty, notice, budget and an audit episode",
+              "status": "pass"
+            },
+            {
+              "file": "reflection.test.mjs",
+              "name": "explicit memory_reflect uses host LLM when available, validates citations, and records inference_costs",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/reflection.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-02-N2",
+          "scope": "scope: synthesis and pages never cross scope",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "reflection.test.mjs",
+              "name": "memory_reflect is a read-only scoped synthesis with citations, uncertainty, notice, budget and an audit episode",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "memory_page and observation APIs are scope-authorized: cross-scope ids are invisible, never widened",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/reflection.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-02-N3",
+          "scope": "failure/timeout/degrade: recall fallback and skipped/failure costs",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "reflection.test.mjs",
+              "name": "explicit memory_reflect degrades to empty recall fallback and to deterministic recall on model failure, recording unknown-token skipped/failure costs",
+              "status": "pass"
+            },
+            {
+              "file": "reflection.test.mjs",
+              "name": "automatic reflection failure is fail-open, leaves a retryable job with exponential backoff and unknown usage, never neutral/zero or active",
+              "status": "pass"
+            },
+            {
+              "file": "reflection.test.mjs",
+              "name": "reflection timeout is retried with unknown cost and budget exhaustion is skipped without running the model",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/reflection.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-02-N4",
+          "scope": "stale/delete: derived reflection and pages follow deletion",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "page staleness expires from asOf under an injected clock",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "hard forget cascades attributions, credit, calibration samples, pages and observations and marks derived stale; unrelated data survives",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-02-N5",
+          "scope": "version/export: durable episode and task deletion",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "reflection.test.mjs",
+              "name": "requestReflection supports every trigger kind idempotently and startup recovery completes a durable pending job after remount",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "deleteTaskData clears task progress/step/trajectory/reflection/counterfactual/recall/decision records, keeps durable memory and audits numbers only",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/reflection.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-47-observations-pages.md",
+        "packages/memory/test/reflection.test.mjs"
+      ]
+    },
+    {
+      "capability": "CAP-03",
+      "priority": "P0",
+      "title": "后台巩固 + observations",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-03-N1",
+          "scope": "normal: derived observations and background consolidation",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "observations are derived from raw evidence only, distinct-count dedupe, rebuild is idempotent and never a promo/credit source",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "turn events trigger background consolidation (observation_refresh, page_refresh, cumulative maintenance); idle timer is the host-idle approximation",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-03-N2",
+          "scope": "scope: observation/page APIs authorize scope",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "memory_page and observation APIs are scope-authorized: cross-scope ids are invisible, never widened",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-03-N3",
+          "scope": "failure/timeout/degrade: lease, backoff, budget skip",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "consolidation job failure retries with exponential backoff, then fails terminally without blocking foreground",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "consolidation budget exhaustion is skipped (not run) and startup recovery enqueues durable maintenance",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "page refresh LLM call records inference_costs with usage; invalid output and failure are retryable and unknown usage stays null",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-03-N4",
+          "scope": "stale/delete: observations rebuild and stale sources",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "observations are derived from raw evidence only, distinct-count dedupe, rebuild is idempotent and never a promo/credit source",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "page staleness expires from asOf under an injected clock",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-03-N5",
+          "scope": "version/export: durable jobs survive remount; bounded artifacts",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 5,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "pending consolidation jobs survive a remount and are completed by startup recovery",
+              "status": "pass"
+            },
+            {
+              "file": "consolidation-hardening.test.mjs",
+              "name": "derived consolidation artifacts keep bounded per-session retention while the latest fresh artifact stays readable and rebuildable",
+              "status": "pass"
+            },
+            {
+              "file": "consolidation-hardening.test.mjs",
+              "name": "a commitment change stales only fresh artifacts whose inputRefs overlap that commitment across sessions",
+              "status": "pass"
+            },
+            {
+              "file": "consolidation-hardening.test.mjs",
+              "name": "LLM consolidation rejects normalized short-excerpt copies while allowing legitimate summary wording",
+              "status": "pass"
+            },
+            {
+              "file": "consolidation-hardening.test.mjs",
+              "name": "consolidation artifact retention is configurable and pruning enforces a hard table-wide bound",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/consolidation-hardening.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-47-observations-pages.md"
+      ]
+    },
+    {
+      "capability": "CAP-04",
+      "priority": "P0",
+      "title": "mental models / pages",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-04-N1",
+          "scope": "normal: pure-DB pages with citations and revisions",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "pages: pure-DB reads, citations, version history, user edit priority, stale on source deletion and Markdown export",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-04-N2",
+          "scope": "scope: page and observation APIs scope-authorized",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "memory_page and observation APIs are scope-authorized: cross-scope ids are invisible, never widened",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-04-N3",
+          "scope": "failure/timeout/degrade: page refresh leases and retries",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "page refresh is a leased, idempotent background job that records inference_costs with unknown usage and retries with backoff",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "page refresh LLM call records inference_costs with usage; invalid output and failure are retryable and unknown usage stays null",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-04-N4",
+          "scope": "stale/expired/delete: staleness from asOf and source deletion",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "page staleness expires from asOf under an injected clock",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "pages: pure-DB reads, citations, version history, user edit priority, stale on source deletion and Markdown export",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-04-N5",
+          "scope": "version/export: revision history and pages provider",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "pages: pure-DB reads, citations, version history, user edit priority, stale on source deletion and Markdown export",
+              "status": "pass"
+            },
+            {
+              "file": "observations-pages.test.mjs",
+              "name": "memory_reflect gets a T10 pages provider: pages resolve the pages-unavailable degraded state and supply citations",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/observations-pages.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-47-observations-pages.md"
+      ]
+    },
+    {
+      "capability": "CAP-05",
+      "priority": "P0",
+      "title": "时间性 + 实体/别名",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-05-N1",
+          "scope": "normal: entity extraction and time-intent search",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "entity extraction preserves original language and proper names; memory_list_entities API returns scope-local canonical names and aliases",
+              "status": "pass"
+            },
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "memory_search supports asOf/timeRange/current/past/upcoming intents and timezone offsets without rewriting the original language",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-05-N2",
+          "scope": "scope: reversible aliases and scope-local entities",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "entity merge is reversible and merge-aware entity search keeps working after split",
+              "status": "pass"
+            },
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "entity extraction preserves original language and proper names; memory_list_entities API returns scope-local canonical names and aliases",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-05-N3",
+          "scope": "failure/timeout/degrade: missing retrieval paths degrade safely",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "hybrid-retrieval.test.mjs",
+              "name": "missing retrieval paths stay independent: no provider, no lexical match, and broken FTS all degrade safely",
+              "status": "pass"
+            },
+            {
+              "file": "hybrid-retrieval.test.mjs",
+              "name": "model switch with a failing embedder falls back to lexical/graph and flags stale vectors",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/retrieval.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-05-N4",
+          "scope": "stale/delete: temporal validity and retention sweep",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "retention sweep expires source records and removes conflict cases referencing expired versions and their orphan entities",
+              "status": "pass"
+            },
+            {
+              "file": "conflict-temporality.test.mjs",
+              "name": "normal reads exclude superseded, retracted, archived and non-current validity; history is labelled and asOf honors recorded/asserted time",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-05-N5",
+          "scope": "version/export: entity links export and hard-delete",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "entity mentions, conflict cases and world experiments are exported and hard-deleted with their memory; plugin export copies are scrubbed",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-48-entities-conflicts.md",
+        "docs/implementation/ticket-7-local-retrieval.md"
+      ]
+    },
+    {
+      "capability": "CAP-06",
+      "priority": "P0",
+      "title": "自动冲突/失效",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-06-N1",
+          "scope": "normal: five-class adjudication and temporal invalidation",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 4,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "normative: authority precedence resolves, parallel preferences retain both and are marked conflicted, model inference never overrides",
+              "status": "pass"
+            },
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "factual: evidence table resolves or leaves both disputed; coverage/recency/independence are explicit criteria and a user statement cannot beat verifiable evidence",
+              "status": "pass"
+            },
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "procedural and value: verified applicable conditions and specificity decide; untrusted observations excluded; value uses only explicit user priority (no success-rate voting)",
+              "status": "pass"
+            },
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "temporal: new valid observations close old validTo keeping history, windows overlap is disputed, and admission auto-invalidates the superseded fact",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-06-N2",
+          "scope": "scope/authority: no model override and disputed coexistence",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "conflict-temporality.test.mjs",
+              "name": "model inference or low-trust claims conflicting with an active commitment stay disputed and never auto-apply",
+              "status": "pass"
+            },
+            {
+              "file": "conflict-temporality.test.mjs",
+              "name": "two authoritative tool observations at the same priority stay disputed; retract removes a disputed claim from current reads",
+              "status": "pass"
+            },
+            {
+              "file": "conflict-temporality.test.mjs",
+              "name": "same-priority direct-user conflicts stay disputed with a clarification request; user confirmation resolves without latest-wins",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/conflict-temporality.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-06-N3",
+          "scope": "failure/degrade: experiments are command/budget only",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "world_experiments: command/budget-only creation, host-run results flow back into verification evidence, budget exhaustion and scope isolation",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-06-N4",
+          "scope": "stale/expired/delete: retention removes conflict cases",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "retention sweep expires source records and removes conflict cases referencing expired versions and their orphan entities",
+              "status": "pass"
+            },
+            {
+              "file": "conflict-temporality.test.mjs",
+              "name": "normal reads exclude superseded, retracted, archived and non-current validity; history is labelled and asOf honors recorded/asserted time",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-06-N5",
+          "scope": "version/export: conflicts and experiments export and hard-delete",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "entities-conflicts.test.mjs",
+              "name": "entity mentions, conflict cases and world experiments are exported and hard-deleted with their memory; plugin export copies are scrubbed",
+              "status": "pass"
+            },
+            {
+              "file": "conflict-temporality.test.mjs",
+              "name": "explicit user correction creates a revision and supersede chain, distinguishable from a temporal update",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/entities-conflicts.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-48-entities-conflicts.md",
+        "docs/implementation/ticket-5-conflict-temporality.md"
+      ]
+    },
+    {
+      "capability": "CAP-07",
+      "priority": "P0",
+      "title": "模型可纠正/遗忘",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-07-N1",
+          "scope": "normal: correction/retraction proposals produce immutable revisions",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "memory_correct with evidence is adjudicated by policy engine: new immutable revision, original text untouched, audit recorded",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "memory_retract with evidence retires the belief in a new version without deleting the old one",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/correct-forget.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-07-N2",
+          "scope": "permission: model cannot hard forget; owner-only release; scope check",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "memory_correct and memory_retract respect scope boundaries and never leak another caller record",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "a model hard forget is denied and leaves only a pending request; owner release performs the cascade",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "releasing a forget request is restricted to owner/host and an agent release is refused",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/correct-forget.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-07-N3",
+          "scope": "failure/degrade: failed cascade rolls back",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "forgetMemoryRecord reports a failed cascade as a structured error and leaves the record intact after rollback",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "user natural correction/retraction is high authority: applied without evidence over a pinned record where an agent proposal is refused",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/correct-forget.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-07-N4",
+          "scope": "delete: hard forget cascade and task/session deletion",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "hard forget cascades attributions, credit, calibration samples, pages and observations and marks derived stale; unrelated data survives",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "deleteTaskData clears task progress/step/trajectory/reflection/counterfactual/recall/decision records, keeps durable memory and audits numbers only",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "deleteSessionData removes records tied to the session, refuses cross-scope callers and reports failures instead of partial success",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/correct-forget.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-07-N5",
+          "scope": "version/export: correction audit retention and export whitelist",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "correction audit records sensitivity/retention and export v2 stays on its whitelist without derived views",
+              "status": "pass"
+            },
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 forget(memoryId) cascades world predictions/rules and derived stale state, then refreshes calibration and meta",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/compliance-t17.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-45-correct-forget.md",
+        "docs/implementation/ticket-54-compliance.md"
+      ]
+    },
+    {
+      "capability": "CAP-08",
+      "priority": "P0",
+      "title": "召回六面 + 回执 + 使用",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-08-N1",
+          "scope": "normal: all seven surfaces record versioned receipts",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "all seven recall surfaces record versioned receipts with hashed query and readable explanations",
+              "status": "pass"
+            },
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "auto card, memory_search and memory_get record only rendered receipts with versions and recallEventId",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/recall-credit.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-08-N2",
+          "scope": "scope: receipt reads are scope-checked",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "all seven recall surfaces record versioned receipts with hashed query and readable explanations",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N6: memory detail is generated from decision history with refs and versions, and receipt reads are scope-checked",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-08-N3",
+          "scope": "failure/degrade: rendered-only use and attribution boundaries",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "memory_use requires a rendered id@version in this turn, memory_get expands, and cited/applied require anchors",
+              "status": "pass"
+            },
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "recall attribution truth table separates use, effect, content truth, costFlag and memory-defect cause",
+              "status": "pass"
+            },
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "causal contract: estimands, ITT/IV boundaries, online no-interventional, and offline counterfactual gating",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/recall-credit.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-08-N4",
+          "scope": "stale/version: old versions keep old credit",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "versioned context MemoryRecord keeps old-version credit and receipt versions distinct after revision; inferred criteria stay soft",
+              "status": "pass"
+            },
+            {
+              "file": "world-model.test.mjs",
+              "name": "pre-step recall injects the state card and calibrated open predictions inside the shared budget and records them in the recall receipt",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/recall-credit.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-08-N5",
+          "scope": "version/export: budgeted recall cards and task/session cleanup",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 4,
+          "matchedTests": [
+            {
+              "file": "recall-card-budget.test.mjs",
+              "name": "automatic recall keeps the complete decisive literals from every real task seed",
+              "status": "pass"
+            },
+            {
+              "file": "recall-card-budget.test.mjs",
+              "name": "automatic recall through the plugin injects every real seed with its decisive literal intact",
+              "status": "pass"
+            },
+            {
+              "file": "recall-card-budget.test.mjs",
+              "name": "recall card allocation stays bounded for many long cards and never exposes raw record fields",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "deleteTaskData clears task progress/step/trajectory/reflection/counterfactual/recall/decision records, keeps durable memory and audits numbers only",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/recall-card-budget.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-41-recall-credit.md"
+      ]
+    },
+    {
+      "capability": "CAP-09",
+      "priority": "P0",
+      "title": "程序记忆/技能演化",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-09-N1",
+          "scope": "normal: trusted experience drafts procedural skills",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "main-agent verified direct-user turn becomes a trusted task experience that can draft a procedural skill; external sources are rejected",
+              "status": "pass"
+            },
+            {
+              "file": "skills.test.mjs",
+              "name": "draft from task experience stays unconfirmed, copies no external text, and confirmation writes only the plugin-owned skill file",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/procedural-skills.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-09-N2",
+          "scope": "scope: same-class merge, capacity and scope filtering",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "same-class experiences merge, capacity caps new skills per scope, and scope filtering hides other scopes",
+              "status": "pass"
+            },
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "skill records participate in deletion, retention, export/import and audit",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/procedural-skills.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-09-N3",
+          "scope": "failure/degrade: negative evidence and invalidation revoke",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "reuse success establishes a provisional skill; negative evidence or failed reuse suspends/revokes it; rollback restores a version",
+              "status": "pass"
+            },
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "verification invalidation cascades to revoke the dependent auto-published skill and removes its file",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/procedural-skills.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-09-N4",
+          "scope": "stale/delete: skill records deletion/retention",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "skill records participate in deletion, retention, export/import and audit",
+              "status": "pass"
+            },
+            {
+              "file": "skills.test.mjs",
+              "name": "rejecting or retracting a skill leaves active commitments intact; illegal transitions and secret-bearing edits are refused",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/procedural-skills.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-09-N5",
+          "scope": "version/export: import restores trust state and versions",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "procedural-skills.test.mjs",
+              "name": "import restores procedural trust state and versions; retention expires old draft skills",
+              "status": "pass"
+            },
+            {
+              "file": "skills.test.mjs",
+              "name": "legacy unconfirmed memory_skills rows migrate into the review queue as candidates and never become loadable automatically",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/procedural-skills.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-50-procedural-skills.md",
+        "docs/implementation/ticket-13-memory-skills.md"
+      ]
+    },
+    {
+      "capability": "CAP-10",
+      "priority": "P0",
+      "title": "过程评价/召回归因/信用",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-10-N1",
+          "scope": "normal: GoalSpec -> progress -> step/trajectory evaluation",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 6,
+          "matchedTests": [
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "GoalSpec authority/versioning: inferred is soft, user/verifier can be hard, agent proposals cannot replace active",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "getTaskEvaluation returns required GoalSpec/progress/step/trajectory/outcome fields, unknown without GoalSpec or criteria",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "mandatory progress math: unknown is not zero, interval delta, regression independent, epsilon/SE/alpha boundaries",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "service evaluation relabel: fixture (1,0)->(unknown,1), infoGain, alpha schedule, no verified_success without host verification",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "GoalSpec snapshot/tamper: changed checker is tamper_flag and evaluation uses original snapshot",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow-reader.test.mjs",
+              "name": "service paired replicates: advanced with independent required regression veto, stalled, regressed",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/evaluation-shadow.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-10-N2",
+          "scope": "scope/authority: GoalSpec authority and strategy boundaries",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "GoalSpec authority/versioning: inferred is soft, user/verifier can be hard, agent proposals cannot replace active",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow-ops.test.mjs",
+              "name": "strategy_assessments boundaries: MC, TD, GAE, PAV, MemQ, Shapley and U/J/V/calibration separation",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/evaluation-shadow-ops.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-10-N3",
+          "scope": "failure/degrade: unknown steps, idempotency and eval jobs",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "evaluation-shadow-reader.test.mjs",
+              "name": "replace, interrupted, orphaned steps and cancelled turns stay unknown and excluded from the valid denominator",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow-reader.test.mjs",
+              "name": "idempotency key, reassessment with new rubric keeps old assessments, GoalSpec revision is not retroactive",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow-ops.test.mjs",
+              "name": "eval_jobs: background enqueue is non-blocking/idempotent; failure backoff, lease expiry, timeout and budget skip are structured",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/evaluation-shadow-reader.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-10-N4",
+          "scope": "stale/tamper: reader independence and checker snapshots",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "evaluation-shadow.test.mjs",
+              "name": "GoalSpec snapshot/tamper: changed checker is tamper_flag and evaluation uses original snapshot",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow-reader.test.mjs",
+              "name": "evaluation reader is independent of the 800-event ring, reads raw persisted events and includes failed/intermediate tool results",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/evaluation-shadow-reader.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-10-N5",
+          "scope": "version/export: independent trials, Dirichlet posterior and credit sharing",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "independent trials and four-class Dirichlet posterior recompute memory value, LCB, n_eff and promotion/degradation gates",
+              "status": "pass"
+            },
+            {
+              "file": "recall-credit.test.mjs",
+              "name": "credit sharing: use-anchor weights, independence discounts, interventional targeting priority, negativity and weak-only safeguards",
+              "status": "pass"
+            },
+            {
+              "file": "evaluation-shadow-ops.test.mjs",
+              "name": "strategy utility: U/J/V/calibration separated, vector fallback, overrun not clipped, irreversible harm veto, tokens unknown",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/recall-credit.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-15-eval-calibration.md",
+        "docs/implementation/ticket-41-recall-credit.md"
+      ]
+    },
+    {
+      "capability": "CAP-11",
+      "priority": "P0",
+      "title": "Decision model 层",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-11-N1",
+          "scope": "normal: SystemOne noul/choice/score adapter and run recording",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 6,
+          "matchedTests": [
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: SystemOne noul judge sends only bounded closed question state to /v1/systemone and records the run and cost through public seams",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: SystemOne choice, ordinal/continuous score and abstain/unknown answers are parsed strictly into closed predictions",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration-metrics.test.mjs",
+              "name": "T09/CAP-11 calibration: binary proper score (Brier/BSS), ECE diagnostics with reliability bins and clustered CI, contamination exclusion, and raw/calibrated split isolation",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration-metrics.test.mjs",
+              "name": "T09/CAP-11 calibration: proper scores by output type (multiclass log-loss/Brier, ordinal Brier/MAE/coverage, continuous CRPS/MAE/RMSE)",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration-metrics.test.mjs",
+              "name": "T09/CAP-11 calibration: raw/calibrated predictions are fitted only from fit split; uncalibrated or unfrozen policy never gates; explicit frozen policy can apply only calibrated output; model/question changes separate and invalidate old buckets",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration-metrics.test.mjs",
+              "name": "T09/CAP-11 calibration: a single trial never gates even under a permissive frozen policy, and outcome labeling rejects malformed labels/runs",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/decision-calibration.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-11-N2",
+          "scope": "scope/gates: external inference, off-scopes, secrets and strict parse",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: externalInference/offScopes/secret/size/no-credential gates block fetch, keep counts unknown and fall back to abstention",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: wrong SystemOne shapes, invalid closed labels and invalid numbers fail strict parsing and fall back to abstention without fabricating judgment",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/decision-calibration.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-11-N3",
+          "scope": "failure/timeout/degrade: retries, fallback and cache failures",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: timeout, rate-limit retries and caller deterministic fallback are structured without pretending the model answered",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: inputHash cache reuses only successful results, charges no duplicate cost, and never caches failures",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: exported adapter accepts the documented top-level kind/questions-map form and budgetMs",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/decision-calibration.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-11-N4",
+          "scope": "stale/calibration: single trial never gates and contaminated labels excluded",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "decision-calibration-metrics.test.mjs",
+              "name": "T09/CAP-11 calibration: a single trial never gates even under a permissive frozen policy, and outcome labeling rejects malformed labels/runs",
+              "status": "pass"
+            },
+            {
+              "file": "decision-calibration-metrics.test.mjs",
+              "name": "T09/CAP-11 calibration: raw/calibrated predictions are fitted only from fit split; uncalibrated or unfrozen policy never gates; explicit frozen policy can apply only calibrated output; model/question changes separate and invalidate old buckets",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/decision-calibration-metrics.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-11-N5",
+          "scope": "version/export: configurable endpoints, bounded cache and cost rows",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "decision-calibration.test.mjs",
+              "name": "T09/CAP-11: decision endpoint/model are configurable and replaceable, the layer can be disabled, unknown usage stays null, and cache size is bounded",
+              "status": "pass"
+            },
+            {
+              "file": "decision-inference-costs.test.mjs",
+              "name": "T09/T02 shared cost contract: deep rerank calls write mutually exclusive inference_costs rows with usage, and failures stay null-token rows",
+              "status": "pass"
+            },
+            {
+              "file": "decision-inference-costs.test.mjs",
+              "name": "T09/T02 shared cost contract: embedding calls write inference_costs with known usage and failure rows stay separate without double counting",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/decision-inference-costs.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-46-decision-calibration.md"
+      ]
+    },
+    {
+      "capability": "CAP-12",
+      "priority": "P0",
+      "title": "增长评测 + 自主性预算",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-12-N1",
+          "scope": "normal: seven arms, matched identity, frozen writes and growth gate",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N1: seven arms run through public MemoryService/apply seam with matched identity and no online write-back",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 growth gate on the T01 seven-arm baseline is an honest No-Go and reports all metrics/windows/controls",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 growth gate Go requires every hard condition; cost-only, missing windows, n=1 CI and any regression fail closed",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/learning-loop-eval.test.mjs",
+            "packages/memory/test/growth-gate.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-12-N2",
+          "scope": "isolation/scope: holdout, probes, frozen stores and source-scoped autonomy",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N2: holdout/probe isolation and frozen writes keep online memory untouched",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 autonomy budget writes source-scoped shared policy state, suspends on consecutive low windows and is audited",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 autonomyScale actually changes T06 automatic promotion quota and T12 prediction injection quota (0 / half)",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/growth-gate.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-12-N3",
+          "scope": "failure/ITT/n=1: missingness invalidation, sequential alpha, FDR and auto downgrade",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 4,
+          "matchedTests": [
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N3: ITT missing/timeout/rate-limit, clustered bootstrap, n=1 non-significance and pre-registered MDE/sequential alpha/FDR",
+              "status": "pass"
+            },
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N3: missingness over the pre-registered threshold invalidates the window without claiming significance",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 growth gate Go requires every hard condition; cost-only, missing windows, n=1 CI and any regression fail closed",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 global pause is the backstop for both T06 promotion and T12 prediction injection",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/growth-gate.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-12-N4",
+          "scope": "adversarial/stale: fixed probes, blinding, controls and autonomy formula",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N4: every metric is recomputable with denominator/window/min sample and adversarial boundaries fail closed",
+              "status": "pass"
+            },
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "fixed adversarial fixtures satisfy every R0 structural-default boundary",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 autonomyScale formula: frozen sliding window, dedupe, unknown not zero and freeze factors",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/learning-loop-eval.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-12-N5",
+          "scope": "version/export/cost: deterministic CLI, counterfactual persistence and global cost summary",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 4,
+          "matchedTests": [
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N5: CLI report is deterministic, repeatable, content-free and maps CAP-12 acceptance evidence",
+              "status": "pass"
+            },
+            {
+              "file": "learning-loop-eval.test.mjs",
+              "name": "AC-CAP-12-N5: offline counterfactual harness writes counterfactual_runs with resetOK/replayOK safety boundary",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 growth gate CLI is deterministic, repeatable, content-free and exits non-zero only with --require-go",
+              "status": "pass"
+            },
+            {
+              "file": "growth-gate.test.mjs",
+              "name": "T15 global inference_costs summary covers background purposes with unknown usage and mutually exclusive buckets",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/growth-gate.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-38-r0-baseline.md",
+        "docs/implementation/ticket-52-growth-autonomy.md",
+        "docs/implementation/ticket-52-growth-autonomy-report.json",
+        "docs/implementation/ticket-52-capability-matrix.json",
+        "docs/implementation/ticket-43-promotion-policy.md",
+        "docs/implementation/ticket-49-world-model.md"
+      ]
+    },
+    {
+      "capability": "CAP-13",
+      "priority": "P0",
+      "title": "五视图 UX + 控制面",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 6,
+      "acsTotal": 6,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-13-N1",
+          "scope": "normal: whitelisted learning feed, detail, receipt and two-click actions",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 5,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1: learning feed exposes only whitelisted persistent MemoryRecord changes and hides candidate noise",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N6: memory detail is generated from decision history with refs and versions, and receipt reads are scope-checked",
+              "status": "pass"
+            },
+            {
+              "file": "views-control-client.test.mjs",
+              "name": "five views render real record/API mappings, keep feed whitelist-only and hide approval noise",
+              "status": "pass"
+            },
+            {
+              "file": "views-control-client.test.mjs",
+              "name": "from feed and recall receipt a user opens checkable detail in two interactions, then corrects/forgets/pauses with real control calls",
+              "status": "pass"
+            },
+            {
+              "file": "views-control-client.test.mjs",
+              "name": "control plane exposes neverAsk, scoped pause/resume, export, rollback audit and a separate aggregated quality view",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-13-N2",
+          "scope": "scope/permission: owner control and agent denial",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N2/N3: owner controls pause scopes and neverAsk with TTL, persistence, resume and audit; agents are denied",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N2/N3: scoped pauses actually stop recall search, automatic learning transitions and prediction injection",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-13-N3",
+          "scope": "failure/TTL: pauses stop learning/recall/prediction and resume",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N2/N3: owner controls pause scopes and neverAsk with TTL, persistence, resume and audit; agents are denied",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N3/N4 + AC-CAP-14-N6: quality ops aggregate mechanism drops without pending-approval noise; expired and negative records stay visible in detail",
+              "status": "pass"
+            },
+            {
+              "file": "views-control-client.test.mjs",
+              "name": "control plane exposes neverAsk, scoped pause/resume, export, rollback audit and a separate aggregated quality view",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-13-N4",
+          "scope": "stale/delete: quality ops, expired detail and conflicts stay visible",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N6 + AC-CAP-14-N6: correction, rollback, delete and export link the control plane to real records and never leak content",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N3/N4 + AC-CAP-14-N6: quality ops aggregate mechanism drops without pending-approval noise; expired and negative records stay visible in detail",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N4: conflicts, negative outcomes and use/credit methods stay visible in detail; conflict changes are feed events",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-13-N5",
+          "scope": "version/export: detail history and control audit",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N4: conflicts, negative outcomes and use/credit methods stay visible in detail; conflict changes are feed events",
+              "status": "pass"
+            },
+            {
+              "file": "views-control-client.test.mjs",
+              "name": "five views render real record/API mappings, keep feed whitelist-only and hide approval noise",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control-client.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-13-N6",
+          "scope": "UX: required card fields, explanation refs/versions and no approval noise",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N6: memory detail is generated from decision history with refs and versions, and receipt reads are scope-checked",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N6 + AC-CAP-14-N6: correction, rollback, delete and export link the control plane to real records and never leak content",
+              "status": "pass"
+            },
+            {
+              "file": "views-control-client.test.mjs",
+              "name": "five views render real record/API mappings, keep feed whitelist-only and hide approval noise",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control-client.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-51-views-control.md"
+      ]
+    },
+    {
+      "capability": "CAP-14",
+      "priority": "P0",
+      "title": "隐私/删除/保留/导出",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 6,
+      "acsTotal": 6,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-14-N1",
+          "scope": "normal: secret/PII block/redact with contentless audit",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 secret+PII: default block rejects with a scoped contentless audit; redact mode stores tokens in observations, pages and world-model rows and never the raw secret",
+              "status": "pass"
+            },
+            {
+              "file": "memory-records.test.mjs",
+              "name": "secret and PII; policies block or redact with contentless scoped audit",
+              "status": "pass"
+            },
+            {
+              "file": "memory-records.test.mjs",
+              "name": "apply host config exposes contentPolicy redaction through ctx.copilotMemory",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/compliance-t17.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-14-N2",
+          "scope": "scope/permission: scoped privacy audit and invisible proposals",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 secret+PII: default block rejects with a scoped contentless audit; redact mode stores tokens in observations, pages and world-model rows and never the raw secret",
+              "status": "pass"
+            },
+            {
+              "file": "correct-forget.test.mjs",
+              "name": "correction proposals, forget requests and cascade audits are invisible to a caller outside their scope",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/compliance-t17.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-14-N3",
+          "scope": "failure/degrade: migration failure rolls back; retention sweep is deterministic",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 2,
+          "matchedTests": [
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 v9->v10 migrates every new table/index and compliance column in one atomic step, preserves v9 data, and fails closed on rollback",
+              "status": "pass"
+            },
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 retention matrix: every v10 table declares sensitivity+retention; expiry clears derived content and marks observations/pages stale; TTL never outlives source evidence",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/compliance-t17.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-14-N4",
+          "scope": "stale/delete: per-table retention and cascade to derived state",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 retention matrix: every v10 table declares sensitivity+retention; expiry clears derived content and marks observations/pages stale; TTL never outlives source evidence",
+              "status": "pass"
+            },
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 forget(memoryId) cascades world predictions/rules and derived stale state, then refreshes calibration and meta",
+              "status": "pass"
+            },
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 delete task/session clears world predictions and refreshed derived state, leaving only numeric cascade audit",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/compliance-t17.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-14-N5",
+          "scope": "version/export: export v2 whitelist, import and atomic v9->v10",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 export v2 whitelist keeps provenance/version, excludes derived content, round-trips and rejects old/malformed/derived imports",
+              "status": "pass"
+            },
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 v9->v10 migrates every new table/index and compliance column in one atomic step, preserves v9 data, and fails closed on rollback",
+              "status": "pass"
+            },
+            {
+              "file": "retention-deletion-export.test.mjs",
+              "name": "export/import roundtrip preserves schema version, evidence references and revision relationships; invalid imports are rejected without partial writes",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/compliance-t17.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-14-N6",
+          "scope": "privacy UI assertion: quality ops aggregates and views leak nothing",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 3,
+          "matchedTests": [
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N1/N6 + AC-CAP-14-N6: correction, rollback, delete and export link the control plane to real records and never leak content",
+              "status": "pass"
+            },
+            {
+              "file": "views-control.test.mjs",
+              "name": "AC-CAP-13-N3/N4 + AC-CAP-14-N6: quality ops aggregate mechanism drops without pending-approval noise; expired and negative records stay visible in detail",
+              "status": "pass"
+            },
+            {
+              "file": "compliance-t17.test.mjs",
+              "name": "T17/CAP-14 secret+PII: default block rejects with a scoped contentless audit; redact mode stores tokens in observations, pages and world-model rows and never the raw secret",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/views-control.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "docs/implementation/ticket-54-compliance.md",
+        "docs/implementation/ticket-51-views-control.md"
+      ]
+    },
+    {
+      "capability": "CAP-15",
+      "priority": "P1",
+      "title": "团队共享 ACL",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-15-N1",
+          "scope": "normal: owner creates MemorySpace and grants user/agent/role members; members read with actor/space attribution and search intersects active membership",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N1 owner creates a team space, grants writer/reader/agent/role members, and member reads/search intersect membership",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-15-N2",
+          "scope": "permission: non-owner share/revoke, reader write, non-member read/search, cross-space search and leak through ordinary scope reads are rejected",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N2 unauthorized read/write/share/cross-space search are rejected and team records never leak through ordinary scope reads",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-15-N3",
+          "scope": "failure/revocation: unknown principals are rejected, revocation takes effect immediately and regrant is audited",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N3 revocation takes effect immediately, unknown principals are rejected, and regrant is audited",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-15-N4",
+          "scope": "delete/retention: space record deletion cascades with content-free audit, retention expires content but keeps membership/audit history",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N4 deleting a space record cascades it with audit and respects retention without removing membership history",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-15-N5",
+          "scope": "version/export: cross-space copy creates a new logical record with originRef; records/spaces/members/audit round-trip export/import (v10 stays 10)",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N5 cross-space copy creates a new logical record with originRef and the copy round-trips export/import",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "packages/memory/test/team-acl.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ]
+    },
+    {
+      "capability": "CAP-16",
+      "priority": "P1",
+      "title": "多模态 MediaRef",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-16-N1",
+          "scope": "normal: MediaRef is evidence metadata linked through Memory Envelope blocks and shared across evidence/envelope/record/media search",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N1 MediaRef is evidence linked through a Memory Envelope block and shared across evidence/envelope/record/media search",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-16-N2",
+          "scope": "permission: MediaRef inherits source evidence scope; team members only gain access through a shared record and lose it on revocation",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N2 MediaRef permission inherits the source evidence and is visible to team members only after a record is shared",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-16-N3",
+          "scope": "failure: invalid kind/hash/mime/language/timeRange/data-URI/unknown binary-bearing fields are rejected fail-closed",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N3 invalid MediaRef metadata is rejected fail-closed and no binary-bearing fields are accepted",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-16-N4",
+          "scope": "delete: forgetting a record or its envelope clears only MediaRef rows/indexes; the original media file and bytes remain untouched",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N4 forgetting memory or its envelope clears only MediaRef rows/indexes and never deletes the original media file",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-16-N5",
+          "scope": "version/export: large binary stays out of SQLite; OCR/ASR derived text preserves language and proper nouns; MediaRef metadata round-trips export/import",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N5 large binary stays out of SQLite, OCR/ASR derived text keeps language and proper nouns, and MediaRef metadata round-trips export/import",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "packages/memory/test/media-ref.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ]
+    },
+    {
+      "capability": "CAP-17",
+      "priority": "P1",
+      "title": "可携带/运维",
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
+      "acsTotal": 5,
+      "failedAcs": [],
+      "acs": [
+        {
+          "id": "AC-CAP-17-N1",
+          "scope": "normal: pages Markdown export is derived, cited, versioned and caller-scoped",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N1 pages Markdown export is derived, cited, versioned and caller-scoped",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-17-N2",
+          "scope": "permission/content: content-free metrics, webhook payload whitelist and read-only caller-scoped Viewer never leak claims/excerpts/pages",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N2 metrics, webhooks and Viewer expose content-free ops data and Viewer is read-only caller-scoped",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-17-N3",
+          "scope": "failure/degrade: webhook delivery without a sink or with a throwing/non-2xx sink is reported explicitly and stays queued/failed, never delivered",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N3 webhook delivery degrades explicitly without a sink and records failed attempts without losing the queue",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-17-N4",
+          "scope": "stale/retention/metrics: inference unknown usage stays null, failures counted, retention keeps metrics content-free",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N4 metrics reflect inference failures/unknown usage, retention/deletion, and never substitute zero for unknown token totals",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        },
+        {
+          "id": "AC-CAP-17-N5",
+          "scope": "version/export/CLI: metrics/viewer/pages/webhooks work as a CLI subprocess and webhook subscriptions round-trip export/import",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N5 CLI metrics/viewer/pages/webhooks contract works as a subprocess, is content-safe, and webhook subscriptions round-trip export/import",
+              "status": "pass"
+            }
+          ],
+          "missingRefs": [],
+          "failedTests": [],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
+        }
+      ],
+      "evidence": [
+        "packages/memory/test/ops-portability.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ]
+    }
+  ],
+  "summary": {
+    "capabilitiesTotal": 17,
+    "verifiedCount": 17,
+    "notVerifiedCount": 0,
+    "p0Total": 14,
+    "p0Verified": 14,
+    "p1Total": 3,
+    "p1Verified": 3,
+    "acsTotal": 87,
+    "acsPassed": 87,
+    "verifiedCapabilities": [
+      "CAP-01",
+      "CAP-02",
+      "CAP-03",
+      "CAP-04",
+      "CAP-05",
+      "CAP-06",
+      "CAP-07",
+      "CAP-08",
+      "CAP-09",
+      "CAP-10",
+      "CAP-11",
+      "CAP-12",
+      "CAP-13",
+      "CAP-14",
+      "CAP-15",
+      "CAP-16",
+      "CAP-17"
+    ],
+    "notVerifiedCapabilities": []
+  },
+  "verifiedCapabilities": [
+    "CAP-01",
+    "CAP-02",
+    "CAP-03",
+    "CAP-04",
+    "CAP-05",
+    "CAP-06",
+    "CAP-07",
+    "CAP-08",
+    "CAP-09",
+    "CAP-10",
+    "CAP-11",
+    "CAP-12",
+    "CAP-13",
+    "CAP-14",
+    "CAP-15",
+    "CAP-16",
+    "CAP-17"
+  ],
+  "notVerifiedCapabilities": [],
+  "overallClaim": "verified",
+  "parityClaim": "parity",
+  "claimRule": "A CAP is verified only when every AC has a matched passing test-run result and existing evidence; unverified CAPs are never marked verified or parity."
+}

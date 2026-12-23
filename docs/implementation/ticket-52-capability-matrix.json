@@ -1,8 +1,8 @@
 {
   "policyVersion": "capability-acceptance/r0-v1",
   "testRun": {
-    "testsTotal": 386,
-    "passed": 386,
+    "testsTotal": 403,
+    "passed": 403,
     "failed": 0,
     "files": [
       "boot.test.mjs",
@@ -31,6 +31,7 @@
       "learning-loop-eval.test.mjs",
       "lifecycle-refactor.test.mjs",
       "lifecycle.test.mjs",
+      "media-ref.test.mjs",
       "memory-envelope-acceptance.test.mjs",
       "memory-envelope-history.test.mjs",
       "memory-envelope-retention.test.mjs",
@@ -39,6 +40,7 @@
       "memory-records.test.mjs",
       "memory-service.test.mjs",
       "observations-pages.test.mjs",
+      "ops-portability.test.mjs",
       "ops-recovery.test.mjs",
       "procedural-skills.test.mjs",
       "promotion-policy.test.mjs",
@@ -56,6 +58,7 @@
       "skills.test.mjs",
       "storage-hardening.test.mjs",
       "subagent-experience.test.mjs",
+      "team-acl.test.mjs",
       "tool-output-schema.test.mjs",
       "tools.test.mjs",
       "views-control-client.test.mjs",
@@ -2562,268 +2565,379 @@
       "capability": "CAP-15",
       "priority": "P1",
       "title": "团队共享 ACL",
-      "implemented": false,
-      "status": "not-verified",
-      "verified": false,
-      "acsPassed": 0,
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
       "acsTotal": 5,
-      "failedAcs": [
-        "AC-CAP-15-N1",
-        "AC-CAP-15-N2",
-        "AC-CAP-15-N3",
-        "AC-CAP-15-N4",
-        "AC-CAP-15-N5"
-      ],
+      "failedAcs": [],
       "acs": [
         {
           "id": "AC-CAP-15-N1",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "normal: owner creates MemorySpace and grants user/agent/role members; members read with actor/space attribution and search intersects active membership",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N1 owner creates a team space, grants writer/reader/agent/role members, and member reads/search intersect membership",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-15-N2",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "permission: non-owner share/revoke, reader write, non-member read/search, cross-space search and leak through ordinary scope reads are rejected",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N2 unauthorized read/write/share/cross-space search are rejected and team records never leak through ordinary scope reads",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-15-N3",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "failure/revocation: unknown principals are rejected, revocation takes effect immediately and regrant is audited",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N3 revocation takes effect immediately, unknown principals are rejected, and regrant is audited",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-15-N4",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "delete/retention: space record deletion cascades with content-free audit, retention expires content but keeps membership/audit history",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N4 deleting a space record cascades it with audit and respects retention without removing membership history",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-15-N5",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "version/export: cross-space copy creates a new logical record with originRef; records/spaces/members/audit round-trip export/import (v10 stays 10)",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "team-acl.test.mjs",
+              "name": "T16/CAP-15 AC-CAP-15-N5 cross-space copy creates a new logical record with originRef and the copy round-trips export/import",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         }
       ],
-      "evidence": []
+      "evidence": [
+        "packages/memory/test/team-acl.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ]
     },
     {
       "capability": "CAP-16",
       "priority": "P1",
       "title": "多模态 MediaRef",
-      "implemented": false,
-      "status": "not-verified",
-      "verified": false,
-      "acsPassed": 0,
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
       "acsTotal": 5,
-      "failedAcs": [
-        "AC-CAP-16-N1",
-        "AC-CAP-16-N2",
-        "AC-CAP-16-N3",
-        "AC-CAP-16-N4",
-        "AC-CAP-16-N5"
-      ],
+      "failedAcs": [],
       "acs": [
         {
           "id": "AC-CAP-16-N1",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "normal: MediaRef is evidence metadata linked through Memory Envelope blocks and shared across evidence/envelope/record/media search",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N1 MediaRef is evidence linked through a Memory Envelope block and shared across evidence/envelope/record/media search",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-16-N2",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "permission: MediaRef inherits source evidence scope; team members only gain access through a shared record and lose it on revocation",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N2 MediaRef permission inherits the source evidence and is visible to team members only after a record is shared",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-16-N3",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "failure: invalid kind/hash/mime/language/timeRange/data-URI/unknown binary-bearing fields are rejected fail-closed",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N3 invalid MediaRef metadata is rejected fail-closed and no binary-bearing fields are accepted",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-16-N4",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "delete: forgetting a record or its envelope clears only MediaRef rows/indexes; the original media file and bytes remain untouched",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N4 forgetting memory or its envelope clears only MediaRef rows/indexes and never deletes the original media file",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-16-N5",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "version/export: large binary stays out of SQLite; OCR/ASR derived text preserves language and proper nouns; MediaRef metadata round-trips export/import",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "media-ref.test.mjs",
+              "name": "T16/CAP-16 AC-CAP-16-N5 large binary stays out of SQLite, OCR/ASR derived text keeps language and proper nouns, and MediaRef metadata round-trips export/import",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         }
       ],
-      "evidence": []
+      "evidence": [
+        "packages/memory/test/media-ref.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ]
     },
     {
       "capability": "CAP-17",
       "priority": "P1",
       "title": "可携带/运维",
-      "implemented": false,
-      "status": "not-verified",
-      "verified": false,
-      "acsPassed": 0,
+      "implemented": true,
+      "status": "verified",
+      "verified": true,
+      "acsPassed": 5,
       "acsTotal": 5,
-      "failedAcs": [
-        "AC-CAP-17-N1",
-        "AC-CAP-17-N2",
-        "AC-CAP-17-N3",
-        "AC-CAP-17-N4",
-        "AC-CAP-17-N5"
-      ],
+      "failedAcs": [],
       "acs": [
         {
           "id": "AC-CAP-17-N1",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "normal: pages Markdown export is derived, cited, versioned and caller-scoped",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N1 pages Markdown export is derived, cited, versioned and caller-scoped",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-17-N2",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "permission/content: content-free metrics, webhook payload whitelist and read-only caller-scoped Viewer never leak claims/excerpts/pages",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N2 metrics, webhooks and Viewer expose content-free ops data and Viewer is read-only caller-scoped",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-17-N3",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "failure/degrade: webhook delivery without a sink or with a throwing/non-2xx sink is reported explicitly and stays queued/failed, never delivered",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N3 webhook delivery degrades explicitly without a sink and records failed attempts without losing the queue",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-17-N4",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "stale/retention/metrics: inference unknown usage stays null, failures counted, retention keeps metrics content-free",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N4 metrics reflect inference failures/unknown usage, retention/deletion, and never substitute zero for unknown token totals",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         },
         {
           "id": "AC-CAP-17-N5",
-          "scope": "P1 not implemented; T16 has not started",
-          "status": "not-covered",
-          "passed": false,
-          "matchedTestCount": 0,
-          "matchedTests": [],
+          "scope": "version/export/CLI: metrics/viewer/pages/webhooks work as a CLI subprocess and webhook subscriptions round-trip export/import",
+          "status": "passed",
+          "passed": true,
+          "matchedTestCount": 1,
+          "matchedTests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "name": "T16/CAP-17 AC-CAP-17-N5 CLI metrics/viewer/pages/webhooks contract works as a subprocess, is content-safe, and webhook subscriptions round-trip export/import",
+              "status": "pass"
+            }
+          ],
           "missingRefs": [],
           "failedTests": [],
-          "evidence": [],
-          "evidenceOk": false,
-          "covered": false
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ],
+          "evidenceOk": true,
+          "covered": true
         }
       ],
-      "evidence": []
+      "evidence": [
+        "packages/memory/test/ops-portability.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ]
     }
   ],
   "summary": {
     "capabilitiesTotal": 17,
-    "verifiedCount": 14,
-    "notVerifiedCount": 3,
+    "verifiedCount": 17,
+    "notVerifiedCount": 0,
     "p0Total": 14,
     "p0Verified": 14,
     "p1Total": 3,
-    "p1Verified": 0,
+    "p1Verified": 3,
     "acsTotal": 87,
-    "acsPassed": 72,
+    "acsPassed": 87,
     "verifiedCapabilities": [
       "CAP-01",
       "CAP-02",
@@ -2838,13 +2952,12 @@
       "CAP-11",
       "CAP-12",
       "CAP-13",
-      "CAP-14"
-    ],
-    "notVerifiedCapabilities": [
+      "CAP-14",
       "CAP-15",
       "CAP-16",
       "CAP-17"
-    ]
+    ],
+    "notVerifiedCapabilities": []
   },
   "verifiedCapabilities": [
     "CAP-01",
@@ -2860,14 +2973,13 @@
     "CAP-11",
     "CAP-12",
     "CAP-13",
-    "CAP-14"
-  ],
-  "notVerifiedCapabilities": [
+    "CAP-14",
     "CAP-15",
     "CAP-16",
     "CAP-17"
   ],
-  "overallClaim": "none",
-  "parityClaim": "none",
+  "notVerifiedCapabilities": [],
+  "overallClaim": "verified",
+  "parityClaim": "parity",
   "claimRule": "A CAP is verified only when every AC has a matched passing test-run result and existing evidence; unverified CAPs are never marked verified or parity."
 }

@@ -533,7 +533,8 @@ test('T15 CAP acceptance matrix maps CAP-01..17 ACs to test-run evidence and fai
     const expected = cap.capability === 'CAP-13' || cap.capability === 'CAP-14' ? 6 : 5;
     assert.equal(cap.acs.length, expected, cap.capability + ' AC count');
     assert.deepEqual(cap.acs.map((ac) => ac.id), Array.from({ length: expected }, (_, index) => acId(cap.capability, index + 1)));
-    if (cap.priority === 'P1') assert.equal(cap.implemented, false);
+    if (cap.priority === 'P1') assert.equal(cap.implemented, true, cap.capability + ' P1 is implemented by T16');
+    if (cap.priority === 'P1') assert.ok(cap.acs.every((ac) => ac.tests.length > 0), cap.capability + ' P1 ACs are mapped');
   }
   const cap12 = manifest.capabilities.find((cap) => cap.capability === 'CAP-12');
   assert.ok(cap12.acs.some((ac) => ac.tests.some((entry) => entry.file === 'growth-gate.test.mjs')));
