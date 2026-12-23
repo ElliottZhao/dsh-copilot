@@ -222,3 +222,4 @@ flowchart TD
 - [multimodal-av-understanding-frontier.md](multimodal-av-understanding-frontier.md)：前序音视频理解前沿与总体架构研究。
 - [media-adaptive-frame-sampling-plan.md](../design/media-adaptive-frame-sampling-plan.md)：视觉采样工程方案（场景变化密度、自适应帧率与变化 ROI 增量观察；含评测与分阶段门槛）。
 - [audio-processing-efficiency-frontier.md](audio-processing-efficiency-frontier.md)：音频领域的对应研究、行业设计与突破点（VAD/novelty、Whisper 效率、token 剪枝、音频指纹等）。
+- [media-reconnaissance-digest.md](../design/media-reconnaissance-digest.md)：默认媒体侦察（reconnaissance）设计补丁：无问题也先基于真实音画采样给出大意与关注点。
