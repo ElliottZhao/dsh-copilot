@@ -1,5 +1,6 @@
 //! Maintenance use cases: index rebuild/verify, WAL checkpoint, optional VACUUM and status.
 use crate::error::{self};
+use crate::retrieval;
 use crate::retention;
 use crate::runtime::{CallRuntime, JobControl};
 use crate::timeutil;
@@ -56,21 +57,32 @@ fn rebuild_index(conn: &mut Connection, now: &str, control: &JobControl) -> Resu
     control.checkpoint()?;
     tx.execute("DELETE FROM memory_maintenance_index", []).map_err(|err| write_failure(&err))?;
     let expected = tx.execute("INSERT INTO memory_maintenance_index(commitment_id, content_hash, indexed_at) SELECT id, content_hash, ?1 FROM commitments ORDER BY id ASC", [now]).map_err(|err| write_failure(&err))? as u64;
+    // Rebuild the authoritative-derived FTS5/graph indexes in the same short write transaction.
+    retrieval::rebuild_derived(&tx)?;
     control.checkpoint()?;
     tx.commit().map_err(|err| write_failure(&err))?;
-    let indexed = count_index(conn)?;
+    let indexed = count_index(conn)?.min(count_fts(conn)?);
     Ok(MemoryIndexReport { ok: indexed == expected, expected, indexed, missing: expected.saturating_sub(indexed), repaired: true })
 }
 
-fn verify_index(conn: &Connection, control: &JobControl) -> Result<MemoryIndexReport, DomainErrorInfo> {
+pub(crate) fn verify_index(conn: &Connection, control: &JobControl) -> Result<MemoryIndexReport, DomainErrorInfo> {
     control.checkpoint()?;
-    let expected: u64 = conn.query_row("SELECT COUNT(*) FROM commitments", [], |row| row.get::<_, i64>(0)).map_err(|err| read_failure(&err))?.max(0) as u64;
-    let indexed = count_index(conn)?;
-    Ok(MemoryIndexReport { ok: indexed == expected, expected, indexed, missing: expected.saturating_sub(indexed), repaired: false })
+    let detailed = retrieval::verify_derived(conn)?;
+    let expected = detailed.expected;
+    let maintenance = count_index(conn)?;
+    let indexed = detailed.indexed.min(maintenance);
+    let ok = detailed.ok && maintenance == expected && detailed.indexed == expected;
+    Ok(MemoryIndexReport { ok, expected, indexed, missing: expected.saturating_sub(indexed), repaired: false })
 }
 
 fn count_index(conn: &Connection) -> Result<u64, DomainErrorInfo> {
     conn.query_row("SELECT COUNT(*) FROM memory_maintenance_index i JOIN commitments c ON c.id = i.commitment_id AND c.content_hash = i.content_hash", [], |row| row.get::<_, i64>(0))
+        .map(|value| value.max(0) as u64)
+        .map_err(|err| read_failure(&err))
+}
+
+fn count_fts(conn: &Connection) -> Result<u64, DomainErrorInfo> {
+    conn.query_row("SELECT COUNT(*) FROM commitment_fts", [], |row| row.get::<_, i64>(0))
         .map(|value| value.max(0) as u64)
         .map_err(|err| read_failure(&err))
 }

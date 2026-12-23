@@ -29,12 +29,12 @@ fn actor() -> Actor {
     }
 }
 fn ctx(request_id: &str) -> CallCtx { CallCtx { actor: actor(), purpose: CallPurpose::Tool, request_id: request_id.to_string(), deadline: None, signal: None } }
-fn runtime(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.to_string()), ids: Some(ids.iter().map(|id| id.to_string()).collect()) } }
+fn runtime(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.to_string()), ids: Some(ids.iter().map(|id| id.to_string()).collect()), ..Default::default() } }
 fn envelope(source_id: &str, content: &str, recorded: &str) -> MemoryIngestRequest {
     MemoryIngestRequest::Envelope { envelope: MemoryEnvelopeInput {
         source_kind: "session_log".to_string(), source_id: source_id.to_string(),
         source_locator: format!("session://sess-alpha/events/{source_id}"), source_hash: None,
-        recorded_at: Some(recorded.to_string()), occurred_at: Some(recorded.to_string()), sensitivity: None,
+        recorded_at: Some(recorded.to_string()), occurred_at: Some(recorded.to_string()), sensitivity: None, source_trust: None,
         scope: Some(project()), blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: content.to_string(), locator: Some("message:1".to_string()), occurred_at: None }],
     } }
 }
@@ -54,7 +54,7 @@ async fn govern_state_machine_correction_history_and_scope_checks() {
     let t0 = "2026-12-23T10:00:00.000Z";
     let ingested = engine.ingest(envelope("s1", "The project uses Rust cores.", t0), ctx("i1"), runtime(t0, &["env_1", "ev_1"])).await.unwrap();
     assert_eq!(ingested.evidence_ids, vec!["ev_1".to_string()]);
-    let remembered = engine.remember(candidate("The project uses Rust cores.", "ev_1"), ctx("r1"), runtime("2026-12-23T10:01:00.000Z", &["rec_1"])).await.unwrap();
+    let remembered = engine.remember(candidate("The project uses Rust cores.", "ev_1"), ctx("r1"), runtime("2026-12-23T10:01:00.000Z", &["ev_auto_1", "rec_1"])).await.unwrap();
     let id = remembered.record.unwrap().id;
     assert_eq!(id, "rec_1");
 
@@ -64,29 +64,27 @@ async fn govern_state_machine_correction_history_and_scope_checks() {
     let listed = engine.govern(MemoryGovernRequest::Review { scopes: None, statuses: Some(vec![MemoryStatus::Candidate]), limit: Some(10) }, ctx("g2"), runtime("2026-12-23T10:02:00.000Z", &[])).await.unwrap();
     assert!(listed.records.as_ref().unwrap().iter().any(|record| record.id == id));
 
-    let confirmed = engine.govern(MemoryGovernRequest::Confirm { id: id.clone(), reason: "verified by user".to_string() }, ctx("g3"), runtime("2026-12-23T10:03:00.000Z", &[])).await.unwrap();
+    let confirmed = engine.govern(MemoryGovernRequest::Confirm { id: id.clone(), reason: "verified by user".to_string(), expected_rev: None }, ctx("g3"), runtime("2026-12-23T10:03:00.000Z", &[])).await.unwrap();
     assert!(confirmed.ok);
     let active = confirmed.record.unwrap();
     assert_eq!(active.status, MemoryStatus::Active);
     assert!(active.actionable && active.flags.user_confirmed && !active.flags.candidate);
-    let again = engine.govern(MemoryGovernRequest::Confirm { id: id.clone(), reason: "again".to_string() }, ctx("g3b"), runtime("2026-12-23T10:03:10.000Z", &[])).await.unwrap();
+    let again = engine.govern(MemoryGovernRequest::Confirm { id: id.clone(), reason: "again".to_string(), expected_rev: None }, ctx("g3b"), runtime("2026-12-23T10:03:10.000Z", &[])).await.unwrap();
     assert!(again.ok && again.record.unwrap().status == MemoryStatus::Active);
-    let rejected = engine.govern(MemoryGovernRequest::Reject { id: id.clone(), reason: "late reject".to_string() }, ctx("g4"), runtime("2026-12-23T10:04:00.000Z", &[])).await.unwrap();
-    assert!(!rejected.ok);
-    assert_eq!(rejected.code, Some(DomainErrorCode::MemoryInvalidTransition));
+    let rejected = engine.govern(MemoryGovernRequest::Reject { id: id.clone(), reason: "late reject".to_string(), expected_rev: None }, ctx("g4"), runtime("2026-12-23T10:04:00.000Z", &[])).await.unwrap_err();
+    assert_eq!(rejected.code, DomainErrorCode::MemoryInvalidTransition);
 
-    let retracted = engine.govern(MemoryGovernRequest::Retract { id: id.clone(), reason: "wrong".to_string() }, ctx("g5"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
+    let retracted = engine.govern(MemoryGovernRequest::Retract { id: id.clone(), reason: "wrong".to_string(), expected_rev: None }, ctx("g5"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
     assert_eq!(retracted.record.unwrap().status, MemoryStatus::Retracted);
-    let archived = engine.govern(MemoryGovernRequest::Archive { id: id.clone(), reason: "old".to_string() }, ctx("g6"), runtime("2026-12-23T10:06:00.000Z", &[])).await.unwrap();
+    let archived = engine.govern(MemoryGovernRequest::Archive { id: id.clone(), reason: "old".to_string(), expected_rev: None }, ctx("g6"), runtime("2026-12-23T10:06:00.000Z", &[])).await.unwrap();
     assert_eq!(archived.record.unwrap().status, MemoryStatus::Archived);
-    let archived_again = engine.govern(MemoryGovernRequest::Archive { id: id.clone(), reason: "old".to_string() }, ctx("g6b"), runtime("2026-12-23T10:06:10.000Z", &[])).await.unwrap();
+    let archived_again = engine.govern(MemoryGovernRequest::Archive { id: id.clone(), reason: "old".to_string(), expected_rev: None }, ctx("g6b"), runtime("2026-12-23T10:06:10.000Z", &[])).await.unwrap();
     assert!(archived_again.ok);
-    let correct_archived = engine.govern(MemoryGovernRequest::Correct { id: id.clone(), content: "should fail".to_string(), reason: "late".to_string() }, ctx("g6c"), runtime("2026-12-23T10:06:20.000Z", &["ev_x", "rec_x"])).await.unwrap();
-    assert!(!correct_archived.ok);
-    assert_eq!(correct_archived.code, Some(DomainErrorCode::MemoryInvalidTransition));
+    let correct_archived = engine.govern(MemoryGovernRequest::Correct { id: id.clone(), content: "should fail".to_string(), reason: "late".to_string(), expected_rev: None }, ctx("g6c"), runtime("2026-12-23T10:06:20.000Z", &["ev_x", "rec_x"])).await.unwrap_err();
+    assert_eq!(correct_archived.code, DomainErrorCode::MemoryInvalidTransition);
 
-    let second = engine.remember(candidate("The project uses TypeScript cores.", "ev_1"), ctx("r2"), runtime("2026-12-23T10:07:00.000Z", &["rec_2"])).await.unwrap().record.unwrap();
-    let corrected = engine.govern(MemoryGovernRequest::Correct { id: second.id.clone(), content: "The project uses Rust and TypeScript adapters.".to_string(), reason: "user fixed it".to_string() }, ctx("g7"), runtime("2026-12-23T10:08:00.000Z", &["ev_corr", "rec_corr"])).await.unwrap();
+    let second = engine.remember(candidate("The project uses TypeScript cores.", "ev_1"), ctx("r2"), runtime("2026-12-23T10:07:00.000Z", &["ev_auto_2", "rec_2"])).await.unwrap().record.unwrap();
+    let corrected = engine.govern(MemoryGovernRequest::Correct { id: second.id.clone(), content: "The project uses Rust and TypeScript adapters.".to_string(), reason: "user fixed it".to_string(), expected_rev: None }, ctx("g7"), runtime("2026-12-23T10:08:00.000Z", &["ev_corr", "rec_corr"])).await.unwrap();
     assert!(corrected.ok, "correction must succeed: {corrected:?}");
     let new_record = corrected.record.unwrap();
     assert_eq!(new_record.id, "rec_corr");
@@ -97,18 +95,16 @@ async fn govern_state_machine_correction_history_and_scope_checks() {
     assert!(new_record.evidence_ids.contains(&"ev_1".to_string()));
     let old = engine.govern(MemoryGovernRequest::Get { id: second.id.clone() }, ctx("g7b"), runtime("2026-12-23T10:08:10.000Z", &[])).await.unwrap();
     assert_eq!(old.record.unwrap().status, MemoryStatus::Superseded);
-    let same = engine.govern(MemoryGovernRequest::Correct { id: new_record.id.clone(), content: new_record.content.clone(), reason: "noop".to_string() }, ctx("g7c"), runtime("2026-12-23T10:08:20.000Z", &["ev_x", "rec_x"])).await.unwrap();
-    assert!(!same.ok);
-    assert_eq!(same.code, Some(DomainErrorCode::MemoryInvalidInput));
-    let secret = engine.remember(candidate("The project uses a safe process.", "ev_1"), ctx("r3"), runtime("2026-12-23T10:09:00.000Z", &["rec_3"])).await.unwrap().record.unwrap();
-    let blocked = engine.govern(MemoryGovernRequest::Correct { id: secret.id.clone(), content: "password: sk-abcdefghijklmnop123456".to_string(), reason: "bad".to_string() }, ctx("g8"), runtime("2026-12-23T10:10:00.000Z", &["ev_x", "rec_x"])).await.unwrap();
-    assert!(!blocked.ok);
-    assert_eq!(blocked.code, Some(DomainErrorCode::MemoryContentBlocked));
+    let same = engine.govern(MemoryGovernRequest::Correct { id: new_record.id.clone(), content: new_record.content.clone(), reason: "noop".to_string(), expected_rev: None }, ctx("g7c"), runtime("2026-12-23T10:08:20.000Z", &["ev_x", "rec_x"])).await.unwrap_err();
+    assert_eq!(same.code, DomainErrorCode::MemoryInvalidInput);
+    let secret = engine.remember(candidate("The project uses a safe process.", "ev_1"), ctx("r3"), runtime("2026-12-23T10:09:00.000Z", &["ev_auto_3", "rec_3"])).await.unwrap().record.unwrap();
+    let blocked = engine.govern(MemoryGovernRequest::Correct { id: secret.id.clone(), content: "password: sk-abcdefghijklmnop123456".to_string(), reason: "bad".to_string(), expected_rev: None }, ctx("g8"), runtime("2026-12-23T10:10:00.000Z", &["ev_x", "rec_x"])).await.unwrap_err();
+    assert_eq!(blocked.code, DomainErrorCode::MemoryContentBlocked);
 
     let mut foreign_ctx = ctx("g9");
     foreign_ctx.actor.scopes = vec![ScopeRef { kind: ScopeKind::Project, id: "proj-other".to_string() }];
     let denied = engine.govern(MemoryGovernRequest::Get { id }, foreign_ctx, runtime("2026-12-23T10:11:00.000Z", &[])).await;
-    assert_eq!(denied.unwrap_err().code, DomainErrorCode::Forbidden);
+    assert_eq!(denied.unwrap_err().code, DomainErrorCode::MemoryNotFound);
 
     engine.close().await.unwrap();
     let conn = rusqlite::Connection::open(&path).unwrap();
@@ -128,12 +124,12 @@ async fn forget_hard_deletes_cascade_keeps_shared_evidence_and_audits_without_co
     let t0 = "2026-12-23T10:00:00.000Z";
     let out = engine.ingest(envelope("s1", "Private fact one about the user.", t0), ctx("i1"), runtime(t0, &["env_1", "ev_1"])).await.unwrap();
     let _ = out;
-    let rec1 = engine.remember(candidate("Private fact one about the user.", "ev_1"), ctx("r1"), runtime("2026-12-23T10:01:00.000Z", &["rec_1"])).await.unwrap().record.unwrap();
+    let rec1 = engine.remember(candidate("Private fact one about the user.", "ev_1"), ctx("r1"), runtime("2026-12-23T10:01:00.000Z", &["ev_auto_1", "rec_1"])).await.unwrap().record.unwrap();
     let _ = engine.ingest(envelope("s2", "Shared fact used by two memories.", t0), ctx("i2"), runtime(t0, &["env_2", "ev_2"])).await.unwrap();
-    let rec2 = engine.remember(candidate("Shared fact memory A.", "ev_2"), ctx("r2"), runtime("2026-12-23T10:02:00.000Z", &["rec_2"])).await.unwrap().record.unwrap();
-    let _ = engine.remember(candidate("Shared fact memory B.", "ev_2"), ctx("r3"), runtime("2026-12-23T10:03:00.000Z", &["rec_3"])).await.unwrap();
+    let rec2 = engine.remember(candidate("Shared fact memory A.", "ev_2"), ctx("r2"), runtime("2026-12-23T10:02:00.000Z", &["ev_auto_2", "rec_2"])).await.unwrap().record.unwrap();
+    let _ = engine.remember(candidate("Shared fact memory B.", "ev_2"), ctx("r3"), runtime("2026-12-23T10:03:00.000Z", &["ev_auto_3", "rec_3"])).await.unwrap();
 
-    let forgotten = engine.govern(MemoryGovernRequest::Forget { id: rec1.id.clone(), reason: "user asked to forget".to_string(), target: Some(MemoryForgetTarget::Commitment) }, ctx("f1"), runtime("2026-12-23T10:04:00.000Z", &["audit_1"])).await.unwrap();
+    let forgotten = engine.govern(MemoryGovernRequest::Forget { id: rec1.id.clone(), reason: "user asked to forget".to_string(), target: Some(MemoryForgetTarget::Commitment), expected_rev: None }, ctx("f1"), runtime("2026-12-23T10:04:00.000Z", &["audit_1"])).await.unwrap();
     assert!(forgotten.ok && forgotten.deleted == Some(true));
     let gone = engine.govern(MemoryGovernRequest::Get { id: rec1.id.clone() }, ctx("f1b"), runtime("2026-12-23T10:04:10.000Z", &[])).await;
     assert_eq!(gone.unwrap_err().code, DomainErrorCode::MemoryNotFound);
@@ -146,7 +142,7 @@ async fn forget_hard_deletes_cascade_keeps_shared_evidence_and_audits_without_co
     assert!(!evidence_ids.contains(&"ev_1"), "unreferenced evidence is physically purged");
     assert!(evidence_ids.contains(&"ev_2"), "shared evidence survives a single commitment forget");
 
-    let shared_forget = engine.govern(MemoryGovernRequest::Forget { id: rec2.id.clone(), reason: "forget one".to_string(), target: None }, ctx("f2"), runtime("2026-12-23T10:06:00.000Z", &["audit_2"])).await.unwrap();
+    let shared_forget = engine.govern(MemoryGovernRequest::Forget { id: rec2.id.clone(), reason: "forget one".to_string(), target: None, expected_rev: None }, ctx("f2"), runtime("2026-12-23T10:06:00.000Z", &["audit_2"])).await.unwrap();
     assert!(shared_forget.ok && shared_forget.deleted == Some(true));
     let exported = engine.transfer(MemoryTransferRequest::Export, ctx("t2"), runtime("2026-12-23T10:07:00.000Z", &[])).await.unwrap();
     let doc = serde_json::to_string(&exported.document.unwrap()).unwrap();
@@ -154,10 +150,8 @@ async fn forget_hard_deletes_cascade_keeps_shared_evidence_and_audits_without_co
     assert!(!doc.contains("Shared fact memory A"), "forgotten record content must be gone");
 
     // Forget by default target falls through to an envelope id; a referenced envelope is refused atomically.
-    let blocked = engine.govern(MemoryGovernRequest::Forget { id: "env_2".to_string(), reason: "remove source".to_string(), target: None }, ctx("f3"), runtime("2026-12-23T10:08:00.000Z", &["audit_3"])).await.unwrap();
-    assert!(!blocked.ok);
-    assert_eq!(blocked.deleted, Some(false));
-    assert_eq!(blocked.code, Some(DomainErrorCode::MemoryScopeConflict));
+    let blocked = engine.govern(MemoryGovernRequest::Forget { id: "env_2".to_string(), reason: "remove source".to_string(), target: None, expected_rev: None }, ctx("f3"), runtime("2026-12-23T10:08:00.000Z", &["audit_3"])).await.unwrap_err();
+    assert_eq!(blocked.code, DomainErrorCode::Conflict);
     engine.close().await.unwrap();
 
     let conn = rusqlite::Connection::open(&path).unwrap();
@@ -166,7 +160,7 @@ async fn forget_hard_deletes_cascade_keeps_shared_evidence_and_audits_without_co
     let counts: String = conn.query_row("SELECT counts_json FROM deletion_audit WHERE commitment_id = 'rec_1'", [], |row| row.get(0)).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&counts).unwrap();
     assert_eq!(parsed["commitments"], 1);
-    assert_eq!(parsed["evidence"], 1);
+    assert_eq!(parsed["evidence"], 2, "candidate primary and referenced supporting evidence are both unreferenced after erase");
     let audit_text: String = conn.query_row("SELECT group_concat(actor || reason_code || outcome || counts_json) FROM deletion_audit", [], |row| row.get(0)).unwrap();
     assert!(!audit_text.contains("Private fact one"), "audit rows never carry deleted content");
     let evidence_left: i64 = conn.query_row("SELECT COUNT(*) FROM evidence WHERE id = 'ev_1'", [], |row| row.get(0)).unwrap();
@@ -186,10 +180,10 @@ async fn retention_ttl_expires_candidates_evidence_envelopes_and_memory_records(
     let engine = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
     let old = "2020-01-01T00:00:00.000Z";
     let _ = engine.ingest(envelope("old-source", "An expired candidate and its evidence.", old), ctx("i1"), runtime(old, &["env_old", "ev_old"])).await.unwrap();
-    let _ = engine.remember(candidate("An expired candidate and its evidence.", "ev_old"), ctx("r1"), runtime(old, &["rec_old"])).await.unwrap();
+    let _ = engine.remember(candidate("An expired candidate and its evidence.", "ev_old"), ctx("r1"), runtime(old, &["ev_auto_old", "rec_old"])).await.unwrap();
     let recent = "2026-12-23T10:00:00.000Z";
     let _ = engine.ingest(envelope("new-source", "A fresh candidate stays.", recent), ctx("i2"), runtime(recent, &["env_new", "ev_new"])).await.unwrap();
-    let _ = engine.remember(candidate("A fresh candidate stays.", "ev_new"), ctx("r2"), runtime(recent, &["rec_new"])).await.unwrap();
+    let _ = engine.remember(candidate("A fresh candidate stays.", "ev_new"), ctx("r2"), runtime(recent, &["ev_auto_new", "rec_new"])).await.unwrap();
 
     // Insert v10 context records directly at the storage seam: an expired memory record and an expired task state.
     {
@@ -244,7 +238,7 @@ async fn maintain_rebuilds_and_verifies_index_compacts_storage_and_reports_statu
     let engine = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
     let t0 = "2026-12-23T10:00:00.000Z";
     let _ = engine.ingest(envelope("s1", "Indexed content.", t0), ctx("i1"), runtime(t0, &["env_1", "ev_1"])).await.unwrap();
-    let _ = engine.remember(candidate("Indexed content for maintenance.", "ev_1"), ctx("r1"), runtime(t0, &["rec_1"])).await.unwrap();
+    let _ = engine.remember(candidate("Indexed content for maintenance.", "ev_1"), ctx("r1"), runtime(t0, &["ev_auto_1", "rec_1"])).await.unwrap();
     let verify = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::VerifyIndex, compact: None }, ctx("m1"), runtime(t0, &[])).await.unwrap();
     let report = verify.index.unwrap();
     assert!(report.ok);

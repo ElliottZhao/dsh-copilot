@@ -50,11 +50,12 @@ test('Cordis wiring provides the napi MemoryModule, runs ingest->remember->recal
     input: { content: 'Cordis adapter invokes the real napi memory core.', kind: 'fact', scope: { kind: 'project', id: 'proj-core' }, evidenceRefs: [ingested.evidenceIds[0]] },
   }, ctx('plugin-remember'));
   assert.equal(remembered.accepted, true);
-  assert.deepEqual(remembered.record.evidenceIds, ingested.evidenceIds);
+  assert.deepEqual(remembered.record.evidenceIds, [remembered.record.evidenceIds[0], ...ingested.evidenceIds]);
+  assert.notEqual(remembered.record.evidenceIds[0], ingested.evidenceIds[0], 'the model-submitted claim has its own primary evidence');
   const recalled = await mounted.module.recall({ query: 'napi memory core', scopes: [{ kind: 'project', id: 'proj-core' }] }, ctx('plugin-recall'));
   assert.equal(recalled.total, 1);
   assert.equal(recalled.items[0].id, remembered.record.id);
-  assert.deepEqual(recalled.items[0].evidenceIds, ingested.evidenceIds);
+  assert.deepEqual(recalled.items[0].evidenceIds, remembered.record.evidenceIds);
 
   const module = mounted.module;
   await mounted.fiber.dispose();

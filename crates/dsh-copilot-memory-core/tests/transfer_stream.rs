@@ -25,21 +25,21 @@ fn ctx(request_id: &str) -> CallCtx {
         purpose: CallPurpose::Tool, request_id: request_id.to_string(), deadline: None, signal: None,
     }
 }
-fn runtime(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.to_string()), ids: Some(ids.iter().map(|id| id.to_string()).collect()) } }
+fn runtime(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.to_string()), ids: Some(ids.iter().map(|id| id.to_string()).collect()), ..Default::default() } }
 fn now() -> &'static str { "2026-12-23T10:00:00.000Z" }
 
 async fn seed(engine: &MemoryEngine) {
     let t0 = "2026-12-23T10:00:00.000Z";
     let envelope = MemoryIngestRequest::Envelope { envelope: MemoryEnvelopeInput {
         source_kind: "session_log".to_string(), source_id: "s1:turn:1".to_string(), source_locator: "session://sess-alpha/events/1".to_string(),
-        source_hash: None, recorded_at: Some(t0.to_string()), occurred_at: Some(t0.to_string()), sensitivity: None, scope: Some(project()),
+        source_hash: None, recorded_at: Some(t0.to_string()), occurred_at: Some(t0.to_string()), sensitivity: None, source_trust: None, scope: Some(project()),
         blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: "Streaming export uses Rust.".to_string(), locator: Some("message:1".to_string()), occurred_at: None }],
     } };
     let _ = engine.ingest(envelope, ctx("seed-ingest"), runtime(t0, &["env_stream_1", "ev_stream_1"])).await.unwrap();
     let _ = engine.remember(MemoryRememberRequest::Candidate { input: RememberInput {
         content: "Streaming export uses Rust.".to_string(), kind: MemoryKind::Fact, scope: project(),
         evidence_refs: Some(vec!["ev_stream_1".to_string()]), predicate: None, confidence: Some(0.5),
-    } }, ctx("seed-remember"), runtime("2026-12-23T10:01:00.000Z", &["rec_stream_1"])).await.unwrap();
+    } }, ctx("seed-remember"), runtime("2026-12-23T10:01:00.000Z", &["ev_auto_stream_1", "rec_stream_1"])).await.unwrap();
 }
 
 async fn stream(engine: &MemoryEngine, request: MemoryTransferStreamRequest, id: &str) -> MemoryTransferStreamResult {
@@ -60,7 +60,7 @@ async fn export_stream_is_resumable_idempotent_and_import_commits_atomically() {
     assert!(first.ok);
     assert_eq!(first.state.as_deref(), Some("open"));
     let total = first.total_staged.unwrap();
-    assert_eq!(total, 3, "one commitment, one evidence, one revision, zero relations");
+    assert_eq!(total, 4, "one commitment, two evidence records (candidate claim plus supporting evidence), one revision, zero relations");
     // Beginning the same session again is idempotent and does not regenerate chunks.
     let again = stream(&source, MemoryTransferStreamRequest::BeginExport { session_id: "export-1".to_string() }, "begin-export-again").await;
     assert!(again.ok && again.total_staged == Some(total));
@@ -118,12 +118,12 @@ async fn export_stream_is_resumable_idempotent_and_import_commits_atomically() {
     assert!(committed.ok);
     assert_eq!(committed.state.as_deref(), Some("committed"));
     let summary = committed.imported.as_ref().unwrap();
-    assert_eq!((summary.commitments, summary.evidence, summary.revisions), (1, 1, 1));
+    assert_eq!((summary.commitments, summary.evidence, summary.revisions), (1, 2, 1));
     let commit_again = stream(&reopened, MemoryTransferStreamRequest::CommitImport { session_id: "import-1".to_string() }, "commit-again").await;
     assert_eq!(commit_again.imported.as_ref().map(|value| value.commitments), Some(1));
     let recalled = reopened.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "Streaming".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("recall"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
     assert_eq!(recalled.total, 1);
-    assert_eq!(recalled.items[0].evidence_ids, vec!["ev_stream_1".to_string()]);
+    assert_eq!(recalled.items[0].evidence_ids, vec!["ev_auto_stream_1".to_string(), "ev_stream_1".to_string()]);
     // Chunking after commit is an idempotent no-op and does not duplicate rows.
     let late = stage_chunk(&reopened, "import-1", 2, part_a, "late-chunk").await;
     assert!(late.ok && late.state.as_deref() == Some("committed"));

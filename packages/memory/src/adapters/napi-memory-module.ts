@@ -3,10 +3,12 @@
  * (Clock/Ids/AbortSignal/deadline); it never opens SQLite or embeds domain SQL/business rules.
  */
 import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { DomainError, isDomainErrorCode, type CallCtx, type Clock, type Ids, type IdPrefix } from 'dsh-copilot-contracts';
+import type { EmbedRequest, MemoryModels, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
 import type {
   MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
   MemoryMaintainResult, MemoryModule, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest,
@@ -23,10 +25,12 @@ import type {
 interface NativeMemoryCore {
   ingest(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   recall(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  recallWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   remember(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   govern(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   transfer(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   maintain(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  maintainWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   transferStream(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   background(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   outbox(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
@@ -50,6 +54,14 @@ export interface NapiMemoryModuleOptions {
   readonly ids?: Ids;
   /** Optional packaged addon path override (tests/packaging). */
   readonly addonPath?: string;
+  /** Optional explicit path to the pinned sqlite-vec loadable extension. */
+  readonly sqliteVecPath?: string;
+  /** Host-owned model port. Rust decides when to call it and validates every returned vector/order. */
+  readonly models?: MemoryModels;
+  /** Embedding space metadata for the active vector index. Requires `models`. */
+  readonly embedding?: { readonly model: string; readonly dimension: number; readonly textVersion?: string };
+  /** Deep reranking configuration. Credentials stay in the host MemoryModels implementation. */
+  readonly rerank?: { readonly model?: ModelTarget; readonly maxCandidates?: number; readonly maxDocumentChars?: number; readonly timeoutMs?: number };
 }
 
 const NATIVE_ERROR_PREFIX = 'DSH_MEMORY_ERROR:';
@@ -64,6 +76,11 @@ const defaultIds: Ids = Object.freeze({
 function defaultAddonPath(): string {
   // dist/adapters/napi-memory-module.js and src/adapters/napi-memory-module.ts both resolve to <package>/native.
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'dsh_copilot_memory_core.node');
+}
+
+function defaultSqliteVecPath(): string {
+  const extension = process.platform === 'win32' ? 'vec0.dll' : process.platform === 'darwin' ? 'vec0.dylib' : 'vec0.so';
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'native', 'sqlite-vec', extension);
 }
 
 function loadAddon(addonPath: string): NativeAddon {
@@ -116,21 +133,33 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
+  private readonly models: MemoryModels | undefined;
+  private readonly embedding: NapiMemoryModuleOptions['embedding'];
+  private readonly rerank: NapiMemoryModuleOptions['rerank'];
   private nextCancelToken = 1;
   private closed = false;
 
-  private constructor(native: NativeMemoryCore, clock: Clock, ids: Ids) {
+  private constructor(native: NativeMemoryCore, clock: Clock, ids: Ids, options: NapiMemoryModuleOptions) {
     this.native = native;
     this.clock = clock;
     this.ids = ids;
+    this.models = options.models;
+    this.embedding = options.embedding;
+    this.rerank = options.rerank;
   }
 
   static async open(options: NapiMemoryModuleOptions): Promise<NapiMemoryModule> {
+    if (options.embedding !== undefined && options.models === undefined) {
+      throw new DomainError('MEMORY_INVALID_INPUT', 'embedding options require a MemoryModels port', { retryable: false });
+    }
     const addonPath = options.addonPath === undefined ? defaultAddonPath() : (isAbsolute(options.addonPath) ? options.addonPath : resolve(options.addonPath));
     const addon = loadAddon(addonPath);
+    const packagedVec = defaultSqliteVecPath();
+    const sqliteVecPath = options.sqliteVecPath ?? (existsSync(packagedVec) ? packagedVec : undefined);
     const nativeOptions = JSON.stringify({
       ...(options.busyTimeoutMs === undefined ? {} : { busyTimeoutMs: options.busyTimeoutMs }),
       ...(options.readers === undefined ? {} : { readers: options.readers }),
+      ...(sqliteVecPath === undefined ? {} : { sqliteVecPath }),
     });
     let native: NativeMemoryCore;
     try {
@@ -138,7 +167,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
     } catch (error) {
       throw decodeNativeMemoryError(error);
     }
-    return new NapiMemoryModule(native, options.clock ?? defaultClock, options.ids ?? defaultIds);
+    return new NapiMemoryModule(native, options.clock ?? defaultClock, options.ids ?? defaultIds, options);
   }
 
   async close(): Promise<void> {
@@ -155,6 +184,27 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
     return JSON.stringify({ now: this.clock.now() });
   }
 
+  private runtimeJsonForRetrieval(): string {
+    return JSON.stringify({
+      now: this.clock.now(),
+      ...(this.models !== undefined && this.embedding !== undefined ? { embedding: this.embedding } : {}),
+      ...(this.models !== undefined && this.rerank !== undefined ? { rerank: this.rerank } : {}),
+    });
+  }
+
+  private async hostModels(operationJson: string, ctx: CallCtx): Promise<string> {
+    const models = this.models;
+    if (models === undefined) throw new Error('memory model port is unavailable');
+    const parsed = JSON.parse(operationJson) as { operation?: unknown; request?: unknown };
+    if (parsed.operation === 'embed' && parsed.request !== undefined && parsed.request !== null) {
+      return JSON.stringify(await models.embed(parsed.request as unknown as EmbedRequest, ctx));
+    }
+    if (parsed.operation === 'rerank' && parsed.request !== undefined && parsed.request !== null) {
+      return JSON.stringify(await models.rerank(parsed.request as unknown as RerankRequest, ctx));
+    }
+    throw new Error('unsupported memory model operation');
+  }
+
   private runtimeForIngest(request: MemoryIngestRequest): string {
     if (request.action !== 'envelope') return this.runtimeJsonForNow();
     // Ids are host-allocated in a batch; Rust consumes one envelope id plus one evidence id per retained block.
@@ -165,25 +215,28 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   }
 
   private runtimeForRemember(request: MemoryRememberRequest): string {
-    if (request.action !== 'candidate') return this.runtimeJsonForNow();
-    const refs = request.input.evidenceRefs ?? [];
-    const ids: string[] = [];
-    if (refs.length === 0) ids.push(this.ids.next('evidence'));
-    ids.push(this.ids.next('record'));
+    // Both candidate and proposal allocate a primary evidence/claim id plus a record id; Rust decides
+    // whether evidence is reused or created and never lets the host author the governance outcome.
+    const ids = request.action === 'candidate'
+      ? [this.ids.next('evidence'), this.ids.next('record')]
+      : [this.ids.next('record'), this.ids.next('evidence')];
     return JSON.stringify({ now: this.clock.now(), ids });
   }
 
   private runtimeForGovern(request: MemoryGovernRequest): string {
-    if (request.action === 'correct') {
-      return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('evidence'), this.ids.next('commitment')] });
+    const now = this.clock.now();
+    switch (request.action) {
+      case 'correct':
+      case 'supersede':
+        return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
+      case 'record-task-experience':
+      case 'draft-skill':
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
+      case 'promote-task-experience':
+        return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
+      default:
+        return JSON.stringify({ now });
     }
-    if (request.action === 'forget') {
-      // Cascades may need one audit id per memory record touched; the core consumes only what it needs.
-      const ids: string[] = [];
-      for (let index = 0; index < 64; index += 1) ids.push(this.ids.next('audit'));
-      return JSON.stringify({ now: this.clock.now(), ids });
-    }
-    return this.runtimeJsonForNow();
   }
 
   private runtimeForTransfer(request: MemoryTransferRequest): string {
@@ -207,7 +260,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
     return this.runtimeJsonForNow();
   }
 
-  private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string): Promise<T> {
+  private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string, withModels = false): Promise<T> {
     if (this.closed) throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core is closed', { retryable: false });
     if (isAborted(ctx)) throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
     const token = this.nextCancelToken++;
@@ -219,8 +272,14 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
         onAbort();
         throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
       }
-      const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined) => Promise<string>;
-      const resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token);
+      let resultJson: string;
+      if (withModels) {
+        const call = native[(method + 'WithModels') as 'recallWithModels' | 'maintainWithModels'];
+        resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx));
+      } else {
+        const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined) => Promise<string>;
+        resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token);
+      }
       return JSON.parse(resultJson) as T;
     } catch (error) {
       throw decodeNativeMemoryError(error);
@@ -234,7 +293,8 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   }
 
   async recall(input: MemoryRecallRequest, ctx: CallCtx): Promise<MemoryRecallResult> {
-    return this.invoke<MemoryRecallResult>('recall', input, ctx, this.runtimeJsonForNow());
+    const withModels = this.models !== undefined;
+    return this.invoke<MemoryRecallResult>('recall', input, ctx, withModels ? this.runtimeJsonForRetrieval() : this.runtimeJsonForNow(), withModels);
   }
 
   async remember(input: MemoryRememberRequest, ctx: CallCtx): Promise<MemoryRememberResult> {
@@ -259,7 +319,8 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   }
 
   async maintain(input: MemoryMaintainRequest, ctx: CallCtx): Promise<MemoryMaintainResult> {
-    return this.invoke<MemoryMaintainResult>('maintain', input, ctx, this.runtimeJsonForNow());
+    const withModels = this.models !== undefined;
+    return this.invoke<MemoryMaintainResult>('maintain', input, ctx, withModels ? this.runtimeJsonForRetrieval() : this.runtimeJsonForNow(), withModels);
   }
 
   private transferStreamRequest(request: MemoryTransferStreamRequest, ctx: CallCtx): Promise<MemoryTransferStreamResult> {

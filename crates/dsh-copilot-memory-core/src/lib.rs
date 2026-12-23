@@ -2,13 +2,13 @@
 pub mod background;
 pub mod engine;
 pub mod error;
-pub mod govern;
 mod ingest;
+mod governance;
 pub mod maintenance;
 pub mod migrations;
 mod napi_bridge;
 mod recall;
-mod remember;
+pub mod retrieval;
 pub mod retention;
 pub mod runtime;
 pub mod safety;
