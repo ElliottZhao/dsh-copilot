@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -45,12 +45,12 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 const mediaMeta = JSON.parse(readFileSync(mediaMetaPath, 'utf8'));
 const manifestSha256 = createHash('sha256').update(readFileSync(manifestPath)).digest('hex');
 
-const phase0a = process.env.DSH_MEDIA_EVAL_PHASE0A_ROOT || 'C:/Users/ellio/.dsh/media-spike/phase0a';
-const phase0b = process.env.DSH_MEDIA_EVAL_PHASE0B_ROOT || 'C:/Users/ellio/.dsh/media-spike/phase0b';
+const phase0a = process.env.DSH_MEDIA_EVAL_PHASE0A_ROOT || join(homedir(), '.dsh', 'media-spike', 'phase0a');
+const phase0b = process.env.DSH_MEDIA_EVAL_PHASE0B_ROOT || join(homedir(), '.dsh', 'media-spike', 'phase0b');
 const paths = {
   whisperCli: process.env.DSH_MEDIA_WHISPER_CLI || join(phase0a, 'tools', 'whisper-cpp-1.9.2-cuda12.4', 'Release', 'whisper-cli.exe'),
   whisperModel: process.env.DSH_MEDIA_WHISPER_MODEL || join(phase0a, 'models', 'ggml-large-v3-turbo-q5_0.bin'),
-  gpuLockDir: process.env.DSH_MEDIA_GPU_LOCK_DIR || 'C:/Users/ellio/.dsh/media-spike/gpu.lock',
+  gpuLockDir: process.env.DSH_MEDIA_GPU_LOCK_DIR || join(homedir(), '.dsh', 'media-spike', 'gpu.lock'),
   sherpaRoot: join(phase0a, 'tools', 'sherpa'),
   segmentationModel: join(phase0a, 'models', 'diarization', 'segmentation-3.0.onnx'),
   diarizationEmbedding: join(phase0a, 'models', 'diarization', '3dspeaker_eres2net_base_zh-cn.onnx'),
@@ -226,7 +226,6 @@ try {
     };
   }
 
-  const safetySnapshot = () => ({ fetchCalls, cleanupAudit: service.getStatus().counts.assets >= 0 ? undefined : undefined });
   let cleanupAuditBefore = null;
   const fixtureHashesBefore = {};
   for (const media of mediaMeta.media) fixtureHashesBefore[media.id] = media.sha256;

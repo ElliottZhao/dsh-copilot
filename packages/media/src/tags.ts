@@ -274,7 +274,7 @@ function createPipelineTagAnalyzer(createOptions: {
   if (createOptions.zeroShot) params.candidateLabels = [...(options.candidateLabels ?? [])] as unknown as MediaJsonValue;
 
   return {
-    id: createOptions.id, version: createOptions.version, model: createOptions.model, resource: configuredDevice === 'cpu' ? 'cpu' : 'auto', params,
+    id: createOptions.id, version: createOptions.version, model: createOptions.model, resource: configuredDevice === 'cpu' || process.platform !== 'win32' ? 'cpu' : 'gpu', params,
     async analyze(input) {
       const result = queue.then(() => runOnce(input), () => runOnce(input));
       queue = result.then(() => undefined, () => undefined);

@@ -713,6 +713,7 @@ export class MediaService {
   private readonly modelManager: MediaModelManager;
   private readonly failureCode: MediaError['code'] | undefined;
   private readonly degraded = new Set<string>();
+  private readonly speechAnalyzerInjected: boolean;
   private speechAnalyzer: MediaSpeechAnalyzer | undefined;
   private tagAnalyzer: MediaTagAnalyzer | undefined;
   private readonly embeddingAdapter: MediaEmbeddingAdapter | undefined;
@@ -755,6 +756,7 @@ export class MediaService {
     const mergedConfig: Record<string, unknown> = { ...(isRecord(options.config) ? options.config : {}), ...(isRecord(this.dependencies.budget) ? this.dependencies.budget : {}) };
     this.config = resolveMediaConfig(mergedConfig);
     this.clock = this.dependencies.clock ?? (() => new Date());
+    this.speechAnalyzerInjected = this.dependencies.speechAnalyzer !== undefined;
     this.speechAnalyzer = this.dependencies.speechAnalyzer;
     this.tagAnalyzer = this.dependencies.tagAnalyzer;
     this.embeddingAdapter = this.dependencies.embeddingAdapter;
@@ -794,14 +796,10 @@ export class MediaService {
       hardware: injected.hardware, fetchImpl, clock: this.clock,
       timers: injected.timers, runtimeSpawn: injected.runtime?.spawn, runtimeKillTree: injected.runtime?.killTree,
     });
-    // #26 installs pinned artifacts under dataDir/artifacts. Reuse only the verified preferred Whisper route there;
-    // explicit dependency injection and env overrides still take precedence (see index.ts / createManagedSpeechAnalyzer).
-    if (this.speechAnalyzer === undefined) {
-      const installedInputs = this.modelManager.resolveInstalledSpeechAnalyzerInputs();
-      if (installedInputs !== undefined) {
-        this.speechAnalyzer = createManagedSpeechAnalyzer(this.dataDir, process.env, installedInputs);
-      }
-    }
+    // #26 installs pinned artifacts under dataDir/artifacts. The managed speech analyzer is re-resolved from the
+    // verified selected tier in the same process (constructor, after model mutations, status and read).
+    // Explicit dependency injection and env overrides still take precedence via speechAnalyzerInjected.
+    if (!this.speechAnalyzerInjected) this.refreshManagedSpeechAnalyzer();
     if (this.tagAnalyzer === undefined) {
       this.tagAnalyzer = createManagedTagAnalyzer(this.dataDir, process.env);
     }
@@ -871,7 +869,6 @@ export class MediaService {
       try { this.store?.close(); } catch { /* already closed */ }
       try { rmSync(join(this.dataDir, 'cache', 'inspect', 'tmp'), { recursive: true, force: true, maxRetries: 3, retryDelay: 30 }); } catch { /* best effort temp cleanup */ }
       try { await this.dependencies.frameExtractor?.dispose?.(); } catch { /* adapter cleanup is best effort */ }
-      try { await this.tagAnalyzer?.dispose?.(); } catch { /* tag adapter cleanup is best effort */ }
       const tagDisposal = Promise.resolve().then(() => this.tagAnalyzer?.dispose?.()).catch(() => undefined);
       const modelDisposal = this.modelManager.dispose();
       const embeddingDisposal = Promise.resolve().then(() => this.embeddingAdapter?.dispose?.()).catch(() => undefined);
@@ -1899,6 +1896,31 @@ export class MediaService {
     const id = requireString(mediaId, 'mediaId', 128);
     this.requireExistingAsset(id);
     return freezeDeep(this.requireStore().listRequests(id, 100).map((row) => this.requestRecord(row)));
+  }
+
+  /** Host tool confirms that extracted frame images were actually attached to the result (two-phase inspect delivery). */
+  async confirmInspectDelivery(requestId: string, delivered: MediaInspectDelivered, options: MediaOperationOptions = {}): Promise<MediaRequestRecord> {
+    createGate(this.clock, options).check();
+    const id = requireString(requestId, 'requestId', 128);
+    const store = this.requireStore();
+    const row = store.getRequest(id);
+    if (row === undefined || row.tool !== 'media_inspect') throw new MediaError('MEDIA_NOT_FOUND', 'inspect request was not found');
+    const status = delivered.coverageUnknown ? (delivered.modalities.length > 0 ? 'partial' : 'gap') : 'delivered';
+    store.updateRequest(id, { status, deliveredJson: JSON.stringify(delivered), coverageUnknown: delivered.coverageUnknown, errorCode: null });
+    const updated = store.getRequest(id);
+    if (updated === undefined) throw new MediaError('MEDIA_INTERNAL_ERROR', 'inspect request could not be read back');
+    return freezeDeep(this.requestRecord(updated));
+  }
+
+  /** Host tool reports that pending image attachment failed: the request must not claim delivered frames. */
+  async rejectInspectDelivery(requestId: string, errorCode: string, options: MediaOperationOptions = {}): Promise<void> {
+    createGate(this.clock, options).check();
+    const id = requireString(requestId, 'requestId', 128);
+    const store = this.requireStore();
+    const row = store.getRequest(id);
+    if (row === undefined || row.tool !== 'media_inspect') return;
+    const status = errorCode === 'MEDIA_CANCELLED' ? 'cancelled' : errorCode === 'MEDIA_TIMEOUT' ? 'timeout' : errorCode === 'MEDIA_BUDGET_EXCEEDED' ? 'budget_exceeded' : 'failed';
+    store.updateRequest(id, { status, deliveredJson: null, coverageUnknown: true, errorCode });
   }
 
   /** Public audit query: sampling plans persisted by media_inspect (newest first, bounded). */
@@ -3362,13 +3384,17 @@ export class MediaService {
         }
         const rawDeliveredCoverage: MediaInspectDeliveredInterval[] = [];
         if (audioRequested) {
-          for (const row of coverageRowsAfterAudio) {
-            if (!audioEvidenceModalities.has(row.modality)) continue;
-            if (row.start_ms >= range.endMs || row.end_ms <= range.startMs) continue;
-            rawDeliveredCoverage.push({ modality: 'audio', streamId: row.stream_id, startMs: Math.max(row.start_ms, range.startMs), endMs: Math.min(row.end_ms, range.endMs) });
+          // Delivered audio = exactly the local text items returned in this result; truncated/omitted parts stay unknown.
+          for (const item of audioItems) {
+            let startMs: number;
+            let endMs: number;
+            if (item.timing === 'interval' && item.interval !== undefined) { startMs = item.interval.startMs; endMs = item.interval.endMs; }
+            else if (item.at !== undefined) { startMs = item.at.ms; endMs = Math.min(durationMs, item.at.ms + 1); }
+            else continue;
+            rawDeliveredCoverage.push({ modality: 'audio', streamId: item.streamId, startMs: Math.max(startMs, range.startMs), endMs: Math.min(endMs, range.endMs) });
           }
         }
-        const audioDelivered = audioRequested && (audioItems.length > 0 || rawDeliveredCoverage.length > 0);
+        const audioDelivered = audioRequested && audioItems.length > 0;
         const deliveredModalities: MediaInspectModality[] = [];
         if (frameDelivered.length > 0) deliveredModalities.push('frames');
         if (audioDelivered) deliveredModalities.push('audio');
@@ -3434,9 +3460,10 @@ export class MediaService {
         const status: MediaInspectResult['status'] = coverageUnknown ? (deliveredModalities.length > 0 ? 'partial' : 'gap') : 'ok';
         const recordStatus = coverageUnknown ? (deliveredModalities.length > 0 ? 'partial' : 'gap') : 'delivered';
         const createdAt = this.nowIso();
+        const deferDelivery = options.deferInspectDelivery === true && framesRequested && frameDelivered.length > 0;
         const requestRow = {
-          requestId, mediaId, tool: 'media_inspect', status: recordStatus, requestedJson: JSON.stringify(requested),
-          deliveredJson: JSON.stringify(delivered), coverageUnknown, errorCode: analysis.diagnosticCode ?? null,
+          requestId, mediaId, tool: 'media_inspect', status: deferDelivery ? 'gap' : recordStatus, requestedJson: JSON.stringify(requested),
+          deliveredJson: deferDelivery ? null : JSON.stringify(delivered), coverageUnknown: deferDelivery ? true : coverageUnknown, errorCode: analysis.diagnosticCode ?? null,
           requestedHash, reused, createdAt,
         };
         const writtenFiles: string[] = [];
@@ -3844,6 +3871,7 @@ export class MediaService {
 
   async getRuntimeStatus(options: MediaOperationOptions = {}): Promise<MediaRuntimeStatus> {
     createGate(this.clock, options).check();
+    this.refreshManagedSpeechAnalyzer();
     let hardware: MediaHardwareSnapshot | null = null;
     const hardwareProbe = this.dependencies.hardware;
     if (hardwareProbe !== undefined) {
@@ -4920,7 +4948,30 @@ export class MediaService {
 
   // ---- Internal: speech analysis jobs, coverage and evidence ----
 
+  /** Re-resolve the managed Whisper analyzer from currently installed selected-tier artifacts without a reload. */
+  private refreshManagedSpeechAnalyzer(): void {
+    if (this.closed || this.speechAnalyzerInjected) return;
+    if (!this.config.speechEnabled) {
+      const previous = this.speechAnalyzer;
+      this.speechAnalyzer = undefined;
+      if (previous !== undefined) { try { void Promise.resolve(previous.dispose?.()).catch(() => {}); } catch { /* best effort */ } }
+      return;
+    }
+    const installed = this.modelManager.resolveInstalledSpeechAnalyzerInputs();
+    const next = installed === undefined ? undefined : createManagedSpeechAnalyzer(this.dataDir, process.env, installed);
+    const same = this.speechAnalyzer !== undefined && next !== undefined
+      && this.speechAnalyzer.id === next.id && this.speechAnalyzer.version === next.version && this.speechAnalyzer.model === next.model
+      && JSON.stringify(this.speechAnalyzer.params ?? null) === JSON.stringify(next.params ?? null);
+    if (same) return;
+    const previous = this.speechAnalyzer;
+    this.speechAnalyzer = next;
+    if (previous !== undefined && previous !== next) {
+      try { void Promise.resolve(previous.dispose?.()).catch(() => {}); } catch { /* best effort */ }
+    }
+  }
+
   private speechConfigured(): boolean {
+    this.refreshManagedSpeechAnalyzer();
     return this.config.speechEnabled && this.speechAnalyzer !== undefined;
   }
 
@@ -5184,7 +5235,7 @@ export class MediaService {
       return this.tagAnalysisResult('not_configured', this.tagGapsForAny(mediaId, streams, range), null, null);
     }
     const paramsHash = this.tagParamsHash(analyzer);
-    return await this.withTagQueue(`${mediaId}:tag`, async () => {
+    return await this.withTagQueue('tag', async () => {
       const store = this.requireStore();
       const assetFresh = store.getAsset(mediaId);
       if (assetFresh === undefined) throw new MediaError('MEDIA_NOT_FOUND', 'media asset was not found');
@@ -5289,7 +5340,7 @@ export class MediaService {
     const paramsHash = this.tagParamsHash(analyzer);
     const targets: { stream: MediaStreamInfo; window: MediaInterval }[] = [];
     for (const stream of audio) for (const window of windows) targets.push({ stream, window });
-    return await this.withTagQueue(`${id}:tag`, async () => {
+    return await this.withTagQueue('tag', async () => {
       const outcome = await this.runTagWindows({ mediaId: id, contentHash: asset.content_hash, sourcePath: source.locator, durationMs: asset.duration_ms, analyzer, paramsHash, targets, options, gate });
       gate.check();
       const coverageRows = store.listCoverage(id);
@@ -5551,9 +5602,12 @@ export class MediaService {
    */
   private speechGaps(mediaId: string, streams: readonly MediaStreamInfo[], range: MediaInterval, options: { readonly includeActive?: boolean; readonly analyzer?: MediaSpeechAnalyzer } = {}): MediaSpeechGap[] {
     const store = this.requireStore();
-    const coverageRows = store.listCoverage(mediaId).filter((row) => row.modality === 'speech');
-    const activeRanges: { readonly streamId: string; readonly startMs: number; readonly endMs: number }[] = [];
     const analyzer = options.analyzer;
+    const coveragePrefix = analyzer === undefined ? undefined
+      : `local_speech_segments:${analyzer.id}@${analyzer.version}:${analyzer.model}:${this.speechParamsHash(analyzer)}:`;
+    const coverageRows = store.listCoverage(mediaId).filter((row) => row.modality === 'speech'
+      && (coveragePrefix === undefined || row.strategy.startsWith(coveragePrefix)));
+    const activeRanges: { readonly streamId: string; readonly startMs: number; readonly endMs: number }[] = [];
     if (options.includeActive === true && analyzer !== undefined) {
       const paramsHash = this.speechParamsHash(analyzer);
       for (const job of store.listSpeechJobs(mediaId, 500)) {
@@ -5681,7 +5735,7 @@ export class MediaService {
     const evidenceIds = evidence.filter((entry) => (entry.start_ms ?? 0) < analyzed.endMs && (entry.end_ms ?? 0) > analyzed.startMs).map((entry) => entry.evidence_id);
     const coverage: MediaCoverageRow = {
       coverage_id: this.ids('cov'), media_id: row.media_id, stream_id: stream.streamId, coverage_kind: 'analyzed', modality: 'speech',
-      start_ms: analyzed.startMs, end_ms: analyzed.endMs, strategy: `local_speech_segments:${row.analyzer_id}@${row.analyzer_version}:${row.analyzer_model}`,
+      start_ms: analyzed.startMs, end_ms: analyzed.endMs, strategy: `local_speech_segments:${row.analyzer_id}@${row.analyzer_version}:${row.analyzer_model}:${row.params_hash}:`,
       analyzer_id: row.analyzer_id, analyzer_version: row.analyzer_version,
       evidence_ids_json: JSON.stringify(evidenceIds), representative_frames_json: '[]', updated_at: now,
     };
@@ -5973,13 +6027,14 @@ export class MediaService {
       const statusValue: MediaReadAnalysisStatus = 'not_requested';
       return { analysis: { status: statusValue, uncovered: [], estimate: null, jobs: [], diagnosticCode: null, note: this.speechNote(statusValue, 0, null) }, createdJobIds: [] };
     }
+    this.refreshManagedSpeechAnalyzer();
     const analyzer = this.config.speechEnabled ? this.speechAnalyzer : undefined;
     if (analyzer === undefined) {
       const gaps = this.speechGaps(mediaId, streams, range);
       return { analysis: { status: 'not_configured', uncovered: gaps, estimate: null, jobs: [], diagnosticCode: null, note: this.speechNote('not_configured', 0, null) }, createdJobIds: [] };
     }
     const store = this.requireStore();
-    const gapsBefore = this.speechGaps(mediaId, streams, range);
+    const gapsBefore = this.speechGaps(mediaId, streams, range, { analyzer });
     if (gapsBefore.length === 0) {
       return { analysis: { status: 'covered', uncovered: [], estimate: null, jobs: [], diagnosticCode: null, note: this.speechNote('covered', 0, null) }, createdJobIds: [] };
     }
@@ -6097,7 +6152,7 @@ export class MediaService {
       gate.check();
     }
     const jobsNow = [...targetIds].map((id) => store.getSpeechJob(id)).filter((row): row is MediaSpeechJobRow => row !== undefined).map((row) => this.jobSummary(row));
-    const uncovered = this.speechGaps(mediaId, streams, range);
+    const uncovered = this.speechGaps(mediaId, streams, range, { analyzer });
     let statusValue: MediaReadAnalysisStatus;
     let diagnosticCode: MediaErrorCode | null = null;
     if (uncovered.length === 0) {

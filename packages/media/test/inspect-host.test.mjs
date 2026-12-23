@@ -245,3 +245,33 @@ test('host timeout propagates into frame extraction, returns a structured error 
     cleanupDir(w.dir);
   }
 });
+
+test('failed host image attachment does not mark frames as delivered and records a safe failed request', async () => {
+  const w = workspace('dsh-media-inspect-host-fail-');
+  const tools = makeFakeTools();
+  const attachments = makeFakeAttachments({});
+  attachments.saveImages = async () => { throw new Error('attachment storage unavailable'); };
+  const llm = makeFakeLlm({ 'vision-model': ['text', 'image'] });
+  const extractor = makeFakeFrameExtractor();
+  const mounted = await mountMedia({
+    tools, attachments, llm, config: { inspectMaxFrames: 4, inspectMaxDurationMs: 10_000 },
+    runtimeOptions: { dependencies: { clock: makeClock().clock, ids: makeIds(), probe: makeFakeProbe(videoProbeResult({ durationMs: 5000 })), analyzers: [], hardware: makeFakeHardware(), frameExtractor: extractor } },
+  });
+  try {
+    const exec = makeExec({ sessionId: 'session-vision-fail', cwd: w.dir, text: `Inspect "${w.wav}".`, model: 'vision-model' });
+    const opened = await tools.get('media_open').execute({ path: w.wav }, exec);
+    assert.equal(opened.ok, true, JSON.stringify(opened));
+    const attempted = await tools.get('media_inspect').execute({ mediaId: opened.mediaId, startMs: 0, endMs: 2000, modalities: ['frames'], fps: 1 }, exec);
+    assert.equal(attempted.ok, false, 'failed image attachment must return a structured error');
+    assert.equal(attempted.error.code, 'MEDIA_UNAVAILABLE');
+    const record = (await mounted.service.listRequests(opened.mediaId))[0];
+    assert.equal(record.tool, 'media_inspect');
+    assert.equal(record.status, 'failed', 'durable request must not claim delivered frames when host attachment failed');
+    assert.equal(record.delivered, null);
+    assert.equal(record.coverageUnknown, true);
+    assert.equal(record.errorCode, 'MEDIA_UNAVAILABLE');
+  } finally {
+    await mounted.dispose();
+    cleanupDir(w.dir);
+  }
+});

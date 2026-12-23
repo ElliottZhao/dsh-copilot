@@ -602,20 +602,59 @@ export class MediaModelManager {
    * Only the preferred whisper.cpp CUDA runtime + Q5_0 model are recognized here; no download or path is accepted.
    */
   resolveInstalledSpeechAnalyzerInputs(): { readonly executablePath: string; readonly modelPath: string; readonly modelId: string } | undefined {
-    const runtimeSpec = this.manifest.runtimes.find((runtime) => runtime.id === 'whisper-cpp-cuda12.4');
-    const modelSpec = this.manifest.artifacts.find((artifact) => artifact.id === 'whisper-turbo-q5_0');
-    if (runtimeSpec === undefined || modelSpec === undefined) return undefined;
-    const runtimeRecord = this.installed.get(runtimeSpec.artifactId);
-    const modelRecord = this.installed.get(modelSpec.id);
-    if (runtimeRecord === undefined || modelRecord === undefined) return undefined;
-    const runtimeArtifact = this.artifactById.get(runtimeSpec.artifactId);
-    if (runtimeArtifact === undefined) return undefined;
-    const executablePath = this.entryPath(runtimeArtifact, runtimeRecord.entryRelativePath);
-    const modelPath = this.entryPath(modelSpec, modelRecord.entryRelativePath);
-    try {
-      if (!existsSync(executablePath) || !existsSync(modelPath)) return undefined;
-    } catch { return undefined; }
-    return { executablePath, modelPath, modelId: 'whisper-large-v3-turbo-q5_0' };
+    // Prefer the selected tier, then any other fully installed speech tier (selected light still honours
+    // installed Whisper artifacts). Choosing a tier/model only takes effect in the same process because
+    // MediaService re-resolves through this method after model mutations and on status/read.
+    const order = [this.selectedTier, 'balanced', 'high-quality'].filter((id, index, list) => list.indexOf(id) === index) as readonly string[];
+    for (const tierId of order) {
+      const tier = this.tierById.get(tierId);
+      if (tier === undefined || tier.modelId === null) continue;
+      if (!tier.requires.every((id) => this.installed.has(id))) continue;
+      const modelSpec = this.artifactById.get(tier.modelId);
+      if (modelSpec === undefined) continue;
+      const runtimeCandidates = [this.selectedRuntimeId, ...tier.runtimeIds].filter((id, index, list) => list.indexOf(id) === index);
+      for (const runtimeId of runtimeCandidates) {
+        const runtimeSpec = this.runtimeById.get(runtimeId);
+        if (runtimeSpec === undefined || !runtimeSpec.compatibleModelIds.includes(modelSpec.id)) continue;
+        const runtimeRecord = this.installed.get(runtimeSpec.artifactId);
+        const modelRecord = this.installed.get(modelSpec.id);
+        if (runtimeRecord === undefined || modelRecord === undefined) continue;
+        const runtimeArtifact = this.artifactById.get(runtimeSpec.artifactId);
+        if (runtimeArtifact === undefined) continue;
+        const executablePath = this.entryPath(runtimeArtifact, runtimeRecord.entryRelativePath);
+        const modelPath = this.entryPath(modelSpec, modelRecord.entryRelativePath);
+        try {
+          if (!existsSync(executablePath) || !existsSync(modelPath)) continue;
+        } catch { continue; }
+        const modelId = modelSpec.id === 'whisper-turbo-q5_0' ? 'whisper-large-v3-turbo-q5_0'
+          : modelSpec.id === 'whisper-turbo-q8_0' ? 'whisper-large-v3-turbo-q8_0' : modelSpec.id;
+        return { executablePath, modelPath, modelId };
+      }
+    }
+    // Backward-compatible fallback for manifests with no matching tier (for example focused test manifests):
+    // use the selected/preferred installed runtime and the first installed compatible model.
+    const runtimeOrder = [this.selectedRuntimeId, ...this.manifest.runtimes.map((runtime) => runtime.id)].filter((id, index, list) => id !== undefined && list.indexOf(id) === index);
+    for (const runtimeId of runtimeOrder) {
+      const runtimeSpec = this.runtimeById.get(runtimeId);
+      if (runtimeSpec === undefined) continue;
+      const runtimeRecord = this.installed.get(runtimeSpec.artifactId);
+      if (runtimeRecord === undefined) continue;
+      for (const modelArtifactId of runtimeSpec.compatibleModelIds) {
+        if (!this.installed.has(modelArtifactId)) continue;
+        const runtimeArtifact = this.artifactById.get(runtimeSpec.artifactId);
+        const modelSpec = this.artifactById.get(modelArtifactId);
+        if (runtimeArtifact === undefined || modelSpec === undefined) continue;
+        const modelRecord = this.installed.get(modelArtifactId);
+        if (modelRecord === undefined) continue;
+        const executablePath = this.entryPath(runtimeArtifact, runtimeRecord.entryRelativePath);
+        const modelPath = this.entryPath(modelSpec, modelRecord.entryRelativePath);
+        try { if (!existsSync(executablePath) || !existsSync(modelPath)) continue; } catch { continue; }
+        const modelId = modelSpec.id === 'whisper-turbo-q5_0' ? 'whisper-large-v3-turbo-q5_0'
+          : modelSpec.id === 'whisper-turbo-q8_0' ? 'whisper-large-v3-turbo-q8_0' : modelSpec.id;
+        return { executablePath, modelPath, modelId };
+      }
+    }
+    return undefined;
   }
 
   /** Host-exit/uninstall cleanup: abort network, wait for partial-file cleanup, kill runtime and clear timers. */
