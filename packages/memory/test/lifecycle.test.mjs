@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function message(id, text, source = { kind: 'user' }) {
   return { id, role: 'user', content: [{ type: 'text', text }], source };
@@ -38,7 +37,7 @@ test('agent/pre-step injects one bounded untrusted memory card on the first step
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 'session-a', projectId: 'git-demo', cwd: projectDir };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'session-a', projectId: 'git-demo', cwd: projectDir });
     const first = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。', scope: 'user' }, caller);
     const second = await service.rememberCandidate({ kind: 'preference', content: '回复保持简洁。', scope: 'user' }, caller);
     const third = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，测试优先。补充：中文标点。', scope: 'user' }, caller);
@@ -171,7 +170,7 @@ test('session/event enqueues idempotently and completed turns produce candidates
     assert.equal(service.getStatus().counts.active, 1);
     const recorded = await service.listForReview({
       scope: 'session', limit: 20,
-    }, { userId: 'owner', sessionId: 'session-capture' });
+    }, hostCaller({ userId: 'owner', sessionId: 'session-capture' }));
     assert.equal(recorded.length, 1);
     const candidate = recorded[0];
     assert.equal(candidate.status, 'active', 'explicit low-risk user package-manager fact may auto-activate');
@@ -224,7 +223,7 @@ test('session/event enqueues idempotently and completed turns produce candidates
     const confirmedCandidate = await service.confirm(
       candidate.id,
       'confirmed for actionable recall',
-      { userId: 'owner', sessionId: 'session-capture' },
+      hostCaller({ userId: 'owner', sessionId: 'session-capture' }),
       'session',
     );
     assert.equal(confirmedCandidate.ok, true);

@@ -4,8 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 function git(cwd, args) {
   execFileSync('git', ['-C', cwd, ...args], {
@@ -51,7 +50,7 @@ test('project identity is canonical across git worktrees, cwd and sessions', asy
 
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const callerA = { userId: 'owner', sessionId: 's1', projectId: projectA, cwd: repoA };
+    const callerA = hostCaller({ userId: 'owner', sessionId: 's1', projectId: projectA, cwd: repoA });
     const created = await service.rememberCandidate({ kind: 'fact', content: '项目包管理器是 pnpm。', scope: 'project' }, callerA);
     assert.equal(created.accepted, true);
     assert.equal(created.record.scope.type, 'project');
@@ -60,7 +59,7 @@ test('project identity is canonical across git worktrees, cwd and sessions', asy
     assert.equal(created.record.evidence.scope.id, projectA);
 
     for (const [sessionId, cwd] of [['s2', worktreeA], ['s3', subdir]]) {
-      const caller = { userId: 'owner', sessionId, projectId: memoryPlugin.resolveProjectId(cwd), cwd };
+      const caller = hostCaller({ userId: 'owner', sessionId, projectId: memoryPlugin.resolveProjectId(cwd), cwd });
       const found = await service.search({ query: 'pnpm', scope: 'project' }, caller);
       assert.equal(found.items.length, 1);
       assert.equal(found.items[0].id, created.record.id);
@@ -68,7 +67,7 @@ test('project identity is canonical across git worktrees, cwd and sessions', asy
       assert.equal(got.id, created.record.id);
     }
 
-    const callerB = { userId: 'owner', sessionId: 's4', projectId: memoryPlugin.resolveProjectId(repoB), cwd: repoB };
+    const callerB = hostCaller({ userId: 'owner', sessionId: 's4', projectId: memoryPlugin.resolveProjectId(repoB), cwd: repoB });
     assert.equal((await service.search({ query: 'pnpm', scope: 'project' }, callerB)).items.length, 0);
     assert.equal(await service.get(created.record.id, callerB, { scope: 'project' }), undefined);
     await mounted.dispose();
@@ -84,7 +83,7 @@ test('MemoryService requires explicit host-resolved scope and rejects invalid or
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo' });
     const secret = 'sk-abcdefghijklmnopqrstuvwxyz';
 
     const missing = await service.rememberCandidate({ kind: 'fact', content: '普通内容' }, caller);
@@ -105,7 +104,7 @@ test('MemoryService requires explicit host-resolved scope and rejects invalid or
     const forgedId = await service.rememberCandidate({ kind: 'fact', content: '普通内容', scope: { type: 'project', id: 'git-other' } }, caller);
     assert.equal(forgedId.accepted, false);
     assert.equal(forgedId.code, 'MEMORY_SCOPE_INVALID');
-    const unavailable = await service.rememberCandidate({ kind: 'fact', content: '普通内容', scope: 'project' }, { userId: 'owner', sessionId: 's1' });
+    const unavailable = await service.rememberCandidate({ kind: 'fact', content: '普通内容', scope: 'project' }, hostCaller({ userId: 'owner', sessionId: 's1' }));
     assert.equal(unavailable.accepted, false);
     assert.equal(unavailable.code, 'MEMORY_SCOPE_UNAVAILABLE');
 
@@ -130,11 +129,11 @@ test('user, project, task and session scopes are strictly isolated across write,
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const base = { userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' };
-    const otherSession = { userId: 'owner', sessionId: 's2', projectId: 'git-p1', taskId: 's2:turn:1' };
-    const otherProject = { userId: 'owner', sessionId: 's3', projectId: 'git-p2', taskId: 's3:turn:1' };
-    const otherTask = { userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:2' };
-    const otherUser = { userId: 'someone-else', sessionId: 's-other' };
+    const base = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' });
+    const otherSession = hostCaller({ userId: 'owner', sessionId: 's2', projectId: 'git-p1', taskId: 's2:turn:1' });
+    const otherProject = hostCaller({ userId: 'owner', sessionId: 's3', projectId: 'git-p2', taskId: 's3:turn:1' });
+    const otherTask = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:2' });
+    const otherUser = hostCaller({ userId: 'someone-else', sessionId: 's-other' });
 
     const records = {};
     records.user = await service.rememberCandidate({ kind: 'preference', content: 'user marker alpha', scope: 'user' }, base);
@@ -330,10 +329,10 @@ test('automatic capture stays temporary and never auto-promotes into project or 
     ctx.emit('session/event', session, sessionEvent(2, 'turn/end', { turn: 1, reason: { kind: 'completed' } }));
     await service.whenIdle();
 
-    const caller = {
+    const caller = hostCaller({
       userId: 'owner', sessionId: 'capture-session', projectId: memoryPlugin.resolveProjectId(repo),
       taskId: 'capture-session:turn:1', cwd: repo,
-    };
+    });
     const all = await service.search({ query: '结论', scope: ['user', 'project', 'session', 'task'] }, caller);
     assert.equal(all.items.length, 1);
     const captured = all.items[0];
@@ -363,10 +362,10 @@ test('automatic capture stays temporary and never auto-promotes into project or 
         eventTime: 1_700_000_000_000, sourceTrust: 'user_direct',
       }],
     });
-    const clampCaller = {
+    const clampCaller = hostCaller({
       userId: 'owner', sessionId: 'clamp-session', projectId: memoryPlugin.resolveProjectId(repo),
       taskId: 'clamp-session:turn:1', cwd: repo,
-    };
+    });
     const clamped = await service.listForReview({ scope: 'task' }, clampCaller);
     assert.equal(clamped.length, 1);
     assert.equal(clamped[0].scope.label, 'task:clamp-session:turn:1');
@@ -385,8 +384,8 @@ test('cross-scope conflicts are explicit, never overwrite, and stay searchable b
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' };
-    const otherProjectCaller = { userId: 'owner', sessionId: 's2', projectId: 'git-p2', taskId: 's2:turn:1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1', taskId: 's1:turn:1' });
+    const otherProjectCaller = hostCaller({ userId: 'owner', sessionId: 's2', projectId: 'git-p2', taskId: 's2:turn:1' });
 
     const userRule = await service.rememberCandidate({ kind: 'constraint', content: '测试命令：pnpm test', scope: 'user' }, caller);
     assert.equal(userRule.accepted, true);
@@ -465,7 +464,7 @@ test('memory tools surface cross-scope conflict and status/history search throug
     const mounted = await mountMemory({ tools, skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const { service } = mounted;
     const projectId = memoryPlugin.resolveProjectId(repo);
-    const caller = { userId: 'owner', sessionId: 'tool-session', projectId, taskId: 'tool-session:turn:1', cwd: repo };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'tool-session', projectId, taskId: 'tool-session:turn:1', cwd: repo });
     const rule = await service.rememberCandidate({ kind: 'constraint', content: '测试命令：pnpm test', scope: 'user' }, caller);
     assert.equal((await service.confirm(rule.record.id, 'confirmed', caller, 'user')).ok, true);
 

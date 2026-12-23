@@ -10,7 +10,7 @@ import {
   CURRENT_SCHEMA_VERSION, MemoryError, MemoryLedger, SCHEMA_MIGRATIONS,
 } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, ownerViewFor,
 } from '../test-support/harness.mjs';
 
 const BASE_TIME = 1_700_000_000_000;
@@ -137,7 +137,7 @@ test('F2 consolidation persists bounded staleable derived artifacts, uses LLM ou
     assert.equal(JSON.stringify(artifacts).includes('sk-consolidationsecret12345'), false);
 
     // Derived artifacts are removable derived views; hard deletion clears all of them.
-    const forgotten = await service.forgetForOwnerConsole(seed.record.id);
+    const forgotten = await ownerViewFor(service).forgetForOwnerConsole(seed.record.id);
     assert.equal(forgotten.ok, true);
     assert.equal((await service.listConsolidationArtifacts()).length, 0);
     assert.equal(service.getStatus().consolidation.artifacts.total, 0);

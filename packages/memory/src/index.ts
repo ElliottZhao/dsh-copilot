@@ -12,7 +12,7 @@ import { SKILL_PROVIDER_NAME, MemoryService } from './service.ts';
 import { createMemoryTools } from './tools.ts';
 import { createMemorySkillProvider } from './skills.ts';
 import { attachLifecycle } from './lifecycle.ts';
-import { CallerScopeRuntime, resolveHostCwd } from './caller.ts';
+import { CallerScopeRuntime, createHostCallerAuthority, resolveHostCwd } from './caller.ts';
 import { attachMemoryServiceHostRuntime } from './host-authority.ts';
 import {
   ExternalEmbeddingRuntime,
@@ -136,7 +136,7 @@ export {
   listPredicatePolicies,
   listPredicatePolicyVersions,
 } from './policy.ts';
-export { CallerScopeRuntime, resolveProjectId, resolveHostCwd } from './caller.ts';
+export { resolveProjectId, resolveHostCwd } from './caller.ts';
 export {
   CHECKPOINT_BUSY_TIMEOUT_MS,
   CURRENT_SCHEMA_VERSION,
@@ -278,7 +278,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     service.addDegraded('ledger-unavailable');
     if (ledgerFailureCode === 'MEMORY_MIGRATION_FAILED') service.addDegraded('ledger-migration-failed');
   }
-  const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
+  const scopeRuntime = new CallerScopeRuntime((session) => resolveHostCwd(ctx, session), createHostCallerAuthority());
 
   // Dispose the ledger last, after registrations and listeners have been removed.
   ctx.effect(() => () => {

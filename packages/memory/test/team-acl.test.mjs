@@ -79,9 +79,9 @@ test('T16/CAP-15 AC-CAP-15-N1 owner creates a team space, grants writer/reader/a
       assert.ok(found.items.some((item) => item.logicalId === record.logicalId), 'member search finds record: ' + who.userId);
     }
     assert.equal(service.listSpaceMemoryRecords(space.id, reader).length, 1);
-    const agentCaller = { userId: 'host-user', agentId: 'agent-7', sessionId: 's-agent', taskId: 'task-agent' };
+    const agentCaller = hostCaller({ userId: 'host-user', agentId: 'agent-7', sessionId: 's-agent', taskId: 'task-agent' });
     assert.equal(service.getSpaceMemoryRecord(space.id, record.versionId, agentCaller)?.logicalId, record.logicalId, 'agent principal membership applies');
-    const roleCaller = { userId: 'other-user', roles: ['analyst'], sessionId: 's-role', taskId: 'task-role' };
+    const roleCaller = hostCaller({ userId: 'other-user', roles: ['analyst'], sessionId: 's-role', taskId: 'task-role' });
     assert.equal(service.getSpaceMemoryRecord(space.id, record.logicalId, roleCaller)?.logicalId, record.logicalId, 'role principal membership applies');
   });
 });

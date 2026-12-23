@@ -131,15 +131,38 @@ export function legacyBridgeView(host: MemoryServiceHost, row: CommitmentRow): P
     } catch { /* malformed evidence refs are treated as evidence-active by the version fields */ }
     const recallEligible = version.governance === 'active' && version.validity === 'current'
       && (tier === 'provisional' || tier === 'established') && version.retention_status === 'active' && expiresActive && evidenceActive;
+    // Policy-engine invalidation/retirement must be reflected on the legacy view immediately: a
+    // still-active legacy row cannot present an invalidated or retired governed version as active.
+    // Evidence/TTL expiry keeps the legacy semantics (the legacy card still shows its own window and
+    // stale flags), while recallEligible below turns false from the governed version.
+    const policyDisputed = version.governance === 'disputed' || version.validity === 'stale';
+    const policyInvalidated = version.governance === 'retired' || version.governance === 'rejected' || version.validity === 'invalidated' || policyDisputed;
+    const overrideGovernanceView = row.status === 'active' && policyInvalidated;
+    let governanceView: Partial<MemoryRecord> = {};
+    if (overrideGovernanceView) {
+      const windowExpired = row.valid_to !== null && Date.parse(row.valid_to) <= nowMs;
+      const windowNotYetValid = row.valid_from !== null && Date.parse(row.valid_from) > nowMs;
+      governanceView = {
+        status: policyDisputed ? 'disputed' : 'retracted',
+        actionable: false,
+        flags: {
+          candidate: false, disputed: policyDisputed, stale: version.validity === 'stale',
+          expired: windowExpired, notYetValid: windowNotYetValid, historical: !policyDisputed,
+          userConfirmed: row.user_confirmed === 1,
+        },
+      };
+    }
     // Keep legacy search results consistent with the versioned record after corrections/revisions.
     const latestClaim = String(version.claim ?? '');
     return {
       logicalId: mapping.logical_id, versionId: version.version_id,
       evidenceTier: tier, governance: version.governance, validity: version.validity,
       recallEligible, authorityClass: version.authority_class, pinned: version.pinned === 1,
+      ...governanceView,
       contextSummary: latestClaim.slice(0, 240),
       ...(latestClaim.length > 0 ? { content: latestClaim, excerpt: latestClaim.slice(0, 240) } : {}),
     };
+
   } catch { return undefined; }
 }
 

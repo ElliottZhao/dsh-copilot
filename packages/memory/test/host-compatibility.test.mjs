@@ -18,7 +18,7 @@ test('host error identity is provided by DSH runtime resolution, with a standalo
   assert.equal(standalone.name, 'MemoryError');
 });
 
-import { cleanupHome, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 test('sparse filter and evidence arrays are rejected at the public tool and service boundaries', async () => {
   const home = makeTempHome();
@@ -27,7 +27,7 @@ test('sparse filter and evidence arrays are rejected at the public tool and serv
     const tools = makeFakeTools();
     const mounted = await mountMemory({ tools });
     const exec = { signal: new AbortController().signal, agent: { id: 'sparse-session', session: { id: 'sparse-session', header: { cwd: home } } } };
-    const caller = { userId: 'owner', sessionId: 'sparse-session', cwd: home };
+    const caller = hostCaller({ userId: 'owner', sessionId: 'sparse-session', cwd: home });
     const sparse = new Array(1);
     const search = tools.get('memory_search');
     const remember = tools.get('memory_remember');
@@ -96,7 +96,7 @@ test('tool error boundary maps hostile thrown values to stable MemoryError codes
 test('sparse task-experience arrays and derivation premiseIds are rejected by import validation without partial writes', async () => {
   const sourceHome = makeTempHome();
   const targetHome = makeTempHome();
-  const caller = { userId: 'owner', sessionId: 'portable-sparse' };
+  const caller = hostCaller({ userId: 'owner', sessionId: 'portable-sparse' });
   const now = new Date().toISOString();
   const restoreSource = withEnv(sourceHome);
   let exported;

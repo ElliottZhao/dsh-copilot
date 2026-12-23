@@ -262,7 +262,7 @@ test('pinned user/host normative authority is not down-ranked by negative eviden
     assert.equal(neg.record.governance, 'active');
     assert.equal(neg.record.recallEligible, true);
 
-    const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
+    const agentCaller = hostCaller({ ...caller, userId: 'agent', isSubagent: true });
     const agentClear = await service.reviseMemoryRecord({ logicalId: pinned.logicalId, pinned: false, actor: 'agent' }, agentCaller);
     assert.equal(agentClear.ok, false);
     assert.equal(agentClear.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');

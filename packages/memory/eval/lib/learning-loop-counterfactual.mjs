@@ -1,5 +1,6 @@
 /** Offline-only counterfactual replay harness persisting counterfactual_runs with resetOK/replayOK safety boundaries. */
 import { createHash } from 'node:crypto';
+import { hostIssuedCaller } from '../../dist/caller.js';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { bootstrapMeanCI, estimateTokens, sha256Hex } from './learning-loop-stats.mjs';
 import { createDeterministicIds, mountEvalMemory } from './doubles.mjs';
+import { brandFixtureCallers } from './fixture-branding.mjs';
 
 const HARNESS_VERSION = 'learning-loop-r0/1';
 const FIXTURE_PATH = fileURLToPath(new URL('../fixtures/learning-loop.json', import.meta.url));
@@ -140,7 +142,7 @@ function normalizedRow(row) {
 }
 
 export async function runOfflineCounterfactualHarness(options = {}) {
-  const fixture = structuredClone(options.fixture ?? JSON.parse(readFileSync(options.fixturePath ?? FIXTURE_PATH, 'utf8')));
+  const fixture = brandFixtureCallers(structuredClone(options.fixture ?? JSON.parse(readFileSync(options.fixturePath ?? FIXTURE_PATH, 'utf8'))));
   const harnessVersion = options.harnessVersion ?? HARNESS_VERSION;
   const policyConfigHash = options.policyConfigHash ?? policyHash(fixture);
   const clock = options.clock ?? { now: () => new Date(fixture.clock.start) };
@@ -194,7 +196,7 @@ export async function runOfflineCounterfactualHarness(options = {}) {
           home, clock, idGenerator: createDeterministicIds(),
           config: { externalInference: false, embeddingEnabled: false, rerankEnabled: false, recallEnabled: false, captureEnabled: false },
         });
-        const caller = { userId: 'eval-owner', sessionId: 'eval-counterfactual' };
+        const caller = hostIssuedCaller({ userId: 'eval-owner', sessionId: 'eval-counterfactual' });
         const recordIds = new Map();
         for (const fixtureMemory of fixture.memories) {
           if (!(fixtureMemory.seed === true || fixtureMemory.id === caseEntry.targetMemoryId)) continue;

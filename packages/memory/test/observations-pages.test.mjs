@@ -9,11 +9,10 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'p1', taskId: 'task-1' };
-const other = { userId: 'other', sessionId: 's-other', projectId: 'p-other', taskId: 'task-other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'p1', taskId: 'task-1' });
+const other = hostCaller({ userId: 'other', sessionId: 's-other', projectId: 'p-other', taskId: 'task-other' });
 
 async function mountDerived({ config = {}, extraServices = {} } = {}) {
   const home = makeTempHome();
@@ -37,9 +36,9 @@ async function ingest(h, content, sourceId = 'src-a') {
 }
 
 async function seedActive(service, content, kind = 'fact') {
-  const candidate = await service.rememberCandidate({ kind, content, scope: 'user' }, { userId: 'owner' });
+  const candidate = await service.rememberCandidate({ kind, content, scope: 'user' }, hostCaller({ userId: 'owner' }));
   assert.equal(candidate.accepted, true);
-  const confirmed = await service.confirm(candidate.record.id, 'confirmed for derived test', { userId: 'owner' }, 'user');
+  const confirmed = await service.confirm(candidate.record.id, 'confirmed for derived test', hostCaller({ userId: 'owner' }), 'user');
   assert.equal(confirmed.ok, true);
   return candidate.record;
 }
@@ -197,10 +196,10 @@ test('page staleness expires from asOf under an injected clock', async () => {
   let now = Date.parse('2026-03-01T00:00:00.000Z');
   const service = new MemoryService(ledger, resolveMemoryConfig({ embeddingEnabled: false, rerankEnabled: false, externalInference: false, pageStaleAfterMs: 1_000 }), { clock: () => new Date(now) });
   try {
-    const page = service.createPage({ name: 'expiring', question: 'Is it still valid?', scope: 'user', content: 'fresh' }, { userId: 'owner' });
-    assert.equal(service.getPage('expiring', { userId: 'owner' }).stale, false);
+    const page = service.createPage({ name: 'expiring', question: 'Is it still valid?', scope: 'user', content: 'fresh' }, hostCaller({ userId: 'owner' }));
+    assert.equal(service.getPage('expiring', hostCaller({ userId: 'owner' })).stale, false);
     now += 5_000;
-    const stale = service.getPage('expiring', { userId: 'owner' });
+    const stale = service.getPage('expiring', hostCaller({ userId: 'owner' }));
     assert.equal(stale.stale, true);
     assert.equal(stale.staleReason, 'expired');
     void page;
@@ -331,8 +330,8 @@ test('memory_page and observation APIs are scope-authorized: cross-scope ids are
   const h = await mountDerived();
   try {
     const page = h.service.createPage({ name: 'private-page', question: 'q', scope: 'user', content: 'owner only' }, caller);
-    assert.equal(h.service.getPage(page.id, { userId: 'other', sessionId: 'other-session' }), undefined);
-    assert.equal(h.service.listPages({ userId: 'other', sessionId: 'other-session' }).length, 0);
+    assert.equal(h.service.getPage(page.id, hostCaller({ userId: 'other', sessionId: 'other-session' })), undefined);
+    assert.equal(h.service.listPages(hostCaller({ userId: 'other', sessionId: 'other-session' })).length, 0);
     const pageTool = h.tools.get('memory_page');
     // A scope type the host context cannot resolve is rejected, never treated as a wildcard.
     await assert.rejects(
@@ -470,12 +469,12 @@ test('memory_reflect gets a T10 pages provider: pages resolve the pages-unavaila
       content: 'PAGEONLY_TOKEN workspace policy comes from the record.',
       citations: [{ memoryId: record.id, versionId: record.id }],
     }, caller);
-    const hit = await h.service.reflect({ query: 'PAGEONLY_TOKEN', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-page-session' });
+    const hit = await h.service.reflect({ query: 'PAGEONLY_TOKEN', budget: 'low' }, hostCaller({ userId: 'owner', sessionId: 'reflect-page-session' }));
     assert.equal(hit.degraded.includes('pages-unavailable'), false, 'the T10 pages provider satisfies the T05 degraded chain');
     assert.ok(hit.degraded.includes('pages-provided'));
     assert.ok(hit.citations.some((citation) => citation.memoryId === record.id && citation.versionId === record.id));
     assert.match(hit.synthesis, /PAGEONLY_TOKEN/);
-    const miss = await h.service.reflect({ query: 'NO_SUCH_PAGE_OR_RECORD_ZZZ', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-page-session-2' });
+    const miss = await h.service.reflect({ query: 'NO_SUCH_PAGE_OR_RECORD_ZZZ', budget: 'low' }, hostCaller({ userId: 'owner', sessionId: 'reflect-page-session-2' }));
     assert.ok(miss.degraded.includes('pages-unavailable'), 'without a page the degraded marker remains');
   } finally { await h.dispose(); h.restore(); cleanupHome(h.home); }
 });

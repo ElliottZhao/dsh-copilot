@@ -56,6 +56,7 @@ import {
 import {
   authorizeScopedCommitment,
 } from './scope-authorization.ts';
+import { isTrustedHostCaller } from './caller.ts';
 
 import {
   evidenceInputList,
@@ -641,12 +642,17 @@ export function applyConfirm(host: MemoryServiceHost,
   };
 }
 
+function legacyGovernanceDenied(): MemoryMutationResult {
+  return { ok: false, code: 'MEMORY_CONTEXT_UNAVAILABLE', reason: 'legacy governance requires a host-issued, non-agent caller' };
+}
+
 export async function confirm(host: MemoryServiceHost,
   id: string,
   reason: string,
   caller: MemoryCaller,
   scope: MemoryScopeFilter,
 ): Promise<MemoryMutationResult> {
+  if (!isTrustedHostCaller(caller)) return legacyGovernanceDenied();
   const access = authorizeScopedCommitment(host, id, caller, scope);
   if (!access.ok) return access;
   return applyConfirm(host, access.ledger, access.row, reason, access.visibleKeys);
@@ -680,6 +686,7 @@ export async function reject(host: MemoryServiceHost,
   caller: MemoryCaller,
   scope: MemoryScopeFilter,
 ): Promise<MemoryMutationResult> {
+  if (!isTrustedHostCaller(caller)) return legacyGovernanceDenied();
   const access = authorizeScopedCommitment(host, id, caller, scope);
   if (!access.ok) return access;
   return applyReject(host, access.ledger, access.row, reason);
@@ -722,6 +729,7 @@ export async function transitionScoped(host: MemoryServiceHost,
   scope: MemoryScopeFilter,
   target: 'retracted' | 'archived',
 ): Promise<MemoryMutationResult> {
+  if (!isTrustedHostCaller(caller)) return legacyGovernanceDenied();
   const access = authorizeScopedCommitment(host, id, caller, scope);
   if (!access.ok) return access;
   return applyTerminalTransition(host, access.ledger, access.row, target, reason);
@@ -751,6 +759,7 @@ export async function correct(host: MemoryServiceHost,
   caller: MemoryCaller,
   scope: MemoryScopeFilter,
 ): Promise<MemoryMutationResult> {
+  if (!isTrustedHostCaller(caller)) return legacyGovernanceDenied();
   if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
     return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
   }

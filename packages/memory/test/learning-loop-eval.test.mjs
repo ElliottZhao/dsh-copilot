@@ -1,3 +1,4 @@
+import { hostCaller } from '../test-support/harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -121,7 +122,7 @@ test('AC-CAP-12-N1: seven arms run through public MemoryService/apply seam with 
   const home = mkdtempSync(join(tmpdir(), 'dsh-ll-online-'));
   const online = await mountEvalMemory({ home, clock: { now: () => new Date(FIXTURE.clock.start) }, idGenerator: createDeterministicIds(), config: { externalInference: false, embeddingEnabled: false, rerankEnabled: false } });
   try {
-    const caller = { userId: 'online-owner', sessionId: 'online-session' };
+    const caller = hostCaller({ userId: 'online-owner', sessionId: 'online-session' });
     const seeded = await online.service.rememberCandidate({ kind: 'fact', content: 'Online user fact stays outside offline evaluation.', scope: 'user' }, caller);
     assert.equal(seeded.accepted, true);
     await online.service.confirm(seeded.record.id, 'online-seed', caller, 'user');

@@ -8,13 +8,14 @@ import {
   benjaminiHochberg, canonicalJson, clusterBootstrapStatistic, sha256Hex, summarizeItt,
 } from './learning-loop-stats.mjs';
 import { AUTONOMY_BUDGET_R0_CONFIG, computeAutonomyScale, evaluateAutonomyBudgetWindow } from '../../dist/index.js';
+import { brandFixtureCallers } from './fixture-branding.mjs';
 
 export const GROWTH_GATE_FIXTURE_PATH = fileURLToPath(new URL('../fixtures/growth-gate.json', import.meta.url));
 export const GROWTH_GATE_HARNESS_VERSION = 'growth-gate-r0/1';
 export const GROWTH_GATE_POLICY_VERSION = 'memory-growth-gate/r0-v1';
 
 export function loadGrowthGateFixture(path = GROWTH_GATE_FIXTURE_PATH) {
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return brandFixtureCallers(JSON.parse(readFileSync(path, 'utf8')));
 }
 
 export function validateGrowthGateFixture(fixture) {

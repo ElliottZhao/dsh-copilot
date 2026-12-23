@@ -4,13 +4,12 @@ import { createHash } from 'node:crypto';
 import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
 import { openRawDb } from '../test-support/db-faults.mjs';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 import {
   ENVELOPE_T0 as T0, envelopeInput, makeEnvelopeService as makeService,
 } from '../test-support/envelope-fixtures.mjs';
 
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' });
 
 test('ingestEnvelope persists an immutable envelope DTO readable by getEnvelope and listEnvelopes', async () => {
   const h = makeService();
@@ -59,10 +58,10 @@ test('ingestEnvelope persists an immutable envelope DTO readable by getEnvelope 
     const read = await h.service.getEnvelope(env.id, caller);
     assert.deepEqual(read, env);
     assert.equal(await h.service.getEnvelope('env_missing', caller), undefined);
-    assert.equal(await h.service.getEnvelope(env.id, { userId: 'other', sessionId: 's2', taskId: 's2:turn:1' }), undefined);
+    assert.equal(await h.service.getEnvelope(env.id, hostCaller({ userId: 'other', sessionId: 's2', taskId: 's2:turn:1' })), undefined);
     const listed = await h.service.listEnvelopes(caller);
     assert.deepEqual(listed, [env]);
-    assert.equal((await h.service.listEnvelopes({ userId: 'other', sessionId: 's2', taskId: 's2:turn:1' })).length, 0);
+    assert.equal((await h.service.listEnvelopes(hostCaller({ userId: 'other', sessionId: 's2', taskId: 's2:turn:1' }))).length, 0);
   } finally { h.dispose(); }
 });
 
@@ -72,11 +71,11 @@ test('default envelope scope prefers task then session, explicit task/session bi
     const noScope = await h.service.ingestEnvelope(envelopeInput(), caller);
     assert.equal(noScope.ok, true, JSON.stringify(noScope));
     assert.deepEqual(noScope.envelope.scope, { type: 'task', id: caller.taskId });
-    const sessionOnlyCaller = { userId: 'owner', sessionId: 'session-only' };
+    const sessionOnlyCaller = hostCaller({ userId: 'owner', sessionId: 'session-only' });
     const sessionOnly = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'session-default' }), sessionOnlyCaller);
     assert.equal(sessionOnly.ok, true, JSON.stringify(sessionOnly));
     assert.deepEqual(sessionOnly.envelope.scope, { type: 'session', id: 'session-only' });
-    await expectRejected(h, envelopeInput({ sourceId: 'unscoped-default' }), 'MEMORY_SCOPE_UNAVAILABLE', { userId: 'owner', projectId: 'proj-1' });
+    await expectRejected(h, envelopeInput({ sourceId: 'unscoped-default' }), 'MEMORY_SCOPE_UNAVAILABLE', hostCaller({ userId: 'owner', projectId: 'proj-1' }));
     const sessionExplicit = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'session-explicit', scope: 'session' }), sessionOnlyCaller);
     assert.equal(sessionExplicit.ok, true, JSON.stringify(sessionExplicit));
     assert.deepEqual(sessionExplicit.envelope.scope, { type: 'session', id: 'session-only' });
@@ -94,8 +93,8 @@ test('default envelope scope prefers task then session, explicit task/session bi
     await expectRejected(h, envelopeInput({ sourceId: 'user-wrong-id', scope: { type: 'user', id: 'other-user' }, scopeConfirmed: true }), 'MEMORY_SCOPE_INVALID');
    assert.equal(await h.service.getEnvelope(noScope.envelope.id, sessionOnlyCaller), undefined, 'task-scoped envelope is not visible from a session-only caller');
     assert.equal((await h.service.getEnvelope(sessionOnly.envelope.id, sessionOnlyCaller))?.id, sessionOnly.envelope.id);
-    assert.equal((await h.service.getEnvelope(sessionOnly.envelope.id, { userId: 'other', sessionId: 'session-only' }))?.id, sessionOnly.envelope.id, 'session scope follows host-resolved session visibility');
-    assert.equal(await h.service.getEnvelope(sessionOnly.envelope.id, { userId: 'other', sessionId: 'different' }), undefined);
+    assert.equal((await h.service.getEnvelope(sessionOnly.envelope.id, hostCaller({ userId: 'other', sessionId: 'session-only' })))?.id, sessionOnly.envelope.id, 'session scope follows host-resolved session visibility');
+    assert.equal(await h.service.getEnvelope(sessionOnly.envelope.id, hostCaller({ userId: 'other', sessionId: 'different' })), undefined);
   } finally { h.dispose(); }
 });
 
@@ -110,7 +109,7 @@ test('listEnvelopes is scoped, filterable, newest-first and bounded by limit', a
     h.setNow('2026-05-01T12:00:03.000Z');
     const session = await h.service.ingestEnvelope(envelopeInput({ sourceId: 'session-page', scope: 'session', chunks: [] }), caller);
     assert.equal(pageA.ok && pageB.ok && audio.ok && session.ok, true);
-    const taskCaller = { userId: 'owner', taskId: caller.taskId };
+    const taskCaller = hostCaller({ userId: 'owner', taskId: caller.taskId });
     const allForTask = await h.service.listEnvelopes(taskCaller);
     assert.deepEqual(allForTask.map((env) => env.sourceId), ['audio-a', 'page-b', 'page-a']);
     assert.equal(allForTask.every((env) => env.scope.type === 'task'), true);
@@ -145,7 +144,7 @@ test('listEnvelopes is scoped, filterable, newest-first and bounded by limit', a
 });
 
 function sessionOnly(value) {
-  return { userId: 'owner', sessionId: value.session };
+  return hostCaller({ userId: 'owner', sessionId: value.session });
 }
 
 async function expectListRejected(h, options) {
@@ -426,7 +425,7 @@ test('each non-empty block creates one immutable linked evidence row usable thro
     assert.equal(found.items.some((item) => item.id === remembered.record.id), true);
     const stillEnvelopeOnly = await h.service.search({ query: 'First visible block', scope: 'task' }, caller);
     assert.equal(stillEnvelopeOnly.items.length, 0, 'envelope evidence is never an automatically active commitment');
-    assert.equal(await h.service.getEvidence(env.evidenceIds[0], { userId: 'other', sessionId: 's2', taskId: 's2:turn:1' }, { scope: 'task' }), undefined);
+    assert.equal(await h.service.getEvidence(env.evidenceIds[0], hostCaller({ userId: 'other', sessionId: 's2', taskId: 's2:turn:1' }), { scope: 'task' }), undefined);
   } finally { h.dispose(); }
 });
 

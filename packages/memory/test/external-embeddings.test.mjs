@@ -15,8 +15,7 @@ import {
   makeTempHome,
   memoryPlugin,
   mountMemory,
-  withEnv,
-} from '../test-support/harness.mjs';
+  withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const KEY = 'sk-fixture-abcdef1234567890';
 const PROVIDER_KEY_REF = 'SILICONFLOW_API_KEY';
@@ -396,7 +395,7 @@ test('host auto-enables BGE-M3 with a present key, resolves the ref per operatio
   const mounted = await mountWithKey();
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const initial = service.getRetrievalStatus();
     assert.equal(initial.vectors.available, true);
     assert.equal(initial.vectors.active.model, 'BAAI/bge-m3');
@@ -501,7 +500,7 @@ test('volatile config changes apply hot: a model switch fully recomputes and mar
   const mounted = await mountWithKey();
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const alpha = await service.rememberCandidate({ kind: 'fact', content: 'alpha hot kernel', scope: 'user' }, caller);
     const beta = await service.rememberCandidate({ kind: 'fact', content: 'beta hot kernel', scope: 'user' }, caller);
     await service.whenExternalEmbeddingsSettled();
@@ -593,7 +592,7 @@ test('credential presence events activate and deactivate the embedding provider 
   });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     assert.equal(service.getRetrievalStatus().vectors.active, null);
     const written = await service.rememberCandidate({ kind: 'fact', content: 'gamma lexical target', scope: 'user' }, caller);
     assert.equal(written.accepted, true);
@@ -629,7 +628,7 @@ test('per-scope externalInference off blocks every external request for that sco
   const mounted = await mountWithKey({ config: { externalInferenceOffScopes: ['session:s-off', 'task'] } });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's-off', taskId: 't-off', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-off', taskId: 't-off', projectId: 'git-p1' });
     const session = await service.rememberCandidate({ kind: 'fact', content: 'session zeta local only', scope: 'session' }, caller);
     const task = await service.rememberCandidate({ kind: 'fact', content: 'task eta local only', scope: 'task' }, caller);
     await service.whenExternalEmbeddingsSettled();
@@ -673,7 +672,7 @@ test('global externalInference false keeps every embedding local even with a con
   const mounted = await mountWithKey({ config: { externalInference: false } });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     assert.equal(service.getRetrievalStatus().vectors.active, null);
     assert.equal(service.config.externalInference, false);
     const record = await service.rememberCandidate({ kind: 'fact', content: 'global off alpha fact', scope: 'user' }, caller);
@@ -704,7 +703,7 @@ test('secret sensitivity and credential-shaped content are never stored or exter
   });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const blocked = await service.rememberCandidate({ kind: 'fact', content: 'the API key is api_key = ABCDEF123456', scope: 'user' }, caller);
     assert.equal(blocked.accepted, false);
     assert.equal(blocked.code, 'MEMORY_CONTENT_BLOCKED');
@@ -758,7 +757,7 @@ test('write-side 429 keeps retryable pending state and a later retry yields cons
   const mounted = await mountWithKey({ config: { embeddingMaxRetries: 2, embeddingTimeoutMs: 100 } });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const written = await service.rememberCandidate({ kind: 'fact', content: 'pending write fact', scope: 'user' }, caller);
     assert.equal(written.accepted, true);
     await service.whenExternalEmbeddingsSettled();
@@ -810,7 +809,7 @@ test('401/400 are not retried while 5xx, timeout, network and invalid responses 
   const mounted = await mountWithKey({ config: { embeddingMaxRetries: 3, embeddingTimeoutMs: 40 } });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
     const writeWithMode = async (currentMode, content, kind = 'fact') => {
       mode = currentMode;
       const result = await service.rememberCandidate({ kind, content, scope: 'user' }, caller);
@@ -884,7 +883,7 @@ test('write path and plugin activation never await a hanging embedding; pending 
     const mounted = await mountWithKey({ config: { embeddingTimeoutMs: 5000 } });
     try {
       const service = mounted.service;
-      const caller = { userId: 'owner', sessionId: 's-nonblocking', projectId: 'git-nonblocking' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-nonblocking', projectId: 'git-nonblocking' });
       const started = performance.now();
       const written = await service.rememberCandidate({ kind: 'fact', content: 'nonblocking write marker', scope: 'user' }, caller);
       const elapsed = performance.now() - started;
@@ -908,7 +907,7 @@ test('write path and plugin activation never await a hanging embedding; pending 
       config: { embeddingDimension: 2, embeddingTimeoutMs: 5000, embeddingMaxRetries: 0 },
       tools: makeFakeTools(), skills: makeFakeSkills(), credentials: credentials.service,
     });
-    const caller = { userId: 'owner', sessionId: 's-activate', projectId: 'git-activate' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-activate', projectId: 'git-activate' });
     const seeded = await first.service.rememberCandidate({ kind: 'fact', content: 'activation pending marker', scope: 'user' }, caller);
     assert.equal(seeded.accepted, true);
     await first.dispose();

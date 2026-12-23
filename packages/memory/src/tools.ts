@@ -21,7 +21,7 @@ import {
   type MemoryScope,
   type MemoryScopeType,
 } from './contracts.ts';
-import { CallerScopeRuntime, type AgentLike } from './caller.ts';
+import { CallerScopeRuntime, createHostCallerAuthority, type AgentLike } from './caller.ts';
 import { estimateTokens } from './retrieval.ts';
 import {
   boundedText,
@@ -487,7 +487,7 @@ function receiptBaseFor(caller: MemoryCaller): {
 
 export function createMemoryTools(
   service: MemoryService,
-  scopeRuntime: CallerScopeRuntime = new CallerScopeRuntime(),
+  scopeRuntime: CallerScopeRuntime = new CallerScopeRuntime(undefined, createHostCallerAuthority()),
 ): readonly ToolDefinitionLike[] {
   const searchTool: ToolDefinitionLike = {
     name: 'memory_search',

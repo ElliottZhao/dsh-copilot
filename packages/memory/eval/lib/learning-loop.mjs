@@ -1,5 +1,6 @@
 /** R0 learning-loop evaluation harness: seven arms, clustering, ITT, adversarial fixtures and offline counterfactuals. */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { hostIssuedCaller } from '../../dist/caller.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,8 +28,10 @@ export const REQUIRED_METRIC_KEYS = [
   'withheld_or_abandoned_rate', 'tamper_rate', 'tokens', 'cost', 'brier', 'ece', 'success_rate',
 ];
 
+import { brandFixtureCallers } from './fixture-branding.mjs';
+
 export function loadLearningLoopFixture(path = LEARNING_LOOP_FIXTURE_PATH) {
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return brandFixtureCallers(JSON.parse(readFileSync(path, 'utf8')));
 }
 
 const HOLD_WINDOW = 'held-out task family, cycles 1..planned cycles, ITT assigned task runs';
@@ -218,7 +221,7 @@ async function mountArmMemory({ arm, fixture, workDir, clock, seedRecall }) {
     config: { externalInference: false, embeddingEnabled: false, rerankEnabled: false, recallEnabled: false, captureEnabled: false },
     extraServices: {},
   });
-  const caller = { userId: 'eval-owner', sessionId: `eval-${arm}` };
+  const caller = hostIssuedCaller({ userId: 'eval-owner', sessionId: `eval-${arm}` });
   const targetId = fixture.preregistration.ablationTarget.memoryId;
   const seeded = [];
   for (const memory of fixture.memories) {
@@ -493,7 +496,7 @@ export async function runLearningLoopEval(options = {}) {
       const onlineHome = join(workDir, 'online-sentinel');
       mkdirSync(onlineHome, { recursive: true });
       sentinel = await mountEvalMemory({ home: onlineHome, clock, idGenerator: createDeterministicIds(), config: { externalInference: false, embeddingEnabled: false, rerankEnabled: false } });
-      const caller = { userId: 'online-owner', sessionId: 'online-sentinel' };
+      const caller = hostIssuedCaller({ userId: 'online-owner', sessionId: 'online-sentinel' });
       const created = await sentinel.service.rememberCandidate({ kind: 'fact', content: 'Online sentinel memory must remain unchanged by offline evaluation.', scope: 'user' }, caller);
       if (created?.accepted && created.record?.id) await sentinel.service.confirm(created.record.id, 'r0-online-sentinel', caller, 'user');
       onlineService = sentinel.service;

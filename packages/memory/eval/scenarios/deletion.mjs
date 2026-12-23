@@ -31,6 +31,7 @@ export async function runDeletion(fixture) {
   const mounted = await mountEvalMemory({ home, clock, idGenerator: createDeterministicIds() });
   try {
     const service = mounted.service;
+    const ownerService = mounted.ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } } } }).get('copilotMemory');
     const caller = fx.caller;
     const countsBeforeSecret = service.getStatus().counts;
     const secretAttempt = await service.rememberCandidate(fx.secretDecoy, caller);
@@ -72,7 +73,7 @@ export async function runDeletion(fixture) {
       copiesContainTarget: beforeCopiesContainTarget,
     };
 
-    const deletion = await service.forgetForOwnerConsole(targetId, 'eval deletion');
+    const deletion = await ownerService.forgetForOwnerConsole(targetId, 'eval deletion');
     const deletionObs = {
       ok: deletion.ok,
       deleted: deletion.deleted,
@@ -102,7 +103,7 @@ export async function runDeletion(fixture) {
     const audit = await service.listDeletionAudit(100);
     const auditText = JSON.stringify(audit);
     const consistency = await service.verifyRetrievalConsistency();
-    const repeated = await service.forgetForOwnerConsole(targetId);
+    const repeated = await ownerService.forgetForOwnerConsole(targetId);
     const auditAfterRepeat = await service.listDeletionAudit(100);
     const ledgerFile = join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite');
     const after = {

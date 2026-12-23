@@ -607,7 +607,7 @@ test('v2 export, fresh import, scope isolation, hard delete and export-copy rewr
 test('pinned fields require explicit user or host authority and cannot be changed by an agent', async () => {
   await withRecordService({}, async ({ service }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-pin' });
-    const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
+    const agentCaller = hostCaller({ ...caller, userId: 'agent', isSubagent: true });
     const agentPin = await admitProvisional(service, recordInput(evidence, {
       claim: 'Agent attempt to pin a normative preference.', actor: 'agent', authorityClass: 'user_preference', pinned: true, explicitKeep: true,
     }), agentCaller);

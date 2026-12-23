@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const KEY = 'unit-test-provider-key';
 
@@ -50,7 +49,7 @@ test('T09/T02 shared cost contract: deep rerank calls write mutually exclusive i
     tools: makeFakeTools(), skills: makeFakeSkills(), credentials: credentials.service,
   });
   try {
-    const caller = { userId: 'owner', sessionId: 's-cost-rerank', projectId: 'git-cost' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-cost-rerank', projectId: 'git-cost' });
     await mounted.service.rememberCandidate({ kind: 'fact', content: 'costmark alpha fact', scope: 'user' }, caller);
     await mounted.service.rememberCandidate({ kind: 'fact', content: 'costmark beta fact', scope: 'user' }, caller);
     const deep = await mounted.service.search({ query: 'costmark', scope: 'user', limit: 2, deep: true }, caller);
@@ -114,7 +113,7 @@ test('T09/T02 shared cost contract: embedding calls write inference_costs with k
     tools: makeFakeTools(), skills: makeFakeSkills(), credentials: credentials.service,
   });
   try {
-    const caller = { userId: 'owner', sessionId: 's-cost-embed', projectId: 'git-cost' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-cost-embed', projectId: 'git-cost' });
     await mounted.service.rememberCandidate({ kind: 'fact', content: 'embedcost alpha fact', scope: 'user' }, caller);
     await mounted.service.rememberCandidate({ kind: 'fact', content: 'embedcost beta fact', scope: 'user' }, caller);
     await mounted.service.whenRetrievalSettled();

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
-import { cleanupHome, makeTempHome } from '../test-support/harness.mjs';
+import { cleanupHome, makeTempHome, hostCaller } from '../test-support/harness.mjs';
 import { ledgerFileForHome, openRawDb } from '../test-support/db-faults.mjs';
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,7 +65,7 @@ test('a SIGKILLed process resumes its active capture from a real DSH v4 zstd ses
     const common = [
       "import { readFileSync } from 'node:fs';",
       "import { zstdDecompressSync } from 'node:zlib';",
-      "import { mountMemory } from './test-support/harness.mjs';",
+      "import { mountMemory, hostCaller } from './test-support/harness.mjs';",
       "const artifact = " + artifactForChild + ";",
       "const artifactFile = process.env.PROCESS_ARTIFACT_FILE;",
       "const records = zstdDecompressSync(readFileSync(artifactFile)).toString('utf8').trim().split(/\\r?\\n/).map((line) => JSON.parse(line));",
@@ -103,7 +103,7 @@ test('a SIGKILLed process resumes its active capture from a real DSH v4 zstd ses
       "import { DatabaseSync } from 'node:sqlite';",
       "const mounted = await mountMemory({ extraServices: { sessionQuery } });",
       "await mounted.service.whenIdle();",
-      "const memoryRecords = await mounted.service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: artifact.sessionId });",
+      "const memoryRecords = await mounted.service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: artifact.sessionId }));",
       "const status = mounted.service.getStatus();",
       "const db = new DatabaseSync(process.env.DSH_HOME + '/data/dsh-copilot-memory/memory.sqlite', { readOnly: true });",
       "const jobs = db.prepare('SELECT job_key, status, attempts, last_error_code FROM capture_jobs ORDER BY job_key').all();",

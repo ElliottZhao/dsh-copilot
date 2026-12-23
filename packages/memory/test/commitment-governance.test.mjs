@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv, hostCaller, ownerViewFor } from '../test-support/harness.mjs';
 
 function baseCaller(extra = {}) {
-  return { userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo', ...extra };
+  return hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo', ...extra });
 }
 
 const directEvidence = (overrides = {}) => ({
@@ -223,7 +222,7 @@ test('reject and confirm produce audited state transitions; candidates are never
     assert.equal(audit[1].generatorVersion, last.generatorVersion);
     assert.equal(audit[1].at, last.at);
     assert.equal(await service.getAudit('mem_missing', caller, { scope: 'user' }), undefined);
-    assert.equal(await service.getAudit(created.record.id, { userId: 'stranger' }, { scope: 'user' }), undefined);
+    assert.equal(await service.getAudit(created.record.id, hostCaller({ userId: 'stranger' }), { scope: 'user' }), undefined);
 
     const activeCandidate = await service.rememberCandidate({ kind: 'fact', content: '构建产物放在 dist 目录。', scope: 'user' }, caller);
     const confirmed = await service.confirm(activeCandidate.record.id, 'looks right', caller, 'user');
@@ -264,7 +263,7 @@ test('correct creates a new active record, supersedes the old one and preserves 
     assert.equal(evidenceBefore.occurredAt, '2026-12-20T10:00:00.000Z');
     assert.equal(typeof evidenceBefore.recordedAt, 'string');
     assert.equal(await service.getEvidence(oldEvidenceId, caller, { scope: 'user' }), undefined);
-    assert.equal(await service.getEvidence(oldEvidenceId, { userId: 'stranger', projectId: 'git-other' }, { scope: 'project' }), undefined);
+    assert.equal(await service.getEvidence(oldEvidenceId, hostCaller({ userId: 'stranger', projectId: 'git-other' }), { scope: 'project' }), undefined);
 
     const corrected = await service.correct(oldId, {
       content: '这个仓库的包管理器是 bun。',
@@ -360,7 +359,7 @@ test('correct creates a new active record, supersedes the old one and preserves 
     assert.equal(same.ok, false);
     assert.equal(same.code, 'MEMORY_INVALID_INPUT');
     assert.equal((await service.correct('mem_missing', { content: 'x', reason: 'y' }, caller, 'project')).code, 'MEMORY_NOT_FOUND');
-    assert.equal((await service.correct(newId, { content: 'x', reason: 'y' }, { userId: 'stranger' }, 'project')).code, 'MEMORY_SCOPE_UNAVAILABLE');
+    assert.equal((await service.correct(newId, { content: 'x', reason: 'y' }, hostCaller({ userId: 'stranger' }), 'project')).code, 'MEMORY_SCOPE_UNAVAILABLE');
 
     const secret = await service.proposeCommitment({
       kind: 'fact', content: '这个仓库的包管理器是 pnpm。', scope: 'project',
@@ -396,7 +395,7 @@ test('turn ingestion keeps default drafts as candidates but may auto-activate on
     });
     assert.equal(run.evidence, 3);
     assert.equal(run.candidates, 3);
-    const caller = { userId: 'owner', sessionId: 's-auto', projectId: 'git-demo', taskId: 's-auto:turn:1', cwd: '/tmp/demo' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-auto', projectId: 'git-demo', taskId: 's-auto:turn:1', cwd: '/tmp/demo' });
     const all = await service.search({ query: '这个仓库', scope: 'session' }, caller);
     assert.equal(all.items.length, 1);
     const auto = all.items[0];
@@ -442,7 +441,8 @@ test('trusted review service and RPC methods list candidates and confirm/reject/
     assert.ok(queue.every((record) => Array.isArray(record.evidenceRefs) && record.evidenceRefs.length > 0));
     assert.ok(queue.every((record) => typeof record.sourceTrust === 'string' && typeof record.sensitivity === 'string' && typeof record.retentionStatus === 'string'));
 
-    const confirmed = await service.confirmMemory(c1.record.id, 'confirmed via RPC');
+    const owner = ownerViewFor(service);
+    const confirmed = await owner.confirmMemory(c1.record.id, 'confirmed via RPC');
     assert.equal(confirmed.ok, true);
     assert.equal(confirmed.record.status, 'active');
     queue = await service.listReviewQueue(50);
@@ -452,13 +452,13 @@ test('trusted review service and RPC methods list candidates and confirm/reject/
     assert.equal(detail.revisions.length, 2);
     assert.equal(detail.revisions[1].decisionCode, 'user_confirmed');
 
-    const rejected = await service.rejectMemory(c2.record.id, 'not useful');
+    const rejected = await owner.rejectMemory(c2.record.id, 'not useful');
     assert.equal(rejected.ok, true);
     assert.equal(rejected.record.status, 'rejected');
     queue = await service.listReviewQueue(50);
     assert.equal(queue.some((record) => record.id === c2.record.id), false);
 
-    const corrected = await service.correctMemory(c3.record.id, 'review queue marker three corrected', 'fix via settings');
+    const corrected = await owner.correctMemory(c3.record.id, 'review queue marker three corrected', 'fix via settings');
     assert.equal(corrected.ok, true);
     assert.equal(corrected.record.status, 'active');
     assert.equal(corrected.record.content, 'review queue marker three corrected');
@@ -473,8 +473,8 @@ test('trusted review service and RPC methods list candidates and confirm/reject/
     assert.ok(all.some((record) => record.id === corrected.record.id));
     assert.ok(all.some((record) => record.id === c1.record.id));
     assert.equal(await service.getMemory('mem_missing'), undefined);
-    assert.equal((await service.rejectMemory('mem_missing', 'x')).code, 'MEMORY_NOT_FOUND');
-    assert.equal((await service.correctMemory('mem_missing', 'x', 'y')).code, 'MEMORY_NOT_FOUND');
+    assert.equal((await owner.rejectMemory('mem_missing', 'x')).code, 'MEMORY_NOT_FOUND');
+    assert.equal((await owner.correctMemory('mem_missing', 'x', 'y')).code, 'MEMORY_NOT_FOUND');
 
     const descriptor = service['@deepseek-ai/dsh-typert-protocol/remote-methods'];
     assert.ok(descriptor, 'Typert remote descriptor marker must be present');

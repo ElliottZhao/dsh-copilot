@@ -86,7 +86,7 @@ import type {
   MemoryLedger,
 } from './ledger.ts';
 import { CURRENT_SCHEMA_VERSION, WAL_AUTOCHECKPOINT_PAGES } from './ledger.ts';
-import { registerMemoryServiceLedger } from './internal-bridge.ts'; import { hostIssuedCaller } from './caller.ts';
+import { registerMemoryServiceLedger } from './internal-bridge.ts'; import { hostIssuedCaller } from './caller.ts'; import { requireMemoryOwnerConsole } from './host-authority.ts';
 import { SKILL_PROVIDER_NAME } from './skill-files.ts';
 
 import { ExternalInferenceMonitor } from './external-inference.ts';
@@ -1320,8 +1320,7 @@ export class MemoryService {
   }
 
   /** Trusted local owner console hard delete (Settings page). Idempotent and contentless in audit. */
-  async forgetForOwnerConsole(id: string, reason?: string): Promise<MemoryDeletionResult> {
-    return forgetForOwnerConsole(this, id, reason);
+  async forgetForOwnerConsole(id: string, reason?: string): Promise<MemoryDeletionResult> { requireMemoryOwnerConsole(this); return forgetForOwnerConsole(this, id, reason);
   }
 
   /** Contentless deletion audit, newest first. Contains ids, scope, actor, fixed reason code and numeric counts only. */
@@ -1549,7 +1548,7 @@ export class MemoryService {
 
   /** Trusted local owner console confirmation (Settings page); model callers use scoped confirm. */
   async confirmForOwnerConsole(id: string, reason = 'user_confirmed'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1570,7 +1569,7 @@ export class MemoryService {
 
   /** Trusted local owner console rejection (Settings page); model callers use scoped reject. */
   async rejectForOwnerConsole(id: string, reason = 'user_rejected'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1581,7 +1580,7 @@ export class MemoryService {
 
   /** Trusted local owner console retraction (Settings page); distinct from rejection and deletion. */
   async retractForOwnerConsole(id: string, reason = 'user_retracted'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1592,7 +1591,7 @@ export class MemoryService {
 
   /** Trusted local owner console correction (Settings page); model callers use scoped correct. */
   async correctForOwnerConsole(id: string, content: string, reason = 'user_correction'): Promise<MemoryMutationResult> {
-    if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    requireMemoryOwnerConsole(this); if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
       return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string' };
     }
     const ledger = this.requireLedger();
@@ -1910,8 +1909,7 @@ export class MemoryService {
     return getMemorySkillAudit(this, id);
   }
 
-  async forgetMemory(id: string, reason: string): Promise<MemoryDeletionResult> {
-    return forgetForOwnerConsole(this, id, reason);
+  async forgetMemory(id: string, reason: string): Promise<MemoryDeletionResult> { requireMemoryOwnerConsole(this); return forgetForOwnerConsole(this, id, reason);
   }
 
   async exportMemoriesForPage(): Promise<MemoryExportPayload> {
