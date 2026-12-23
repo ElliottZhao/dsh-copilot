@@ -54,3 +54,15 @@ ADR-0009 的 v1 默认行为是：`media_open` 只做轻量探测，默认不自
 12. **图像能力 ≠ 上传许可（安全补充）**：分离 capability 与 data policy/consent；按 provider/model/route 定义图像上传策略与用户许可；job 开始时固定 provider/model/session route，每次上传前复核；route 变化则降级文字；若策略不允许自动帧上传则默认文字并说明未看画面；不新增后台 VLM 调用接缝。
 13. **DTO trust 类型（安全补充）**：`reconnaissance` 观察必须显式支持 `subtitle_text`、`ocr_text`、`frame_observation`（及 `sourceStream`、`verification:'audio_confirmed'|'frame_confirmed'|'unconfirmed'`）；subtitle/OCR 不得合并进 transcript/speech coverage；未确认的 subtitle/OCR 只能作为未验证线索；加入恶意 subtitle-only/OCR-only 测试。
 14. **字段级 provenance 与渲染边界（安全补充）**：为每个字符串标 `system` 或 `untrusted_media`；system-authored notice/limits 与 analyzer/model 文本分开；统一 renderer；转义 bidi/zero-width/C0/C1；模型可见 recon 中省略元数据；使用不可伪造边界或结构化数据块；用 E13 端到端对抗 agent 验收替代只检查静态 notice。
+
+## 10. 成本/隐私红队补充（2026-12-23）
+
+1. **默认预算与允许分析器**：采用设计 §3.1 的 fail-closed 默认值（`reconMaxAudioMs=30000`、3 个音频窗、4 帧、`reconMaxTotalPixels=4147200`、`reconMaxWallMs=60000`、`reconMaxAnalyzerCalls=8`、`reconMaxObservations=20`、每 turn 3 媒体/60s 音频/8 帧、每 session 180s/24 帧/20 speech calls 等）；默认只做 ASR 窗口 + 关键帧 + 结构，`reconIncludeTags=false`、`reconIncludeDiarization=false`、`reconIncludeEmbedding=false`；VRAM 准入与 job 结束释放。
+2. **宿主接缝**：必须把 host `sessionId`/`turnId` 传入所有 `MediaOperationOptions`，持久化并校验 owner/grant；recon 使用独立队列/计数账本，不占用交互 speech 预算；有全局标签/分离上限、背压、`deferred_budget`、幂等键、无自动重试风暴。
+3. **取消/归属**：recon job owner 持久化；turn abort/session close 取消 queued/running recon，释放模型/临时文件；通过现有工具可选参数或设置/宿主提供取消（不新增第六工具）。
+4. **open 成本**：全文件 hash + 两次结构扫描计入 open/recon 预算；设置 decoded duration/bytes 上限；超预算返回 probe-only/partial + “recon not run”。
+5. **保留/清理**：维护分页 cursor；读取/TTL 刷新锚点；recon 行/缓存纳入 purge cascade；记录 host image attachment IDs 并在 purge 删除或使用 transient image blocks；测试 >batchSize 与 host 附件清理；明确 session-log 限制。
+6. **开关/拒绝**：Settings 可写 recon 开关（固定 Remote intent，立即生效，关闭取消 in-flight）；`recon:false`/host-verified session opt-out；优先级/审计。
+7. **昂贵 confirm**：`confirm:true` 必须由宿主验证的用户确认（turn token/UI），模型不能自证；每 turn 硬上限独立于模型；E13 对抗测试尝试 confirm 升级并断言 0 次未授权花费。
+8. **输出数字上限**：使用 reconMaxObservations/Chars 与 per-turn 帧/像素/字节上限；截断标 truncated/coverage unknown；不重发缓存 observations。
+9. **外部依据**：OWASP LLM10:2025 Unbounded Consumption <https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/>；EDPB Guidelines 05/2020 Consent <https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en>。

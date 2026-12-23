@@ -2,7 +2,7 @@
 
 - 日期：2026-12-23
 - 对象：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、相关研究/设计文档
-- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止；security 子代理在加固后返回了补充发现（见 §7）；privacy/cost 子代理在报告完成时仍在运行、尚未返回。以下四视角由 lead 按同一范围独立完成，后续如收到子代理补充会再合并。
+- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止；security 与 privacy/cost 子代理在加固后返回了补充发现（见 §7、§8）；systems/accuracy 未返回可用发现。以下四视角由 lead 按同一范围独立完成并合并子代理补充。
 
 ## 0. 结论
 
@@ -123,3 +123,19 @@ security 子代理在 `3c039bb` 加固后复审，确认以下残余缺口并已
 6. **Medium：输出边界仍是字符串级** — `untrustedInline` 只转义换行/制表/C0/C1（`tools.ts:249`），未覆盖 bidi/零宽字符；`limits` 无 provenance；`MediaOpenResult.streams` 仍含 metadata（`contracts.ts:1303`）。要求字段级 provenance（system vs untrusted_media）、系统 notice/limits 与 analyzer/model 文本分离、统一 renderer、转义 bidi/zero-width/C0/C1、模型可见 recon 省略元数据、不可伪造边界或结构化数据块、E13 端到端对抗 agent 验收。
 
 相关外部依据：[Image Hijacks 2309.00236](https://arxiv.org/abs/2309.00236)、[ARGUS 2512.05745](https://arxiv.org/abs/2512.05745)、[OWASP LLM01](https://genai.owasp.org/llmrisk2023-24/llm01-24-prompt-injection/)。
+
+## 8. 隐私/成本红队子代理补充发现（加固后复审）
+
+privacy/cost 子代理在 `3c039bb` 加固后复审，返回 3 个 release-blocking + 6 个显著缺口；已写入 ADR-0014 §10 与设计文档 §3.1/§5.2：
+
+1. **F1 High：没有数值 recon 预算/允许分析器** — 现有上限允许很大默认开销（speech 3600s/10000 calls、inspect 24 帧/1e9 像素、tag 60 窗/600s；CLAP 加载 24–29s）。已冻结 fail-closed 默认值：30s 音频/3 窗/4 帧/60s wall/8 calls/20 observations；默认仅 ASR+关键帧+结构，tags/diarization/embedding 默认关闭；VRAM 准入；job 结束释放。
+2. **F2 High：session/turn 配额与 access grant 无宿主接缝** — `operationOptions` 只填 signal/budgetMs；`getMediaOverview` 无授权；assets 无 owner。必须将 host sessionId/turnId 传入每个 `MediaOperationOptions`，持久化并校验 owner/grant，用于每次读取与配额账本；测试跨会话拒绝/重授。
+3. **F3 High：recon 共用交互 speech 队列/全局 500-call 预算** — 自动 recon 可能抢占用户显式 media_read，或耗尽 speechMaxCallsTotal；tags 无全局上限。必须独立 recon job/计数池、保留交互配额/优先级、全局标签/分离上限、背压/合并、`deferred_budget`、幂等键、无自动重试风暴。
+4. **F4 Medium-High：media_open 返回后的取消/归属未定义** — job 可能在用户中止/结束 turn 后继续跑并占 GPU；无第六工具可取消。要求持久化 owner（sessionId/turnId），turn abort/session close 取消 queued/running recon，释放模型/临时文件；通过现有工具可选参数/设置/宿主提供取消；测试 partial+job 后 abort。
+5. **F5 Medium-High：media_open 的全文件 SHA-256 + 两次全文件 ffmpeg 结构扫描未计入预算** — 8GiB/长文件会先耗掉 hash/silencedetect/scene；重复 open 重新 hash。要求把 hash/结构扫描计入 open/recon 预算，设置 decoded duration/bytes 上限，超预算返回 probe-only/partial + “recon not run”，测量大文件成本。
+6. **F6 Medium-High：保留/清理不覆盖 recon artifacts/host image copies；维护只扫最旧 100 asset** — `listAssets().slice` 维护饥饿；`touchMedia` 无调用者；host `saveImages` 附件不在 purge 边界（session log 也不在）。要求维护 cursor 分页、TTL/读取刷新锚点、recon 行/缓存纳入 purge cascade、记录 host image attachment IDs 并在 purge 删除或使用 transient image blocks；测试 >batchSize 与 host 附件清理；明确 session-log 限制。
+7. **F7 Medium：全局关闭开关/“用户说不要”无实现路径** — Settings 当前只读、config 启动时冻结、无 per-call flag。要求 Settings 可写 recon 开关（固定 Remote intent，立即生效，关闭取消 in-flight）、`recon:false`/host-verified session opt-out、优先级/审计；测试。
+8. **F8 Medium：昂贵 `confirm:true` 仍是模型自证布尔** — 自动 recon 扩大“注入→诱导确认花费”路径。要求宿主验证的用户确认（turn token/UI），模型不能自证；每 turn 硬上限独立于模型；E13 对抗测试 confirm 升级并断言 0 次未授权花费。
+9. **F9 Medium：输出/上下文上限无数字** — 无 observations/max chars/per-turn 聚合上限；片段可达 8000 字符。已定义 reconMaxObservations=20、observationChars=400、totalChars=4000、per-turn 帧/像素/字节上限；截断标 truncated/coverage unknown；不重发缓存 observations。
+
+外部依据：OWASP LLM10:2025 Unbounded Consumption <https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/>；EDPB Guidelines 05/2020 Consent <https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en>。

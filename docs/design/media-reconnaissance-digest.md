@@ -59,7 +59,7 @@
 
 ### 3.1 专用预算（可配置；起始值须经评测后冻结，不是 SLA）
 
-新增 recon 配置（建议名）：`reconEnabled`（默认 true）、`reconWaitMs`、`reconMaxAudioMs`、`reconMaxAudioWindows`、`reconMaxFrames`、`reconMaxTotalPixels`、`reconMaxWallMs`、`reconMaxCalls`、`reconMaxVramBytes`、`reconMaxScenePoints`。所有值受现有硬上限约束。
+红队后 fail-closed 默认 recon 配置（实现默认；E13 可调整但必须显式版本化并更新 ADR）：`reconEnabled=true`、`reconWaitMs=15000`、`reconMaxAudioMs=30000`、`reconMaxAudioWindows=3`、`reconMaxFrames=4`、`reconMaxFramePixels=1036800`、`reconMaxTotalPixels=4147200`、`reconMaxWallMs=60000`、`reconMaxAnalyzerCalls=8`、`reconMaxVramBytes=1073741824`（沿用 speechMinFreeVramBytes + 余量）、`reconMaxObservations=20`、`reconMaxObservationChars=400`、`reconMaxTotalChars=4000`、`reconMaxMediaPerTurn=3`、`reconMaxAudioMsPerTurn=60000`、`reconMaxFramesPerTurn=8`、`reconMaxAudioMsPerSession=180000`、`reconMaxFramesPerSession=24`、`reconMaxSpeechCallsPerSession=20`（独立 recon 计数，不占用交互 speechMaxCallsTotal）、`reconMaxJobsPerSession=10`、`reconGlobalConcurrency=1`、`reconMaxRetries=0`（不自动重试风暴）。默认 recon 只做 ASR 窗口 + 关键帧 + 结构；`reconIncludeTags=false`、`reconIncludeDiarization=false`、`reconIncludeEmbedding=false`（标签/分离/embedding 需 E13 后显式开启）。所有值受现有硬上限约束。
 
 另需每媒体 + 每 turn + 每 session 的 recon 配额/并发限制（并发 1、总调用/总时长/总帧数上限）；同一内容哈希/同一策略只允许一个 recon job（幂等去重）；超限时返回预算错误或部分结果，不静默全量分析；取消/超时/卸载必须清理子进程与临时文件。
 
@@ -138,6 +138,18 @@ reconnaissance: {
 - **图像能力 ≠ 上传许可（安全补充）**：分离 capability 与 data policy/consent；按 provider/model/route 定义图像上传策略与用户许可；job 开始固定 provider/model/session route，每次上传前复核；route 变化则降级文字；策略不允许自动帧上传时默认文字并说明未看画面；不新增后台 VLM 调用接缝。
 - **DTO trust 类型（安全补充）**：观察支持 `subtitle_text`、`ocr_text`、`frame_observation`、`sourceStream`、`verification:'audio_confirmed'|'frame_confirmed'|'unconfirmed'`；subtitle/OCR 不得合并进 transcript/speech coverage；未确认内容只作未验证线索；加恶意 subtitle-only/OCR-only 测试。
 - **字段级 provenance 与渲染边界（安全补充）**：每个字符串标 `system`/`untrusted_media`；system-authored notice/limits 与 analyzer/model 文本分开；统一 renderer；转义 bidi/zero-width/C0/C1；模型可见 recon 省略元数据；使用不可伪造边界或结构化数据块；用 E13 端到端对抗 agent 验收替代只检查静态 notice。
+
+### 5.2 成本/隐私红队补充（具体上限与宿主接缝）
+
+- **F1 数值上限与允许分析器**：采用 §3.1 的 fail-closed 默认值；默认 recon 只允许 ASR + 关键帧 + 结构；AST 标签、diarization、embedding/CLAP 默认关闭（`reconIncludeTags=false` 等）。启用 VRAM 准入（speechMinFreeVramBytes/余量）；job 完成后释放模型/进程（至少 idle TTL）。测试断言默认配置不允许无界 ASR/标签/帧。
+- **F2 host 接缝**：`operationOptions` 目前只填 signal/budgetMs，必须把 host `sessionId`/`turnId` 传入每个 `MediaOperationOptions`；持久化 owner/grant（mediaId, sessionId, turnId, source）并用于每次 `media_*` 读取与配额账本；测试跨会话拒绝/重新授权。
+- **F3 独立 recon 队列/预算**：recon 用独立 job 类型与计数账本，不与交互 `speechMaxCallsTotal`/speech 槽共用；为交互请求保留配额/优先级；标签/分离也有全局滚动上限；背压/合并重复任务；超限返回 `reconStatus:'deferred_budget'` + coverage unknown；幂等键包含 contentHash + plan/analyzer/model/params/budget version；不自动重试风暴。
+- **F4 取消/归属**：recon job 持久化 owner（sessionId/turnId）；turn abort/session close 取消 queued/running recon，释放模型/临时文件；通过现有工具可选参数或设置/宿主（不新增第六工具）提供取消；测试 media_open 返回 partial+job 后 abort 不继续跑。
+- **F5 open 全文件成本计入预算**：全文件 SHA-256 + 两次全文件 ffmpeg 结构扫描（silence/scene）也计入 open/recon 预算；设置 decoded duration/bytes 上限；超预算返回 probe-only/partial + 明确 “recon not run”；不声称“快速/轻量”；测量大文件成本。
+- **F6 保留/清理覆盖 recon 与 host 图片**：维护分页使用 cursor（不能只扫最旧 100 个 asset）；读取/复用按明确 TTL 或 touch 刷新锚点；recon 行/缓存纳入 purge cascade；记录 recon 产生的 host image attachment IDs，purge 时通过宿主 API 删除或使用 transient image blocks；测试 >batchSize 与 host 附件清理；明确 session-log 限制。
+- **F7 可关闭/明确拒绝路径**：Settings 提供可写 recon 开关（固定 Remote intent，立即生效，关闭时取消 in-flight）；工具可选 `recon:false`（host-verified session opt-out）；优先级/审计；测试“用户明确不要分析”生效。
+- **F8 昂贵 confirm 不能由模型自证**：`confirm:true` 必须由宿主验证的用户确认（turn token/UI）而非模型布尔；自动 recon 不得诱导模型自行确认；每 turn 硬上限独立于模型；E13 对抗测试尝试 confirm 升级并断言 0 次未授权花费。
+- **F9 输出上下文数字上限**：使用 §3.1 的 `reconMaxObservations`/`reconMaxObservationChars`/`reconMaxTotalChars` 及 per-turn 帧/像素/字节上限；截断标 truncated/coverage unknown；不重复发送已缓存的 observations，除非用户请求。
 
 ## 6. 与 v1 spec 的关系
 
