@@ -181,8 +181,17 @@ test('native ingest idempotence, remember candidate, scoped recall, budget degra
   assert.equal(governed.record.id, 'record_8');
   assert.equal(governed.rev, 1);
   assert.equal(governed.audit.length, 1);
-  assertDomain(await rejection(module.transfer({ action: 'export' }, ctx('transfer'))), 'UNSUPPORTED');
-  assertDomain(await rejection(module.maintain({ action: 'status' }, ctx('maintain'))), 'UNSUPPORTED');
+  const exported = await module.transfer({ action: 'export' }, ctx('transfer'));
+  assert.equal(exported.ok, true);
+  assert.equal(exported.document.format, 'dsh-copilot-memory-transfer');
+  assert.equal(exported.document.includesSecrets, false);
+  assert.equal(exported.document.data.commitments.length, 2, 'the candidate and the blocked model proposal are both durable candidates');
+  assert.equal(exported.document.data.evidence.length, 4);
+  const maintained = await module.maintain({ action: 'status' }, ctx('maintain'));
+  assert.equal(maintained.ok, true);
+  assert.equal(maintained.status.open, true);
+  assert.equal(maintained.status.schemaVersion, 10);
+  assert.equal(maintained.status.recordCount, 2);
 
   await module.close();
   await module.close();

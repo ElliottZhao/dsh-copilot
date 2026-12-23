@@ -331,6 +331,7 @@ fn insert_commitment(conn: &Connection, input: &NewCommitment<'_>) -> Result<u32
             input.retention_policy, input.derivation_json,
         ],
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    crate::store::index_commitment(conn, input.id, &hash_text(input.content), input.now)?;
     insert_evidence_link(conn, input.id, input.evidence_id, "primary", input.now)?;
     for (evidence_id, relation) in input.extra_evidence {
         if evidence_id != input.evidence_id { insert_evidence_link(conn, input.id, evidence_id, relation, input.now)?; }

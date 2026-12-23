@@ -1,0 +1,27 @@
+{
+  "protocolVersion": 1,
+  "schemaVersion": 1,
+  "mediaContractVersion": 1,
+  "methods": [
+    {
+      "name": "media.open",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.overview",
+      "idempotent": true,
+      "requiresIdempotencyKey": false
+    },
+    {
+      "name": "media.read",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.inspect",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    }
+  ]
+}

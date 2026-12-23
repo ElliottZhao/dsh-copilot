@@ -307,8 +307,8 @@ fn supersede(conn: &mut Connection, id: &str, content: &str, reason: &str, expec
     let now_dt = runtime.clock_now()?;
     let now = timeutil::format_iso(now_dt);
     let mut ids = runtime.ids();
-    let new_record_id = ids.next()?;
     let new_evidence_id = ids.next()?;
+    let new_record_id = ids.next()?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     let row = load_visible_record(&tx, id, ctx)?;
@@ -469,6 +469,86 @@ fn scrub_derived(conn: &Connection, commitment_id: &str, deleted_evidence: &[Str
     Ok(json!({ "observationsStale": observations_stale, "pagesStale": pages_stale, "worldPredictions": world_predictions, "worldRules": world_rules }))
 }
 
+
+fn scrub_export_copies(conn: &Connection, removed_commitment: &str, removed_evidence: &[String], now: &str) -> Result<(), DomainErrorInfo> {
+    let rows: Vec<(String, String, Option<String>)> = {
+        let mut statement = conn.prepare("SELECT id, payload_json, summary_json FROM export_copies ORDER BY id ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mapped = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mut out = Vec::new();
+        for entry in mapped { out.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?); }
+        out
+    };
+    for (id, payload_json, summary_json) in rows {
+        let Ok(mut payload) = serde_json::from_str::<Value>(&payload_json) else { continue; };
+        let (changed, counts) = {
+            let data = if payload.get("data").is_some_and(Value::is_object) {
+                match payload.get_mut("data").and_then(Value::as_object_mut) { Some(data) => data, None => continue }
+            } else { match payload.as_object_mut() { Some(data) => data, None => continue } };
+            let mut changed = false;
+            if let Some(commitments) = data.get_mut("commitments").and_then(Value::as_array_mut) {
+                let before = commitments.len();
+                commitments.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(removed_commitment));
+                changed |= before != commitments.len();
+                for entry in commitments.iter_mut() {
+                    if let Some(links) = entry.get_mut("evidenceLinks").and_then(Value::as_array_mut) {
+                        let before = links.len();
+                        links.retain(|link| link.get("evidenceId").and_then(Value::as_str).is_none_or(|value| !removed_evidence.iter().any(|id| id == value)));
+                        changed |= before != links.len();
+                    }
+                }
+            }
+            if let Some(evidence) = data.get_mut("evidence").and_then(Value::as_array_mut) {
+                let before = evidence.len();
+                evidence.retain(|entry| entry.get("id").and_then(Value::as_str).is_none_or(|value| !removed_evidence.iter().any(|id| id == value)));
+                changed |= before != evidence.len();
+            }
+            if let Some(revisions) = data.get_mut("revisions").and_then(Value::as_array_mut) {
+                let before = revisions.len();
+                revisions.retain(|entry| {
+                    if entry.get("commitmentId").and_then(Value::as_str) == Some(removed_commitment) { return false; }
+                    let serialized = entry.to_string();
+                    !serialized.contains(removed_commitment) && !removed_evidence.iter().any(|id| serialized.contains(id))
+                });
+                changed |= before != revisions.len();
+            }
+            if let Some(relations) = data.get_mut("relations").and_then(Value::as_array_mut) {
+                let before = relations.len();
+                relations.retain(|entry| {
+                    let from = entry.get("fromId").and_then(Value::as_str).unwrap_or_default();
+                    let to = entry.get("toId").and_then(Value::as_str).unwrap_or_default();
+                    from != removed_commitment && to != removed_commitment && from != format!("commitment:{removed_commitment}") && to != format!("commitment:{removed_commitment}")
+                        && !removed_evidence.iter().any(|id| from == format!("evidence:{id}") || to == format!("evidence:{id}"))
+                });
+                changed |= before != relations.len();
+            }
+            let counts = (
+                data.get("commitments").and_then(Value::as_array).map(Vec::len),
+                data.get("evidence").and_then(Value::as_array).map(Vec::len),
+                data.get("revisions").and_then(Value::as_array).map(Vec::len),
+                data.get("relations").and_then(Value::as_array).map(Vec::len),
+            );
+            (changed, counts)
+        };
+        if !changed { continue; }
+        let serialized = payload.to_string();
+        let size = serialized.len() as i64;
+        let sha = hash_text(&serialized);
+        let mut summary = summary_json.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()).unwrap_or_else(|| json!({}));
+        if let Some(summary_obj) = summary.as_object_mut() {
+            if let Some(value) = counts.0 { summary_obj.insert("commitments".to_string(), json!(value)); }
+            if let Some(value) = counts.1 { summary_obj.insert("evidence".to_string(), json!(value)); }
+            if let Some(value) = counts.2 { summary_obj.insert("revisions".to_string(), json!(value)); }
+            if let Some(value) = counts.3 { summary_obj.insert("relations".to_string(), json!(value)); }
+            summary_obj.insert("sanitizedAt".to_string(), json!(now));
+        }
+        conn.execute("UPDATE export_copies SET payload_json = ?2, sha256 = ?3, size = ?4, summary_json = ?5 WHERE id = ?1", params![id, serialized, sha, size, summary.to_string()])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    }
+    Ok(())
+}
+
 fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
     control.checkpoint()?;
     let now_dt = runtime.clock_now()?;
@@ -511,6 +591,10 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     tx.execute("DELETE FROM commitments WHERE id = ?1", [&row.id])
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    tx.execute("DELETE FROM memory_maintenance_index WHERE commitment_id = ?1", [&row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let _ = tx.execute("DELETE FROM memory_relations WHERE from_id = ?1 OR to_id = ?1", [&row.id]);
+    let _ = tx.execute("UPDATE task_experiences SET promoted_commitment_id = NULL WHERE promoted_commitment_id = ?1", [&row.id]);
     let mut envelope_blocks = 0u64;
     let mut envelopes = 0u64;
     let mut affected_envelopes: Vec<String> = Vec::new();
@@ -589,6 +673,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
         }
     }
     let derived = scrub_derived(&tx, id, &deleted_evidence, &now)?;
+    scrub_export_copies(&tx, id, &deleted_evidence, &now)?;
     let counts = json!({
         "commitments": 1, "evidence": deleted_evidence.len(), "revisions": target_revisions + other_revisions,
         "commitmentEvidence": removed_links, "otherRevisionsRemoved": other_revisions,
@@ -663,11 +748,24 @@ pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest
         MemoryGovernRequest::Archive { id, reason, expected_rev } => terminal(conn, &id, "archived", &reason, expected_rev, ctx, &runtime, control),
         MemoryGovernRequest::Correct { id, content, reason, expected_rev } => supersede(conn, &id, &content, &reason, expected_rev, ctx, runtime, control, "user_correction"),
         MemoryGovernRequest::Supersede { id, content, reason, expected_rev } => supersede(conn, &id, &content, &reason, expected_rev, ctx, runtime, control, "user_supersede"),
-        MemoryGovernRequest::Forget { id, reason, target, expected_rev } => match target.unwrap_or(MemoryForgetTarget::Commitment) {
+        MemoryGovernRequest::Forget { id, reason, target, expected_rev } => {
+            let target = match target {
+                Some(value) => value,
+                None => {
+                    if load_commitment(conn, &id)?.is_some() { MemoryForgetTarget::Commitment }
+                    else {
+                        let envelope_exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM memory_envelopes WHERE id = ?1)", [&id], |row| row.get::<_, i64>(0))
+                            .map(|value| value != 0).unwrap_or(false);
+                        if envelope_exists { MemoryForgetTarget::Envelope } else { MemoryForgetTarget::Commitment }
+                    }
+                }
+            };
+            match target {
             MemoryForgetTarget::Commitment => forget_commitment(conn, &id, &reason, expected_rev, ctx, &runtime, control),
             MemoryForgetTarget::Envelope => forget_envelope(conn, &id, &reason, ctx, &runtime, control),
             MemoryForgetTarget::Record => Err(error(DomainErrorCode::Unsupported, "memory record forgetting is not available in this slice")),
             MemoryForgetTarget::TaskData => Err(error(DomainErrorCode::Unsupported, "task data forgetting is not available in this slice")),
+            }
         },
         MemoryGovernRequest::RecordTaskExperience { input } => crate::governance::tasks::record_task_experience(conn, &input, ctx, &runtime, control),
         MemoryGovernRequest::SearchTaskExperiences { query, scope, limit } => crate::governance::tasks::search_task_experiences(conn, &query, scope.as_deref(), limit, ctx, control),

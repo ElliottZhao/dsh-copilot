@@ -91,10 +91,10 @@ test('native MemoryModule round-trips governance transitions, revision conflicts
     clock.set('2026-12-23T10:00:04.000Z');
     const corrected = await module.govern({ action: 'correct', id: 'record_5', content: 'response style: brief but complete', reason: 'clarify user preference', expectedRev: 2 }, ctx('correct'));
     assert.equal(corrected.ok, true);
-    assert.equal(corrected.record.id, 'record_7');
+    assert.equal(corrected.record.id, 'record_8');
     assert.equal(corrected.record.status, 'active');
     assert.equal(corrected.record.rev, 1);
-    assert.equal(corrected.record.evidenceIds[0], 'evidence_8');
+    assert.equal(corrected.record.evidenceIds[0], 'evidence_7');
     assert.ok(corrected.record.evidenceIds.includes('evidence_2'));
     assert.equal(corrected.audit[0].decisionCode, 'user_correction');
     assert.equal(corrected.audit[0].details.supersedesId, 'record_5');
@@ -102,16 +102,16 @@ test('native MemoryModule round-trips governance transitions, revision conflicts
     assert.equal(superseded.record.status, 'superseded');
     assert.equal(superseded.record.flags.historical, true);
     assert.equal(superseded.audit.at(-1).decisionCode, 'user_correction');
-    assert.equal(superseded.audit.at(-1).details.supersededBy, 'record_7');
-    const illegal = assertDomain(await rejection(module.govern({ action: 'reject', id: 'record_7', reason: 'illegal', expectedRev: 1 }, ctx('illegal'))), 'MEMORY_INVALID_TRANSITION');
+    assert.equal(superseded.audit.at(-1).details.supersededBy, 'record_8');
+    const illegal = assertDomain(await rejection(module.govern({ action: 'reject', id: 'record_8', reason: 'illegal', expectedRev: 1 }, ctx('illegal'))), 'MEMORY_INVALID_TRANSITION');
     assert.equal(illegal.message.includes('response style'), false);
 
-    const erased = await module.govern({ action: 'forget', id: 'record_7', reason: 'erase user preference', expectedRev: 1 }, ctx('forget'));
+    const erased = await module.govern({ action: 'forget', id: 'record_8', reason: 'erase user preference', expectedRev: 1 }, ctx('forget'));
     assert.equal(erased.deleted, true);
     assert.equal(erased.audit[0].action, 'forget');
     assert.equal(erased.audit[0].counts.commitments, 1);
     assert.equal(erased.audit[0].counts.evidence, 1, 'shared prior evidence survives until its other referrers are forgotten');
-    const gone = assertDomain(await rejection(module.govern({ action: 'get', id: 'record_7' }, ctx('gone'))), 'MEMORY_NOT_FOUND');
+    const gone = assertDomain(await rejection(module.govern({ action: 'get', id: 'record_8' }, ctx('gone'))), 'MEMORY_NOT_FOUND');
     assert.equal(gone.message, missing.message);
 
     clock.set('2026-12-23T10:00:05.000Z');

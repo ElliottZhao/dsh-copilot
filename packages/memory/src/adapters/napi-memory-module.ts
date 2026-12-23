@@ -12,6 +12,13 @@ import type {
   MemoryMaintainResult, MemoryModule, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest,
   MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
 } from 'dsh-copilot-contracts/memory';
+import type {
+  MemoryTransferEntry, MemoryTransferStream, MemoryTransferStreamRequest, MemoryTransferStreamResult,
+} from 'dsh-copilot-contracts/portability';
+import type {
+  MemoryBackgroundQueue, MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest,
+  MemoryOutboxResult,
+} from 'dsh-copilot-contracts/background';
 
 interface NativeMemoryCore {
   ingest(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
@@ -20,6 +27,9 @@ interface NativeMemoryCore {
   govern(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   transfer(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   maintain(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  transferStream(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  background(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  outbox(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
 }
@@ -100,9 +110,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox';
 
-export class NapiMemoryModule implements MemoryModule {
+export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, MemoryBackgroundQueue {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -168,7 +178,7 @@ export class NapiMemoryModule implements MemoryModule {
     switch (request.action) {
       case 'correct':
       case 'supersede':
-        return JSON.stringify({ now, ids: [this.ids.next('record'), this.ids.next('evidence')] });
+        return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
       case 'record-task-experience':
       case 'draft-skill':
         return JSON.stringify({ now, ids: [this.ids.next('record')] });
@@ -177,6 +187,27 @@ export class NapiMemoryModule implements MemoryModule {
       default:
         return JSON.stringify({ now });
     }
+  }
+
+  private runtimeForTransfer(request: MemoryTransferRequest): string {
+    if (request.action === 'create-export' || request.action === 'create-backup') {
+      return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('snapshot')] });
+    }
+    return this.runtimeJsonForNow();
+  }
+
+  private runtimeForBackground(request: MemoryBackgroundRequest): string {
+    if (request.action === 'enqueue') {
+      return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('job')] });
+    }
+    return this.runtimeJsonForNow();
+  }
+
+  private runtimeForOutbox(request: MemoryOutboxRequest): string {
+    if (request.action === 'enqueue') {
+      return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('artifact')] });
+    }
+    return this.runtimeJsonForNow();
   }
 
   private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string): Promise<T> {
@@ -218,10 +249,63 @@ export class NapiMemoryModule implements MemoryModule {
   }
 
   async transfer(input: MemoryTransferRequest, ctx: CallCtx): Promise<MemoryTransferResult> {
-    return this.invoke<MemoryTransferResult>('transfer', input, ctx, this.runtimeJsonForNow());
+    if (input.action === 'import') {
+      // Old TS exports carried format/arrays at the top level; the versioned DTO wraps the same payload in data.
+      const raw = input.document as unknown as Readonly<Record<string, unknown>>;
+      if (raw.format === 'dsh-copilot-memory-export' && raw.data === undefined) {
+        const exportedAt = typeof raw.exportedAt === 'string' && raw.exportedAt.length > 0 ? raw.exportedAt : this.clock.now();
+        const wrapped = { action: 'import' as const, document: { format: 'dsh-copilot-memory-transfer', formatVersion: 1, exportedAt, includesSecrets: false, data: raw } };
+        return this.invoke<MemoryTransferResult>('transfer', wrapped, ctx, this.runtimeForTransfer(input));
+      }
+    }
+    return this.invoke<MemoryTransferResult>('transfer', input, ctx, this.runtimeForTransfer(input));
   }
 
   async maintain(input: MemoryMaintainRequest, ctx: CallCtx): Promise<MemoryMaintainResult> {
     return this.invoke<MemoryMaintainResult>('maintain', input, ctx, this.runtimeJsonForNow());
+  }
+
+  private transferStreamRequest(request: MemoryTransferStreamRequest, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.invoke<MemoryTransferStreamResult>('transferStream', request, ctx, this.runtimeJsonForNow());
+  }
+
+  beginExport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'begin-export', sessionId }, ctx);
+  }
+
+  exportChunk(sessionId: string, cursor: number, maxBytes: number, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'export-chunk', sessionId, cursor, maxBytes }, ctx);
+  }
+
+  abortExport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'abort-export', sessionId }, ctx);
+  }
+
+  beginImport(input: { readonly sessionId: string; readonly format: string; readonly formatVersion: number; readonly exportedAt: string; readonly includesSecrets?: boolean }, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'begin-import', ...input }, ctx);
+  }
+
+  importChunk(sessionId: string, sequence: number, entries: readonly MemoryTransferEntry[], ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'import-chunk', sessionId, sequence, entries }, ctx);
+  }
+
+  commitImport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'commit-import', sessionId }, ctx);
+  }
+
+  abortImport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'abort-import', sessionId }, ctx);
+  }
+
+  importStatus(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult> {
+    return this.transferStreamRequest({ action: 'import-status', sessionId }, ctx);
+  }
+
+  background(input: MemoryBackgroundRequest, ctx: CallCtx): Promise<MemoryBackgroundResult> {
+    return this.invoke<MemoryBackgroundResult>('background', input, ctx, this.runtimeForBackground(input));
+  }
+
+  outbox(input: MemoryOutboxRequest, ctx: CallCtx): Promise<MemoryOutboxResult> {
+    return this.invoke<MemoryOutboxResult>('outbox', input, ctx, this.runtimeForOutbox(input));
   }
 }

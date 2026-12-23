@@ -287,7 +287,7 @@ async fn correction_supersedes_atomically_and_forget_erases_owned_rows_with_audi
     assert_eq!(still.rev, Some(2));
     assert_eq!(still.audit.unwrap().len(), 2);
 
-    let corrected = engine.govern(MemoryGovernRequest::Correct { id: original.id.clone(), content: "The deploy target is production.".into(), reason: "stale info".into(), expected_rev: Some(2) }, ctx("correct"), rt("2026-12-23T10:00:06.000Z", &["mem_corrected", "ev_corrected"])).await.unwrap();
+    let corrected = engine.govern(MemoryGovernRequest::Correct { id: original.id.clone(), content: "The deploy target is production.".into(), reason: "stale info".into(), expected_rev: Some(2) }, ctx("correct"), rt("2026-12-23T10:00:06.000Z", &["ev_corrected", "mem_corrected"])).await.unwrap();
     let new_record = corrected.record.unwrap();
     assert_eq!(new_record.id, "mem_corrected");
     assert_eq!(new_record.status, MemoryStatus::Active);
@@ -315,7 +315,7 @@ async fn correction_supersedes_atomically_and_forget_erases_owned_rows_with_audi
     let recorrect = engine.govern(MemoryGovernRequest::Correct { id: original.id.clone(), content: "Another value.".into(), reason: "late".into(), expected_rev: Some(3) }, ctx("recorrect"), rt("2026-12-23T10:00:07.000Z", &["mem_x", "ev_x"])).await.unwrap_err();
     assert_eq!(recorrect.code, DomainErrorCode::MemoryInvalidTransition);
 
-    let superseded = engine.govern(MemoryGovernRequest::Supersede { id: "mem_corrected".into(), content: "The deploy target is now canary.".into(), reason: "rollout changed".into(), expected_rev: Some(1) }, ctx("supersede"), rt("2026-12-23T10:00:08.000Z", &["mem_canary", "ev_canary"])).await.unwrap();
+    let superseded = engine.govern(MemoryGovernRequest::Supersede { id: "mem_corrected".into(), content: "The deploy target is now canary.".into(), reason: "rollout changed".into(), expected_rev: Some(1) }, ctx("supersede"), rt("2026-12-23T10:00:08.000Z", &["ev_canary", "mem_canary"])).await.unwrap();
     assert_eq!(superseded.record.clone().unwrap().status, MemoryStatus::Active);
     assert_eq!(superseded.record.unwrap().id, "mem_canary");
     let sup_audit = superseded.audit.unwrap();
