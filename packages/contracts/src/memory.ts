@@ -5,6 +5,7 @@ import type { JsonValue } from './json.ts';
 import { MEMORY_CONTRACT_VERSION } from './versions.ts';
 
 export { MEMORY_CONTRACT_VERSION };
+export const MEMORY_DOMAIN_CONTRACT_VERSION = MEMORY_CONTRACT_VERSION;
 
 export const MEMORY_KINDS = ['fact', 'decision', 'preference', 'constraint'] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];

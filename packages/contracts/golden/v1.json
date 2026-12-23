@@ -273,6 +273,119 @@
       "audit": []
     },
     "MemoryAuditAdminRequest": { "kind": "deletion", "limit": 100, "targetId": "mem-1" },
-    "MemoryAuditAdminResult": { "entries": [{ "id": "audit-1", "action": "forget" }] }
+    "MemoryAuditAdminResult": { "entries": [{ "id": "audit-1", "action": "forget" }] },
+    "MediaInputGrant": {
+      "kind": "dsh_attachment", "locator": "attachment-7", "hostPath": "C:/data/attachments/attachment-7.mp4",
+      "attachmentId": "attachment-7", "displayName": "meeting.mp4", "declaredBytes": 204800
+    },
+    "MediaOpenRequest": { "source": { "kind": "local_path", "locator": "D:/media/meeting.mp4" } },
+    "MediaIndexingState": { "state": "structure_only", "heavyAnalysis": false },
+    "MediaOpenResult": {
+      "mediaId": "media-1", "status": "opened", "contentHash": "sha256:media", "sizeBytes": 204800,
+      "durationMs": 60000, "deduplicated": false, "sourceKind": "local_path",
+      "indexing": { "state": "structure_only", "heavyAnalysis": false }, "coverageUnknown": true,
+      "notice": "Media evidence is derived from the original file."
+    },
+    "MediaCoverageSummary": {
+      "audioMs": 60000, "speechMs": 30000, "tagMs": 0, "speakerMs": 0, "videoMs": 60000, "coverageUnknown": false
+    },
+    "MediaTaskSummary": { "jobId": "job-1", "kind": "speech", "status": "running", "progress": 0.5 },
+    "MediaOverviewRequest": {
+      "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "level": "standard", "limit": 20, "confirm": false
+    },
+    "MediaOverviewResult": {
+      "mediaId": "media-1", "durationMs": 60000, "range": { "startMs": 0, "endMs": 60000 },
+      "coverage": { "audioMs": 60000, "speechMs": 30000, "tagMs": 0, "speakerMs": 0, "videoMs": 60000, "coverageUnknown": false },
+      "semanticStatus": "available", "structuralStatus": "available",
+      "tasks": [{ "jobId": "job-1", "kind": "speech", "status": "completed", "progress": 1.0 }],
+      "next": ["media_search"], "notice": "Media overview is derived evidence."
+    },
+    "MediaSearchRequest": {
+      "mediaId": "media-1", "query": "architecture", "range": { "startMs": 0, "endMs": 60000 },
+      "modalities": ["transcript"], "speakerId": "speaker-a", "label": "meeting", "limit": 10, "maxChars": 4000, "mode": "hybrid"
+    },
+    "MediaSearchHit": {
+      "evidenceId": "ev-media-1", "modality": "transcript", "streamId": "1", "startMs": 1000, "endMs": 2500,
+      "text": "the architecture migration", "score": 0.9, "speakerId": "speaker-a", "label": "meeting"
+    },
+    "MediaSearchResult": {
+      "mediaId": "media-1", "status": "ok",
+      "hits": [{ "evidenceId": "ev-media-1", "modality": "transcript", "streamId": "1", "startMs": 1000, "endMs": 2500, "text": "the architecture migration", "score": 0.9, "speakerId": "speaker-a", "label": "meeting" }],
+      "total": 1, "returned": 1, "truncated": false, "effectiveMode": "hybrid", "degraded": [], "notice": "Search results cite media evidence."
+    },
+    "MediaReadRequest": {
+      "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "modalities": ["transcript"],
+      "limit": 20, "maxChars": 4000, "cursor": "cursor-1", "confirm": false
+    },
+    "MediaReadItem": {
+      "evidenceId": "ev-media-1", "modality": "transcript", "streamId": "1", "startMs": 1000, "endMs": 2500,
+      "text": "the architecture migration", "kind": "transcript", "speakerId": "speaker-a"
+    },
+    "MediaReadResult": {
+      "mediaId": "media-1", "status": "ok", "range": { "startMs": 0, "endMs": 60000 },
+      "items": [{ "evidenceId": "ev-media-1", "modality": "transcript", "streamId": "1", "startMs": 1000, "endMs": 2500, "text": "the architecture migration", "kind": "transcript", "speakerId": "speaker-a" }],
+      "total": 1, "returned": 1, "truncated": false, "nextCursor": null,
+      "coverage": { "audioMs": 60000, "speechMs": 30000, "tagMs": 0, "speakerMs": 0, "videoMs": 60000, "coverageUnknown": false },
+      "notice": "Read cites media evidence."
+    },
+    "MediaInspectCrop": { "x": 0, "y": 0, "width": 1280, "height": 720 },
+    "MediaInspectRequest": {
+      "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "modalities": ["frames", "audio"],
+      "fps": 0.5, "resolution": "1280x720", "size": "720p", "crop": { "x": 0, "y": 0, "width": 1280, "height": 720 }
+    },
+    "MediaInspectFrame": {
+      "index": 0, "atMs": 1000, "width": 1280, "height": 720,
+      "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+    },
+    "MediaInspectResult": {
+      "mediaId": "media-1", "status": "ok", "range": { "startMs": 0, "endMs": 60000 },
+      "frames": [{ "index": 0, "atMs": 1000, "width": 1280, "height": 720, "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } }],
+      "missing": [], "imageDelivery": "images", "reused": false, "notice": "Inspect returns artifact refs; the host writes images."
+    },
+    "MediaRuntimeStatus": {
+      "generatedAt": "2026-12-23T10:00:03.000Z", "ready": true, "degraded": [], "selectedTier": "balanced",
+      "selectedRuntime": "cpu", "installedArtifacts": ["whisper-cpp"], "speechAvailable": true, "tagAvailable": false,
+      "semanticSearchAvailable": false, "notice": "Runtime status is diagnostic only."
+    },
+    "MediaRuntimeAdminRequest": {
+      "action": "download", "artifactId": "whisper-cpp", "confirmed": true, "tierId": "balanced", "runtimeId": "cpu"
+    },
+    "MediaIndexAdminRequest": { "mediaId": "media-1", "index": "embedding", "action": "rebuild" },
+    "MediaIndexAdminResult": {
+      "ok": true, "mediaId": "media-1", "index": "embedding", "action": "rebuild", "state": "ready",
+      "rebuilt": true, "dropped": false, "message": "embedding index rebuilt"
+    },
+    "MediaAnalysisAdminRequest": {
+      "action": "rerun", "target": "speakers", "mediaId": "media-1", "jobId": "job-1", "input": { "confirm": false }
+    },
+    "MediaAnalysisAdminResult": {
+      "ok": true, "mediaId": "media-1", "jobId": "job-2", "task": { "jobId": "job-2", "kind": "speech", "status": "queued", "progress": 0.0 },
+      "status": "queued", "message": "analysis queued"
+    },
+    "MediaMaintenanceAdminRequest": {
+      "action": "run-maintenance", "mediaId": "media-1", "dryRun": false, "trigger": "manual", "limit": 50
+    },
+    "MediaMaintenanceAdminResult": {
+      "ok": true, "status": "completed", "tasks": [],
+      "audit": [{ "id": "audit-media-1", "action": "cleanup" }], "report": { "removed": 0 }
+    },
+    "MediaMusicAdminRequest": { "action": "register-work", "payload": { "title": "Example" } },
+    "MediaMusicAdminResult": { "ok": true, "record": { "id": "work-1" }, "export": { "works": [] } },
+    "MediaInspectDeliveryAdminRequest": {
+      "action": "confirm", "requestId": "inspect-request-1", "delivered": { "images": 1 }, "errorCode": "MEDIA_NOT_FOUND"
+    },
+    "MediaInspectDeliveryAdminResult": { "ok": true, "requestId": "inspect-request-1", "code": "MEDIA_NOT_FOUND" },
+    "ReconEnsureRequest": {
+      "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "policy": "default", "confirm": false
+    },
+    "ReconEnsureResult": { "mediaId": "media-1", "status": "queued", "jobId": "job-1", "snapshotId": "snapshot-1" },
+    "ReconSnapshotRequest": { "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 } },
+    "ReconSnapshot": {
+      "snapshotId": "snapshot-1", "mediaId": "media-1", "capturedAt": "2026-12-23T10:00:03.000Z", "ready": true,
+      "coverage": { "audioMs": 60000, "speechMs": 30000, "tagMs": 0, "speakerMs": 0, "videoMs": 60000, "coverageUnknown": false },
+      "tasks": [{ "jobId": "job-1", "kind": "speech", "status": "completed", "progress": 1.0 }], "missing": []
+    },
+    "ReconCancelRequest": { "mediaId": "media-1", "jobId": "job-1", "reason": "user cancelled" },
+    "ReconCancelResult": { "mediaId": "media-1", "cancelled": true, "jobIds": ["job-1"], "status": "cancelled" }
   }
 }

@@ -3,6 +3,7 @@ use dsh_copilot_contracts::core::{
 };
 use dsh_copilot_contracts::error::{DomainErrorInfo, default_retryable};
 use dsh_copilot_contracts::manifest::contract_manifest;
+use dsh_copilot_contracts::media::*;
 use dsh_copilot_contracts::memory::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -90,6 +91,46 @@ fn rust_memory_dtos_match_golden_samples() {
     let _: MemoryControlAdminResult = assert_sample("MemoryControlAdminResult");
     let _: MemoryAuditAdminRequest = assert_sample("MemoryAuditAdminRequest");
     let _: MemoryAuditAdminResult = assert_sample("MemoryAuditAdminResult");
+}
+
+#[test]
+fn rust_media_admin_and_reconnaissance_dtos_match_golden_samples() {
+    let _: MediaInputGrant = assert_sample("MediaInputGrant");
+    let _: MediaOpenRequest = assert_sample("MediaOpenRequest");
+    let _: MediaIndexingState = assert_sample("MediaIndexingState");
+    let _: MediaOpenResult = assert_sample("MediaOpenResult");
+    let _: MediaCoverageSummary = assert_sample("MediaCoverageSummary");
+    let _: MediaTaskSummary = assert_sample("MediaTaskSummary");
+    let _: MediaOverviewRequest = assert_sample("MediaOverviewRequest");
+    let _: MediaOverviewResult = assert_sample("MediaOverviewResult");
+    let _: MediaSearchRequest = assert_sample("MediaSearchRequest");
+    let _: MediaSearchHit = assert_sample("MediaSearchHit");
+    let _: MediaSearchResult = assert_sample("MediaSearchResult");
+    let _: MediaReadRequest = assert_sample("MediaReadRequest");
+    let _: MediaReadItem = assert_sample("MediaReadItem");
+    let _: MediaReadResult = assert_sample("MediaReadResult");
+    let _: MediaInspectCrop = assert_sample("MediaInspectCrop");
+    let _: MediaInspectRequest = assert_sample("MediaInspectRequest");
+    let _: MediaInspectFrame = assert_sample("MediaInspectFrame");
+    let _: MediaInspectResult = assert_sample("MediaInspectResult");
+    let _: MediaRuntimeStatus = assert_sample("MediaRuntimeStatus");
+    let _: MediaRuntimeAdminRequest = assert_sample("MediaRuntimeAdminRequest");
+    let _: MediaIndexAdminRequest = assert_sample("MediaIndexAdminRequest");
+    let _: MediaIndexAdminResult = assert_sample("MediaIndexAdminResult");
+    let _: MediaAnalysisAdminRequest = assert_sample("MediaAnalysisAdminRequest");
+    let _: MediaAnalysisAdminResult = assert_sample("MediaAnalysisAdminResult");
+    let _: MediaMaintenanceAdminRequest = assert_sample("MediaMaintenanceAdminRequest");
+    let _: MediaMaintenanceAdminResult = assert_sample("MediaMaintenanceAdminResult");
+    let _: MediaMusicAdminRequest = assert_sample("MediaMusicAdminRequest");
+    let _: MediaMusicAdminResult = assert_sample("MediaMusicAdminResult");
+    let _: MediaInspectDeliveryAdminRequest = assert_sample("MediaInspectDeliveryAdminRequest");
+    let _: MediaInspectDeliveryAdminResult = assert_sample("MediaInspectDeliveryAdminResult");
+    let _: ReconEnsureRequest = assert_sample("ReconEnsureRequest");
+    let _: ReconEnsureResult = assert_sample("ReconEnsureResult");
+    let _: ReconSnapshotRequest = assert_sample("ReconSnapshotRequest");
+    let _: ReconSnapshot = assert_sample("ReconSnapshot");
+    let _: ReconCancelRequest = assert_sample("ReconCancelRequest");
+    let _: ReconCancelResult = assert_sample("ReconCancelResult");
 }
 
 #[test]
