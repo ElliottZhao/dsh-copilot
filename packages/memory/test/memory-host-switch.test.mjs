@@ -274,11 +274,35 @@ test('skills governance confirm enqueues a Rust outbox row that the host publica
       return true;
     }, 'published skill in host provider');
     assert.match(String(provider.content), /migration checklist/i);
+    assert.equal(provider.invocation.modelInvocable, false, 'unapproved skills stay model-disabled in the final host provider view');
+    assert.equal(provider.invocation.userInvocable, true);
+    const listed = await [...mounted.skills.providers.values()][0].list({});
+    const listedCandidates = Array.isArray(listed) ? listed : listed.candidates;
+    assert.equal(listedCandidates.find((candidate) => candidate.name === 'migration-checklist').invocation.modelInvocable, false);
+    // Granting model invocation re-publishes the Rust gate as enabled ...
+    const granted = await mounted.service.setSkillModelInvocable(skill.id, true, 'user approved model use');
+    assert.equal(granted.ok, true);
+    await waitFor(async () => {
+      const entry = [...mounted.skills.providers.values()][0];
+      const value = await entry.get({ name: 'migration-checklist' }, {});
+      return value?.invocation.modelInvocable === true;
+    }, 'model invocation granted in host provider');
+    // ... and revoking it re-publishes the disabled gate again.
+    const revoked = await mounted.service.setSkillModelInvocable(skill.id, false, 'user revoked model use');
+    assert.equal(revoked.ok, true);
+    await waitFor(async () => {
+      const entry = [...mounted.skills.providers.values()][0];
+      const value = await entry.get({ name: 'migration-checklist' }, {});
+      return value?.invocation.modelInvocable === false;
+    }, 'model invocation revoked in host provider');
     const outbox = await mounted.module.govern({ action: 'list-skill-outbox' }, {
       actor: { principal: { id: 'owner-console', kind: 'owner-console' }, scopes: [{ kind: 'user', id: 'owner' }], isSubagent: false, roles: ['owner-console'] },
       purpose: 'admin', requestId: 'outbox-check',
     });
     assert.equal(outbox.ok, true);
+    const outboxEntries = outbox.data?.items ?? [];
+    assert.equal(outboxEntries.some((entry) => entry.publication?.modelInvocable === true), true, 'Rust outbox records the user-approved gate');
+    assert.equal(outboxEntries.some((entry) => entry.publication?.modelInvocable === false), true, 'Rust outbox records the default-disabled gate');
     await mounted.fiber.dispose();
     void exec;
   } finally {

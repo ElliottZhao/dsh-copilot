@@ -36,7 +36,7 @@ function envelope(sourceId, content, recordedAt) {
 }
 const publication = (outboxId, name, content, action = 'upsert') => ({
   action,
-  publication: { outboxId, skillName: name, description: 'Repository workflow skill', content, scope: { kind: 'project', id: 'proj-alpha' }, version: '1.0.0' },
+  publication: { outboxId, skillName: name, description: 'Repository workflow skill', content, scope: { kind: 'project', id: 'proj-alpha' }, version: '1.0.0', modelInvocable: true },
 });
 
 test('napi govern lifecycle, forget cascade, export/import, copies and maintenance are real end to end', async () => {
@@ -273,7 +273,9 @@ test('background queue and outbox drive TS host ports, validate receipts and nev
   const provider = registerCalls.at(-1);
   assert.equal(provider.name, 'dsh-copilot-memory-published');
   assert.deepEqual((await provider.list()).map((candidate) => candidate.name), ['memory-workflow-js']);
-  assert.equal((await provider.get({ name: 'memory-workflow-js' })).content, 'Use the Rust memory core from TypeScript.');
+  const published = await provider.get({ name: 'memory-workflow-js' });
+  assert.equal(published.content, 'Use the Rust memory core from TypeScript.');
+  assert.equal(published.invocation.modelInvocable, true, 'the approved publication payload reaches the host provider');
   assert.ok(invalidated >= 1 && disposed >= 1);
 
   // A second immediate pass claims nothing: pending retry backoff is owned by the Rust queue.

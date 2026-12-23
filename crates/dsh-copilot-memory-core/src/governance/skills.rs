@@ -165,6 +165,8 @@ fn enqueue_outbox(conn: &Connection, row: &SkillRow, action: &str, now: &str) ->
         "outboxId": outbox_id, "skillName": row.name, "description": row.description, "content": row.content,
         "scope": { "kind": scope_kind_str(scope_of(row).kind), "id": row.scope_id },
         "version": row.version.to_string(),
+        // The host registers skills from this payload; carry the Rust-owned model invocation gate with it.
+        "modelInvocable": row.disable_model_invocation == 0, "disableModelInvocation": row.disable_model_invocation != 0,
     });
     conn.execute(
         "INSERT OR IGNORE INTO memory_skill_outbox(id, skill_id, skill_name, action, status, publication_json, receipt_json, revision, created_at, updated_at, published_at) VALUES (?1, ?2, ?3, ?4, 'pending', ?5, NULL, ?6, ?7, ?7, NULL)",

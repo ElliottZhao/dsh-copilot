@@ -435,11 +435,12 @@
     "OutboundDecision": { "allowed": false, "code": "MEDIA_CONFIRMATION_REQUIRED", "reason": "image consent is required" },
     "SkillPublication": {
       "outboxId": "outbox-1", "skillName": "rust-migration", "description": "Migration checklist",
-      "content": "1. Define contracts.", "scope": { "kind": "project", "id": "git-0123456789abcdef" }, "version": "1"
+      "content": "1. Define contracts.", "scope": { "kind": "project", "id": "git-0123456789abcdef" }, "version": "1",
+      "modelInvocable": false
     },
     "PublicationRequest": {
       "kind": "memory-skill", "action": "upsert",
-      "publication": { "outboxId": "outbox-1", "skillName": "rust-migration", "description": "Migration checklist", "content": "1. Define contracts.", "scope": { "kind": "project", "id": "git-0123456789abcdef" }, "version": "1" }
+      "publication": { "outboxId": "outbox-1", "skillName": "rust-migration", "description": "Migration checklist", "content": "1. Define contracts.", "scope": { "kind": "project", "id": "git-0123456789abcdef" }, "version": "1", "modelInvocable": false }
     },
     "PublicationReceipt": { "publicationId": "skill-1", "status": "published" },
     "ImageAttachment": {
