@@ -237,3 +237,62 @@ fn failed_v7_migration_rolls_back_and_refuses_writes() {
     let recon: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('media_recon_jobs','media_recon_snapshots')", [], |row| row.get(0)).unwrap(); assert_eq!(recon, 0, "failed migration is atomic");
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn crate_fixture(name: &str) -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join(name) }
+
+#[test]
+fn inspect_extracts_real_frames_through_ffmpeg_caches_reuse_and_records_failures() {
+    use dsh_copilot_contracts::core::CancelSignal;
+    use dsh_copilot_contracts::media::{MediaInspectCrop, MediaInspectModality, MediaInspectRequest, MediaInspectStatus, MediaImageDelivery};
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let core = MediaCore::open(&db).unwrap();
+    let source = dir.join("tiny.mkv"); fs::copy(crate_fixture("tiny-2s.mkv"), &source).unwrap();
+    let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-video")).unwrap();
+    assert!(opened.duration_ms >= 2000);
+    let request = |fps: f64| MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 0, end_ms: 1500 }), modalities: Some(vec![MediaInspectModality::Frames]), fps: Some(fps), resolution: Some("80x60".into()), size: None, crop: Some(MediaInspectCrop { x: 20, y: 10, width: 100, height: 80 }) };
+    let first = core.inspect(request(1.0), ctx_for(Some(&source), "inspect-1")).unwrap();
+    assert_eq!(first.result.media_id, opened.media_id);
+    assert_eq!(first.result.status, MediaInspectStatus::Ok, "missing={:?}", first.result.missing);
+    assert_eq!(first.result.image_delivery, MediaImageDelivery::Images);
+    assert!(!first.result.reused);
+    assert!(first.result.frames.len() >= 1, "real ffmpeg must emit decoded frames");
+    assert_eq!(first.artifacts.len(), first.result.frames.len());
+    assert_eq!(first.result.frames[0].width, 80); assert_eq!(first.result.frames[0].height, 60);
+    for (frame, artifact) in first.result.frames.iter().zip(first.artifacts.iter()) {
+        assert_eq!(frame.artifact.artifact_id, artifact.reference.artifact_id);
+        assert_eq!(frame.artifact.sha256, artifact.reference.sha256);
+        assert_eq!(frame.artifact.bytes, artifact.bytes.len() as u64);
+        assert!(artifact.bytes.starts_with(&[0xff, 0xd8]), "artifact is a real JPEG frame");
+        assert_eq!(artifact.reference.sha256, { let digest = Sha256::digest(&artifact.bytes); digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>() });
+        assert!(dir.join("media-worker-artifacts").join(format!("{}.jpg", frame.artifact.artifact_id)).is_file());
+    }
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let evidence_after_first: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='frame'", [&opened.media_id], |row| row.get(0)).unwrap();
+    let plans_after_first: i64 = conn.query_row("SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND modality='frames'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(plans_after_first, 1);
+    let second = core.inspect(request(1.0), ctx_for(Some(&source), "inspect-2")).unwrap();
+    assert!(second.result.reused);
+    assert_eq!(second.result.frames.len(), first.result.frames.len());
+    assert_eq!(second.result.frames[0].artifact.artifact_id, first.result.frames[0].artifact.artifact_id);
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='frame'", [&opened.media_id], |row| row.get::<_, i64>(0)).unwrap(), evidence_after_first, "cache reuse must not append duplicate evidence");
+    assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND modality='frames'", [&opened.media_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    let latest: (String, Option<String>, i64, Option<String>) = conn.query_row("SELECT status, delivered_json, coverage_unknown, error_code FROM media_requests WHERE media_id=?1 AND tool='media_inspect' ORDER BY rowid DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap();
+    assert_eq!(latest.0, "delivered"); assert!(latest.1.is_some()); assert_eq!(latest.2, 0); assert_eq!(latest.3, None);
+
+    let budget_error = core.inspect(request(30.0), ctx_for(Some(&source), "inspect-budget")).unwrap_err();
+    assert_eq!(budget_error.code, DomainErrorCode::MediaBudgetExceeded);
+    let failed: (String, Option<String>, i64, Option<String>) = conn.query_row("SELECT status, delivered_json, coverage_unknown, error_code FROM media_requests WHERE media_id=?1 AND tool='media_inspect' ORDER BY rowid DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap();
+    assert_eq!(failed.0, "budget_exceeded"); assert!(failed.1.is_none()); assert_eq!(failed.2, 1); assert_eq!(failed.3.as_deref(), Some("MEDIA_BUDGET_EXCEEDED"));
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='frame'", [&opened.media_id], |row| row.get::<_, i64>(0)).unwrap(), evidence_after_first);
+
+    let mut cancelled_ctx = ctx_for(Some(&source), "inspect-cancelled"); let signal = CancelSignal::new(); signal.cancel(); cancelled_ctx.call.signal = Some(signal);
+    let cancelled = core.inspect(request(1.0), cancelled_ctx).unwrap_err();
+    assert_eq!(cancelled.code, DomainErrorCode::MediaCancelled);
+    let mut deadline_ctx = ctx_for(Some(&source), "inspect-timeout"); deadline_ctx.call.deadline = Some("2000-01-01T00:00:00.000Z".into());
+    let timed_out = core.inspect(request(1.0), deadline_ctx).unwrap_err();
+    assert_eq!(timed_out.code, DomainErrorCode::MediaTimeout);
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='frame'", [&opened.media_id], |row| row.get::<_, i64>(0)).unwrap(), evidence_after_first, "cancel/timeout must not remove committed evidence");
+    let serialized = serde_json::to_string(&first.result).unwrap();
+    assert!(!serialized.contains(source.to_string_lossy().as_ref()));
+    assert!(!serialized.contains("base64"));
+    drop(conn); drop(core); let _ = fs::remove_dir_all(&dir);
+}

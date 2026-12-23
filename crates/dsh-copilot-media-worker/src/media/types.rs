@@ -118,11 +118,13 @@ pub struct AppendEvidence {
     pub params_hash: String,
 }
 
+#[derive(Debug)]
 pub struct ArtifactBytes {
     pub reference: ArtifactRef,
     pub bytes: Vec<u8>,
 }
 
+#[derive(Debug)]
 pub struct InspectOutcome {
     pub result: MediaInspectResult,
     pub artifacts: Vec<ArtifactBytes>,

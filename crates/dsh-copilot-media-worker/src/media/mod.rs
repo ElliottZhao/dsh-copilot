@@ -628,12 +628,11 @@ impl MediaCore {
             if audio_requested { missing.push("audio_not_configured".into()); }
             let image_delivery = if !frames_requested { MediaImageDelivery::NotRequested } else if frames.is_empty() { MediaImageDelivery::TextDegraded } else { MediaImageDelivery::Images };
             let status = if frames.is_empty() && !audio_requested { MediaInspectStatus::Gap } else if missing.is_empty() && frames_requested && !frames.is_empty() { MediaInspectStatus::Ok } else if !frames.is_empty() { MediaInspectStatus::Partial } else { MediaInspectStatus::Gap };
-            let mut summary = self.coverage_summary(&conn, &asset.media_id, range, None)?;
-            summary.coverage_unknown = summary.coverage_unknown || !missing.is_empty();
+            let coverage_unknown = !missing.is_empty();
             let result = MediaInspectResult { media_id: asset.media_id.clone(), status, range, frames: frames.clone(), missing: missing.clone(), image_delivery, reused, notice: "Frames are referenced by canonical time and evidence id through ArtifactRef; the host pulls and verifies bytes before attaching them. Missing frames are coverage unknown.".into() };
             let delivered = json!({ "frames": frames.iter().map(|frame| json!({"index": frame.index, "atMs": frame.at_ms, "width": frame.width, "height": frame.height, "artifactId": frame.artifact.artifact_id})).collect::<Vec<_>>(), "missing": missing, "imageDelivery": image_delivery });
             let record_status = match status { MediaInspectStatus::Ok => "delivered", MediaInspectStatus::Partial => "partial", MediaInspectStatus::Gap => "gap" };
-            conn.execute("INSERT INTO media_requests(request_id,media_id,tool,status,requested_ms_json,delivered_json,coverage_unknown,error_code,created_at,requested_hash,reused) VALUES (?1,?2,'media_inspect',?3,?4,?5,?6,NULL,?7,?8,?9)", params![request_id, asset.media_id, record_status, requested.to_string(), delivered.to_string(), summary.coverage_unknown as i64, self.now(), requested_hash, reused as i64]).map_err(|_| MediaError::write_failed())?;
+            conn.execute("INSERT INTO media_requests(request_id,media_id,tool,status,requested_ms_json,delivered_json,coverage_unknown,error_code,created_at,requested_hash,reused) VALUES (?1,?2,'media_inspect',?3,?4,?5,?6,NULL,?7,?8,?9)", params![request_id, asset.media_id, record_status, requested.to_string(), delivered.to_string(), coverage_unknown as i64, self.now(), requested_hash, reused as i64]).map_err(|_| MediaError::write_failed())?;
             Ok(InspectOutcome { result, artifacts })
         })();
         match outcome {
