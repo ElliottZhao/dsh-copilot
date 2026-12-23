@@ -112,7 +112,14 @@ fn music_domain_registers_works_recordings_links_and_exports_fragment_observatio
     assert!(fragments.iter().all(|fragment| fragment["recordingId"] == recording_id));
     let observations = exported["labelObservations"].as_array().unwrap();
     assert_eq!(observations.len(), 2);
-    assert_eq!(observations.iter().map(|entry| entry["evidenceId"].as_str().unwrap().to_string()).collect::<Vec<_>>(), vec![first, second]);
+    let mut observed_ids: Vec<String> = observations.iter().map(|entry| entry["evidenceId"].as_str().unwrap().to_string()).collect();
+    observed_ids.sort();
+    let mut expected_ids = vec![first.clone(), second.clone()];
+    expected_ids.sort();
+    assert_eq!(observed_ids, expected_ids);
+    let find = |evidence_id: &str| observations.iter().find(|entry| entry["evidenceId"] == evidence_id).expect("label observation");
+    let speech = find(&first);
+    let music_entry = find(&second);
     for observation in observations {
         assert_eq!(observation["kind"], "label_observation");
         assert_eq!(observation["recordingId"], recording_id);
@@ -121,14 +128,14 @@ fn music_domain_registers_works_recordings_links_and_exports_fragment_observatio
         assert_eq!(observation["calibratedProbability"], false);
         assert_eq!(observation["taxonomy"], "test-taxonomy");
     }
-    assert_eq!(observations[0]["modality"], "audio_event");
-    assert_eq!(observations[0]["kindOfLabel"], "sound_label");
-    assert_eq!(observations[0]["basis"], "observed");
-    assert_eq!(observations[1]["modality"], "music");
-    assert_eq!(observations[1]["kindOfLabel"], "music_label");
-    assert_eq!(observations[1]["basis"], "inferred");
-    assert_eq!(observations[1]["label"], "Music");
-    assert_eq!(observations[0]["analyzer"]["id"], "fake-tag");
+    assert_eq!(speech["modality"], "audio_event");
+    assert_eq!(speech["kindOfLabel"], "sound_label");
+    assert_eq!(speech["basis"], "observed");
+    assert_eq!(music_entry["modality"], "music");
+    assert_eq!(music_entry["kindOfLabel"], "music_label");
+    assert_eq!(music_entry["basis"], "inferred");
+    assert_eq!(music_entry["label"], "Music");
+    assert_eq!(speech["analyzer"]["id"], "fake-tag");
     // Work metadata never absorbs automatic label observations.
     let exported_work = exported["works"][0].to_string();
     assert!(!exported_work.contains("Speech"));
@@ -256,6 +263,111 @@ fn inspect_requests_use_the_host_request_id_and_defer_until_the_host_confirms_de
     let conn = rusqlite::Connection::open(&opened.db).unwrap();
     let rows: i64 = conn.query_row("SELECT count(*) FROM media_requests WHERE request_id='inspect-host-2'", [], |row| row.get(0)).unwrap();
     assert_eq!(rows, 1, "delivery updates never duplicate the request row");
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn index_admin_reports_rebuilds_and_drops_derived_text_indexes_with_honest_embedding_state() {
+    use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind};
+    let opened = open_fixture();
+    append_label(&opened, "audio_event", "sound_label", 0, 1000, "Speech", "observed");
+    let request = |index: IndexKind, action: IndexAction| IndexRequest { media_id: opened.media_id.clone(), index, action };
+    let before = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Status)).expect("search status");
+    assert!(before.ok);
+    assert_eq!(before.state, "missing");
+    assert!(!before.rebuilt);
+    let rebuilt = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Rebuild)).expect("search rebuild");
+    assert!(rebuilt.ok);
+    assert_eq!(rebuilt.state, "ready");
+    assert!(rebuilt.rebuilt);
+    let dropped = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Drop)).expect("search drop");
+    assert!(dropped.ok);
+    assert!(dropped.dropped);
+    assert_eq!(dropped.state, "missing");
+    let again = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Status)).expect("search status after drop");
+    assert_eq!(again.state, "missing");
+
+    let embedding_status = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Status)).expect("embedding status");
+    assert!(embedding_status.ok);
+    assert_eq!(embedding_status.state, "missing");
+    let embedding_rebuild = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Rebuild)).expect("embedding rebuild is an honest refusal without an adapter");
+    assert!(!embedding_rebuild.ok, "without a configured embedding adapter rebuild cannot claim success");
+    assert!(embedding_rebuild.message.unwrap().contains("embedding adapter"));
+    let embedding_drop = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Drop)).expect("embedding drop");
+    assert!(embedding_drop.ok);
+    assert!(!embedding_drop.dropped, "nothing existed to drop");
+    let mut missing = request(IndexKind::Search, IndexAction::Status);
+    missing.media_id = "med_missing".into();
+    let error = opened.core.index_admin(&missing).expect_err("unknown media is rejected");
+    assert_eq!(error.code, DomainErrorCode::MediaNotFound);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+fn maintenance_request(action: dsh_copilot_contracts::media::MediaMaintenanceAdminAction) -> dsh_copilot_contracts::media::MediaMaintenanceAdminRequest {
+    dsh_copilot_contracts::media::MediaMaintenanceAdminRequest { action, media_id: None, dry_run: None, trigger: None, limit: None }
+}
+
+#[test]
+fn consistency_check_reports_and_repair_fixes_derived_search_cache_and_orphan_rows_without_touching_evidence() {
+    use dsh_copilot_contracts::media::MediaMaintenanceAdminAction as MaintAction;
+    let opened = open_fixture();
+    append_label(&opened, "audio_event", "sound_label", 0, 1000, "Speech", "observed");
+    let evidence_before: i64 = { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap() };
+    // Drop the derived text index, add an unreferenced frame artifact and an orphan FTS row.
+    {
+        use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind};
+        opened.core.index_admin(&IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Drop }).expect("drop search index");
+    }
+    let artifact_dir = opened.db.parent().unwrap().join("media-worker-artifacts");
+    fs::create_dir_all(&artifact_dir).unwrap();
+    let orphan_file = artifact_dir.join("orphan-frame.jpg");
+    fs::write(&orphan_file, b"not-referenced").unwrap();
+    {
+        let conn = rusqlite::Connection::open(&opened.db).unwrap();
+        conn.execute("INSERT INTO media_search_fts(tokens, evidence_id, media_id) VALUES ('ghost token', 'evd_ghost', 'med_ghost')", []).unwrap();
+    }
+    let broken = opened.core.maintenance(&maintenance_request(MaintAction::ConsistencyCheck)).expect("consistency check");
+    let report = broken.report.expect("report");
+    assert_eq!(report["healthy"], false);
+    assert!(report["integrity"].as_str().unwrap() != "ok" || report["indexes"]["search"]["rebuildRequired"] == 1);
+    let issues = report["issues"].as_array().unwrap();
+    assert!(issues.iter().any(|issue| issue["code"].as_str().unwrap().starts_with("search_index_")), "issues={issues:?}");
+    assert!(issues.iter().any(|issue| issue["code"] == "orphan_cache_file"));
+    assert!(issues.iter().any(|issue| issue["code"] == "orphan_search_index_rows"));
+    assert_eq!(report["cache"]["orphanFiles"], 1);
+
+    // dryRun reports without mutating anything.
+    let mut dry = maintenance_request(MaintAction::ConsistencyRepair); dry.dry_run = Some(true);
+    let dry_run = opened.core.maintenance(&dry).expect("dry-run repair");
+    assert!(dry_run.report.expect("dry report")["dryRun"] == true);
+    assert!(orphan_file.is_file(), "dry run must not remove cache files");
+
+    let repaired = opened.core.maintenance(&maintenance_request(MaintAction::ConsistencyRepair)).expect("consistency repair");
+    assert!(repaired.ok);
+    let summary = repaired.report.expect("repair report");
+    assert_eq!(summary["repaired"], true, "summary={summary}");
+    assert_eq!(summary["rebuiltSearchIndexes"], json!([opened.media_id]));
+    assert!(summary["removedOrphanCacheFiles"].as_u64().unwrap() >= 1);
+    assert!(summary["removedOrphanIndexRows"].as_u64().unwrap() >= 1);
+    assert!(!orphan_file.exists());
+    assert_eq!(summary["remainingIssues"], json!([]));
+
+    let healthy = opened.core.maintenance(&maintenance_request(MaintAction::ConsistencyCheck)).expect("consistency check after repair");
+    assert!(healthy.ok);
+    let report = healthy.report.expect("report");
+    assert_eq!(report["integrity"], "ok");
+    assert_eq!(report["healthy"], true, "report={report}");
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let evidence_after: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence_after, evidence_before, "repair never edits authoritative evidence");
+    let healed_search = opened.core.index_admin(&{ use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind}; IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Status } }).expect("search status");
+    assert_eq!(healed_search.state, "ready");
+    let mut missing = maintenance_request(MaintAction::ConsistencyCheck); missing.media_id = Some("med_missing".into());
+    let missing_error = opened.core.maintenance(&missing).expect_err("unknown media is rejected");
+    assert_eq!(missing_error.code, DomainErrorCode::MediaNotFound);
     drop(conn);
     drop(opened.core);
     let _ = fs::remove_dir_all(&opened.dir);

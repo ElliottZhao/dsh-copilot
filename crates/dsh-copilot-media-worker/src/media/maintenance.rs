@@ -65,12 +65,21 @@ impl MediaCore {
                 Ok(MediaMaintenanceAdminResult { ok: true, status: Some("ok".into()), tasks: None, audit: None, report: Some(json!({"schemaVersion": version, "current": CURRENT_SCHEMA_VERSION, "upToDate": version == CURRENT_SCHEMA_VERSION})) })
             }
             Action::ConsistencyCheck => {
-                let integrity: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0)).unwrap_or_else(|_| "error".into());
-                let ok = integrity == "ok";
-                Ok(MediaMaintenanceAdminResult { ok, status: Some(if ok { "ok".into() } else { "failed".into() }), tasks: None, audit: None, report: Some(json!({"integrity": integrity, "issues": [], "assets": count(&conn, "media_assets"), "evidence": count(&conn, "media_evidence"), "tombstones": count(&conn, "media_tombstones")})) })
+                drop(conn);
+                let report = self.consistency_check_report(input.media_id.as_deref())?;
+                let integrity_ok = report["integrity"] == "ok";
+                let healthy = report["healthy"] == true;
+                Ok(MediaMaintenanceAdminResult { ok: integrity_ok, status: Some(if !integrity_ok { "failed".into() } else if healthy { "ok".into() } else { "issues".into() }), tasks: None, audit: None, report: Some(report) })
             }
-            // The full consistency-repair semantics were not migrated; report that explicitly instead of a fake ok.
-            Action::ConsistencyRepair => Err(MediaError::new(DomainErrorCode::MediaNotImplemented, "media consistency repair is not implemented by this worker")),
+            Action::ConsistencyRepair => {
+                drop(conn);
+                let report = self.consistency_repair_report(input.media_id.as_deref(), input.dry_run == Some(true))?;
+                let dry_run = report["dryRun"] == true;
+                let healthy = report["repaired"] == true;
+                let integrity_ok = report["report"]["integrity"] == "ok";
+                let status = if dry_run { "dry-run" } else if healthy { "ok" } else { "partial" };
+                Ok(MediaMaintenanceAdminResult { ok: integrity_ok, status: Some(status.into()), tasks: None, audit: None, report: Some(report) })
+            }
             Action::SourceState => {
                 let media_id = input.media_id.as_deref().ok_or_else(|| MediaError::invalid("mediaId is required"))?;
                 let row: Option<(String, Option<String>, Option<String>)> = conn.query_row("SELECT availability, availability_reason, availability_checked_at FROM media_assets WHERE media_id = ?1", [media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional().map_err(|_| MediaError::storage())?;
