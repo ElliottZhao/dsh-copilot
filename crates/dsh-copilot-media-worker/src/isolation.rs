@@ -56,6 +56,9 @@ pub fn init_process_isolation() -> Result<(), &'static str> {
         // Join/create our own process group so the host can signal the whole tree with -pid.
         // The host normally spawns with detached=true; ignore EPERM when already a group leader.
         let _ = libc::setpgid(0, 0);
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
         if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
             return Err("pdeathsig");
         }
@@ -69,4 +72,28 @@ pub fn init_process_isolation() -> Result<(), &'static str> {
 #[cfg(not(any(windows, unix)))]
 pub fn init_process_isolation() -> Result<(), &'static str> {
     Err("unsupported_platform")
+}
+
+/// Arm a parent-death signal for a test-only descendant process on Unix. The descendant shares the
+/// worker process group and also dies if its direct parent (the worker) is killed.
+#[cfg(unix)]
+pub fn arm_descendant_parent_death_signal() -> bool {
+    unsafe {
+        let _ = libc::setpgid(0, 0);
+    }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+            return false;
+        }
+        if libc::getppid() == 1 {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(not(unix))]
+pub fn arm_descendant_parent_death_signal() -> bool {
+    true
 }

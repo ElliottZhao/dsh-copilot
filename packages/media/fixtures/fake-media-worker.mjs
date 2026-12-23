@@ -1,6 +1,6 @@
 // Fault-injection fake worker speaking the real media-worker wire protocol.
 import { appendFileSync } from 'node:fs';
-import { MediaWorkerFrameDecoder, encodeMessage } from '../../dist/infrastructure/media-worker/protocol.js';
+import { MediaWorkerFrameDecoder, encodeMessage } from '../dist/infrastructure/media-worker/protocol.js';
 
 const mode = process.env.FAKE_MODE ?? 'normal';
 const attemptsFile = process.env.FAKE_ATTEMPTS_FILE;

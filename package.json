@@ -35,7 +35,7 @@
     "dsh": "^0.3.0-rc.4"
   },
   "scripts": {
-    "build": "pnpm --filter dsh-copilot-contracts build && tsc -p tsconfig.json && pnpm --filter dsh-copilot-memory build && pnpm --filter dsh-copilot-media build",
+    "build": "pnpm --filter dsh-copilot-contracts build && tsc -p tsconfig.json && pnpm --filter dsh-copilot-memory build && pnpm --filter dsh-copilot-media build && pnpm build:media-worker",
     "typecheck": "pnpm --filter dsh-copilot-contracts typecheck && tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck && pnpm --filter dsh-copilot-media typecheck",
     "test": "pnpm --filter dsh-copilot-contracts test && node --test test/architecture-boundaries.test.mjs && pnpm --filter dsh-copilot-memory test && pnpm --filter dsh-copilot-media test",
     "test:cargo": "cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline",
@@ -47,7 +47,9 @@
     "bench:memory:real": "pnpm --filter dsh-copilot-memory benchmark:real",
     "eval:memory:real": "pnpm --filter dsh-copilot-memory eval:real",
     "eval:memory:learning-loop": "pnpm --filter dsh-copilot-memory eval:learning-loop",
-    "eval:memory:growth-gate": "pnpm --filter dsh-copilot-memory eval:growth-gate"
+    "eval:memory:growth-gate": "pnpm --filter dsh-copilot-memory eval:growth-gate",
+    "build:media-worker": "node packages/media/scripts/build-media-worker.mjs --release",
+    "test:cargo:media": "cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

@@ -11,7 +11,7 @@ import {
   MEDIA_WORKER_CAPABILITIES, MEDIA_WORKER_MAX_FRAME_BYTES, MEDIA_WORKER_SCHEMA_VERSION, MEDIA_WORKER_PROTOCOL_VERSION,
 } from '../dist/infrastructure/media-worker/index.js';
 
-const fakePath = fileURLToPath(new URL('./fixtures/fake-media-worker.mjs', import.meta.url));
+const fakePath = fileURLToPath(new URL('../fixtures/fake-media-worker.mjs', import.meta.url));
 const workerBinary = defaultMediaWorkerBinaryPath();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -39,9 +39,8 @@ function realWorker(options = {}) {
 function fakeWorker(mode, options = {}) {
   const env = { ...(options.env ?? {}), FAKE_MODE: mode };
   return new MediaWorkerSupervisor({
-    binaryPath: process.execPath, workerArgs: [fakePath], env,
-    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 1000, ...options, ...(options.env === undefined ? {} : {}),
-    ...(Object.keys(env).length === 0 ? {} : { env }),
+    binaryPath: process.execPath, workerArgs: [fakePath],
+    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 1000, ...options, env,
   });
 }
 

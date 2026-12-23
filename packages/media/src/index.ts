@@ -36,6 +36,7 @@ import { createManagedDiarizationAnalyzer } from './diarization.ts';
 import { createFfmpegFrameExtractor } from './inspect.ts';
 import type { MediaInspectImageUpload } from './tools.ts';
 import { createManagedEmbeddingAdapter } from './embedding.ts';
+import { MediaWorkerSupervisor } from './infrastructure/media-worker/index.ts';
 
 export const name = 'dsh-copilot-media';
 
@@ -180,6 +181,12 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
 
   ctx.effect(() => ctx.provide('copilotMedia', service), 'dsh-copilot-media: service');
 
+  // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
+  // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
+  const mediaWorker = new MediaWorkerSupervisor();
+  ctx.effect(() => () => mediaWorker.close(), 'dsh-copilot-media: media-worker');
+  ctx.effect(() => ctx.provide('copilotMediaWorker', mediaWorker), 'dsh-copilot-media: media-worker service');
+
   const host = ctx as unknown as InjectHostLike;
   const imageCapability = createImageCapabilityResolver(ctx);
   const resolveImageCapability = async (exec: MediaToolExecContext, signal: AbortSignal): Promise<'supported' | 'unsupported' | 'unknown'> => {
@@ -240,5 +247,8 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     }, 'dsh-copilot-media: tools');
   });
 }
+
+export { MediaWorkerSupervisor, defaultMediaWorkerBinaryPath, methodPolicy, MediaWorkerFrameDecoder, encodeMessage, decodeMessage, encodeCbor, decodeCbor, encodeRawFrame, killProcessTree } from './infrastructure/media-worker/index.ts';
+export type { MediaWorkerSupervisorOptions } from './infrastructure/media-worker/supervisor.ts';
 
 export type { MediaOpenResult, MediaOverviewResult, MediaReadResult, MediaRequestRecord, MediaInspectResult, MediaSamplingPlan, MediaRuntimeStatus, MediaServiceStatus, MediaUnavailableResult };

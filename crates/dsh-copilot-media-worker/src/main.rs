@@ -10,6 +10,9 @@ use dsh_copilot_media_worker::{isolation, log};
 fn main() {
     // Hidden test-only descendant mode: inherits the parent worker process group / Job Object.
     if std::env::args().nth(1).as_deref() == Some("--descendant") {
+        if !isolation::arm_descendant_parent_death_signal() {
+            std::process::exit(0);
+        }
         loop { std::thread::sleep(Duration::from_secs(3600)); }
     }
 
