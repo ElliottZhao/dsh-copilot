@@ -1,4 +1,5 @@
 /** Durable background job queue and skill-publication outbox. Host side effects execute only in TS ports. */
+import type { CallCtx } from './core.ts';
 import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
 
@@ -114,6 +115,6 @@ export interface MemoryOutboxResult {
 
 /** Host-only role. Model tools never receive this surface. */
 export interface MemoryBackgroundQueue {
-  background(input: MemoryBackgroundRequest, ctx: unknown): Promise<MemoryBackgroundResult>;
-  outbox(input: MemoryOutboxRequest, ctx: unknown): Promise<MemoryOutboxResult>;
+  background(input: MemoryBackgroundRequest, ctx: CallCtx): Promise<MemoryBackgroundResult>;
+  outbox(input: MemoryOutboxRequest, ctx: CallCtx): Promise<MemoryOutboxResult>;
 }

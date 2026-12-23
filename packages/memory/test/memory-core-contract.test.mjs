@@ -173,9 +173,21 @@ test('native ingest idempotence, remember candidate, scoped recall, budget degra
   assertDomain(await rejection(module.ingest({ action: 'turn', sessionId: 'sess-alpha', turn: 1 }, ctx('ingest-turn'))), 'UNSUPPORTED');
   assertDomain(await rejection(module.ingest({ action: 'envelope', envelope: { ...envelope.envelope, blocks: [] } }, ctx('ingest-empty'))), 'MEMORY_INVALID_INPUT');
   assertDomain(await rejection(module.remember({ action: 'proposal', input: { content: 'Never auto activate.', kind: 'fact', scope: { kind: 'project', id: 'proj-alpha' }, attemptAutoActivate: true } }, ctx('remember-proposal'))), 'UNSUPPORTED');
-  assertDomain(await rejection(module.govern({ action: 'get', id: 'record_7' }, ctx('govern'))), 'UNSUPPORTED');
-  assertDomain(await rejection(module.transfer({ action: 'export' }, ctx('transfer'))), 'UNSUPPORTED');
-  assertDomain(await rejection(module.maintain({ action: 'status' }, ctx('maintain'))), 'UNSUPPORTED');
+  const governed = await module.govern({ action: 'get', id: 'record_7' }, ctx('govern'));
+  assert.equal(governed.ok, true);
+  assert.equal(governed.record.id, 'record_7');
+  assert.equal(governed.record.status, 'candidate');
+  const exported = await module.transfer({ action: 'export' }, ctx('transfer'));
+  assert.equal(exported.ok, true);
+  assert.equal(exported.document.format, 'dsh-copilot-memory-transfer');
+  assert.equal(exported.document.includesSecrets, false);
+  assert.equal(exported.document.data.commitments.length, 1);
+  assert.equal(exported.document.data.evidence.length, 2);
+  const maintained = await module.maintain({ action: 'status' }, ctx('maintain'));
+  assert.equal(maintained.ok, true);
+  assert.equal(maintained.status.open, true);
+  assert.equal(maintained.status.schemaVersion, 10);
+  assert.equal(maintained.status.recordCount, 1);
 
   await module.close();
   await module.close();

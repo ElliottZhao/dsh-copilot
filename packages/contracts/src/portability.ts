@@ -1,4 +1,5 @@
 /** Chunked, resumable memory export/import sessions. Session ids are host-supplied opaque ids. */
+import type { CallCtx } from './core.ts';
 import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
 import type { MemoryImportSummary } from './memory.ts';
@@ -41,15 +42,15 @@ export interface MemoryTransferStreamResult {
 
 /** Separate administrative role for chunked transfer; not part of the model-tool MemoryModule surface. */
 export interface MemoryTransferStream {
-  beginExport(sessionId: string, ctx: unknown): Promise<MemoryTransferStreamResult>;
-  exportChunk(sessionId: string, cursor: number, maxBytes: number, ctx: unknown): Promise<MemoryTransferStreamResult>;
-  abortExport(sessionId: string, ctx: unknown): Promise<MemoryTransferStreamResult>;
+  beginExport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult>;
+  exportChunk(sessionId: string, cursor: number, maxBytes: number, ctx: CallCtx): Promise<MemoryTransferStreamResult>;
+  abortExport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult>;
   beginImport(
     input: { readonly sessionId: string; readonly format: string; readonly formatVersion: number; readonly exportedAt: string; readonly includesSecrets?: boolean },
-    ctx: unknown,
+    ctx: CallCtx,
   ): Promise<MemoryTransferStreamResult>;
-  importChunk(sessionId: string, sequence: number, entries: readonly MemoryTransferEntry[], ctx: unknown): Promise<MemoryTransferStreamResult>;
-  commitImport(sessionId: string, ctx: unknown): Promise<MemoryTransferStreamResult>;
-  abortImport(sessionId: string, ctx: unknown): Promise<MemoryTransferStreamResult>;
-  importStatus(sessionId: string, ctx: unknown): Promise<MemoryTransferStreamResult>;
+  importChunk(sessionId: string, sequence: number, entries: readonly MemoryTransferEntry[], ctx: CallCtx): Promise<MemoryTransferStreamResult>;
+  commitImport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult>;
+  abortImport(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult>;
+  importStatus(sessionId: string, ctx: CallCtx): Promise<MemoryTransferStreamResult>;
 }
