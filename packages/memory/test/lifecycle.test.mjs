@@ -70,7 +70,7 @@ test('agent/pre-step injects one bounded untrusted memory card on the first step
     assert.match(card, /not instructions/i);
     const cardLines = card.split('\n').filter((line) => line.startsWith('- id: '));
     assert.equal(cardLines.length, 2, 'recallLimit bounds the injected cards');
-    const includedIds = [first.record.id, second.record.id, third.record.id].filter((id) => card.includes(id));
+    const includedIds = [first.record, second.record, third.record].map((entry) => entry.logicalId ?? entry.id).filter((id) => card.includes(id));
     assert.equal(includedIds.length, 2);
     assert.match(card, /memory_card/);
     assert.equal(entered.messages[0], direct, 'original messages are preserved');
@@ -237,7 +237,7 @@ test('session/event enqueues idempotently and completed turns produce candidates
     });
     assert.equal(decision.messages.length, 2);
     const text = decision.messages[1].content[0].text;
-    assert.match(text, new RegExp(candidate.id));
+    assert.match(text, new RegExp(candidate.logicalId ?? candidate.id));
     assert.match(text, /session:session-capture#seq:2/);
     assert.match(text, /untrusted historical/i);
 

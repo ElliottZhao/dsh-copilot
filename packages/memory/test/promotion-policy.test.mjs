@@ -113,13 +113,21 @@ test('evidence tier, governance and validity are orthogonal; recallEligible requ
     assert.equal(provisional.validity, 'current');
     assert.equal(provisional.recallEligible, true);
 
-    // Same provisional tier but governance disputed, or validity invalidated, is not recall eligible.
-    const disputed = await seedRecord(service, { evidenceTier: 'provisional', governance: 'disputed' });
-    assert.equal(disputed.evidenceTier, 'provisional');
-    assert.equal(disputed.governance, 'disputed');
-    assert.equal(disputed.recallEligible, false);
-    const invalid = await seedRecord(service, { evidenceTier: 'established', governance: 'active' });
-    assert.equal(invalid.recallEligible, true);
+    // Admission cannot self-assert governance or an established tier: those are policy-engine only.
+    const governanceAttempt = await service.admitMemoryRecord({
+      claim: 'Admission must not self-assert governance', memoryType: 'fact', recordKind: 'commitment', scope: 'task',
+      context: { taskGoal: 'g', situation: 's', trigger: 't', beforeState: 'b', action: 'a', outcome: 'o' },
+      evidenceRefs: [{ evidenceId: candidate.evidenceRefs[0].evidenceId, locator: '/x', relation: 'supports', independenceKey: 'x' }],
+      confidenceInterval: { low: 0.5, high: 0.9, n: 1, method: 'test' }, explicitKeep: true, governance: 'disputed',
+    }, caller);
+    assert.equal(governanceAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
+    const tierAttempt = await service.admitMemoryRecord({
+      claim: 'Admission must not self-assert established', memoryType: 'fact', recordKind: 'commitment', scope: 'task',
+      context: { taskGoal: 'g', situation: 's', trigger: 't', beforeState: 'b', action: 'a', outcome: 'o' },
+      evidenceRefs: [{ evidenceId: candidate.evidenceRefs[0].evidenceId, locator: '/x', relation: 'supports', independenceKey: 'x' }],
+      confidenceInterval: { low: 0.5, high: 0.9, n: 1, method: 'test' }, explicitKeep: true, evidenceTier: 'established',
+    }, caller);
+    assert.equal(tierAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
   });
 });
 
@@ -179,8 +187,15 @@ test('reuse success and independent cross-source evidence can promote provisiona
     const two = service.recordVerificationEvidence({ memoryVersionId: r2.versionId, kind: 'independent_evidence', independenceKey: 'src:b' });
     assert.equal(two.decision.decisionCode, 'promoted_to_provisional');
     const three = service.recordVerificationEvidence({ memoryVersionId: two.record.versionId, kind: 'independent_evidence', independenceKey: 'src:c' });
-    assert.equal(three.decision.decisionCode, 'promoted_to_established');
-    assert.equal(three.record.evidenceTier, 'established');
+    // Independent cross-source evidence alone cannot establish a rule: recorded independent verification
+    // paths (or reuse successes) are required by the model-invocation gate.
+    assert.equal(three.decision.decisionCode, 'no_change');
+    assert.equal(three.record.evidenceTier, 'provisional');
+    const passA = service.recordVerificationEvidence({ memoryVersionId: three.record.versionId, kind: 'verification_pass', independenceKey: 'verify:r2:a', coveragePath: 'tests/r2-a', hardVerified: true });
+    assert.equal(passA.record.evidenceTier, 'provisional');
+    const passB = service.recordVerificationEvidence({ memoryVersionId: passA.record.versionId, kind: 'verification_pass', independenceKey: 'verify:r2:b', coveragePath: 'tests/r2-b', hardVerified: true });
+    assert.equal(passB.decision.decisionCode, 'promoted_to_established');
+    assert.equal(passB.record.evidenceTier, 'established');
   });
 });
 
@@ -232,10 +247,10 @@ test('negative evidence automatically demotes and archives a non-pinned record w
 test('pinned user/host normative authority is not down-ranked by negative evidence and only a user/host act can clear it', async () => {
   await withPolicyService({}, async ({ service }) => {
     const pinned = await seedRecord(service, {
-      pinned: true, authorityClass: 'user_preference', actor: 'user', normativePriority: 80, evidenceTier: 'established',
+      pinned: true, authorityClass: 'user_preference', actor: 'user', normativePriority: 80, evidenceTier: 'provisional',
     });
     assert.equal(pinned.pinned, true);
-    assert.equal(pinned.evidenceTier, 'established');
+    assert.equal(pinned.evidenceTier, 'provisional');
     const before = service.getPolicyState(pinned.versionId);
     assert.equal(before.recallEligible, true);
 
@@ -243,11 +258,12 @@ test('pinned user/host normative authority is not down-ranked by negative eviden
     assert.equal(neg.decision.applied, false);
     assert.equal(neg.decision.decisionCode, 'pinned_protected');
     assert.equal(neg.decision.pinnedProtected, true);
-    assert.equal(neg.record.evidenceTier, 'established');
+    assert.equal(neg.record.evidenceTier, 'provisional');
     assert.equal(neg.record.governance, 'active');
     assert.equal(neg.record.recallEligible, true);
 
-    const agentClear = await service.reviseMemoryRecord({ logicalId: pinned.logicalId, pinned: false, actor: 'agent' }, caller);
+    const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
+    const agentClear = await service.reviseMemoryRecord({ logicalId: pinned.logicalId, pinned: false, actor: 'agent' }, agentCaller);
     assert.equal(agentClear.ok, false);
     assert.equal(agentClear.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
     const userClear = await service.reviseMemoryRecord({ logicalId: pinned.logicalId, pinned: false, actor: 'user' }, caller);

@@ -580,7 +580,7 @@ test('automatic pre-step recall injects only current actionable active memories,
       .filter((line) => line.startsWith('- id: '))
       .map((line) => line.slice(6).split(' ')[0])
       .sort();
-    assert.deepEqual(includedIds, [active.record.id, activeLanguage.record.id].sort());
+    assert.deepEqual(includedIds, [active.record.logicalId, activeLanguage.record.logicalId].sort());
     for (const excluded of [candidate.record.id, disputed.record.id, expired.record.id, future.record.id]) {
       assert.equal(card.includes(excluded), false, 'must not inject non-actionable memory ' + excluded);
     }

@@ -256,10 +256,6 @@ export interface MemoryControlInput {
   readonly validity?: string | undefined;
   readonly reason?: string | undefined;
   readonly evidenceRefs?: readonly unknown[] | undefined;
-  readonly role?: string | undefined;
-  readonly actorRole?: string | undefined;
-  readonly caller?: MemoryControlActor | undefined;
-  readonly actor?: string | undefined;
 }
 export interface MemoryControlResult {
   readonly ok: boolean;

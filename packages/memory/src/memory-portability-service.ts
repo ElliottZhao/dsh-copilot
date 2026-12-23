@@ -317,7 +317,7 @@ function insertImportedTeamArtifacts(db: ReturnType<typeof getLedgerDatabase>, d
   }
   for (const webhook of data.memoryWebhooks ?? []) {
     db.prepare('INSERT OR IGNORE INTO memory_webhooks(id, url, events_json, active, created_by, created_at, updated_at, sensitivity, retention_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(webhook.id, webhook.url, JSON.stringify(webhook.events), webhook.active ? 1 : 0, 'import', webhook.createdAt, webhook.updatedAt, 'normal', 'state');
+      .run(webhook.id, webhook.url, JSON.stringify(webhook.events), webhook.active ? 1 : 0, 'owner', webhook.createdAt, webhook.updatedAt, 'normal', 'state');
   }
 }
 

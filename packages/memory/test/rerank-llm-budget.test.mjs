@@ -630,7 +630,7 @@ test('deep-search budget bounds a hanging rerank and automatic recall budget abo
       assert.equal(result.messages.length, 2, 'a slow query embedding must still return the locally matching FTS/graph card');
       assert.equal(result.messages[1].source.kind, 'copilot-memory');
       assert.match(result.messages[1].content[0].text, /untrusted historical/i);
-      assert.match(result.messages[1].content[0].text, new RegExp(written.record.id));
+      assert.match(result.messages[1].content[0].text, new RegExp(written.record.logicalId ?? written.record.id));
       const statusWhileFailing = service.getStatus();
       assert.equal(statusWhileFailing.externalInference.operations.embedding.timeouts + statusWhileFailing.externalInference.operations.embedding.failures >= 1, true);
       assert.equal(JSON.stringify(statusWhileFailing).includes('recallhangmark'), false);

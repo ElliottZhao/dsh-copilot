@@ -1,5 +1,6 @@
 /** Spec #37 T16 (ticket #53) minimal content-safe operations CLI dispatcher (used by packages/memory/cli.mjs). */
 import type { MemoryOpsCliDeps, MemoryOpsCliResult } from './ops-contracts.ts';
+import { safeErrorDiagnostic } from './diagnostics.ts';
 
 export const MEMORY_OPS_CLI_USAGE = [
   'dsh-copilot-memory ops CLI',
@@ -20,7 +21,10 @@ export async function runMemoryOpsCli(command: string, deps: MemoryOpsCliDeps): 
   try {
     if (normalized === 'help' || normalized === '--help' || normalized === '-h') return { exitCode: 0, stdout: MEMORY_OPS_CLI_USAGE + '\n', stderr: '' };
     if (normalized === 'metrics') return { exitCode: 0, stdout: JSON.stringify(deps.service.getMemoryMetrics(), null, 2) + '\n', stderr: '' };
-    if (normalized === 'webhooks' || normalized === 'webhooks-list') return { exitCode: 0, stdout: JSON.stringify(deps.service.listMemoryWebhooks(), null, 2) + '\n', stderr: '' };
+    if (normalized === 'webhooks' || normalized === 'webhooks-list') {
+      if (deps.caller === undefined) return fail('--user <id> is required for webhooks');
+      return { exitCode: 0, stdout: JSON.stringify(deps.service.listMemoryWebhooks(deps.caller), null, 2) + '\n', stderr: '' };
+    }
     if (normalized === 'webhook-deliveries') return { exitCode: 0, stdout: JSON.stringify(deps.service.listMemoryWebhookDeliveries(), null, 2) + '\n', stderr: '' };
     if (normalized === 'viewer' || normalized === 'pages') {
       if (deps.caller === undefined) return fail('--user <id> is required for ' + normalized);
@@ -33,7 +37,6 @@ export async function runMemoryOpsCli(command: string, deps: MemoryOpsCliDeps): 
     }
     return fail('unknown command: ' + command);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'command failed';
-    return fail('memory ops CLI failed: ' + message, 1);
+    return fail('memory ops CLI failed: ' + safeErrorDiagnostic(error, 'command failed'), 1);
   }
 }

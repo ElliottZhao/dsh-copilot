@@ -2980,6 +2980,6 @@
   ],
   "notVerifiedCapabilities": [],
   "overallClaim": "verified",
-  "parityClaim": "parity",
+  "parityClaim": "none",
   "claimRule": "A CAP is verified only when every AC has a matched passing test-run result and existing evidence; unverified CAPs are never marked verified or parity."
 }

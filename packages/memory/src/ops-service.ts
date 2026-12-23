@@ -7,7 +7,7 @@ import { nowIso } from './service-utils.ts';
 import { requireCaller, visibleScopeKeys } from './scope.ts';
 import { containsSecretLikeText } from './safety.ts';
 import { listMediaRefs } from './media-ref-service.ts';
-import { listMemorySpaces } from './team-acl-service.ts';
+import { activeSpaceRoles, listMemorySpaces } from './team-acl-service.ts';
 import { listMemoryUnitViews } from './memory-record-service.ts';
 import { listPages } from './observations-pages-service.ts';
 import {
@@ -23,6 +23,13 @@ const WEBHOOK_DATA_KEYS: ReadonlySet<string> = new Set([
   'spaceId', 'logicalId', 'versionId', 'principalType', 'role', 'evidenceId', 'envelopeId', 'mediaId', 'count', 'counts', 'kind', 'type', 'sourceLogicalId', 'sourceVersionId',
 ]);
 const MAX_WEBHOOK_DELIVERIES = 100;
+/** Stable, content-free delivery error codes. Arbitrary sink text is never persisted or echoed. */
+const SAFE_WEBHOOK_ERROR_CODES: ReadonlySet<string> = new Set([
+  'delivery_failed', 'delivery_exception', 'http_error', 'timeout', 'sink_unavailable', 'rate_limited', 'rejected', 'response_invalid',
+]);
+function safeWebhookErrorCode(value: unknown): string {
+  return typeof value === 'string' && SAFE_WEBHOOK_ERROR_CODES.has(value) ? value : 'delivery_failed';
+}
 
 interface WebhookRow { readonly id: string; readonly url: string; readonly events_json: string; readonly active: number; readonly created_by: string; readonly created_at: string; readonly updated_at: string; }
 interface DeliveryRow { readonly id: string; readonly webhook_id: string; readonly event_type: string; readonly payload_json: string; readonly status: string; readonly attempts: number; readonly last_status_code: number | null; readonly error_code: string | null; readonly created_at: string; readonly delivered_at: string | null; }
@@ -42,45 +49,105 @@ export interface MemoryMetricsHost extends MemoryServiceHost {
     readonly promotions: MemoryMetrics['promotions'];
     readonly privacy: MemoryMetrics['privacy'];
   };
+  getQualityOpsForPage?: () => {
+    readonly jobs: MemoryMetrics['jobs'];
+    readonly calibration: MemoryMetrics['calibration'];
+    readonly promotions: MemoryMetrics['promotions'];
+    readonly privacy: MemoryMetrics['privacy'];
+  };
 }
 
-export function getMemoryMetrics(host: MemoryMetricsHost): MemoryMetrics {
+export function getMemoryMetrics(host: MemoryMetricsHost, caller?: MemoryCaller): MemoryMetrics {
   const warnings: string[] = [];
   let db: SqliteDatabase | undefined;
   try { db = getLedgerDatabase(host.requireLedger()); } catch { warnings.push('ledger-unavailable'); }
+  const resolvedCaller = caller === undefined ? undefined : requireCaller(caller);
   let quality: ReturnType<NonNullable<MemoryMetricsHost['getMemoryQualityOps']>> | undefined;
-  try { quality = host.getMemoryQualityOps?.(); } catch { warnings.push('quality-ops-unavailable'); }
+  try {
+    quality = resolvedCaller === undefined
+      ? (host.getQualityOpsForPage?.() ?? host.getMemoryQualityOps?.())
+      : host.getMemoryQualityOps?.(resolvedCaller);
+  } catch { warnings.push('quality-ops-unavailable'); }
+  // When a caller is supplied every row-backed count is intersected with that caller's
+  // visible scopes (including active team memberships). Only an explicit operator call
+  // without a caller (local CLI) sees the global aggregate.
+  const scope = db === undefined || resolvedCaller === undefined ? undefined : (() => {
+    const keys: Set<string> = new Set(visibleScopeKeys(resolvedCaller));
+    const spaces = new Set(activeSpaceRoles(db, resolvedCaller).keys());
+    return { keys, spaces, userId: resolvedCaller.userId };
+  })();
+  const visible = (type: unknown, id: unknown): boolean => {
+    if (scope === undefined) return true;
+    const t = String(type); const i = String(id);
+    if (scope.keys.has(t + ':' + i)) return true;
+    return t === 'team' && scope.spaces.has(i);
+  };
+  const countScoped = (table: string): number => {
+    if (db === undefined) return 0;
+    try {
+      if (scope === undefined) return countRows(db, table);
+      const rows = db.prepare('SELECT scope_type, scope_id FROM ' + table).all() as unknown as { readonly scope_type: string; readonly scope_id: string }[];
+      return rows.filter((row) => visible(row.scope_type, row.scope_id)).length;
+    } catch { return 0; }
+  };
+  const countBySpace = (table: string): number => {
+    if (db === undefined) return 0;
+    try {
+      if (scope === undefined) return countRows(db, table);
+      const rows = db.prepare('SELECT space_id FROM ' + table).all() as unknown as { readonly space_id: string }[];
+      return rows.filter((row) => scope.spaces.has(row.space_id)).length;
+    } catch { return 0; }
+  };
   const ledger = host.ledger;
   const inference = (() => {
     if (db === undefined) return { rows: 0, totalTokens: null as number | null, unknownTokenRows: 0, failedOrSkippedRows: 0 };
     try {
-      const row = db.prepare("SELECT COUNT(*) AS rows, SUM(CASE WHEN total_tokens IS NULL THEN 1 ELSE 0 END) AS unknown_rows, SUM(CASE WHEN outcome IN ('failure','timeout','skipped','degraded') THEN 1 ELSE 0 END) AS failed_rows, SUM(total_tokens) AS tokens, COUNT(total_tokens) AS known_rows FROM inference_costs").get() as { rows?: number; unknown_rows?: number; failed_rows?: number; tokens?: number | null; known_rows?: number } | undefined;
-      return {
-        rows: Number(row?.rows ?? 0),
-        totalTokens: Number(row?.known_rows ?? 0) > 0 && row?.tokens !== null && row?.tokens !== undefined ? Number(row.tokens) : null,
-        unknownTokenRows: Number(row?.unknown_rows ?? 0),
-        failedOrSkippedRows: Number(row?.failed_rows ?? 0),
-      };
+      const rows = db.prepare('SELECT total_tokens, outcome, scope_type, scope_id FROM inference_costs').all() as unknown as { readonly total_tokens: number | null; readonly outcome: string; readonly scope_type: string; readonly scope_id: string }[];
+      const scoped = rows.filter((row) => visible(row.scope_type, row.scope_id));
+      let tokens = 0; let known = 0; let unknown = 0; let failed = 0;
+      for (const row of scoped) {
+        if (row.total_tokens === null || row.total_tokens === undefined) unknown += 1; else { known += 1; tokens += Number(row.total_tokens); }
+        if (row.outcome === 'failure' || row.outcome === 'timeout' || row.outcome === 'skipped' || row.outcome === 'degraded') failed += 1;
+      }
+      return { rows: scoped.length, totalTokens: known > 0 ? tokens : null, unknownTokenRows: unknown, failedOrSkippedRows: failed };
     } catch { warnings.push('inference-costs-unavailable'); return { rows: 0, totalTokens: null as number | null, unknownTokenRows: 0, failedOrSkippedRows: 0 }; }
   })();
   const jobs = quality?.jobs ?? { pending: 0, failed: 0, completed: 0, timeout: 0, budgetSkipped: 0 };
   const calibration = quality?.calibration ?? { decisionStates: 0, decisionGateEligible: 0, worldStates: 0, worldGateEligible: 0, contaminatedExcluded: 0 };
   const promotions = quality?.promotions ?? { applied: 0, demoted: 0, rollbacks: 0, automaticPrecision: null, rollbackRate: null };
   const privacy = quality?.privacy ?? { blocked: 0, redacted: 0 };
+  let webhooks = { subscriptions: 0, pendingDeliveries: 0, failedDeliveries: 0 };
+  if (db !== undefined) {
+    try {
+      if (scope === undefined) {
+        webhooks = {
+          subscriptions: countRows(db, 'memory_webhooks'),
+          pendingDeliveries: scalar(db, "SELECT COUNT(*) AS n FROM memory_webhook_deliveries WHERE status = 'pending'"),
+          failedDeliveries: scalar(db, "SELECT COUNT(*) AS n FROM memory_webhook_deliveries WHERE status = 'failed'"),
+        };
+      } else {
+        webhooks = {
+          subscriptions: Number((db.prepare('SELECT COUNT(*) AS n FROM memory_webhooks WHERE created_by = ?').get(scope.userId) as { n?: number } | undefined)?.n ?? 0),
+          pendingDeliveries: Number((db.prepare("SELECT COUNT(*) AS n FROM memory_webhook_deliveries d JOIN memory_webhooks w ON w.id = d.webhook_id WHERE d.status = 'pending' AND w.created_by = ?").get(scope.userId) as { n?: number } | undefined)?.n ?? 0),
+          failedDeliveries: Number((db.prepare("SELECT COUNT(*) AS n FROM memory_webhook_deliveries d JOIN memory_webhooks w ON w.id = d.webhook_id WHERE d.status = 'failed' AND w.created_by = ?").get(scope.userId) as { n?: number } | undefined)?.n ?? 0),
+        };
+      }
+    } catch { warnings.push('webhook-metrics-unavailable'); }
+  }
   return {
     generatedAt: nowIso(host.clock), policyVersion: MEMORY_METRICS_POLICY_VERSION, contentFree: true,
     schemaVersion: ledger?.schemaVersion ?? null, ready: ledger !== undefined && !ledger.isClosed, degraded: [...(host as unknown as { degraded?: Set<string> }).degraded ?? []],
     counts: {
-      records: db === undefined ? 0 : countRows(db, 'memory_records'),
-      recordVersions: db === undefined ? 0 : countRows(db, 'memory_record_versions'),
-      evidence: db === undefined ? 0 : countRows(db, 'evidence'),
-      envelopes: db === undefined ? 0 : countRows(db, 'memory_envelopes'),
-      spaces: db === undefined ? 0 : countRows(db, 'memory_spaces'),
-      spaceMembers: db === undefined ? 0 : countRows(db, 'memory_space_members'),
-      spaceAudit: db === undefined ? 0 : countRows(db, 'memory_space_audit'),
-      mediaRefs: db === undefined ? 0 : countRows(db, 'media_refs'),
-      pages: db === undefined ? 0 : countRows(db, 'pages'),
-      observations: db === undefined ? 0 : countRows(db, 'observations'),
+      records: countScoped('memory_records'),
+      recordVersions: countScoped('memory_record_versions'),
+      evidence: countScoped('evidence'),
+      envelopes: countScoped('memory_envelopes'),
+      spaces: db === undefined ? 0 : resolvedCaller === undefined || scope === undefined ? countRows(db, 'memory_spaces') : countBySpace('memory_space_members') > -1 ? listMemorySpaces(host, resolvedCaller).length : 0,
+      spaceMembers: countBySpace('memory_space_members'),
+      spaceAudit: countBySpace('memory_space_audit'),
+      mediaRefs: countScoped('media_refs'),
+      pages: countScoped('pages'),
+      observations: countScoped('observations'),
     },
     jobs: { ...jobs },
     calibration: { ...calibration },
@@ -90,11 +157,7 @@ export function getMemoryMetrics(host: MemoryMetricsHost): MemoryMetrics {
     storage: {
       backend: ledger?.backend ?? 'unavailable', journalMode: ledger?.journalMode ?? 'unknown', wal: ledger?.walEnabled === true, secureDelete: ledger?.secureDelete === true,
     },
-    webhooks: db === undefined ? { subscriptions: 0, pendingDeliveries: 0, failedDeliveries: 0 } : {
-      subscriptions: countRows(db, 'memory_webhooks'),
-      pendingDeliveries: scalar(db, "SELECT COUNT(*) AS n FROM memory_webhook_deliveries WHERE status = 'pending'"),
-      failedDeliveries: scalar(db, "SELECT COUNT(*) AS n FROM memory_webhook_deliveries WHERE status = 'failed'"),
-    },
+    webhooks,
     warnings,
   };
 }
@@ -109,7 +172,7 @@ export async function getMemoryViewer(host: MemoryServiceHost, caller: MemoryCal
   return {
     generatedAt: nowIso(host.clock), policyVersion: MEMORY_VIEWER_POLICY_VERSION, readOnly: true, authorization: 'caller-scoped',
     caller: { userId: resolvedCaller.userId },
-    metrics: getMemoryMetrics(host as MemoryMetricsHost),
+    metrics: getMemoryMetrics(host as MemoryMetricsHost, resolvedCaller),
     records, pages, spaces, mediaRefs,
     totals: { records: records.length, pages: pages.length, spaces: spaces.length, mediaRefs: mediaRefs.length },
     availableActions: ['view_detail', 'view_evidence'],
@@ -160,18 +223,20 @@ export function registerMemoryWebhook(host: MemoryServiceHost, input: MemoryWebh
   return webhookFromRow(row);
 }
 
-export function listMemoryWebhooks(host: MemoryServiceHost): readonly MemoryWebhookSubscription[] {
+export function listMemoryWebhooks(host: MemoryServiceHost, caller: MemoryCaller): readonly MemoryWebhookSubscription[] {
+  const resolvedCaller = requireCaller(caller);
   try {
     const db = getLedgerDatabase(host.requireLedger());
-    return (db.prepare('SELECT * FROM memory_webhooks ORDER BY created_at ASC, id ASC').all() as unknown as WebhookRow[]).map(webhookFromRow);
+    return (db.prepare('SELECT * FROM memory_webhooks WHERE created_by = ? ORDER BY created_at ASC, id ASC').all(resolvedCaller.userId) as unknown as WebhookRow[]).map(webhookFromRow);
   } catch { return []; }
 }
 
-export function removeMemoryWebhook(host: MemoryServiceHost, id: string): boolean {
+export function removeMemoryWebhook(host: MemoryServiceHost, id: string, caller: MemoryCaller): boolean {
+  const resolvedCaller = requireCaller(caller);
   if (typeof id !== 'string' || id.length === 0 || id.length > 128) return false;
   try {
     const db = getLedgerDatabase(host.requireLedger());
-    return Number((db.prepare('DELETE FROM memory_webhooks WHERE id = ?').run(id) as { changes?: number | bigint }).changes ?? 0) > 0;
+    return Number((db.prepare('DELETE FROM memory_webhooks WHERE id = ? AND created_by = ?').run(id, resolvedCaller.userId) as { changes?: number | bigint }).changes ?? 0) > 0;
   } catch { return false; }
 }
 
@@ -242,7 +307,7 @@ export async function deliverMemoryWebhooks(host: MemoryServiceHost, options: { 
       const result = await sink.deliver(request);
       ok = result?.ok === true;
       if (typeof result?.statusCode === 'number') statusCode = result.statusCode;
-      if (typeof result?.errorCode === 'string') errorCode = result.errorCode;
+      if (result?.ok !== true) errorCode = safeWebhookErrorCode(result?.errorCode);
     } catch { ok = false; errorCode = 'delivery_exception'; }
     const now = nowIso(host.clock);
     if (ok) {

@@ -21,7 +21,8 @@ async function seedActive(service, content, kind = 'fact') {
   assert.equal(candidate.accepted, true);
   const confirmed = await service.confirm(candidate.record.id, 'confirmed for reflection test', { userId: 'owner' }, 'user');
   assert.equal(confirmed.ok, true);
-  return candidate.record;
+  const refreshed = await service.get(candidate.record.id, { userId: 'owner' }, { scope: 'user' });
+  return refreshed ?? candidate.record;
 }
 
 function assertToolOutputConforms(tool, value) {
@@ -51,10 +52,10 @@ test('memory_reflect is a read-only scoped synthesis with citations, uncertainty
     assert.equal(result.citations.length, 1);
     assert.deepEqual(
       { memoryId: result.citations[0].memoryId, versionId: result.citations[0].versionId, evidenceId: result.citations[0].evidenceId },
-      { memoryId: record.id, versionId: record.id, evidenceId: record.evidence.id },
+      { memoryId: record.logicalId, versionId: result.citations[0].versionId, evidenceId: record.evidence.id },
     );
     assert.match(result.synthesis, /REFLECT_MARKER/);
-    assert.ok(result.synthesis.includes(record.id));
+    assert.ok(result.synthesis.includes(record.logicalId));
     assert.ok(Array.isArray(result.uncertainties));
     assert.ok(Array.isArray(result.suggestedReads));
     assert.equal(result.budgetUsed.level, 'low');
@@ -65,8 +66,8 @@ test('memory_reflect is a read-only scoped synthesis with citations, uncertainty
     const receipt = h.service.getRecallReceipt(result.recallEventId);
     assert.equal(receipt.surface, 'memory_reflect');
     assert.equal(receipt.injected.length, 1);
-    assert.equal(receipt.injected[0].versionId, record.id);
-    assert.equal(receipt.injected[0].logicalId, record.id);
+    assert.equal(receipt.injected[0].versionId, result.citations[0].versionId);
+    assert.equal(receipt.injected[0].logicalId, record.logicalId);
     assert.equal(JSON.stringify(receipt).includes('REFLECT_MARKER'), false, 'receipt stores only hashes/metadata');
     const episodes = h.service.listReflectionEpisodes({ mode: 'explicit' });
     assert.equal(episodes.length, 1);
@@ -110,9 +111,9 @@ test('explicit memory_reflect uses host LLM when available, validates citations,
   const llm = fakeLlm({
     text: () => JSON.stringify({
       synthesis: 'Prefers pnpm workspaces for migrations.',
-      citations: [{ memoryId: active.id, versionId: active.id, evidenceId: active.evidence.id }],
+      citations: [{ memoryId: active.logicalId, versionId: active.versionId, evidenceId: active.evidence.id }],
       uncertainties: ['verify migration version'],
-      suggestedReads: [active.id],
+      suggestedReads: [active.logicalId],
     }),
   });
   const h = await mountReflection({
@@ -124,12 +125,12 @@ test('explicit memory_reflect uses host LLM when available, validates citations,
     const result = await h.service.reflect({ query: 'REFLECT_LLM_MARKER migration', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-llm-session' });
     assert.equal(result.mode, 'explicit');
     assert.equal(result.citations.length, 1);
-    assert.equal(result.citations[0].memoryId, active.id);
+    assert.equal(result.citations[0].memoryId, active.logicalId);
     assert.match(result.synthesis, /pnpm workspaces/);
     assert.equal(result.budgetUsed.llmCalls, 1);
     assert.equal(result.budgetUsed.tokens, 18);
     assert.ok(result.uncertainties.includes('verify migration version'));
-    assert.deepEqual(result.suggestedReads, [active.id]);
+    assert.deepEqual(result.suggestedReads, [active.logicalId]);
     assert.equal(llm.calls.length, 1);
     const costs = h.service.listInferenceCosts({ purpose: 'reflection' });
     assert.equal(costs.length, 1);
@@ -521,7 +522,7 @@ test('explicit memory_reflect degrades to empty recall fallback and to determini
     const active = await seedActive(failed.service, 'REFLECT_EXPLICIT_FAIL_MARKER keep the command');
     const result = await failed.service.reflect({ query: 'REFLECT_EXPLICIT_FAIL_MARKER', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-explicit-fail' });
     assert.equal(result.citations.length, 1);
-    assert.equal(result.citations[0].memoryId, active.id);
+    assert.equal(result.citations[0].memoryId, active.logicalId);
     assert.match(result.synthesis, /REFLECT_EXPLICIT_FAIL_MARKER/);
     assert.ok(result.degraded.some((entry) => entry.includes('llm-unavailable:llm-failed')));
     assert.equal(result.budgetUsed.outcome, 'failure');

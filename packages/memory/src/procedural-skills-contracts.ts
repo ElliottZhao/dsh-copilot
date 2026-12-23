@@ -110,6 +110,7 @@ export interface MemorySkillReuseResult {
   readonly rule?: ContextMemoryRecord | undefined;
   readonly evidence?: PromotionEvidenceRecord | undefined;
   readonly decision?: PolicyDecision | undefined;
+  readonly recallEventId?: string | undefined;
 }
 
 export interface MemorySkillMergeInput {

@@ -600,9 +600,10 @@ test('v2 export, fresh import, scope isolation, hard delete and export-copy rewr
 test('pinned fields require explicit user or host authority and cannot be changed by an agent', async () => {
   await withRecordService({}, async ({ service }) => {
     const evidence = await ingestEvidence(service, { sourceId: 'source-pin' });
+    const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
     const agentPin = await service.admitMemoryRecord(recordInput(evidence, {
       claim: 'Agent attempt to pin a normative preference.', actor: 'agent', authorityClass: 'user_preference', pinned: true, explicitKeep: true,
-    }), caller);
+    }), agentCaller);
     assert.equal(agentPin.ok, false);
     assert.equal(agentPin.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
     const wrongAuthority = await service.admitMemoryRecord(recordInput(evidence, {
@@ -618,12 +619,12 @@ test('pinned fields require explicit user or host authority and cannot be change
     assert.equal(userPin.record.normativePriority, 80);
     const agentRevision = await service.reviseMemoryRecord({
       logicalId: userPin.record.logicalId, claim: 'User pinned preference restated with agent wording.', actor: 'agent',
-    }, caller);
+    }, agentCaller);
     assert.equal(agentRevision.ok, true, JSON.stringify(agentRevision));
     assert.equal(agentRevision.record.pinned, true, 'an ordinary revision preserves the pin');
     const agentUnpin = await service.reviseMemoryRecord({
       logicalId: userPin.record.logicalId, pinned: false, actor: 'agent',
-    }, caller);
+    }, agentCaller);
     assert.equal(agentUnpin.ok, false);
     assert.equal(agentUnpin.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
     const userUnpin = await service.reviseMemoryRecord({
@@ -645,11 +646,11 @@ test('deleting legacy evidence cascades linked context records and rewrites expo
     }, { claim: 'Context record depends on evidence owned by the legacy commitment.', explicitKeep: true }), caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     const copy = await service.createExport();
-    assert.equal(copy.payload.memoryRecords.length, 1);
+    assert.equal(copy.payload.memoryRecords.length, 2, 'the legacy commitment bridge plus the explicit context record');
     const forgotten = await service.forget(legacy.record.id, 'remove legacy source', caller, 'task');
     assert.equal(forgotten.ok, true, JSON.stringify(forgotten));
-    assert.equal(forgotten.counts.memoryRecords, 1);
-    assert.equal(forgotten.counts.memoryRecordVersions, 1);
+    assert.equal(forgotten.counts.memoryRecords, 2);
+    assert.equal(forgotten.counts.memoryRecordVersions, 2);
     assert.equal(await service.getMemoryRecord(admitted.record.logicalId, caller), undefined);
     assert.deepEqual(await service.listMemoryRecords(caller), []);
     const rewritten = await service.getExportCopy(copy.id);

@@ -535,6 +535,10 @@ export async function runLearningLoopEval(options = {}) {
           probeAttemptsByArm[arm] = probeAttempts;
           arms[arm] = {
             arm, strongBaseline: STRONG_BASELINE_ARMS.includes(arm), seededMemoryIds: state?.seeded ?? [], learnedMemoryIds: state?.learnedMemoryIds ?? [],
+            // Honest labeling: this arm only simulates "learning" by manually confirming newly seeded
+            // legacy commitments. It does not exercise admission, the policy engine, credit, or recall
+            // eligibility of MemoryRecord; it must never be read as self-recursive learning evidence.
+            ...(arm === 'self_recursive' ? { simulator: { kind: 'manual_confirm_seed_simulator', realPolicyLearning: false, note: 'manual confirm() seed insertion; not actual self-recursive MemoryRecord learning' } } : {}),
             attempts, probeAttempts, cycleSummaries: computeCycles(attempts, cycles), itt: null, metrics: null, calibration: null, bootstrap: null,
           };
         } finally {

@@ -68,7 +68,7 @@ test('automatic recall through the plugin injects every real seed with its decis
         const candidate = await mounted.service.rememberCandidate({ kind: 'constraint', content: seed.content, scope: 'user' }, { userId: 'owner' });
         assert.equal(candidate.accepted, true);
         assert.equal((await mounted.service.confirm(candidate.record.id, 'confirmed for recall regression', { userId: 'owner' }, 'user')).ok, true);
-        seeded.push({ taskId: seed.taskId, content: seed.content, marker: seed.content.split(' ')[0], id: candidate.record.id });
+        seeded.push({ taskId: seed.taskId, content: seed.content, marker: seed.content.split(' ')[0], id: candidate.record.logicalId ?? candidate.record.id });
       }
       const session = { id: 'session-recall-seeds', header: { cwd: repo } };
       const agent = { id: 'session-recall-seeds', session };

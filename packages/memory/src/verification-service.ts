@@ -486,7 +486,14 @@ export async function runVerification(host: MemoryServiceHost, rawInput: Verific
     if (template === undefined) throw new MemoryError('MEMORY_VERIFICATION_COMMAND_NOT_ALLOWED', 'commandId is not one of the host-registered verification command templates');
     const header = getRecordHeader(db, contract.logicalId);
     if (header === undefined) throw new MemoryError('MEMORY_NOT_FOUND', 'memory record not found');
-    latestVersionId = header.latest_version_id;
+    if (header.latest_version_id !== contract.memoryVersionId) {
+      if (contract.status === 'active') {
+        db.prepare("UPDATE validation_contracts SET status = 'suspended', suspended_at = ?, suspension_reason = ?, updated_at = ? WHERE id = ?").run(now, 'memory_version_changed', now, contract.id);
+        insertAudit(host, 'validation_contract_suspended', { contractId: contract.id, logicalId: contract.logicalId, detail: 'validation contract suspended: memory version changed after contract registration' });
+      }
+      throw new MemoryError('MEMORY_VALIDATION_CONTRACT_STALE', 'validation contract is bound to a memory version that is no longer current; the verified claim/expectedEffect may have drifted');
+    }
+    latestVersionId = contract.memoryVersionId;
     logicalId = contract.logicalId;
     scope = { type: header.scope_type as MemoryScope['type'], id: header.scope_id };
     commandId = contract.commandId;
@@ -585,19 +592,25 @@ export async function runVerification(host: MemoryServiceHost, rawInput: Verific
     const endedMs = endedAt === null ? NaN : Date.parse(endedAt);
     const durationMs = Number.isFinite(startedMs) && Number.isFinite(endedMs) ? Math.max(0, endedMs - startedMs) : null;
     const passed = exitCode === 0 ? true : exitCode === null ? null : false;
-    const outcomeClass: TaskOutcomeClass = passed === true ? (contract !== undefined ? 'verified_success' : 'completed_unverified') : passed === false ? 'failed' : 'completed_unverified';
+    const workspaceFingerprint = typeof hostResult.workspaceFingerprint === 'string' && hostResult.workspaceFingerprint.length > 0 ? hostResult.workspaceFingerprint : null;
+    const commit = typeof hostResult.commit === 'string' && hostResult.commit.length > 0 ? hostResult.commit : null;
+    // A verified_success requires a contract whose expectedEffect makes a pass meaningful for the claim,
+    // and a run bound to both the workspace fingerprint and the commit. Unbound passes stay unverified.
+    const bound = workspaceFingerprint !== null && commit !== null;
+    const supportsClaim = contract !== undefined && contract.expectedEffect === 'pass_supports_claim';
+    const verified = passed === true && supportsClaim && bound;
+    const outcomeClass: TaskOutcomeClass = passed === true ? (verified ? 'verified_success' : 'completed_unverified') : passed === false ? 'failed' : 'completed_unverified';
     const excerpt = outputCap <= 0 ? '' : output.slice(0, outputCap);
     const run = writeRun({
       exitCode, passed, outcomeClass, startedAt, endedAt, durationMs, outputHash, excerpt,
       outputTruncated: output.length > outputCap, outputChars: output.length,
-      workspaceFingerprint: typeof hostResult.workspaceFingerprint === 'string' ? hostResult.workspaceFingerprint : null,
-      commit: typeof hostResult.commit === 'string' ? hostResult.commit : null,
+      workspaceFingerprint, commit,
       hostServiceVersion: typeof hostResult.hostServiceVersion === 'string' ? hostResult.hostServiceVersion : null,
       errorCode: null,
     });
     insertAudit(host, 'verification_run_recorded', { contractId: contractId ?? null, runId: run.id, logicalId, detail: 'verification run outcome ' + outcomeClass });
 
-    if (contract !== undefined && latestVersionId !== null && (passed === true || passed === false)) {
+    if (contract !== undefined && latestVersionId !== null && ((passed === true && outcomeClass === 'verified_success') || passed === false)) {
       const evidence = recordVerificationEvidence(host, {
         memoryVersionId: latestVersionId,
         kind: passed === true ? 'verification_pass' : 'verification_failure',
@@ -640,9 +653,10 @@ export async function invalidateVerificationRuns(host: MemoryServiceHost, raw: V
   const now = host.clock().toISOString();
   const allRows = db.prepare('SELECT * FROM verification_runs WHERE invalidated = 0').all() as unknown as VerificationRunRow[];
   const candidates = allRows.filter((row) => taskId === null || row.task_id === taskId).filter((row) => {
+    const unbound = row.workspace_fingerprint === null || row.workspace_fingerprint === '' || row.commit_sha === null || row.commit_sha === '';
     const fingerprintChanged = workspaceFingerprint !== null && row.workspace_fingerprint !== null && row.workspace_fingerprint !== workspaceFingerprint;
     const commitChanged = commit !== null && row.commit_sha !== null && row.commit_sha !== commit;
-    return fingerprintChanged || commitChanged;
+    return unbound || fingerprintChanged || commitChanged;
   });
 
   const invalidatedRunIds: string[] = [];
@@ -656,6 +670,8 @@ export async function invalidateVerificationRuns(host: MemoryServiceHost, raw: V
 
   for (const row of candidates) {
     const codes: string[] = [];
+    if (row.workspace_fingerprint === null || row.workspace_fingerprint === '') codes.push('workspace_fingerprint_unbound');
+    if (row.commit_sha === null || row.commit_sha === '') codes.push('commit_unbound');
     if (workspaceFingerprint !== null && row.workspace_fingerprint !== null && row.workspace_fingerprint !== workspaceFingerprint) codes.push('workspace_fingerprint_changed');
     if (commit !== null && row.commit_sha !== null && row.commit_sha !== commit) codes.push('commit_changed');
     for (const code of codes) reasonCodes.add(code);

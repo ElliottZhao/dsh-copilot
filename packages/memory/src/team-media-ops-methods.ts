@@ -23,6 +23,8 @@ import {
 import { forgetMemoryRecord } from './memory-record-service.ts';
 import { evidenceRef } from './commitment-records.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
+import { applyMemoryControl as applyMemoryControlImpl, getMemoryControlState as getMemoryControlStateImpl, listMemoryControlAudit as listMemoryControlAuditImpl, getMemoryQualityOpsForOwnerConsole, OWNER_CONSOLE_CALLER } from './memory-control-service.ts';
+import type { MemoryControlAuditEntry, MemoryControlInput, MemoryControlResult, MemoryControlState, MemoryQualityOps } from './views-control-contracts.ts';
 
 declare module './service.ts' {
   interface MemoryService {
@@ -45,15 +47,22 @@ declare module './service.ts' {
     listMediaRefs(caller: MemoryCaller, options?: MediaRefSearchOptions): readonly MediaRef[];
     searchMediaRefs(caller: MemoryCaller, query: string, options?: MediaRefSearchOptions): MediaRefSearchResult;
     // P1 CAP-17 portable/ops contracts
-    getMemoryMetrics(): MemoryMetrics;
+    getMemoryMetrics(caller?: MemoryCaller): MemoryMetrics;
     getMemoryViewer(caller: MemoryCaller, options?: MemoryViewerOptions): Promise<MemoryViewerProjection>;
     registerMemoryWebhook(input: MemoryWebhookSubscriptionInput, caller: MemoryCaller): MemoryWebhookSubscription;
-    listMemoryWebhooks(): readonly MemoryWebhookSubscription[];
-    removeMemoryWebhook(id: string): boolean;
+    listMemoryWebhooks(caller: MemoryCaller): readonly MemoryWebhookSubscription[];
+    removeMemoryWebhook(id: string, caller: MemoryCaller): boolean;
     setMemoryWebhookSink(sink: MemoryWebhookSink | undefined): void;
     deliverMemoryWebhooks(options?: { readonly limit?: number | undefined }): Promise<MemoryWebhookDeliveryReport>;
     listMemoryWebhookDeliveries(filter?: MemoryWebhookDeliveryFilter): readonly MemoryWebhookDeliveryRecord[];
     emitMemoryWebhookEvent(type: string, data?: Readonly<Record<string, unknown>>): number;
+    // Trusted Settings owner-console entries: no caller/role/actor argument is accepted.
+    getQualityOpsForPage(): MemoryQualityOps;
+    getMemoryControlStateForPage(): MemoryControlState;
+    listMemoryControlAuditForPage(limit?: number): readonly MemoryControlAuditEntry[];
+    applyMemoryControlForPage(input: MemoryControlInput | string): Promise<MemoryControlResult>;
+    /** Maps a legacy commitment id to its bridged versioned MemoryRecord logicalId (identity when not bridged). */
+    resolveBridgedRecordRef(ref: string): string;
   }
 }
 
@@ -98,13 +107,23 @@ export function installTeamMediaOpsMethods(MemoryServiceClass: { prototype: obje
   define('getMediaRef', function (this: MemoryService, mediaId: string, caller: MemoryCaller) { return getMediaRef(this, mediaId, caller); });
   define('listMediaRefs', function (this: MemoryService, caller: MemoryCaller, options: MediaRefSearchOptions = {}) { return listMediaRefs(this, caller, options); });
   define('searchMediaRefs', function (this: MemoryService, caller: MemoryCaller, query: string, options: MediaRefSearchOptions = {}) { return searchMediaRefs(this, caller, query, options); });
-  define('getMemoryMetrics', function (this: MemoryService) { return getMemoryMetrics(this); });
+  define('getMemoryMetrics', function (this: MemoryService, caller?: MemoryCaller) { return getMemoryMetrics(this, caller); });
   define('getMemoryViewer', function (this: MemoryService, caller: MemoryCaller, options: MemoryViewerOptions = {}) { return getMemoryViewer(this, caller, options); });
   define('registerMemoryWebhook', function (this: MemoryService, input: MemoryWebhookSubscriptionInput, caller: MemoryCaller) { return registerMemoryWebhook(this, input, caller); });
-  define('listMemoryWebhooks', function (this: MemoryService) { return listMemoryWebhooks(this); });
-  define('removeMemoryWebhook', function (this: MemoryService, id: string) { return removeMemoryWebhook(this, id); });
+  define('listMemoryWebhooks', function (this: MemoryService, caller: MemoryCaller) { return listMemoryWebhooks(this, caller); });
+  define('removeMemoryWebhook', function (this: MemoryService, id: string, caller: MemoryCaller) { return removeMemoryWebhook(this, id, caller); });
   define('setMemoryWebhookSink', function (this: MemoryService, sink: MemoryWebhookSink | undefined) { (this as unknown as { memoryWebhookSink?: MemoryWebhookSink | undefined }).memoryWebhookSink = sink; });
   define('deliverMemoryWebhooks', function (this: MemoryService, options: { readonly limit?: number | undefined } = {}) { return deliverMemoryWebhooks(this, options); });
   define('listMemoryWebhookDeliveries', function (this: MemoryService, filter: MemoryWebhookDeliveryFilter = {}) { return listMemoryWebhookDeliveries(this, filter); });
   define('emitMemoryWebhookEvent', function (this: MemoryService, type: string, data: Readonly<Record<string, unknown>> = {}) { return emitMemoryWebhookEvent(this, type, data); });
+  define('getQualityOpsForPage', function (this: MemoryService) { return getMemoryQualityOpsForOwnerConsole(this); });
+  define('getMemoryControlStateForPage', function (this: MemoryService) { return getMemoryControlStateImpl(this, OWNER_CONSOLE_CALLER); });
+  define('listMemoryControlAuditForPage', function (this: MemoryService, limit?: number) { return listMemoryControlAuditImpl(this, OWNER_CONSOLE_CALLER, typeof limit === 'number' ? { limit } : {}); });
+  define('applyMemoryControlForPage', function (this: MemoryService, input: MemoryControlInput | string) { return applyMemoryControlImpl(this, input, OWNER_CONSOLE_CALLER); });
+  define('resolveBridgedRecordRef', function (this: MemoryService, ref: string) {
+    try {
+      const row = getLedgerDatabase(this.requireLedger()).prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(ref) as { logical_id?: string } | undefined;
+      return typeof row?.logical_id === 'string' ? row.logical_id : ref;
+    } catch { return ref; }
+  });
 }

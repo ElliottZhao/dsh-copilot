@@ -122,7 +122,9 @@ test('auto card, memory_search and memory_get record only rendered receipts with
     assert.ok(autoReceipt.injected.length < ids.length, 'truncated cards are not recorded as injected');
     assert.equal(autoReceipt.injected.length, autoReceipt.items.length);
     for (const [index, item] of autoReceipt.injected.entries()) {
-      assert.equal(item.versionId, item.logicalId);
+      assert.notEqual(item.versionId, item.logicalId, 'receipts carry the true MemoryRecord versionId, not the logical id');
+      assert.match(item.logicalId, /^mrec_/);
+      assert.match(item.versionId, /^mver_/);
       assert.equal(item.recordKind, 'commitment');
       assert.equal(item.rank, index + 1);
       assert.ok(item.tokens > 0);
@@ -140,8 +142,10 @@ test('auto card, memory_search and memory_get record only rendered receipts with
     assert.match(found.recallEventId, /^recall_/);
     assert.equal(found.cards.length > 0, true);
     for (const card of found.cards) {
-      assert.equal(card.versionId, card.id);
-      assert.equal(card.logicalId, card.id);
+      assert.notEqual(card.versionId, card.id, 'tool cards carry the true versionId');
+      assert.equal(card.logicalId, card.logicalId);
+      assert.match(card.logicalId, /^mrec_/);
+      assert.match(card.versionId, /^mver_/);
     }
     const searchReceipt = h.service.getRecallReceipt(found.recallEventId);
     assert.equal(searchReceipt.surface, 'memory_search');
@@ -154,7 +158,7 @@ test('auto card, memory_search and memory_get record only rendered receipts with
     for (const [index, item] of searchReceipt.injected.entries()) {
       assert.equal(item.rank, index + 1);
       assert.equal(item.recordKind, 'commitment');
-      assert.equal(item.versionId, found.cards[index].id);
+      assert.equal(item.versionId, found.cards[index].versionId);
       assert.ok(item.tokens > 0);
     }
 
@@ -169,14 +173,14 @@ test('auto card, memory_search and memory_get record only rendered receipts with
     const detail = await get.execute({ id: target.id }, exec);
     assertToolOutputConforms(get, detail);
     assert.equal(detail.found, true);
-    assert.equal(detail.card.versionId, target.id);
-    assert.equal(detail.card.logicalId, target.id);
+    assert.equal(detail.card.versionId, target.versionId);
+    assert.equal(detail.card.logicalId, target.logicalId);
     assert.match(detail.recallEventId, /^recall_/);
     const getReceipt = h.service.getRecallReceipt(detail.recallEventId);
     assert.equal(getReceipt.surface, 'memory_get');
     assert.equal(getReceipt.injected.length, 1);
-    assert.equal(getReceipt.injected[0].logicalId, target.id);
-    assert.equal(getReceipt.injected[0].versionId, target.id);
+    assert.equal(getReceipt.injected[0].logicalId, target.logicalId);
+    assert.equal(getReceipt.injected[0].versionId, target.versionId);
     assert.equal(getReceipt.renderedChars, get.output.render({}, detail)[0].text.length);
     assert.equal(getReceipt.budgetChars, null);
     assert.ok(getReceipt.injected[0].tokens > 0);
@@ -196,6 +200,9 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
   const h = await mountCredit();
   try {
     const id = await seedActive(h.service, 'MEMORY_USE_MARKER: prefer pnpm scripts for checks');
+    const bridged = await h.service.get(id, { userId: 'owner' }, { scope: 'user' });
+    const lg = bridged.logicalId;
+    const ver = bridged.versionId;
     const session = { id: 'session-use', header: { cwd: h.repo } };
     const agent = { id: 'session-use', session };
     const exec = { signal: new AbortController().signal, agent };
@@ -205,12 +212,12 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
     // A first-ever memory_get is itself the surface exposure, not a later expansion of an earlier card.
     const direct = await get.execute({ id }, exec);
     assert.equal(direct.found, true);
-    assert.equal(h.service.listMemoryUses({ logicalId: id, versionId: id }).length, 0);
+    assert.equal(h.service.listMemoryUses({ logicalId: lg, versionId: ver }).length, 0);
 
     // Explicit searches and gets for this turn are then linked to the rendered search receipt.
     h.service.recordRecallReceipt({
       surface: 'memory_search', taskId: 'task-use', sessionId: 'session-use', turn: 3, query: 'MEMORY_USE_MARKER',
-      injected: [{ logicalId: id, versionId: id, recordKind: 'commitment', rank: 1, tokens: 9, region: 'card' }],
+      injected: [{ logicalId: lg, versionId: ver, recordKind: 'commitment', rank: 1, tokens: 9, region: 'card' }],
       renderedChars: 64, budgetChars: 300,
     });
     const unrendered = h.service.recordMemoryUse({
@@ -220,18 +227,18 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
     assert.equal(unrendered.recorded, false);
     assert.equal(unrendered.code, 'MEMORY_USE_NOT_EXPOSED');
     const wrongVersion = h.service.recordMemoryUse({
-      logicalId: id, versionId: `${id}-old`, useKind: 'read_expanded',
+      logicalId: lg, versionId: `${ver}-old`, useKind: 'read_expanded',
       taskId: 'task-use', sessionId: 'session-use', turn: 3,
     });
     assert.equal(wrongVersion.recorded, false);
     const nextTurn = h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'read_expanded',
+      logicalId: lg, versionId: ver, useKind: 'read_expanded',
       taskId: 'task-use-4', sessionId: 'session-use', turn: 4,
     });
     assert.equal(nextTurn.recorded, false);
 
     const expanded = h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'read_expanded', reporter: 'tool',
+      logicalId: lg, versionId: ver, useKind: 'read_expanded', reporter: 'tool',
       taskId: 'task-use', sessionId: 'session-use', turn: 3,
     });
     assert.equal(expanded.recorded, true);
@@ -239,27 +246,27 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
     assert.equal(expanded.use.confidence, 1);
     assert.equal(expanded.use.selfReported, false);
     const duplicate = h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'read_expanded', reporter: 'tool',
+      logicalId: lg, versionId: ver, useKind: 'read_expanded', reporter: 'tool',
       taskId: 'task-use', sessionId: 'session-use', turn: 3,
     });
     assert.equal(duplicate.code, 'MEMORY_USE_ALREADY_RECORDED');
-    assert.equal(h.service.listMemoryUses({ logicalId: id, versionId: id }).length, 1);
+    assert.equal(h.service.listMemoryUses({ logicalId: lg, versionId: ver }).length, 1);
 
     assert.throws(() => h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'cited', taskId: 'task-use', sessionId: 'session-use', turn: 3,
+      logicalId: lg, versionId: ver, useKind: 'cited', taskId: 'task-use', sessionId: 'session-use', turn: 3,
     }), (error) => error.code === 'MEMORY_INVALID_INPUT');
     assert.throws(() => h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'applied', taskId: 'task-use', sessionId: 'session-use', turn: 3,
+      logicalId: lg, versionId: ver, useKind: 'applied', taskId: 'task-use', sessionId: 'session-use', turn: 3,
     }), (error) => error.code === 'MEMORY_INVALID_INPUT');
     const cited = h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'cited', anchorRef: 'assistant:turn-3#msg-7', reporter: 'model',
+      logicalId: lg, versionId: ver, useKind: 'cited', anchorRef: 'assistant:turn-3#msg-7', reporter: 'model',
       taskId: 'task-use', sessionId: 'session-use', turn: 3,
     });
     assert.equal(cited.recorded, true);
     assert.equal(cited.use.selfReported, true);
     assert.equal(cited.use.confidence, 0.5, 'model self-report has a lower default weight');
     const applied = h.service.recordMemoryUse({
-      logicalId: id, versionId: id, useKind: 'applied', anchorRef: 'tool:call-9', reporter: 'host',
+      logicalId: lg, versionId: ver, useKind: 'applied', anchorRef: 'tool:call-9', reporter: 'host',
       taskId: 'task-use', sessionId: 'session-use', turn: 3,
     });
     assert.equal(applied.recorded, true);
@@ -270,9 +277,9 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
     assert.equal(view.items[0].applied, true);
     assert.equal(view.items[0].observedUse, 'applied');
     assert.equal(view.uses.length, 3);
-    assert.deepEqual(view.explanation.read, [`${id}@${id}`]);
-    assert.deepEqual(view.explanation.cited, [`${id}@${id}`]);
-    assert.deepEqual(view.explanation.applied, [`${id}@${id}`]);
+    assert.deepEqual(view.explanation.read, [`${lg}@${ver}`]);
+    assert.deepEqual(view.explanation.cited, [`${lg}@${ver}`]);
+    assert.deepEqual(view.explanation.applied, [`${lg}@${ver}`]);
 
     // Any other recall surface can expose an id@version for use later in the same turn.
     for (const surface of ['memory_reflect', 'page', 'observation', 'skill']) {
@@ -293,16 +300,16 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
     // The automatic memory_get flow records read_expanded only after an earlier render in the same turn.
     const found = await search.execute({ query: 'MEMORY_USE_MARKER', deep: false }, exec);
     assert.equal(found.cards.length, 1);
-    const beforeGet = h.service.listMemoryUses({ sessionId: 'session-use', logicalId: id, versionId: id });
+    const beforeGet = h.service.listMemoryUses({ sessionId: 'session-use', logicalId: lg, versionId: ver });
     const getAfterSearch = await get.execute({ id }, exec);
     assert.equal(getAfterSearch.found, true);
-    const afterGet = h.service.listMemoryUses({ sessionId: 'session-use', logicalId: id, versionId: id });
+    const afterGet = h.service.listMemoryUses({ sessionId: 'session-use', logicalId: lg, versionId: ver });
     assert.equal(afterGet.length, beforeGet.length + 1);
     assert.equal(afterGet.at(-1).useKind, 'read_expanded');
     assert.equal(afterGet.at(-1).reporter, 'tool');
     const secondGet = await get.execute({ id }, exec);
     assert.equal(secondGet.found, true);
-    assert.equal(h.service.listMemoryUses({ sessionId: 'session-use', logicalId: id, versionId: id }).length, afterGet.length, 'repeat get does not duplicate the weak use signal');
+    assert.equal(h.service.listMemoryUses({ sessionId: 'session-use', logicalId: lg, versionId: ver }).length, afterGet.length, 'repeat get does not duplicate the weak use signal');
   } finally {
     await h.dispose(); h.restore(); cleanupHome(h.home);
   }
