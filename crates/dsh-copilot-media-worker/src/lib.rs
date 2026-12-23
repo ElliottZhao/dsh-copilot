@@ -2,5 +2,6 @@
 
 pub mod isolation;
 pub mod log;
+pub mod media;
 pub mod protocol;
 pub mod server;
