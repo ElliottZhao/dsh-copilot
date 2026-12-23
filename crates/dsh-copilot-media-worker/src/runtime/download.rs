@@ -20,13 +20,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     output
 }
 
-pub fn sha256_file(path: &Path, cancel: &CancelSignal) -> Result<(String, u64), MediaError> {
+pub fn sha256_file(path: &Path, is_cancelled: &dyn Fn() -> bool) -> Result<(String, u64), MediaError> {
     let mut file = File::open(path).map_err(|_| MediaError::new(DomainErrorCode::MediaDownloadFailed, "downloaded artifact could not be hashed"))?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 1024 * 1024];
     let mut size = 0u64;
     loop {
-        if cancel.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "download cancelled")); }
+        if is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "download cancelled")); }
         let count = file.read(&mut buffer).map_err(|_| MediaError::new(DomainErrorCode::MediaDownloadFailed, "downloaded artifact could not be hashed"))?;
         if count == 0 { break; }
         digest.update(&buffer[..count]);
@@ -37,8 +37,8 @@ pub fn sha256_file(path: &Path, cancel: &CancelSignal) -> Result<(String, u64), 
     Ok((hex, size))
 }
 
-pub fn verify_sha256_file(path: &Path, expected_hex: &str, cancel: &CancelSignal) -> Result<(), MediaError> {
-    let (actual, _) = sha256_file(path, cancel)?;
+pub fn verify_sha256_file(path: &Path, expected_hex: &str, is_cancelled: &dyn Fn() -> bool) -> Result<(), MediaError> {
+    let (actual, _) = sha256_file(path, is_cancelled)?;
     if actual != expected_hex { return Err(MediaError::new(DomainErrorCode::MediaHashMismatch, "SHA-256 verification failed for the downloaded artifact")); }
     Ok(())
 }
@@ -46,14 +46,14 @@ pub fn verify_sha256_file(path: &Path, expected_hex: &str, cancel: &CancelSignal
 /// Streaming fetcher port. The production implementation is HttpFetcher; tests use a deterministic one.
 pub trait Fetcher: Send + Sync {
     /// Write the pinned URL body into a new file at dest and return the received byte count.
-    fn fetch(&self, url: &str, dest: &Path, expected_size: u64, cancel: &CancelSignal) -> Result<u64, MediaError>;
+    fn fetch(&self, url: &str, dest: &Path, expected_size: u64, is_cancelled: &dyn Fn() -> bool) -> Result<u64, MediaError>;
 }
 
 /// Real HTTPS fetch through reqwest blocking. Redirects are allowed only for the pinned URL.
 pub struct HttpFetcher;
 
 impl Fetcher for HttpFetcher {
-    fn fetch(&self, url: &str, dest: &Path, expected_size: u64, cancel: &CancelSignal) -> Result<u64, MediaError> {
+    fn fetch(&self, url: &str, dest: &Path, expected_size: u64, is_cancelled: &dyn Fn() -> bool) -> Result<u64, MediaError> {
         let client = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
@@ -70,7 +70,7 @@ impl Fetcher for HttpFetcher {
         let mut buffer = [0u8; 64 * 1024];
         let mut received = 0u64;
         loop {
-            if cancel.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "download cancelled")); }
+            if is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "download cancelled")); }
             let count = response.read(&mut buffer).map_err(|_| MediaError::new(DomainErrorCode::MediaDownloadFailed, "model download stream failed"))?;
             if count == 0 { break; }
             received += count as u64;
@@ -107,7 +107,7 @@ fn safe_segments(name: &str) -> Result<Vec<String>, MediaError> {
 pub struct ExtractReport { pub files: usize, pub bytes: u64 }
 
 /// Extract a ZIP into a fresh staging directory after safe path validation, with a bounded expansion.
-pub fn safe_extract_zip(zip_path: &Path, dest_dir: &Path, max_total_bytes: u64, cancel: &CancelSignal) -> Result<ExtractReport, MediaError> {
+pub fn safe_extract_zip(zip_path: &Path, dest_dir: &Path, max_total_bytes: u64, is_cancelled: &dyn Fn() -> bool) -> Result<ExtractReport, MediaError> {
     let file = File::open(zip_path).map_err(|_| extract_failed())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| extract_failed())?;
     if archive.len() == 0 || archive.len() > MAX_ARCHIVE_ENTRIES { return Err(extract_failed()); }
@@ -116,7 +116,7 @@ pub fn safe_extract_zip(zip_path: &Path, dest_dir: &Path, max_total_bytes: u64, 
     let mut files = 0usize;
     let mut bytes = 0u64;
     for index in 0..archive.len() {
-        if cancel.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "archive extraction was cancelled")); }
+        if is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "archive extraction was cancelled")); }
         let mut entry = archive.by_index(index).map_err(|_| extract_failed())?;
         let name = entry.name().to_string();
         let segments = safe_segments(&name)?;
@@ -163,8 +163,8 @@ pub fn find_verified_entry(root: &Path, file_name: &str, size_bytes: u64, sha256
     walk(root, 0, file_name, size_bytes, &mut candidates)?;
     if candidates.len() != 1 { return Err(MediaError::new(DomainErrorCode::MediaHashMismatch, "pinned executable was not found exactly once after extraction")); }
     let candidate = &candidates[0];
-    let cancel = CancelSignal::new();
-    let (actual, _) = sha256_file(candidate, &cancel)?;
+    let never = || false;
+    let (actual, _) = sha256_file(candidate, &never)?;
     if actual != sha256 { return Err(MediaError::new(DomainErrorCode::MediaHashMismatch, "pinned executable SHA-256 mismatch after extraction")); }
     let relative = candidate.strip_prefix(root).map_err(|_| MediaError::new(DomainErrorCode::MediaHashMismatch, "pinned executable path is invalid"))?;
     Ok(relative.components().map(|part| part.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"))

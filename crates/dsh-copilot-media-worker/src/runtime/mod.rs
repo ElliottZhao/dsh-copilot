@@ -4,7 +4,10 @@
 pub mod download;
 pub mod hardware;
 pub mod manifest;
+pub mod service;
 pub mod supervisor;
+
+pub use service::{RuntimeService, RuntimeServiceOptions, RuntimeTuning, SmokeState};
 
 pub use hardware::{HardwareProbe, HardwareSnapshot, SystemHardwareProbe};
 pub use manifest::ModelManifest;
