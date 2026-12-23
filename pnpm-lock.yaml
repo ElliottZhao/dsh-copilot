@@ -241,9 +241,6 @@ importers:
       dsh-copilot-contracts:
         specifier: workspace:*
         version: link:../contracts
-      sqlite-vec:
-        specifier: 0.1.9
-        version: 0.1.9
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.1
@@ -257,13 +254,12 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      sqlite-vec:
+        specifier: 0.1.9
+        version: 0.1.9
       typescript:
         specifier: ^7.1.2
         version: 7.1.2
-    optionalDependencies:
-      better-sqlite3:
-        specifier: 13.2.0
-        version: 13.2.0
 
 packages:
 
@@ -527,14 +523,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  better-sqlite3@13.2.0:
-    resolution: {integrity: sha512-Z8Q/9x/uNyKxA1v4FNodyItRVRw1TeKBrmj32JhxhR0ceNcBY+wMobt/Bv7M7TzwPAXjnZRtNaEsATnUZSKWZQ==}
-    engines: {node: '>=22'}
-
-  node-addon-api@8.9.2:
-    resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
-    engines: {node: ^18 || ^20 || >= 21}
-
   sqlite-vec-darwin-arm64@0.1.9:
     resolution: {integrity: sha512-jSsZpE42OfBkGL/ItyJTVCUwl6o6Ka3U5rc4j+UBDIQzC1ulSSKMEhQLthsOnF/MdAf1MuAkYhkdKmmcjaIZQg==}
     cpu: [arm64]
@@ -771,14 +759,6 @@ snapshots:
     optional: true
 
   '@typescript/typescript-win32-x64@7.1.2':
-    optional: true
-
-  better-sqlite3@13.2.0:
-    dependencies:
-      node-addon-api: 8.9.2
-    optional: true
-
-  node-addon-api@8.9.2:
     optional: true
 
   sqlite-vec-darwin-arm64@0.1.9:
