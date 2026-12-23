@@ -31,7 +31,7 @@ fn ctx_for(actor: &Actor, request_id: &str) -> CallCtx {
 }
 fn ctx(request_id: &str) -> CallCtx { ctx_for(&actor(), request_id) }
 fn rt(now: &str, ids: &[&str]) -> CallRuntime {
-    CallRuntime { now: Some(now.into()), ids: Some(ids.iter().map(|id| id.to_string()).collect()) }
+    CallRuntime { now: Some(now.into()), ids: Some(ids.iter().map(|id| id.to_string()).collect()), ..Default::default() }
 }
 fn scope() -> ScopeRef { ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".into() } }
 fn envelope_with(blocks: &[&str], trust: Option<&str>) -> MemoryIngestRequest {
@@ -55,7 +55,7 @@ fn proposal(content: &str, kind: MemoryKind, predicate: Option<&str>, attempt: b
 }
 async fn open(label: &str) -> (PathBuf, MemoryEngine) {
     let dir = tmp(label);
-    let engine = MemoryEngine::open(dir.join("memory.sqlite"), OpenOptions { busy_timeout_ms: Some(500), readers: Some(2) }).await.unwrap();
+    let engine = MemoryEngine::open(dir.join("memory.sqlite"), OpenOptions { busy_timeout_ms: Some(500), readers: Some(2), ..Default::default() }).await.unwrap();
     (dir, engine)
 }
 

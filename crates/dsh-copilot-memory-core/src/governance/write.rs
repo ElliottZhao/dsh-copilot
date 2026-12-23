@@ -332,6 +332,11 @@ fn insert_commitment(conn: &Connection, input: &NewCommitment<'_>) -> Result<u32
         ],
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     crate::store::index_commitment(conn, input.id, &hash_text(input.content), input.now)?;
+    // Retrieval derived indexes are updated in the same governance transaction as the ledger row.
+    crate::retrieval::fts::index_commitment(conn, input.id, input.content, input.excerpt)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory retrieval index write failed"))?;
+    crate::retrieval::graph::sync_graph_if_needed(conn)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory retrieval index write failed"))?;
     insert_evidence_link(conn, input.id, input.evidence_id, "primary", input.now)?;
     for (evidence_id, relation) in input.extra_evidence {
         if evidence_id != input.evidence_id { insert_evidence_link(conn, input.id, evidence_id, relation, input.now)?; }

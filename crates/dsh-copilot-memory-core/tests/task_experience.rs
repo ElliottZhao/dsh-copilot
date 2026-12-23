@@ -25,7 +25,7 @@ fn task_actor() -> Actor {
     actor(vec![ScopeRef { kind: ScopeKind::Task, id: "task-alpha".into() }, ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".into() }])
 }
 fn ctx(actor: &Actor, id: &str) -> CallCtx { CallCtx { actor: actor.clone(), purpose: CallPurpose::Tool, request_id: id.into(), deadline: None, signal: None } }
-fn rt(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.into()), ids: Some(ids.iter().map(|id| id.to_string()).collect()) } }
+fn rt(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.into()), ids: Some(ids.iter().map(|id| id.to_string()).collect()), ..Default::default() } }
 fn input(child: &str, run: &str, outcome: &str, source_kind: Option<&str>, summary: &str) -> TaskExperienceInput {
     TaskExperienceInput {
         lineage: TaskExperienceLineage {

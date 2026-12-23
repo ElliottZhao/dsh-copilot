@@ -18,7 +18,7 @@ fn actor(scopes: Vec<ScopeRef>) -> Actor {
     Actor { principal: Principal { id: "owner".into(), kind: PrincipalKind::Owner }, scopes, is_subagent: false, agent_id: None, cwd: None, roles: vec!["owner".into()] }
 }
 fn ctx(actor: &Actor, id: &str) -> CallCtx { CallCtx { actor: actor.clone(), purpose: CallPurpose::Tool, request_id: id.into(), deadline: None, signal: None } }
-fn rt(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.into()), ids: Some(ids.iter().map(|id| id.to_string()).collect()) } }
+fn rt(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.into()), ids: Some(ids.iter().map(|id| id.to_string()).collect()), ..Default::default() } }
 fn project_scope() -> ScopeRef { ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".into() } }
 fn experience(id_source: &str) -> TaskExperienceInput {
     TaskExperienceInput {

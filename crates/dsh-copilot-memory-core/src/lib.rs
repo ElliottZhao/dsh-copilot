@@ -8,6 +8,7 @@ pub mod maintenance;
 pub mod migrations;
 mod napi_bridge;
 mod recall;
+pub mod retrieval;
 pub mod retention;
 pub mod runtime;
 pub mod safety;

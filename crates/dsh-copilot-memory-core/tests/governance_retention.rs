@@ -29,7 +29,7 @@ fn actor() -> Actor {
     }
 }
 fn ctx(request_id: &str) -> CallCtx { CallCtx { actor: actor(), purpose: CallPurpose::Tool, request_id: request_id.to_string(), deadline: None, signal: None } }
-fn runtime(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.to_string()), ids: Some(ids.iter().map(|id| id.to_string()).collect()) } }
+fn runtime(now: &str, ids: &[&str]) -> CallRuntime { CallRuntime { now: Some(now.to_string()), ids: Some(ids.iter().map(|id| id.to_string()).collect()), ..Default::default() } }
 fn envelope(source_id: &str, content: &str, recorded: &str) -> MemoryIngestRequest {
     MemoryIngestRequest::Envelope { envelope: MemoryEnvelopeInput {
         source_kind: "session_log".to_string(), source_id: source_id.to_string(),

@@ -2,13 +2,20 @@
 use crate::engine::MemoryEngine;
 use crate::error::{self, encode_native_error, error};
 use crate::runtime::{CallRuntime, OpenOptions};
+use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryOutboxRequest};
-use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::memory::{
-    MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest, MemoryRememberRequest,
-    MemoryTransferRequest,
+    MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest,
+    MemoryRememberRequest, MemoryTransferRequest,
 };
+use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
+use dsh_copilot_contracts::ports::{
+    EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
+    RerankRequest, RerankResult,
+};
+use napi::bindgen_prelude::Promise;
+use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
 use serde::de::DeserializeOwned;
 
@@ -23,7 +30,8 @@ fn to_napi(info: DomainErrorInfo) -> napi::Error {
 }
 
 fn parse<T: DeserializeOwned>(json: &str, message: &str) -> napi::Result<T> {
-    serde_json::from_str(json).map_err(|_| to_napi(error(DomainErrorCode::MemoryInvalidInput, message)))
+    serde_json::from_str(json)
+        .map_err(|_| to_napi(error(DomainErrorCode::MemoryInvalidInput, message)))
 }
 
 fn parse_runtime(runtime_json: Option<String>) -> napi::Result<CallRuntime> {
@@ -34,7 +42,89 @@ fn parse_runtime(runtime_json: Option<String>) -> napi::Result<CallRuntime> {
 }
 
 fn encode_result<T: serde::Serialize>(value: &T) -> napi::Result<String> {
-    serde_json::to_string(value).map_err(|_| to_napi(error(DomainErrorCode::Internal, "memory core reply encoding failed")))
+    serde_json::to_string(value).map_err(|_| {
+        to_napi(error(
+            DomainErrorCode::Internal,
+            "memory core reply encoding failed",
+        ))
+    })
+}
+
+type ModelsCallback = ThreadsafeFunction<String, Promise<String>, String, napi::Status, false>;
+
+/// Bridge from the MemoryModels port to one asynchronous JS callback. Only model results cross back;
+/// validated vectors/order are consumed by the Rust engine, never persisted as governance decisions.
+struct NapiModels {
+    callback: ModelsCallback,
+}
+
+impl NapiModels {
+    async fn invoke(
+        &self,
+        operation: &str,
+        request: &impl serde::Serialize,
+    ) -> Result<String, DomainErrorInfo> {
+        let payload = serde_json::to_string(
+            &serde_json::json!({ "operation": operation, "request": request }),
+        )
+        .map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model request encoding failed",
+            )
+        })?;
+        let promise = self.callback.call_async_catch(payload).await.map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model callback is unavailable",
+            )
+        })?;
+        promise.await.map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model callback failed",
+            )
+        })
+    }
+}
+
+impl MemoryModels for NapiModels {
+    async fn extract_candidates(
+        &self,
+        _request: MemoryExtractionRequest,
+        _ctx: CallCtx,
+    ) -> Result<MemoryExtractionResult, DomainErrorInfo> {
+        Err(error(
+            DomainErrorCode::Unsupported,
+            "memory extraction is not part of recall",
+        ))
+    }
+    async fn embed(
+        &self,
+        request: EmbedRequest,
+        _ctx: CallCtx,
+    ) -> Result<EmbedResult, DomainErrorInfo> {
+        let json = self.invoke("embed", &request).await?;
+        serde_json::from_str(&json).map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model returned an invalid embedding",
+            )
+        })
+    }
+    async fn rerank(
+        &self,
+        request: RerankRequest,
+        _ctx: CallCtx,
+    ) -> Result<RerankResult, DomainErrorInfo> {
+        let json = self.invoke("rerank", &request).await?;
+        serde_json::from_str(&json).map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model returned an invalid rerank order",
+            )
+        })
+    }
 }
 
 #[napi(js_name = "MemoryCore")]
@@ -48,7 +138,9 @@ impl JsMemoryCore {
     #[napi(factory)]
     pub async fn open(path: String, options_json: Option<String>) -> napi::Result<Self> {
         let options = match options_json.as_deref() {
-            Some(json) if !json.is_empty() => parse::<OpenOptions>(json, "invalid memory core open options")?,
+            Some(json) if !json.is_empty() => {
+                parse::<OpenOptions>(json, "invalid memory core open options")?
+            }
             _ => OpenOptions::default(),
         };
         let inner = MemoryEngine::open(path, options).await.map_err(to_napi)?;
@@ -67,20 +159,61 @@ impl JsMemoryCore {
     }
 
     #[napi]
-    pub async fn ingest(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+    pub async fn ingest(
+        &self,
+        request_json: String,
+        ctx_json: String,
+        runtime_json: Option<String>,
+        cancel_token: Option<u32>,
+    ) -> napi::Result<String> {
         let request: MemoryIngestRequest = parse(&request_json, "invalid memory ingest request")?;
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
-        let result = self.inner.ingest_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        let result = self
+            .inner
+            .ingest_with_token(request, ctx, runtime, cancel_token)
+            .await
+            .map_err(to_napi)?;
         encode_result(&result)
     }
 
     #[napi]
-    pub async fn recall(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+    pub async fn recall(
+        &self,
+        request_json: String,
+        ctx_json: String,
+        runtime_json: Option<String>,
+        cancel_token: Option<u32>,
+    ) -> napi::Result<String> {
         let request: MemoryRecallRequest = parse(&request_json, "invalid memory recall request")?;
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
-        let result = self.inner.recall_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        let result = self
+            .inner
+            .recall_with_token(request, ctx, runtime, cancel_token)
+            .await
+            .map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn recall_with_models(
+        &self,
+        request_json: String,
+        ctx_json: String,
+        runtime_json: Option<String>,
+        cancel_token: Option<u32>,
+        models: ModelsCallback,
+    ) -> napi::Result<String> {
+        let request: MemoryRecallRequest = parse(&request_json, "invalid memory recall request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self
+            .inner
+            .recall_with_models(request, ctx, runtime, cancel_token, &port)
+            .await
+            .map_err(to_napi)?;
         encode_result(&result)
     }
 
@@ -121,6 +254,16 @@ impl JsMemoryCore {
     }
 
     #[napi]
+    pub async fn maintain_with_models(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryMaintainRequest = parse(&request_json, "invalid memory maintain request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self.inner.maintain_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
     pub async fn transfer_stream(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
         let request: MemoryTransferStreamRequest = parse(&request_json, "invalid memory transfer stream request")?;
         let ctx = parse(&ctx_json, "invalid memory call context")?;
@@ -147,7 +290,6 @@ impl JsMemoryCore {
         encode_result(&result)
     }
 }
-
 #[allow(dead_code)]
 fn _keep_error_helper_linked() -> DomainErrorInfo {
     error::invalid("unused")
