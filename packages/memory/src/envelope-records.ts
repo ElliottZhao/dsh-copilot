@@ -24,6 +24,8 @@ export interface NormalizedEnvelopeBlock {
   readonly validFrom?: string | undefined;
   readonly validTo?: string | undefined;
   readonly sourceTrust: string;
+  /** P1 CAP-16: validated MediaRef metadata for this block's evidence. */
+  readonly mediaRef?: import('./media-ref-contracts.ts').MediaRefInput | undefined;
 }
 
 export function computeSourceHash(blocks: readonly NormalizedEnvelopeBlock[]): string {
@@ -34,6 +36,7 @@ export function computeSourceHash(blocks: readonly NormalizedEnvelopeBlock[]): s
     ...(block.occurredAt === undefined ? {} : { occurredAt: block.occurredAt }),
     ...(block.validFrom === undefined ? {} : { validFrom: block.validFrom }),
     ...(block.validTo === undefined ? {} : { validTo: block.validTo }),
+    ...(block.mediaRef === undefined ? {} : { mediaRef: block.mediaRef }),
   }));
   return hashText(JSON.stringify(canonical));
 }

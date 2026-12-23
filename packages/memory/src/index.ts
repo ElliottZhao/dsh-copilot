@@ -86,6 +86,10 @@ export {
 export type { ContentCompliancePolicy, ComplianceViolation, PreparedComplianceWrite } from './compliance.ts';
 export { COMPLIANCE_SCHEMA_TABLES, COMPLIANCE_TABLE_RETENTION_DEFAULTS, COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
 export * from './views-control-contracts.ts';
+export * from './team-acl-contracts.ts';
+export * from './media-ref-contracts.ts';
+export * from './ops-contracts.ts';
+export { MEMORY_OPS_CLI_USAGE, runMemoryOpsCli } from './ops-cli.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {
   allocateMemoryCredit, betaQuantile, classifyRecallAttribution, computeMemoryValuePosterior, computeUseWeight,
@@ -383,6 +387,9 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
   if (initialLlm === undefined) service.addDegraded('missing-service:llm');
   const initialHostVerification = ctx.get('hostVerification' as never) as HostVerificationService | undefined;
   if (initialHostVerification !== undefined) service.setHostVerificationService(initialHostVerification);
+  // T16 P1 optional host seam: a content-free webhook delivery sink supplied by the host.
+  const initialWebhookSink = ctx.get('memoryWebhookSink' as never) as import('./ops-contracts.ts').MemoryWebhookSink | undefined;
+  if (initialWebhookSink !== undefined) service.setMemoryWebhookSink(initialWebhookSink);
 
   injectHost.inject(['tools'], (toolsCtx) => {
     const tools = toolsCtx.get('tools' as never) as ToolsHost | undefined;
@@ -441,6 +448,14 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       service.removeDegraded('missing-service:llm');
       return () => { service.addDegraded('missing-service:llm'); };
     }, 'dsh-copilot-memory: optional host LLM seam');
+  });
+
+  injectHost.inject(['memoryWebhookSink'], (webhookCtx) => {
+    webhookCtx.effect(() => {
+      const sink = webhookCtx.get('memoryWebhookSink' as never) as import('./ops-contracts.ts').MemoryWebhookSink | undefined;
+      service.setMemoryWebhookSink(sink);
+      return () => { service.setMemoryWebhookSink(undefined); };
+    }, 'dsh-copilot-memory: optional memory webhook sink');
   });
 
   injectHost.inject(['hostVerification'], (verificationCtx) => {

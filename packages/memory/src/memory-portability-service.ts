@@ -253,6 +253,7 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
     }
     restoreSkillVersionsFromExport(host, data.memorySkills.flatMap((entry) => entry.versionHistory ?? []));
     importedMemoryRecords = insertImportedMemoryRecords(db, data.memoryRecords ?? []);
+    insertImportedTeamArtifacts(db, data);
     const importedExtras = insertImportedExtras(db, data as unknown as Record<string, readonly unknown[] | undefined>);
     imported = {
       commitments: data.commitments.length,
@@ -290,6 +291,34 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
     schemaVersion: ledger.schemaVersion,
     sourceSchemaVersion: validation.data.sourceSchemaVersion,
   };
+}
+
+
+/** T16 P1: restore exported team spaces, membership, audit, metadata-only MediaRefs and content-free webhooks. */
+function insertImportedTeamArtifacts(db: ReturnType<typeof getLedgerDatabase>, data: MemoryExportPayload): void {
+  const idFor = (prefix: string, seed: string): string => prefix + '_' + createHash('sha256').update(seed).digest('hex').slice(0, 24);
+  const ownerBySpace = new Map<string, string>();
+  for (const space of data.memorySpaces ?? []) {
+    ownerBySpace.set(space.id, space.ownerId);
+    db.prepare('INSERT OR IGNORE INTO memory_spaces(id, space_type, owner_id, name, created_at, updated_at, sensitivity, retention_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(space.id, space.type, space.ownerId, space.name, space.createdAt, space.updatedAt, 'normal', 'state');
+  }
+  for (const member of data.spaceMembers ?? []) {
+    db.prepare('INSERT OR IGNORE INTO memory_space_members(id, space_id, principal_type, principal_id, role, created_at, revoked_at, granted_by, updated_at, sensitivity, retention_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(idFor('spmem', member.spaceId + '|' + member.principalType + '|' + member.principalId), member.spaceId, member.principalType, member.principalId, member.role, member.createdAt, member.revokedAt, ownerBySpace.get(member.spaceId) ?? 'owner', member.revokedAt ?? member.createdAt, 'normal', 'state');
+  }
+  for (const entry of data.memorySpaceAudit ?? []) {
+    db.prepare('INSERT OR IGNORE INTO memory_space_audit(id, space_id, actor, action, target_principal_type, target_principal_id, detail_json, created_at, sensitivity, retention_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(entry.id, entry.spaceId, entry.actor, entry.action, entry.targetPrincipalType ?? null, entry.targetPrincipalId ?? null, JSON.stringify(entry.detail ?? {}), entry.createdAt, 'normal', 'indefinite');
+  }
+  for (const ref of data.mediaRefs ?? []) {
+    db.prepare('INSERT OR IGNORE INTO media_refs(id, media_id, evidence_id, envelope_id, kind, locator, content_hash, mime, language, time_range_json, transcript_ref, scope_type, scope_id, created_at, updated_at, sensitivity, retention_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(idFor('mref', ref.mediaId + '|' + (ref.evidenceId ?? '')), ref.mediaId, ref.evidenceId ?? null, ref.envelopeId ?? null, ref.kind, ref.locator, ref.contentHash, ref.mime, ref.language, ref.timeRange === null || ref.timeRange === undefined ? null : JSON.stringify(ref.timeRange), ref.transcriptRef ?? null, ref.scope?.type ?? 'user', ref.scope?.id ?? 'owner', data.exportedAt, data.exportedAt, 'normal', 'evidence-30d');
+  }
+  for (const webhook of data.memoryWebhooks ?? []) {
+    db.prepare('INSERT OR IGNORE INTO memory_webhooks(id, url, events_json, active, created_by, created_at, updated_at, sensitivity, retention_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(webhook.id, webhook.url, JSON.stringify(webhook.events), webhook.active ? 1 : 0, 'import', webhook.createdAt, webhook.updatedAt, 'normal', 'state');
+  }
 }
 
 /** T17: restore the whitelisted T11 metadata arrays with original ids so export->import is a round-trip. */

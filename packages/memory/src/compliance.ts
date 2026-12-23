@@ -32,6 +32,7 @@ export const V10_COMPLIANCE_GUARD_TABLES: readonly string[] = Object.freeze([
   'task_experience_provenance', 'memory_skill_trust', 'memory_skill_sources', 'memory_skill_versions', 'memory_skill_deletion_audit',
   'world_rules', 'world_predictions', 'world_calibration_state', 'memory_meta',
   'memory_controls', 'memory_control_audit', 'memory_learning_aggregates',
+  'memory_spaces', 'memory_space_members', 'memory_space_audit', 'media_refs', 'memory_webhooks', 'memory_webhook_deliveries',
 ]);
 
 const GUARD_TABLES = new Set(V10_COMPLIANCE_GUARD_TABLES);

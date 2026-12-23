@@ -3,7 +3,6 @@ import {
   MAX_MEMORY_CONTENT_CHARS,
   MEMORY_KINDS,
   MEMORY_NOTICE,
-  MEMORY_SCOPE_TYPES,
   MEMORY_SENSITIVITIES,
   MEMORY_STATUSES,
   MemoryError,
@@ -31,6 +30,9 @@ import {
 import { REFLECTION_BUDGETS, REFLECTION_NOTICE } from './reflection-contracts.ts';
 import { OBSERVATION_NOTICE, PAGE_NOTICE } from './observations-pages-contracts.ts';
 import { ENTITY_NOTICE, TEMPORAL_INTENTS } from './entities-conflicts-contracts.ts';
+
+/** Model-facing tools only accept host-resolvable scopes; team membership is managed by the explicit team-space API. */
+const HOST_MEMORY_SCOPE_TYPES = ['user', 'project', 'session', 'task'] as const;
 
 interface ContentBlock {
   readonly type: 'text';
@@ -348,7 +350,7 @@ function validateScopeArgument(raw: Record<string, unknown>): void {
     }
   }
   if (raw.scope !== undefined) {
-    if (typeof raw.scope !== 'string' || !(MEMORY_SCOPE_TYPES as readonly string[]).includes(raw.scope)) {
+    if (typeof raw.scope !== 'string' || !(HOST_MEMORY_SCOPE_TYPES as readonly string[]).includes(raw.scope)) {
       throw new MemoryError('MEMORY_SCOPE_INVALID', 'scope must be one of user, project, task, session');
     }
   }
@@ -425,7 +427,7 @@ export function createMemoryTools(
       properties: {
         query: { type: 'string', minLength: 1, maxLength: 500, description: 'Keywords or a short phrase to search for.' },
         kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Optional commitment kind filter.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session context. It can only narrow the scopes already visible to this caller.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session context. It can only narrow the scopes already visible to this caller.' },
         statuses: { type: 'array', items: { type: 'string', enum: [...MEMORY_STATUSES] }, description: 'Optional status filter.' },
         sensitivities: { type: 'array', items: { type: 'string', enum: [...MEMORY_SENSITIVITIES] }, description: 'Optional sensitivity filter; secret memories are never returned.' },
         includeHistory: { type: 'boolean', description: 'Include superseded, retracted, archived, or rejected memories and expired validity windows.' },
@@ -626,7 +628,7 @@ export function createMemoryTools(
       additionalProperties: false,
       properties: {
         id: { type: 'string', minLength: 1, maxLength: 128, description: 'Memory id returned by memory_search or memory_remember.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session context. It cannot widen access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session context. It cannot widen access.' },
         includeHistory: { type: 'boolean', description: 'Include superseded, retracted, archived, or rejected records and their revisions.' },
       },
       required: ['id'],
@@ -904,7 +906,7 @@ export function createMemoryTools(
       additionalProperties: false,
       properties: {
         query: { type: 'string', minLength: 1, maxLength: 500, description: 'Question or topic to synthesize from saved memory.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session. Never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session. Never widens access.' },
         types: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 64 }, maxItems: 16, description: 'Optional memory type filter.' },
         budget: { type: 'string', enum: [...REFLECTION_BUDGETS], description: 'Read-only synthesis budget: low, mid or high. Default low.' },
       },
@@ -927,7 +929,7 @@ export function createMemoryTools(
           episodeId: { type: 'string' },
           scope: {
             type: 'object', additionalProperties: false,
-            properties: { type: { type: 'string', enum: [...MEMORY_SCOPE_TYPES] }, id: { type: 'string' } },
+            properties: { type: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES] }, id: { type: 'string' } },
             required: ['type', 'id'],
           },
           queryHash: { type: 'string' },
@@ -1039,7 +1041,7 @@ export function createMemoryTools(
       properties: {
         content: { type: 'string', minLength: 1, maxLength: MAX_MEMORY_CONTENT_CHARS, description: 'Concise, self-contained statement to remember.' },
         kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Commitment kind: fact, decision, preference, or constraint.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope type. The concrete scope id always comes from the session context; ids supplied by the model are rejected.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope type. The concrete scope id always comes from the session context; ids supplied by the model are rejected.' },
         evidenceRefs: { type: 'array', maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 128 }, description: 'Optional existing evidence ids in the caller-visible scope to link as supporting provenance.' },
       },
       required: ['content', 'kind'],
@@ -1176,7 +1178,7 @@ export function createMemoryTools(
   const NULLABLE_STRING_SCHEMA = { oneOf: [{ type: 'string' }, { type: 'null' }] } as const;
   const SCOPE_OBJECT_SCHEMA = {
     type: 'object', additionalProperties: false,
-    properties: { type: { type: 'string', enum: [...MEMORY_SCOPE_TYPES] }, id: { type: 'string' } },
+    properties: { type: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES] }, id: { type: 'string' } },
     required: ['type', 'id'],
   } as const;
   const OBSERVATION_SCHEMA = {
@@ -1236,7 +1238,7 @@ export function createMemoryTools(
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session. Never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session. Never widens access.' },
         includeStale: { type: 'boolean', description: 'Include observations whose evidence is gone (default true).' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum observations to return (1-100).' },
       },
@@ -1351,7 +1353,7 @@ export function createMemoryTools(
       properties: {
         name: { type: 'string', minLength: 1, maxLength: 200, description: 'Optional page name (exact or substring).' },
         query: { type: 'string', minLength: 1, maxLength: 500, description: 'Optional question or topic keywords.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved from the host session.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved from the host session.' },
         folder: { type: 'string', minLength: 1, maxLength: 120 },
         limit: { type: 'integer', minimum: 1, maximum: 20 },
         markdown: { type: 'boolean', description: 'Include the Markdown export in the value.' },
@@ -1434,7 +1436,7 @@ export function createMemoryTools(
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session. Never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional scope filter resolved against the host session. Never widens access.' },
         query: { type: 'string', minLength: 1, maxLength: 200, description: 'Optional canonical-name or alias filter (case/width-insensitive, original-language preserved).' },
         includeMerged: { type: 'boolean', description: 'Include entities merged into another entity (default true, keeping merges auditable).' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum entities to return (1-100).' },
@@ -1557,7 +1559,7 @@ export function createMemoryTools(
         validity: { type: 'string', enum: ['current', 'expired', 'invalidated', 'stale'], description: 'Optional corrected validity.' },
         evidenceRefs: { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 512 }, description: 'Evidence ids in the same scope supporting the correction.' },
         reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why the correction is proposed.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
       },
       required: ['id', 'reason'],
     },
@@ -1598,7 +1600,7 @@ export function createMemoryTools(
         id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
         evidenceRefs: { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 512 }, description: 'Evidence ids in the same scope refuting the claim.' },
         reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why the belief is retracted.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
       },
       required: ['id', 'reason'],
     },
@@ -1653,7 +1655,7 @@ export function createMemoryTools(
       properties: {
         id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
         reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why deletion is requested.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
       },
       required: ['id', 'reason'],
     },
@@ -1692,7 +1694,7 @@ export function createMemoryTools(
       properties: {
         id: { type: 'string', minLength: 1, maxLength: 128, description: 'MemoryRecord logicalId or versionId.' },
         reason: { type: 'string', minLength: 1, maxLength: 500, description: 'Why deletion is requested.' },
-        scope: { type: 'string', enum: [...MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
+        scope: { type: 'string', enum: [...HOST_MEMORY_SCOPE_TYPES], description: 'Optional host-resolved scope filter; never widens access.' },
       },
       required: ['id', 'reason'],
     },

@@ -19,7 +19,8 @@ import {
 import type { MemoryServiceHost } from './memory-service-host.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import type { MemoryLedger } from './ledger.ts';
-import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOf, visibleScopeKeys } from './scope.ts';
+import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
+import { auditSpaceRecord, spaceAccessFor } from './team-acl-service.ts';
 import { resolveAuthorizedScope } from './scope-authorization.ts';
 import { hashText } from './safety.ts';
 import { scanAndRedactMemoryContent, containsUnredactedPrivacyValue } from './record-privacy.ts';
@@ -33,6 +34,7 @@ import {
 import { rewriteExportPayloadForRecordDeletion } from './portability.ts';
 import { purgeConflictCasesReferencing, purgeMemoryEntitiesForMemory } from './entities-service.ts';
 import { purgeWorldExperimentsForMemory } from './world-experiment-service.ts';
+import { deleteMediaRefsForEvidence } from './media-ref-service.ts';
 import { createHash } from 'node:crypto';
 import { cascadeMemoryForget, evidenceIdsForForgottenVersions } from './correct-forget-cascade.ts';
 import { safeErrorCode } from './diagnostics.ts';
@@ -91,6 +93,8 @@ interface PreparedFields {
   readonly actor: string;
   readonly generatorVersion: string;
   readonly policyVersion: string;
+  readonly spaceId?: string | undefined;
+  readonly originRef?: string | undefined;
 }
 
 type Evaluation =
@@ -226,6 +230,8 @@ function effectiveNow(host: MemoryServiceHost): string { return nowIso(host.cloc
 interface EvaluateOptions {
   readonly inheritedPinned?: boolean | undefined;
   readonly inheritedRedacted?: boolean | undefined;
+  readonly spaceId?: string | undefined;
+  readonly originRef?: string | undefined;
 }
 
 function evaluateAdmission(
@@ -382,7 +388,9 @@ function evaluateAdmission(
     const evidenceId = entry.evidenceId.trim();
     const evidenceRow = ledger.getEvidence(evidenceId);
     if (evidenceRow === undefined) return { kind: 'failure', result: failure('MEMORY_EVIDENCE_NOT_FOUND', 'referenced evidence does not exist') };
-    if (evidenceRow.scope_type !== scope.type || evidenceRow.scope_id !== scope.id) {
+    const evidenceInScope = (evidenceRow.scope_type === scope.type && evidenceRow.scope_id === scope.id)
+      || (scope.type === 'team' && visibleScopeKeys(caller).has(scopeKeyOfRow(evidenceRow)));
+    if (!evidenceInScope) {
       return { kind: 'failure', result: failure('MEMORY_SCOPE_INVALID', 'referenced evidence must belong to the record scope') };
     }
     if (evidenceRow.sensitivity === 'secret') {
@@ -570,6 +578,8 @@ function evaluateAdmission(
       confidenceInterval, sensitivity, language, retentionPolicy, expiresAt, sourceEvidenceExpiresAt,
       actor, generatorVersion: safeLabel(sanitized.generatorVersion, MEMORY_RECORD_GENERATOR_VERSION, 128),
       policyVersion: safeLabel(sanitized.policyVersion, MEMORY_RECORD_POLICY_VERSION, 128),
+      ...(options.spaceId === undefined ? {} : { spaceId: options.spaceId }),
+      ...(options.originRef === undefined ? {} : { originRef: options.originRef }),
     },
     mapping, durability, scan, redactionNeeded: scan.matchCount > 0,
     inheritedRedacted: options.inheritedRedacted === true,
@@ -619,7 +629,7 @@ function persistPreparedRecord(
       db.prepare('INSERT INTO memory_records(logical_id, scope_type, scope_id, latest_version_id, version_count, sensitivity, retention_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(logicalId, fields.scope.type, fields.scope.id, versionId, version, fields.sensitivity, retentionStatus, prepared.now, prepared.now);
     }
-    db.prepare('INSERT INTO memory_record_versions(version_id, logical_id, version, scope_type, scope_id, record_kind, memory_type, claim, context_json, applicability_json, evidence_refs_json, verification_refs_json, outcome_refs_json, confidence_interval_json, provenance_json, episode_ref, goal_spec_ref, authority_class, epistemic_status, pinned, normative_priority, evidence_tier, governance, validity, sensitivity, language, retention_policy, retention_status, expires_at, source_evidence_expires_at, content_hash, redaction_state, created_at) VALUES (' + Array(33).fill('?').join(', ') + ')')
+    db.prepare('INSERT INTO memory_record_versions(version_id, logical_id, version, scope_type, scope_id, record_kind, memory_type, claim, context_json, applicability_json, evidence_refs_json, verification_refs_json, outcome_refs_json, confidence_interval_json, provenance_json, episode_ref, goal_spec_ref, authority_class, epistemic_status, pinned, normative_priority, evidence_tier, governance, validity, sensitivity, language, retention_policy, retention_status, expires_at, source_evidence_expires_at, content_hash, redaction_state, created_at, space_id, origin_ref) VALUES (' + Array(35).fill('?').join(', ') + ')')
       .run(
         versionId, logicalId, version, fields.scope.type, fields.scope.id, fields.recordKind, fields.memoryType, fields.claim,
         JSON.stringify(fields.context), JSON.stringify(fields.applicability), JSON.stringify(fields.evidenceRefs),
@@ -628,6 +638,7 @@ function persistPreparedRecord(
         fields.epistemicStatus, fields.pinned ? 1 : 0, fields.normativePriority, fields.evidenceTier, fields.governance,
         fields.validity, fields.sensitivity, fields.language, fields.retentionPolicy, retentionStatus, fields.expiresAt,
         fields.sourceEvidenceExpiresAt, contentHash, redactionState, prepared.now,
+        fields.spaceId ?? null, fields.originRef ?? null,
       );
     if (options.existingHeader !== undefined) {
       db.prepare('UPDATE memory_records SET latest_version_id = ?, version_count = ?, sensitivity = ?, retention_status = ?, updated_at = ? WHERE logical_id = ?')
@@ -673,17 +684,40 @@ export async function admitMemoryRecord(
     return error instanceof MemoryError ? failure(error.code, error.message) : failure('MEMORY_CONTEXT_UNAVAILABLE', 'caller identity is required');
   }
   if (!isPlainRecord(input)) return failure('MEMORY_INVALID_INPUT', 'memory record input must be an object');
-  let scope: MemoryScope;
-  try { scope = resolveRequestedScope(input.scope, resolvedCaller); } catch (error) {
-    return error instanceof MemoryError ? failure(error.code, error.message) : failure('MEMORY_SCOPE_INVALID', 'scope is invalid');
-  }
   let ledger: MemoryLedger;
   try { ledger = host.requireLedger(); } catch (error) {
     return error instanceof MemoryError ? failure(error.code, error.message) : failure('MEMORY_LEDGER_UNAVAILABLE', 'memory ledger is unavailable');
   }
+  let scope: MemoryScope;
+  let spaceId: string | undefined;
+  if (input.spaceId !== undefined) {
+    if (typeof input.spaceId !== 'string' || input.spaceId.length === 0 || input.spaceId.length > 128) {
+      return failure('MEMORY_INVALID_INPUT', 'spaceId must be a bounded identifier');
+    }
+    const access = spaceAccessFor(host, input.spaceId, resolvedCaller);
+    if (access === undefined || access.role === 'reader') return failure('MEMORY_SPACE_FORBIDDEN', 'caller cannot write to this space');
+    if (input.scope !== undefined) {
+      const requested = input.scope;
+      const teamRequested = typeof requested === 'object' && requested !== null && !Array.isArray(requested)
+        && (requested as { type?: unknown }).type === 'team'
+        && ((requested as { id?: unknown }).id === undefined || (requested as { id?: unknown }).id === input.spaceId);
+      if (!teamRequested) return failure('MEMORY_SCOPE_CONFLICT', 'a space record must use its team space scope');
+    }
+    scope = { type: 'team', id: input.spaceId };
+    spaceId = input.spaceId;
+  } else {
+    try { scope = resolveRequestedScope(input.scope, resolvedCaller); } catch (error) {
+      return error instanceof MemoryError ? failure(error.code, error.message) : failure('MEMORY_SCOPE_INVALID', 'scope is invalid');
+    }
+  }
   try {
-    const evaluation = evaluateAdmission(host, input as unknown as Record<string, unknown>, resolvedCaller, scope);
-    return finishRecordEvaluation(host, ledger, evaluation, { supersedes: [], mergedFrom: [] });
+    const evaluation = evaluateAdmission(host, input as unknown as Record<string, unknown>, resolvedCaller, scope, spaceId === undefined ? {} : { spaceId });
+    const result = finishRecordEvaluation(host, ledger, evaluation, { supersedes: [], mergedFrom: [] });
+    if (result.ok && result.record !== undefined && spaceId !== undefined) {
+      auditSpaceRecord(host, spaceId, resolvedCaller.userId, 'record_admitted', { logicalId: result.record.logicalId, versionId: result.record.versionId });
+      try { (host as unknown as { emitMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).emitMemoryWebhookEvent?.('memory.record.admitted', { spaceId, logicalId: result.record.logicalId }); } catch { /* webhook enqueue is fail-open */ }
+    }
+    return result;
   } catch (error) {
     if (error instanceof MemoryError) return failure(error.code, error.message);
     throw error;
@@ -1105,6 +1139,7 @@ function rewriteExportCopiesForRecord(ledger: MemoryLedger, logicalId: string): 
 
 export async function forgetMemoryRecord(
   host: MemoryServiceHost, ref: string, reason: string, caller: MemoryCaller, scope?: MemoryScopeFilter,
+  options?: { readonly extraVisibleKeys?: ReadonlySet<string> | undefined },
 ): Promise<MemoryRecordDeletionResult> {
   if (typeof ref !== 'string' || ref.length === 0 || ref.length > 128) {
     return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory record id must be a non-empty bounded string', deleted: false };
@@ -1114,6 +1149,7 @@ export async function forgetMemoryRecord(
     return { ok: false, code: 'MEMORY_CONTEXT_UNAVAILABLE', reason: 'caller identity is required', deleted: false };
   }
   const visible = visibleScopeKeys(resolvedCaller);
+  if (options?.extraVisibleKeys !== undefined) for (const key of options.extraVisibleKeys) visible.add(key as never);
   let scopeKeys = visible;
   if (scope !== undefined) {
     const access = resolveAuthorizedScope(scope, resolvedCaller);
@@ -1148,6 +1184,8 @@ export async function forgetMemoryRecord(
   let versions = 0;
   let cascadeCounts: Record<string, number> = {};
   let nonzeroCascade: Record<string, number> = {};
+  let forgottenSpaceId: string | undefined;
+  try { forgottenSpaceId = (db.prepare('SELECT space_id FROM memory_record_versions WHERE logical_id = ? AND space_id IS NOT NULL LIMIT 1').get(logicalId) as { space_id?: string } | undefined)?.space_id; } catch { /* pre-v10 column absent */ }
   try {
     ledger.transaction(() => {
       const versionRows = listVersionRowsForLogical(db, logicalId as string);
@@ -1155,6 +1193,12 @@ export async function forgetMemoryRecord(
       const evidenceIds = evidenceIdsForForgottenVersions(versionRows);
       db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
       cascadeCounts = cascadeMemoryForget(db, logicalId as string, versionRows.map((row) => row.version_id), evidenceIds, now);
+      // T16: deleting a memory clears only MediaRef index rows; the original media file is never touched.
+      const otherRefs = listRecordVersionRowsByEvidence(db, evidenceIds).filter((row) => row.logical_id !== logicalId);
+      const stillUsedEvidence = new Set(otherRefs.flatMap((row) => parseEvidenceIdsFromVersionJson(row.evidence_refs_json)));
+      for (const id of evidenceIds) { try { if (ledger.listCommitmentsByEvidence(id).length > 0) stillUsedEvidence.add(id); } catch { /* legacy link table absent */ } }
+      const clearedMedia = deleteMediaRefsForEvidence(db, evidenceIds.filter((id) => !stillUsedEvidence.has(id)));
+      if (clearedMedia > 0) cascadeCounts = { ...cascadeCounts, mediaRefs: clearedMedia };
       // T11: entity mentions/aliases, conflict cases and world experiments cascade in the same transaction.
       const entityPurge = purgeMemoryEntitiesForMemory(db, 'record', logicalId as string);
       const conflictCases = purgeConflictCasesReferencing(db, [logicalId as string, ...versionRows.map((row) => row.version_id)], evidenceIds);
@@ -1189,6 +1233,10 @@ export async function forgetMemoryRecord(
     const { revokeMemorySkillsForDeletedRule } = await import('./procedural-skills-service.ts');
     await revokeMemorySkillsForDeletedRule(host, logicalId as string);
   } catch { /* linked-skill revocation is fail-open after the authoritative record delete */ }
+  if (forgottenSpaceId !== undefined) {
+    auditSpaceRecord(host, forgottenSpaceId, resolvedCaller.userId, 'record_forgotten', { logicalId, versions });
+    try { (host as unknown as { emitMemoryWebhookEvent?: (type: string, data: Readonly<Record<string, unknown>>) => void }).emitMemoryWebhookEvent?.('memory.record.forgotten', { spaceId: forgottenSpaceId, logicalId }); } catch { /* webhook enqueue is fail-open */ }
+  }
   const copies = rewriteExportCopiesForRecord(ledger, logicalId);
   const warnings = [...copies.warnings];
   const checkpoint = ledger.checkpoint('TRUNCATE');

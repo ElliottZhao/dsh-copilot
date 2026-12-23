@@ -656,7 +656,7 @@ test('correction audit records sensitivity/retention and export v2 stays on its 
     assert.equal(exported.formatVersion, 2);
     assert.equal(exported.includesSecrets, false);
     for (const key of Object.keys(exported)) {
-      assert.ok(['format', 'formatVersion', 'schemaVersion', 'exportedAt', 'includesSecrets', 'commitments', 'evidence', 'revisions', 'relations', 'taskExperiences', 'memorySkills', 'memoryRecords', 'entities', 'entityAliases', 'memoryEntities', 'conflictCases', 'worldExperiments', 'summary'].includes(key), 'export v2 unexpected top-level key: ' + key);
+      assert.ok(['format', 'formatVersion', 'schemaVersion', 'exportedAt', 'includesSecrets', 'commitments', 'evidence', 'revisions', 'relations', 'taskExperiences', 'memorySkills', 'memoryRecords', 'entities', 'entityAliases', 'memoryEntities', 'conflictCases', 'worldExperiments', 'memorySpaces', 'spaceMembers', 'memorySpaceAudit', 'mediaRefs', 'memoryWebhooks', 'summary'].includes(key), 'export v2 unexpected top-level key: ' + key);
     }
     assert.equal(Object.hasOwn(exported, 'taskStates'), false);
     assert.equal(Object.hasOwn(exported, 'memoryUnitViews'), false);

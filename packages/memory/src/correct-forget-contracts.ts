@@ -181,7 +181,8 @@ export const MEMORY_EXPORT_V2_WHITELIST = Object.freeze([
   'format', 'formatVersion', 'schemaVersion', 'exportedAt', 'includesSecrets',
   'commitments', 'evidence', 'revisions', 'relations', 'taskExperiences',
   'memorySkills', 'memoryRecords', 'entities', 'entityAliases', 'memoryEntities',
-  'conflictCases', 'worldExperiments', 'summary',
+  'conflictCases', 'worldExperiments',
+  'memorySpaces', 'spaceMembers', 'memorySpaceAudit', 'mediaRefs', 'memoryWebhooks', 'summary',
 ] as const);
 
 export const MEMORY_EXPORT_V2_DERIVED_EXCLUSIONS = Object.freeze([

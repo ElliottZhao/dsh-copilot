@@ -1848,38 +1848,86 @@
       "capability": "CAP-15",
       "priority": "P1",
       "title": "团队共享 ACL",
-      "implemented": false,
-      "evidence": [],
+      "implemented": true,
+      "evidence": [
+        "packages/memory/test/team-acl.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ],
       "acs": [
         {
           "id": "AC-CAP-15-N1",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "normal: owner creates MemorySpace and grants user/agent/role members; members read with actor/space attribution and search intersects active membership",
+          "tests": [
+            {
+              "file": "team-acl.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-15 AC-CAP-15-N1"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-15-N2",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "permission: non-owner share/revoke, reader write, non-member read/search, cross-space search and leak through ordinary scope reads are rejected",
+          "tests": [
+            {
+              "file": "team-acl.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-15 AC-CAP-15-N2"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-15-N3",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "failure/revocation: unknown principals are rejected, revocation takes effect immediately and regrant is audited",
+          "tests": [
+            {
+              "file": "team-acl.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-15 AC-CAP-15-N3"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-15-N4",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "delete/retention: space record deletion cascades with content-free audit, retention expires content but keeps membership/audit history",
+          "tests": [
+            {
+              "file": "team-acl.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-15 AC-CAP-15-N4"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-15-N5",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "version/export: cross-space copy creates a new logical record with originRef; records/spaces/members/audit round-trip export/import (v10 stays 10)",
+          "tests": [
+            {
+              "file": "team-acl.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-15 AC-CAP-15-N5"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/team-acl.test.mjs"
+          ]
         }
       ]
     },
@@ -1887,38 +1935,86 @@
       "capability": "CAP-16",
       "priority": "P1",
       "title": "多模态 MediaRef",
-      "implemented": false,
-      "evidence": [],
+      "implemented": true,
+      "evidence": [
+        "packages/memory/test/media-ref.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ],
       "acs": [
         {
           "id": "AC-CAP-16-N1",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "normal: MediaRef is evidence metadata linked through Memory Envelope blocks and shared across evidence/envelope/record/media search",
+          "tests": [
+            {
+              "file": "media-ref.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-16 AC-CAP-16-N1"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-16-N2",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "permission: MediaRef inherits source evidence scope; team members only gain access through a shared record and lose it on revocation",
+          "tests": [
+            {
+              "file": "media-ref.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-16 AC-CAP-16-N2"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-16-N3",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "failure: invalid kind/hash/mime/language/timeRange/data-URI/unknown binary-bearing fields are rejected fail-closed",
+          "tests": [
+            {
+              "file": "media-ref.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-16 AC-CAP-16-N3"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-16-N4",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "delete: forgetting a record or its envelope clears only MediaRef rows/indexes; the original media file and bytes remain untouched",
+          "tests": [
+            {
+              "file": "media-ref.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-16 AC-CAP-16-N4"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-16-N5",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "version/export: large binary stays out of SQLite; OCR/ASR derived text preserves language and proper nouns; MediaRef metadata round-trips export/import",
+          "tests": [
+            {
+              "file": "media-ref.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-16 AC-CAP-16-N5"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/media-ref.test.mjs"
+          ]
         }
       ]
     },
@@ -1926,38 +2022,86 @@
       "capability": "CAP-17",
       "priority": "P1",
       "title": "可携带/运维",
-      "implemented": false,
-      "evidence": [],
+      "implemented": true,
+      "evidence": [
+        "packages/memory/test/ops-portability.test.mjs",
+        "docs/implementation/ticket-53-p1-team-media-ops.md"
+      ],
       "acs": [
         {
           "id": "AC-CAP-17-N1",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "normal: pages Markdown export is derived, cited, versioned and caller-scoped",
+          "tests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-17 AC-CAP-17-N1"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-17-N2",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "permission/content: content-free metrics, webhook payload whitelist and read-only caller-scoped Viewer never leak claims/excerpts/pages",
+          "tests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-17 AC-CAP-17-N2"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-17-N3",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "failure/degrade: webhook delivery without a sink or with a throwing/non-2xx sink is reported explicitly and stays queued/failed, never delivered",
+          "tests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-17 AC-CAP-17-N3"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-17-N4",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "stale/retention/metrics: inference unknown usage stays null, failures counted, retention keeps metrics content-free",
+          "tests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-17 AC-CAP-17-N4"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ]
         },
         {
           "id": "AC-CAP-17-N5",
-          "scope": "P1 not implemented; T16 has not started",
-          "tests": [],
-          "evidence": []
+          "scope": "version/export/CLI: metrics/viewer/pages/webhooks work as a CLI subprocess and webhook subscriptions round-trip export/import",
+          "tests": [
+            {
+              "file": "ops-portability.test.mjs",
+              "nameIncludes": [
+                "T16/CAP-17 AC-CAP-17-N5"
+              ]
+            }
+          ],
+          "evidence": [
+            "packages/memory/test/ops-portability.test.mjs"
+          ]
         }
       ]
     }

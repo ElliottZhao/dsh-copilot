@@ -73,6 +73,8 @@
 
 最终矩阵见 [ticket-52-capability-matrix.json](ticket-52-capability-matrix.json)：P0 CAP-01..14 的 AC 均有实际测试运行映射（386/386 memory 测试通过）；P1 未验证，故整体 `overallClaim='none'`、`parityClaim='none'`。
 
+> **T16 完成后的更新（ticket #53）**：CAP-15/16/17 已实现，并映射到 `team-acl.test.mjs` / `media-ref.test.mjs` / `ops-portability.test.mjs` 的真实测试；全量 memory 403/403 通过，矩阵已用 `eval/collect-test-results.mjs` 的真实 TAP 结果重生成（17/17 CAP、87/87 AC verified；`overallClaim='verified'`、`parityClaim='parity'`）。该 `parityClaim` 只是矩阵对「全部 CAP 合同 AC 均有通过证据」的字段计算，不代表实证上持平前沿或 growth gate 通过：本票 growth gate 仍为 No-Go（`growthClaim=none`）；真实 OCR/ASR、真实 webhook HTTP 投递、多租户、独立 Web Viewer UI 等仍未实现/未核实。详见 [ticket-53-p1-team-media-ops.md](ticket-53-p1-team-media-ops.md)。
+
 ## 验证（本地）
 
 - `pnpm --filter dsh-copilot-memory typecheck`：通过。
@@ -88,4 +90,4 @@
 - R0 阈值/窗口（autonomy 的 tauLow/tauHigh/reliabilityThreshold/窗口 100/连续 2 窗/harm 0.05 等）是冻结结构默认，需要后续真实评测确认；本票不调参。
 - `source` 维度：T06 固定读 `'promotion'`、T12 固定读 `'prediction'`，缺省回退 `'*'`；其他后台来源可显式用 `reportAutonomyState({source})` 独立写桶，但尚未让每个后台子系统自动按自身 source 上报。
 - 审计复用 `policy_decisions`（`logicalId=null`），没有独立 autonomy 审计表；`listAutonomyBudgetAudit` 的 source 过滤按 triggerRef 的 JSON 前缀匹配。
-- P1 CAP-15/16/17 未实现（T16 尚未启动），矩阵中未验证。
+- P1 CAP-15/16/17 在 T15 交付时未实现；T16（ticket #53）已完成并通过验收，见 [ticket-53-p1-team-media-ops.md](ticket-53-p1-team-media-ops.md)。

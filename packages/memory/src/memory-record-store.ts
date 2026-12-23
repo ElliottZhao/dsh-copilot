@@ -56,6 +56,8 @@ export interface MemoryRecordVersionRow {
   readonly content_hash: string;
   readonly redaction_state: string;
   readonly created_at: string;
+  readonly space_id?: string | null;
+  readonly origin_ref?: string | null;
 }
 
 export interface TaskStateRow {
@@ -215,6 +217,8 @@ export function recordRowToContextRecord(row: MemoryRecordVersionRow, nowIso: st
     contentHash: row.content_hash,
     redactionState: row.redaction_state === 'redacted' ? 'redacted' : row.redaction_state === 'expired' ? 'expired' : 'none',
     recallEligible: governance === 'active' && validity === 'current' && (evidenceTier === 'provisional' || evidenceTier === 'established'),
+    ...(typeof row.space_id === 'string' && row.space_id.length > 0 ? { spaceId: row.space_id } : {}),
+    ...(typeof row.origin_ref === 'string' && row.origin_ref.length > 0 ? { originRef: row.origin_ref } : {}),
   };
   return record;
 }
@@ -341,8 +345,8 @@ export function insertImportedMemoryRecords(db: SqliteDatabase, records: readonl
     grouped.set(record.logicalId, list);
   }
   let inserted = 0;
-  const versionColumns = Array(33).fill('?').join(', ');
-  const insertVersion = db.prepare('INSERT INTO memory_record_versions(version_id, logical_id, version, scope_type, scope_id, record_kind, memory_type, claim, context_json, applicability_json, evidence_refs_json, verification_refs_json, outcome_refs_json, confidence_interval_json, provenance_json, episode_ref, goal_spec_ref, authority_class, epistemic_status, pinned, normative_priority, evidence_tier, governance, validity, sensitivity, language, retention_policy, retention_status, expires_at, source_evidence_expires_at, content_hash, redaction_state, created_at) VALUES (' + versionColumns + ')');
+  const versionColumns = Array(35).fill('?').join(', ');
+  const insertVersion = db.prepare('INSERT INTO memory_record_versions(version_id, logical_id, version, scope_type, scope_id, record_kind, memory_type, claim, context_json, applicability_json, evidence_refs_json, verification_refs_json, outcome_refs_json, confidence_interval_json, provenance_json, episode_ref, goal_spec_ref, authority_class, epistemic_status, pinned, normative_priority, evidence_tier, governance, validity, sensitivity, language, retention_policy, retention_status, expires_at, source_evidence_expires_at, content_hash, redaction_state, created_at, space_id, origin_ref) VALUES (' + versionColumns + ')');
   const insertHeader = db.prepare('INSERT INTO memory_records(logical_id, scope_type, scope_id, latest_version_id, version_count, sensitivity, retention_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   for (const [logicalId, versions] of grouped) {
     const sorted = [...versions].sort((left, right) => left.version - right.version);
@@ -361,6 +365,7 @@ export function insertImportedMemoryRecords(db: SqliteDatabase, records: readonl
         record.epistemicStatus, record.pinned ? 1 : 0, record.normativePriority, record.evidenceTier, record.governance,
         record.validity, record.sensitivity, record.language, record.retentionPolicy, record.retentionStatus, record.expiresAt,
         record.sourceEvidenceExpiresAt, record.contentHash, record.redactionState ?? 'none', record.provenance.createdAt,
+        record.spaceId ?? null, record.originRef ?? null,
       );
       inserted += 1;
     }

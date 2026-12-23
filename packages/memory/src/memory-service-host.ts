@@ -27,4 +27,7 @@ export interface MemoryServiceHost {
   getRetrievalStatus(): MemoryRetrievalStatus;
   /** Optional durable scope pause hook used by evaluation, retrieval and prediction collaborators. */
   isMemoryControlPaused?(kind: MemoryControlPauseKind, scope?: unknown): boolean;
+  /** T16 P1 operations seam: optional content-free webhook sink and event enqueue hook. */
+  memoryWebhookSink?: import('./ops-contracts.ts').MemoryWebhookSink | undefined;
+  emitMemoryWebhookEvent?(type: string, data: Readonly<Record<string, unknown>>): number;
 }

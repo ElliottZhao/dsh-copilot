@@ -21,6 +21,9 @@ import { WORLD_MODEL_SCHEMA_V10_SQL } from './world-model-schema.ts';
 import { COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
 import { DEFAULT_CONTENT_COMPLIANCE_POLICY, prepareCompliantWrite, type ComplianceViolation, type ContentCompliancePolicy } from './compliance.ts';
 import { VIEWS_CONTROL_SCHEMA_V10_SQL } from './views-control-schema.ts';
+import { TEAM_ACL_SCHEMA_V10_SQL } from './team-acl-schema.ts';
+import { MEDIA_REF_SCHEMA_V10_SQL } from './media-ref-schema.ts';
+import { OPS_SCHEMA_V10_SQL } from './ops-schema.ts';
 import { registerEvaluationDatabase } from './evaluation-db-access.ts';
 
 export const CURRENT_SCHEMA_VERSION = 10;
@@ -53,7 +56,7 @@ interface Migration {
 }
 
 /** The single v9->v10 schema body; also used by the atomic post-migration completeness gate. */
-const V10_SCHEMA_SQL = EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL + '\n' + VIEWS_CONTROL_SCHEMA_V10_SQL;
+const V10_SCHEMA_SQL = EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL + '\n' + VIEWS_CONTROL_SCHEMA_V10_SQL + '\n' + TEAM_ACL_SCHEMA_V10_SQL + '\n' + MEDIA_REF_SCHEMA_V10_SQL + '\n' + OPS_SCHEMA_V10_SQL;
 
 /** Idempotently add every T17 compliance column (the same table may already exist on a retried/partial ledger). */
 function applyComplianceColumns(rawDb: SqliteDatabase): void {
@@ -68,6 +71,14 @@ function applyComplianceColumns(rawDb: SqliteDatabase): void {
     rawDb.exec('ALTER TABLE ' + entry.table + ' ADD COLUMN ' + entry.column + ' ' + entry.definition);
     columns.add(entry.column);
   }
+}
+
+/** Idempotently add the T16 team-space metadata columns to existing v10 record versions. */
+function applyTeamAclColumns(rawDb: SqliteDatabase): void {
+  const columns = new Set((rawDb.prepare('PRAGMA table_info(memory_record_versions)').all() as unknown as { name: string }[]).map((row) => row.name));
+  if (!columns.has('space_id')) rawDb.exec('ALTER TABLE memory_record_versions ADD COLUMN space_id TEXT');
+  if (!columns.has('origin_ref')) rawDb.exec('ALTER TABLE memory_record_versions ADD COLUMN origin_ref TEXT');
+  rawDb.exec('CREATE INDEX IF NOT EXISTS idx_memory_record_versions_space ON memory_record_versions(space_id)');
 }
 
 const MIGRATIONS: readonly Migration[] = [
@@ -844,6 +855,7 @@ export class MemoryLedger {
           if (migration.version === 10) {
             rawDb.exec(V10_SCHEMA_SQL);
             applyComplianceColumns(rawDb);
+            applyTeamAclColumns(rawDb);
           } else {
             rawDb.exec(migration.sql);
           }

@@ -288,7 +288,7 @@ import {
   getAutonomyState, getPolicyState, listLegacyPolicyAudits, listPolicyDecisions, listPolicyEvidence,
   migrateLegacyPolicyState, recordVerificationEvidence, reportAutonomyState,
 } from './promotion-policy-service.ts';
-import { installAutonomyBudgetMethods } from './autonomy-budget-service.ts';
+import { installAutonomyBudgetMethods } from './autonomy-budget-service.ts'; import { installTeamMediaOpsMethods } from './team-media-ops-methods.ts';
 import {
   clarificationGateAllowsIrreversibleAction, closeClarificationGate, expireClarificationGates, getClarificationGate,
   getZeroQuestionPolicy, listClarificationGates, requestClarificationGate, respondClarificationGate,
@@ -1960,7 +1960,7 @@ export class MemoryService {
     return this.clock;
   }
 }
-installAutonomyBudgetMethods(MemoryService);
+installAutonomyBudgetMethods(MemoryService); installTeamMediaOpsMethods(MemoryService);
 
 // The Typert Gateway reads these versioned markers from the service prototype in source mode.
 const remote = (method: string) => Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' }) });

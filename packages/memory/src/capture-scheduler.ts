@@ -271,7 +271,7 @@ export function createCaptureScheduler(deps: CaptureSchedulerDeps): CaptureSched
         return {
           kind: draft.kind,
           content: draft.content,
-          scopeType: draft.scopeType,
+          scopeType: draft.scopeType as 'user' | 'project' | 'session' | 'task',
           seq: draft.seq,
           messageId: draft.messageId,
           eventTime: draft.eventTime,
