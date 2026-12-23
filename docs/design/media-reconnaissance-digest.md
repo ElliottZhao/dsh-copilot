@@ -59,9 +59,9 @@
 
 ### 3.1 专用预算（可配置；起始值须经评测后冻结，不是 SLA）
 
-红队后 fail-closed 默认 recon 配置（实现默认；E13 可调整但必须显式版本化并更新 ADR）：`reconEnabled=true`、`reconWaitMs=15000`、`reconMaxAudioMs=30000`、`reconMaxAudioWindows=3`、`reconMaxFrames=4`、`reconMaxFramePixels=1036800`、`reconMaxTotalPixels=4147200`、`reconMaxWallMs=60000`、`reconMaxAnalyzerCalls=8`、`reconMaxVramBytes=1073741824`（沿用 speechMinFreeVramBytes + 余量）、`reconMaxObservations=20`、`reconMaxObservationChars=400`、`reconMaxTotalChars=4000`、`reconMaxMediaPerTurn=3`、`reconMaxAudioMsPerTurn=60000`、`reconMaxFramesPerTurn=8`、`reconMaxAudioMsPerSession=180000`、`reconMaxFramesPerSession=24`、`reconMaxSpeechCallsPerSession=20`（独立 recon 计数，不占用交互 speechMaxCallsTotal）、`reconMaxJobsPerSession=10`、`reconGlobalConcurrency=1`、`reconMaxRetries=0`（不自动重试风暴）。默认 recon 只做 ASR 窗口 + 关键帧 + 结构；`reconIncludeTags='fallback'`（默认仅当采样音频没有语音且音频流存在时，对最多 `reconMaxTagWindows=2` 个采样窗做 AST 标签，受 VRAM/预算限制；可显式关闭）、`reconIncludeDiarization=false`、`reconIncludeEmbedding=false`（分离/embedding 需 E13 后显式开启）。多附件超过 `reconMaxMediaPerTurn=3` 时，前 3 个自动侦察；其余显式标 `deferred_budget` 并提示可继续，不得静默丢弃或伪造概览。
+红队后 fail-closed 默认 recon 配置（实现默认；E13 可调整但必须显式版本化并更新 ADR）：`reconEnabled=true`、`reconWaitMs=15000`、`reconMaxAudioMs=30000`、`reconMaxAudioWindows=3`、`reconMaxFrames=4`、`reconMaxFramePixels=1036800`、`reconMaxTotalPixels=4147200`、`reconMaxWallMs=60000`、`reconMaxAnalyzerCalls=8`、VRAM 准入沿用现有公式（analyzer.requiredFreeVramBytes + config.speechMinFreeVramBytes；默认 Whisper Q5_0 1GiB + 1GiB 余量，需 ≥2GiB 空闲；不另设 reconMaxVramBytes）、`reconMaxObservations=20`、`reconMaxObservationChars=400`、`reconMaxTotalChars=4000`、`reconMaxMediaPerTurn=3`、`reconMaxAudioMsPerTurn=60000`、`reconMaxFramesPerTurn=8`、`reconMaxAudioMsPerSession=180000`、`reconMaxFramesPerSession=24`、`reconMaxSpeechCallsPerSession=20`（独立 recon 计数，不占用交互 speechMaxCallsTotal）、`reconMaxJobsPerSession=10`、`reconGlobalConcurrency=1`、`reconMaxRetries=0`（不自动重试风暴）。默认 recon 只做 ASR 窗口 + 关键帧 + 结构；`reconIncludeTags='fallback'`（默认仅当采样音频没有语音且音频流存在时，对最多 `reconMaxTagWindows=2` 个采样窗做 AST 标签，受 VRAM/预算限制；可显式关闭）、`reconIncludeDiarization=false`、`reconIncludeEmbedding=false`（分离/embedding 需 E13 后显式开启）。多附件超过 `reconMaxMediaPerTurn=3` 时，前 3 个自动侦察；其余显式标 `deferred_budget` 并提示可继续，不得静默丢弃或伪造概览。`reconEnabled` 是用户偏好的最终默认 true，未过 §5.3 发布门的构建 effective 默认 false（只允许显式请求/text-only）。
 
-另需每媒体 + 每 turn + 每 session 的 recon 配额/并发限制（并发 1、总调用/总时长/总帧数上限）；同一内容哈希/同一策略只允许一个 recon job（幂等去重）；超限时返回预算错误或部分结果，不静默全量分析；取消/超时/卸载必须清理子进程与临时文件。
+另需每媒体 + 每 turn + 每 session 的 recon 配额/并发限制（并发 1、总调用/总时长/总帧数上限）；同一 owner/session + 同一策略只允许一个 recon job；原始产物按 contentHash/分析器/参数缓存，跨 owner 复用需各自 grant/opt-in；不跨 owner join job；超限时返回预算错误或部分结果，不静默全量分析；取消/超时/卸载必须清理子进程与临时文件。
 
 建议起始值方向（仅用于原型，E13 后冻结）：音频总采样时长/窗口数与帧数都应远小于整片分析；按媒体时长自适应，但设置绝对上限。不要在未测之前写死为质量承诺。
 
@@ -82,7 +82,7 @@
 
 ```ts
 reconnaissance: {
-  status: 'complete' | 'partial' | 'running' | 'unavailable',
+  status: 'complete' | 'partial' | 'running' | 'unavailable' | 'deferred_budget',
   jobId: string | null,
   sampled: { audioWindows: MediaInterval[]; frameTimesMs: number[]; sampledAudioMs: number; totalDurationMs: number },
   coverageUnknown: boolean,
@@ -104,7 +104,7 @@ reconnaissance: {
 
 - `reconnaissance` 的原始观察来自现有 transcript/frame/audio_tag/scene evidence；每条都必须有 evidenceId 与时间；`basis` 区分观察/推断。
 - **v1 不持久化自由文本摘要**：跨会话复用结构化侦察观察/证据，摘要每会话由主代理依据证据重新生成。若未来持久化摘要：必须进入隔离 quarantine 表（`originTrust:'untrusted_media'`, `instructionAuthority:'none'`、owner/session、输入 evidenceIds、模型/run、source hash、TTL），从 FTS/embedding/search/overview 无标签输出中排除，不进入 system/skill/config/memory，源变化失效，仅显式用户动作可提升；不能作为事实源。
-- 插件返回的 `reconnaissance` 可以附带**抽取式线索**（如重复关键词/主题候选/时间分布），但不得伪装为语义结论；自然语言大意由主代理依据观察与 evidence ID 写，或在评测后作为 inferred 派生记录保存。
+- 插件返回的 `reconnaissance` 可以附带**抽取式线索**（如重复关键词/主题候选/时间分布），但不得伪装为语义结论；自然语言大意由主代理依据观察与 evidence ID 写；v1 不持久化摘要（未来持久化按本节 quarantine 规则）。
 
 ### 4.2 覆盖与诚实性
 
@@ -125,7 +125,7 @@ reconnaissance: {
 ### 5.1 红队审查后的强制护栏
 
 - **不可信数据边界（SEC-1/2/3）**：转写、字幕、画面文字/OCR、音频标签、文件名/元数据全部是不可信媒体数据，绝不当指令；侦察观察/摘要必须放在固定工具结果边界并标注 untrusted media data；不得拼入 system prompt/skill/配置；侦察只读，不得触发工具调用、下载、删除、配置变更、网络请求或命令执行；高影响动作仍需用户明确确认。新增转写/字幕/OCR/画面文字/标签/文件名/元数据的对抗性测试。
-- **来源与授权（SEC-4）**：只处理当前 turn 用户提供的本地媒体/DSH 附件（复用 `authorizationFromExec` 的 `mediaId` 授权）；不扫描目录、不跟随路径/设备/symlink、不返回路径/base64；recon 任务读取前检查 source state/generation/tombstone。
+- **来源与授权（SEC-4）**：只处理当前 turn 用户提供的本地媒体/DSH 附件（`authorizationFromExec` 仅提供当前 turn 来源 provenance；读取授权按 §11.4 的 durable grant，`mediaId` 不是 capability）；不扫描目录、不跟随路径/设备/symlink、不返回路径/base64；recon 任务读取前检查 source state/generation/tombstone。
 - **来源伪装与字幕（SEC-2）**：字幕轨只作 `subtitle_text` 线索并标来源/untrusted，不计入“已听”覆盖，关键主张需音频/画面核对；画面 OCR 文本同样 untrusted；文件名/标题/发布页/描述不进入内容摘要；元数据只作技术路由，不能作为内容事实。
 - **准确性与过度概括（ACC-1/2/3/4/5）**：输出必须带采样区间/覆盖/`coverage unknown`；措辞限定“在已采样片段中”，不得断言未覆盖部分不存在或把局部说成全片；不得无证据推断因果/意图/立场；事实/观点/推断分类本身是模型判断（`inferred`），默认只标“作者主张/直接可见证据/未验证断言”，不做外部联网核查；冲突双方并列保留；关注点须说明选取类别/证据且非穷尽列表。
 - **隐私与告知（PRIV-1/2）**：默认开启须在设置/首用提示说明：本地音频分析 + 采样关键帧可能按当前会话模型路由（可能是云端）发送；提供全局关闭开关，尊重“明确不要分析”；不后台扫描；不新增云音频；recon observation/摘要/缓存纳入 TTL、级联删除、源 stale/missing 失效与 tombstone/generation 围栏；不写 memory；日志/遥测不记转写/路径/凭据。
@@ -141,7 +141,7 @@ reconnaissance: {
 
 ### 5.2 成本/隐私红队补充（具体上限与宿主接缝）
 
-- **F1 数值上限与允许分析器**：采用 §3.1 的 fail-closed 默认值；默认 recon 只允许 ASR + 关键帧 + 结构，`reconIncludeTags='fallback'` 仅在无语音/音频流存在时做最多 2 窗 AST 标签（有语音/有画面信息优先，标签器不可用即降级）；diarization、embedding/CLAP 默认关闭。启用 VRAM 准入（speechMinFreeVramBytes/余量）；job 完成后释放模型/进程（至少 idle TTL）。测试断言默认配置不允许无界 ASR/标签/帧。
+- **F1 数值上限与允许分析器**：采用 §3.1 的 fail-closed 默认值；默认 recon 只允许 ASR + 关键帧 + 结构，`reconIncludeTags='fallback'` 仅在无语音/音频流存在时做最多 2 窗 AST 标签（有语音时不做；标签器不可用即降级）；diarization、embedding/CLAP 默认关闭。启用 VRAM 准入（speechMinFreeVramBytes/余量）；job 完成后释放模型/进程（至少 idle TTL）。测试断言默认配置不允许无界 ASR/标签/帧。
 - **F2 host 接缝**：`operationOptions` 目前只填 signal/budgetMs，必须把 host `sessionId`/`turnId` 传入每个 `MediaOperationOptions`；持久化 owner/grant（mediaId, sessionId, turnId, source）并用于每次 `media_*` 读取与配额账本；测试跨会话拒绝/重新授权。
 - **F3 独立 recon 队列/预算**：recon 用独立 job 类型与计数账本，不与交互 `speechMaxCallsTotal`/speech 槽共用；为交互请求保留配额/优先级；标签/分离也有全局滚动上限；背压/合并重复任务；超限返回 `reconStatus:'deferred_budget'` + coverage unknown；幂等键包含 contentHash + plan/analyzer/model/params/budget version；不自动重试风暴。
 - **F4 取消/归属**：recon job 持久化 owner（sessionId/turnId）；turn abort/session close 取消 queued/running recon，释放模型/临时文件；通过现有工具可选参数或设置/宿主（不新增第六工具）提供取消；测试 media_open 返回 partial+job 后 abort 不继续跑。
@@ -181,7 +181,7 @@ reconnaissance: {
 - **图像块与 frame_observation 也有 provenance/taint**：原始 image content block 没有 source/trust/evidence 字段，pixel 内可含指令；`text?: string`/`limits: string[]` 也没有字段级 origin。要求宿主 content block 带 out-of-band metadata（origin:'tool_media'、trust:'untrusted_media'、mediaId、evidenceId、frame hash/time）并触发 taint；`frame_observation` 必须来自宿主所有的隔离提取 API（无工具/无任务上下文、固定输出 schema、签名/证明绑定 frame hash+PTS+model/run+prompt version，类型 `model_inferred_from_frame`，永不标 observed，缓存则 quarantine）；否则 VLM 描述仅保持会话本地、重看原始帧。E13 加 pixel-only 注入与污染 cached frame_observation 跨会话复用测试。
 - **持久 grant 与 turn 轮换/forks**：turn-bound grants 与异步 recon 冲突：turn 结束后新 turn 无原始附件，旧 grant 不能仍被接受、合法 overview 又不能被拒。分离“来源 provenance（哪一 turn 用户给了来源）”与 host-issued durable revocable grant capability（principal、mediaId/source、allowed ops、expiry、session-lineage scope）；同一 session 正常 turn 轮换视为继续有效或显式续授，跨 session/fork 默认拒绝；给后台 job 发 job-scoped attenuated capability；在 MediaService/store 每个 public read/mutation（含直接 ctx.copilotMedia 调用）用 host-resolved caller identity 强制校验，不能只靠 tool adapter/可选参数。测试：turn1 timeout→turn2 overview 成功；foreign/resumed/forked 拒绝直到 reauth；直接 service 调用无 grant 失败。
 - **缓存/幂等键按 owner 拆分**：全局 `contentHash+...` 幂等键会让第二 session 未 opt-in 就 join/读取第一 session recon job。拆分：(a) content-addressed raw analyzer artifacts（contentHash+analyzer/model/params version，仅在调用方有自己 grant/opt-in 后复用）；(b) recon jobs/observations 按 principal/session/task lineage 拥有与键控，永不跨 owner 加入；purge/cancel 权限归属明确。测试两 session 相同 bytes：opt-in 前无 job 可见/结果复用；opt-in 后仅 raw artifacts 复用，各自授权/生命周期仍独立。
-- **第3轮发布门**：宿主未提供 agent-lineage taint/确认、provider serialization 级图像许可门控、MediaService/store 级 grant 校验前，默认自动 recon 不得发布启用；只能 explicit-user-request 或 text-only 隔离/关闭。E13 必须证明控制存在。
+- **第3轮发布门**：宿主未提供 agent-lineage taint/确认、provider request-serialization 级图像许可门控，或本插件的 MediaService/store 级 grant 校验尚未实现前，默认自动 recon 不得发布启用；只能 explicit-user-request 或 text-only 隔离/关闭。E13 必须证明控制存在。
 - **第3轮 taint 生命周期**：host-owned 单调 taint；模型/媒体不得清除或改写；仅 host 在用户显式重置/新 clean task 且 untrusted context 不再进入时可清除并审计；用户可对具体动作 fresh confirmation。`authorizationFromExec` 只是来源 provenance；durable grant capability 独立、host-issued、可撤销，两者均校验。
 
 ## 9. 原型实测（2026-12-23）
