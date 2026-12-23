@@ -1,0 +1,114 @@
+name: ci
+
+on:
+  push:
+    branches: ['integration/spec-67-rust-core', 'main', 't79-final-acceptance']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: '2'
+  RUST_MIN_STACK: '33554432'
+
+jobs:
+  verify-windows:
+    name: verify (windows-latest, Node 26, full suite)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg sidecars
+        run: choco install ffmpeg -y --no-progress
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:cargo
+      - run: pnpm build
+      - name: Real addon smoke (Node)
+        run: node packages/memory/scripts/smoke-native.mjs
+      - name: Real Rust worker status/ping smoke (Node)
+        run: node packages/media/scripts/smoke-media-worker.mjs
+      - name: Verify publishable tarballs contain native/worker payloads
+        run: pnpm verify:package
+      - name: Performance baseline (informational)
+        run: pnpm bench:acceptance -- --out docs/acceptance/ci-perf-${{ runner.os }}-node26.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-baseline-${{ runner.os }}-node26
+          path: docs/acceptance/ci-perf-${{ runner.os }}-node26.json
+
+  cross-platform-build:
+    name: build + load smoke (${{ matrix.os }}, Node 24)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Real addon smoke
+        run: node packages/memory/scripts/smoke-native.mjs
+      - name: Real Rust worker status/ping smoke
+        run: node packages/media/scripts/smoke-media-worker.mjs
+      - name: Verify publishable tarballs contain native/worker payloads
+        run: pnpm verify:package
+      - name: Focused Rust tests for the platform
+        run: pnpm test:cargo
+
+  node-matrix:
+    name: load smoke (ubuntu-latest, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.18.0', '24', '26']
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Real addon smoke
+        run: node packages/memory/scripts/smoke-native.mjs
+      - name: Real Rust worker status/ping smoke
+        run: node packages/media/scripts/smoke-media-worker.mjs
+      - name: Verify publishable tarballs contain native/worker payloads
+        run: pnpm verify:package
