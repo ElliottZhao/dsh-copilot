@@ -464,3 +464,18 @@ test('per-request deadlineGraceMs overrides the supervisor default and pull wait
     assert.ok(Date.now() - pullStarted < 1000, 'a silent worker cannot hang an artifact pull');
   } finally { await worker.close(); }
 });
+
+test('terminal worker jobs and cached artifacts stay bounded across a long session', async () => {
+  const worker = realWorker();
+  try {
+    for (let index = 0; index < 80; index += 1) {
+      await worker.request('stream', { events: 0, artifactBytes: 256, artifactSeed: index }, { jobId: 'job-cache-' + index });
+    }
+    const status = await worker.request('status');
+    assert.equal(status.activeJobs, 0);
+    assert.ok(status.retainedJobs <= 64, 'terminal job records are bounded: ' + status.retainedJobs);
+    assert.ok(status.cachedArtifacts <= 128, 'cached artifacts are bounded: ' + status.cachedArtifacts);
+    assert.ok(status.cachedArtifactBytes <= 64 * 1024 * 1024);
+    assert.equal(status.retainedRequests, 0, 'finished requests are removed once they are terminal');
+  } finally { await worker.close(); }
+});

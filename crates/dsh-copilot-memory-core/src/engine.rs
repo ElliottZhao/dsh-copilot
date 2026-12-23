@@ -404,7 +404,7 @@ impl Core {
         retrieval::initialize_derived(&conn)
             .map_err(|_| error::migration_failed("memory retrieval index initialization failed"))?;
         let sqlite_vec_version = match sqlite_vec_path.as_deref() {
-            Some(path) => vector::load_extension_into(&conn, path, vector::PINNED_SQLITE_VEC_VERSION).ok(),
+            Some(path) => Some(vector::load_extension_into(&conn, path, vector::PINNED_SQLITE_VEC_VERSION).map_err(|reason| error::ledger_unavailable(&format!("sqlite-vec extension is unavailable: {reason}")))?),
             None => None,
         };
         crate::store::ensure_aux_schema(&conn)?;
@@ -440,8 +440,8 @@ impl Core {
                     )
                 })?;
             if let Some(path) = sqlite_vec_path.as_deref() {
-                let _ =
-                    vector::load_extension_into(&reader, path, vector::PINNED_SQLITE_VEC_VERSION);
+                vector::load_extension_into(&reader, path, vector::PINNED_SQLITE_VEC_VERSION)
+                    .map_err(|reason| error::ledger_unavailable(&format!("sqlite-vec extension is unavailable on a reader connection: {reason}")))?;
             }
             reader_connections.push(reader);
         }
@@ -1576,7 +1576,12 @@ impl MemoryEngine {
             }
             _ => {
                 let reply = self.submit_write(WriteCommand::Maintain { request, ctx, runtime }, control).await?;
-                let value = match reply { WriteReply::Maintain(value) => value, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
+                let mut value = match reply { WriteReply::Maintain(value) => value, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
+                if matches!(action, MemoryMaintainAction::Status) {
+                    if let (Some(status), None) = (value.status.as_mut(), self.core.sqlite_vec_version.as_ref()) {
+                        status.degraded.push("sqlite-vec-unavailable".to_string());
+                    }
+                }
                 drop(registration); drop(guard); Ok(value)
             }
         }

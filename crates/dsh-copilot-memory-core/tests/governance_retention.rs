@@ -279,7 +279,8 @@ async fn maintain_rebuilds_and_verifies_index_compacts_storage_and_reports_statu
     assert!(status.open);
     assert_eq!(status.schema_version, 10);
     assert_eq!(status.record_count, 1);
-    assert!(status.degraded.is_empty());
+    // The test core opens without a sqlite-vec extension: that capacity is now reported, never silent.
+    assert_eq!(status.degraded, vec!["sqlite-vec-unavailable".to_string()]);
     let non_compact = reader.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::Storage, compact: Some(false) }, ctx("m7"), runtime(t0, &[])).await.unwrap().maintenance.unwrap();
     assert!(!non_compact.compacted);
     reader.close().await.unwrap();

@@ -52,10 +52,23 @@ pub trait Fetcher: Send + Sync {
 /// Real HTTPS fetch through reqwest blocking. Redirects are allowed only for the pinned URL.
 pub struct HttpFetcher;
 
+/// A redirect may only stay on HTTPS and on the exact pinned host from the manifest URL.
+fn is_allowed_redirect(pinned_host: &str, next: &reqwest::Url) -> bool {
+    next.scheme() == "https" && next.host_str() == Some(pinned_host)
+}
+
 impl Fetcher for HttpFetcher {
     fn fetch(&self, url: &str, dest: &Path, expected_size: u64, is_cancelled: &dyn Fn() -> bool) -> Result<u64, MediaError> {
+        let pinned = reqwest::Url::parse(url).map_err(|_| MediaError::new(DomainErrorCode::MediaDownloadFailed, "pinned model download URL is invalid"))?;
+        let pinned_host = match (pinned.scheme(), pinned.host_str()) {
+            ("https", Some(host)) if !host.is_empty() => host.to_string(),
+            _ => return Err(MediaError::new(DomainErrorCode::MediaDownloadFailed, "pinned model download URL must use https")),
+        };
         let client = reqwest::blocking::Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(10))
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 10 { return attempt.error("too many redirects"); }
+                if is_allowed_redirect(&pinned_host, attempt.url()) { attempt.follow() } else { attempt.error("redirect target is outside the pinned HTTPS host") }
+            }))
             .build()
             .map_err(|_| MediaError::new(DomainErrorCode::MediaDownloadFailed, "model download client could not start"))?;
         let mut response = client.get(url)
@@ -192,6 +205,26 @@ pub fn assert_owned_path(owned_root: &Path, candidate: &Path) -> Result<(), Medi
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirects_stay_on_the_pinned_https_host() {
+        let same = reqwest::Url::parse("https://downloads.example.invalid/models/part2.bin").unwrap();
+        let other_host = reqwest::Url::parse("https://evil.example.invalid/models/part2.bin").unwrap();
+        let plaintext = reqwest::Url::parse("http://downloads.example.invalid/models/part2.bin").unwrap();
+        let subdomain = reqwest::Url::parse("https://cdn.downloads.example.invalid/models/part2.bin").unwrap();
+        let credentials = reqwest::Url::parse("https://downloads.example.invalid@evil.example.invalid/part2.bin").unwrap();
+        assert!(is_allowed_redirect("downloads.example.invalid", &same));
+        assert!(!is_allowed_redirect("downloads.example.invalid", &other_host));
+        assert!(!is_allowed_redirect("downloads.example.invalid", &plaintext), "https may not downgrade to http");
+        assert!(!is_allowed_redirect("downloads.example.invalid", &subdomain));
+        assert!(!is_allowed_redirect("downloads.example.invalid", &credentials));
+        assert_eq!(other_host.host_str(), Some("evil.example.invalid"));
+    }
 }
 
 pub fn remove_owned_path(owned_root: &Path, candidate: &Path) -> Result<(), MediaError> {

@@ -50,6 +50,26 @@ async fn refuses_a_second_core_on_the_same_ledger_until_closed() {
     reopened.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unloadable_sqlite_vec_fails_open_and_missing_vectors_are_reported_degraded() {
+    use dsh_copilot_contracts::memory::{MemoryMaintainAction, MemoryMaintainRequest};
+    let dir = temp_dir("vec-load");
+    let bad = OpenOptions { sqlite_vec_path: Some("/definitely/missing/vec0.so".to_string()), ..Default::default() };
+    let error = match MemoryEngine::open(&dir.join("bad.sqlite"), bad).await {
+        Ok(engine) => { let _ = engine.close().await; panic!("an explicitly configured extension that cannot load must fail open"); }
+        Err(error) => error,
+    };
+    assert_eq!(error.code, DomainErrorCode::MemoryLedgerUnavailable);
+    assert!(!error.message.contains("missing/vec0"), "the extension path must not leak in the error");
+    // Without any configured extension the ledger still opens lexical-only, but the capacity is explicit.
+    let engine = MemoryEngine::open(&dir.join("lexical.sqlite"), OpenOptions::default()).await.unwrap();
+    let status = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::Status, compact: None }, ctx("vec-status"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap();
+    let status = status.status.expect("module status");
+    assert!(status.degraded.contains(&"sqlite-vec-unavailable".to_string()), "missing sqlite-vec must be an observable degradation");
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
 fn actor() -> Actor {
     Actor {
         principal: Principal { id: "owner".to_string(), kind: PrincipalKind::Owner },

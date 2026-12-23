@@ -1,7 +1,9 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dsh_copilot_contracts::error::DomainErrorCode;
@@ -122,13 +124,17 @@ fn run_sidecar(executable: &Path, args: &[std::ffi::OsString], ctx: &MediaCallCt
     let stdout = child.stdout.take().ok_or_else(|| MediaError::new(DomainErrorCode::MediaInternalError, "media sidecar pipes were unavailable"))?;
     let stderr = child.stderr.take().ok_or_else(|| MediaError::new(DomainErrorCode::MediaInternalError, "media sidecar pipes were unavailable"))?;
     let (tx, rx) = mpsc::channel::<(u8, Vec<u8>)>();
+    let overflow = Arc::new(AtomicBool::new(false));
     let tx_out = tx.clone();
-    let stdout_thread = std::thread::spawn(move || { let mut bytes = Vec::new(); let mut reader = stdout; let _ = reader.read_to_end(&mut bytes); let _ = tx_out.send((0, bytes)); });
-    let stderr_thread = std::thread::spawn(move || { let mut bytes = Vec::new(); let mut reader = stderr; let _ = reader.read_to_end(&mut bytes); let _ = tx.send((1, bytes)); });
+    let overflow_out = overflow.clone();
+    let stdout_thread = std::thread::spawn(move || { let bytes = read_bounded(stdout, max_output, &overflow_out); let _ = tx_out.send((0, bytes)); });
+    let overflow_err = overflow.clone();
+    let stderr_thread = std::thread::spawn(move || { let bytes = read_bounded(stderr, max_output, &overflow_err); let _ = tx.send((1, bytes)); });
     let started = Instant::now();
     let deadline = ctx.call.deadline.as_deref().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()).map(|value| value.with_timezone(&chrono::Utc));
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|_| MediaError::new(DomainErrorCode::MediaInternalError, "media sidecar status was unavailable"))? { break status; }
+        if overflow.load(Ordering::SeqCst) { let _ = child.kill(); let _ = child.wait(); return Err(MediaError::new(DomainErrorCode::MediaInternalError, "media sidecar output exceeded the safety limit")); }
         if ctx.call.is_cancelled() { let _ = child.kill(); let _ = child.wait(); return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
         if started.elapsed() >= timeout || deadline.as_ref().is_some_and(|deadline| &chrono::Utc::now() >= deadline) { let _ = child.kill(); let _ = child.wait(); return Err(MediaError::new(DomainErrorCode::MediaTimeout, "media sidecar exceeded its time budget")); }
         std::thread::sleep(Duration::from_millis(10));
@@ -137,9 +143,26 @@ fn run_sidecar(executable: &Path, args: &[std::ffi::OsString], ctx: &MediaCallCt
     let _ = stderr_thread.join();
     let mut stdout = Vec::new(); let mut stderr = Vec::new();
     while let Ok((channel, bytes)) = rx.try_recv() { if channel == 0 { stdout = bytes; } else { stderr = bytes; } }
-    if stdout.len() > max_output || stderr.len() > max_output { return Err(MediaError::new(DomainErrorCode::MediaInternalError, "media sidecar output exceeded the safety limit")); }
+    if overflow.load(Ordering::SeqCst) || stdout.len() > max_output || stderr.len() > max_output { return Err(MediaError::new(DomainErrorCode::MediaInternalError, "media sidecar output exceeded the safety limit")); }
     if !status.success() { return Err(MediaError::new(DomainErrorCode::MediaProbeFailed, "media sidecar could not process this media")); }
     Ok(CommandOutput { stdout, stderr })
+}
+
+/// Read a child pipe incrementally and never buffer more than `max_output` bytes. Setting `overflow`
+/// tells the supervisor loop to kill the child instead of letting it block forever on a full pipe.
+fn read_bounded<R: Read>(mut reader: R, max_output: usize, overflow: &AtomicBool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => {
+                if bytes.len().saturating_add(count) > max_output { overflow.store(true, Ordering::SeqCst); break; }
+                bytes.extend_from_slice(&chunk[..count]);
+            }
+        }
+    }
+    bytes
 }
 
 fn seconds_to_ms(value: Option<&Value>) -> Option<i64> {
@@ -240,4 +263,21 @@ fn audio_activity_from_stderr(stderr: &str, duration_ms: i64) -> AudioActivity {
     let mut intervals: Vec<ActivityInterval> = merged.into_iter().map(|(a, b)| ActivityInterval { start_ms: a, end_ms: b, state: "silence".into() }).chain(sound.into_iter().map(|(a, b)| ActivityInterval { start_ms: a, end_ms: b, state: "sound".into() })).collect();
     intervals.sort_by_key(|interval| (interval.start_ms, interval.end_ms));
     AudioActivity { intervals }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidecar_reader_stops_at_the_output_limit_instead_of_buffering_unbounded_output() {
+        let overflow = AtomicBool::new(false);
+        let bytes = read_bounded(std::io::Cursor::new(vec![b'x'; 4096]), 1024, &overflow);
+        assert!(bytes.len() <= 1024);
+        assert!(overflow.load(Ordering::SeqCst));
+        let overflow = AtomicBool::new(false);
+        let bytes = read_bounded(std::io::Cursor::new(vec![b'y'; 512]), 1024, &overflow);
+        assert_eq!(bytes.len(), 512);
+        assert!(!overflow.load(Ordering::SeqCst));
+    }
 }
