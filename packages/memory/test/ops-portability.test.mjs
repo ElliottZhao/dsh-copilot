@@ -94,7 +94,10 @@ test('T16/CAP-17 AC-CAP-17-N2 metrics, webhooks and Viewer expose content-free o
     assert.throws(() => service.registerMemoryWebhook({ url: 'https://hooks.example.test/x', events: ['memory.unknown'] }, caller), (error) => error.code === 'MEMORY_INVALID_INPUT');
     const webhook = service.registerMemoryWebhook({ url: 'https://hooks.example.test/memory', events: ['memory.space.member_granted', 'memory.record.copied'] }, caller);
     assert.equal(webhook.active, true); assert.deepEqual(webhook.events, ['memory.space.member_granted', 'memory.record.copied']);
-    assert.equal(service.listMemoryWebhooks().length, 1);
+    assert.equal(service.listMemoryWebhooks(caller).length, 1);
+    assert.equal(service.listMemoryWebhooks(otherCaller).length, 0, 'a caller cannot enumerate another user webhooks');
+    assert.equal(service.removeMemoryWebhook(webhook.id, otherCaller), false, 'a caller cannot remove another user webhook');
+    assert.equal(service.listMemoryWebhooks(caller).length, 1);
     // an event whose caller-supplied data contains claim/excerpt text is reduced to whitelisted ids/counts only.
     const received = [];
     service.setMemoryWebhookSink({ deliver(request) { received.push(request); return { ok: true, statusCode: 204 }; } });
@@ -122,11 +125,13 @@ test('T16/CAP-17 AC-CAP-17-N2 metrics, webhooks and Viewer expose content-free o
     assert.equal(viewer.metrics.contentFree, true);
     const otherViewer = await service.getMemoryViewer(otherCaller, { scope: 'task' });
     assert.ok(otherViewer.records.some((entry) => entry.logicalId === other.record.logicalId));
+    assert.equal(viewer.metrics.counts.records, 1, 'Viewer metrics must not include another caller rows');
+    assert.equal(otherViewer.metrics.counts.records, 1, 'Viewer metrics are scoped to the caller');
     assert.equal(JSON.stringify(otherViewer).includes('CONFIDENTIAL_CLAIM_TEXT_ALPHA'), false);
     assert.equal(JSON.stringify(otherViewer).includes('PAGE_CONTENT_PRIVATE'), false);
     assert.equal(JSON.stringify(viewer).includes('OTHER_CALLER_CLAIM_BETA'), false);
-    assert.equal(service.removeMemoryWebhook(webhook.id), true);
-    assert.equal(service.listMemoryWebhooks().length, 0);
+    assert.equal(service.removeMemoryWebhook(webhook.id, caller), true);
+    assert.equal(service.listMemoryWebhooks(caller).length, 0);
   });
 });
 
@@ -161,7 +166,7 @@ test('T16/CAP-17 AC-CAP-17-N3 webhook delivery degrades explicitly without a sin
     assert.equal(ok.delivered, 1); assert.equal(ok.failed, 0); assert.equal(ok.pending, 0);
     const delivered = service.listMemoryWebhookDeliveries({ status: 'delivered' });
     assert.equal(delivered.length, 1); assert.notEqual(delivered[0].deliveredAt, null);
-    assert.equal(service.removeMemoryWebhook(webhook.id), true);
+    assert.equal(service.removeMemoryWebhook(webhook.id, caller), true);
     assert.equal(service.emitMemoryWebhookEvent('memory.record.copied', { logicalId: 'rec-4' }), 0);
   });
 });
@@ -222,7 +227,7 @@ test('T16/CAP-17 AC-CAP-17-N5 CLI metrics/viewer/pages/webhooks contract works a
     assert.ok(pagesRun.stdout.includes('CLI_PAGE_MARKDOWN_CONTENT')); assert.ok(pagesRun.stdout.includes(record.logicalId + '@' + record.versionId));
     const otherPagesRun = run(['pages', '--ledger', file, '--user', 'other', '--task', 'task-other', '--scope', 'task']);
     assert.equal(otherPagesRun.status, 0, otherPagesRun.stderr); assert.equal(otherPagesRun.stdout.includes('CLI_PAGE_MARKDOWN_CONTENT'), false);
-    const webhooksRun = run(['webhooks', '--ledger', file]);
+    const webhooksRun = run(['webhooks', '--ledger', file, '--user', 'owner']);
     assert.equal(webhooksRun.status, 0, webhooksRun.stderr);
     assert.equal(JSON.parse(webhooksRun.stdout).length, 1); assert.equal(webhooksRun.stdout.includes('CLI_VISIBLE_CLAIM'), false);
     const deliveriesRun = run(['webhook-deliveries', '--ledger', file]);
@@ -241,8 +246,8 @@ test('T16/CAP-17 AC-CAP-17-N5 CLI metrics/viewer/pages/webhooks contract works a
   await withService(async ({ service }) => {
     const imported = await service.importMemories(exported.value);
     assert.equal(imported.ok, true, JSON.stringify(imported.errors ?? imported));
-    assert.equal(service.listMemoryWebhooks().length, 1);
-    assert.equal(service.listMemoryWebhooks()[0].url, 'https://hooks.example.test/cli');
+    assert.equal(service.listMemoryWebhooks(caller).length, 1);
+    assert.equal(service.listMemoryWebhooks(caller)[0].url, 'https://hooks.example.test/cli');
     const roundTrip = await service.exportMemories();
     assert.deepEqual(roundTrip.memoryWebhooks, exported.value.memoryWebhooks);
   });

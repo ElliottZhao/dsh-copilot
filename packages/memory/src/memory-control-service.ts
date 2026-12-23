@@ -16,6 +16,9 @@ import {
   type PausedMemoryControl, type MemoryQualityOps, type MemoryQualityOpsFilter,
 } from './views-control-contracts.ts';
 
+/** Host-owned identity for the trusted Settings owner console. Never derived from request arguments. */
+export const OWNER_CONSOLE_CALLER: MemoryCaller = Object.freeze({ userId: 'owner' });
+
 type Row = Record<string, any>;
 function parseJson<T>(value: unknown, fallback: T): T { if (typeof value !== 'string' || value.length === 0) return fallback; try { return JSON.parse(value) as T; } catch { return fallback; } }
 function nonEmpty(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0; }
@@ -37,13 +40,18 @@ function parsePauseDirective(value: unknown): PauseDirective | undefined {
   return { set: [...new Set(set)], clear: [...new Set(clear)] };
 }
 function normalizeRole(value: unknown): string | undefined { if (typeof value !== 'string') return undefined; const role = value.trim().toLowerCase(); if (role === 'administrator') return 'admin'; if (role === 'model' || role === 'assistant' || role === 'ai') return 'agent'; if (role === 'human') return 'owner'; if ((MEMORY_CONTROL_ACTOR_ROLES as readonly string[]).includes(role)) return role; return role; }
-function resolveRole(input: MemoryControlInput, caller: MemoryControlActor | undefined): { role: string; explicit: boolean } {
-  const fromInput = normalizeRole(input.role ?? input.actorRole); const fromCaller = normalizeRole(caller?.role ?? caller?.actorRole);
-  if (fromInput !== undefined) return { role: fromInput, explicit: true };
-  if (fromCaller !== undefined) return { role: fromCaller, explicit: true };
-  if (caller?.isSubagent === true || caller?.userId === 'agent') return { role: 'agent', explicit: false };
-  if (caller?.userId === 'admin') return { role: 'admin', explicit: false };
-  return { role: 'owner', explicit: false };
+/** Host-context derived authority. Model/client supplied role/actor strings are never consulted. */
+function controlRoleFor(caller: MemoryControlActor): string {
+  if (caller.isSubagent === true || caller.userId === 'agent') return 'agent';
+  if (caller.userId === 'admin') return 'admin';
+  if (caller.userId === 'owner') return 'owner';
+  return 'user';
+}
+function requireControlCaller(value: unknown): MemoryControlActor {
+  if (!isCallerLike(value)) throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'a host-resolved caller is required for memory control');
+  const caller = value as MemoryControlActor;
+  if (caller.userId.trim().length === 0) throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'a host-resolved caller is required for memory control');
+  return caller;
 }
 function allowedRole(role: string): boolean { return role === 'owner' || role === 'admin' || role === 'user'; }
 
@@ -94,9 +102,11 @@ export function recordLearningAggregate(host: MemoryServiceHost, scope: MemorySc
 }
 
 function parseScopeInput(input: MemoryControlInput, caller: MemoryControlActor | undefined, role: string): { ok: true; scope: MemoryScope | null; global: boolean } | { ok: false; code: string; reason: string } {
+  const globalDenied = { ok: false as const, code: 'MEMORY_CONTROL_FORBIDDEN', reason: 'global memory control requires owner or admin authority' };
+  const globalAllowed = role === 'owner' || role === 'admin';
   let raw: unknown = input.scope; if (raw === undefined && typeof input.scopeType === 'string') raw = { type: input.scopeType, ...(typeof input.scopeId === 'string' ? { id: input.scopeId } : {}) };
-  if (raw === undefined || raw === null || raw === 'global' || raw === 'all' || raw === '*') return { ok: true, scope: null, global: true };
-  if (typeof raw === 'string') { if (raw === 'user:*') return { ok: true, scope: null, global: true }; if (raw.includes(':')) { const index = raw.indexOf(':'); const type = raw.slice(0, index); const id = raw.slice(index + 1); if (id === '*') return { ok: true, scope: null, global: true }; raw = { type, id }; } else raw = { type: raw }; }
+  if (raw === undefined || raw === null || raw === 'global' || raw === 'all' || raw === '*') return globalAllowed ? { ok: true, scope: null, global: true } : globalDenied;
+  if (typeof raw === 'string') { if (raw === 'user:*') return globalAllowed ? { ok: true, scope: null, global: true } : globalDenied; if (raw.includes(':')) { const index = raw.indexOf(':'); const type = raw.slice(0, index); const id = raw.slice(index + 1); if (id === '*') return globalAllowed ? { ok: true, scope: null, global: true } : globalDenied; raw = { type, id }; } else raw = { type: raw }; }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, code: 'MEMORY_CONTROL_INVALID', reason: 'scope must be a scope type or {type,id}' };
   const value = raw as Row; const type = value.type; const id = value.id; if (typeof type !== 'string' || !['user','project','session','task'].includes(type)) return { ok: false, code: 'MEMORY_CONTROL_INVALID', reason: 'scope type is invalid' };
   let resolvedId: string | undefined = typeof id === 'string' && id.length > 0 && id !== '*' ? id : undefined;
@@ -115,8 +125,8 @@ function computeExpiresAt(host: MemoryServiceHost, input: MemoryControlInput): {
 function readPauseRows(host: MemoryServiceHost, caller?: MemoryCaller, scopeFilter?: MemoryScopeFilter): Row[] {
   try { const db = getLedgerDatabase(host.requireLedger()); const rows = db.prepare("SELECT * FROM memory_controls WHERE control_key LIKE 'pause:%' ORDER BY scope_type ASC, scope_id ASC").all() as unknown as Row[]; const allowed = caller === undefined ? undefined : visibleScopeKeys(caller); return rows.filter((row) => { if (isGlobalRow(row)) return true; if (allowed !== undefined && !allowed.has(rowScopeKey(row))) return false; if (scopeFilter !== undefined) { const items = Array.isArray(scopeFilter) ? scopeFilter : [scopeFilter]; return items.some((item) => typeof item === 'string' ? row.scope_type === item : item !== null && typeof item === 'object' && item.type === row.scope_type && (item.id === undefined || item.id === '*' || item.id === row.scope_id)); } return true; }); } catch { return []; }
 }
-export function getMemoryControlState(host: MemoryServiceHost, callerOrOptions?: unknown): MemoryControlState {
-  const caller = isCallerLike(callerOrOptions) ? callerOrOptions : undefined; const options = callerOrOptions !== null && typeof callerOrOptions === 'object' && !Array.isArray(callerOrOptions) ? callerOrOptions as { scope?: MemoryScopeFilter } : {};
+export function getMemoryControlState(host: MemoryServiceHost, callerOrOptions?: unknown, maybeOptions?: unknown): MemoryControlState {
+  const caller = requireControlCaller(callerOrOptions); const options = (maybeOptions !== null && typeof maybeOptions === 'object' && !Array.isArray(maybeOptions) ? maybeOptions : {}) as { scope?: MemoryScopeFilter };
   const now = controlNow(host); const rows = readPauseRows(host, caller, options.scope); const paused: Record<MemoryControlPauseKind, boolean> = { learning: false, recall: false, prediction: false };
   for (const kind of MEMORY_CONTROL_PAUSE_KINDS) { const globalRow = globalControlRow(host, 'pause:' + kind); paused[kind] = rowActive(globalRow, now) && controlValue(globalRow) === true; }
   const items: PausedMemoryControl[] = [];
@@ -124,9 +134,10 @@ export function getMemoryControlState(host: MemoryServiceHost, callerOrOptions?:
   return Object.freeze({ generatedAt: now, policyVersion: MEMORY_CONTROL_POLICY_VERSION, neverAsk: getEffectiveNeverAsk(host), neverAskConfigRef: 'memory-config.neverAsk', paused: Object.freeze(paused), pauseItems: items, pausedKinds: MEMORY_CONTROL_PAUSE_KINDS.filter((kind) => paused[kind]) });
 }
 export function listMemoryControlAudit(host: MemoryServiceHost, filterOrCaller?: unknown, maybeFilter?: unknown): readonly MemoryControlAuditEntry[] {
-  const filter = (isCallerLike(filterOrCaller) ? (maybeFilter ?? {}) : (filterOrCaller ?? {})) as MemoryControlAuditFilter; const caller = isCallerLike(filterOrCaller) ? filterOrCaller : isCallerLike((filter as Row).caller) ? (filter as Row).caller as MemoryCaller : isCallerLike((maybeFilter as Row | undefined)?.caller) ? (maybeFilter as Row).caller as MemoryCaller : undefined;
+  const filter = (isCallerLike(filterOrCaller) ? (maybeFilter ?? {}) : (filterOrCaller ?? {})) as MemoryControlAuditFilter; const caller = isCallerLike(filterOrCaller) ? filterOrCaller : maybeFilter !== undefined && isCallerLike(maybeFilter) ? maybeFilter : requireControlCaller(undefined);
+  requireControlCaller(caller);
   const limit = typeof filter.limit === 'number' && Number.isFinite(filter.limit) ? Math.max(1, Math.min(1000, Math.trunc(filter.limit))) : 200; const db = getLedgerDatabase(host.requireLedger());
-  const rows = db.prepare('SELECT * FROM memory_control_audit ORDER BY created_at DESC, rowid DESC LIMIT ?').all(1000) as unknown as Row[]; const allowed = caller === undefined ? undefined : visibleScopeKeys(caller);
+  const rows = db.prepare('SELECT * FROM memory_control_audit ORDER BY created_at DESC, rowid DESC LIMIT ?').all(1000) as unknown as Row[]; const allowed = visibleScopeKeys(caller); if (allowed.size === 0) return Object.freeze([]);
   const out: MemoryControlAuditEntry[] = []; for (const row of rows) { if (typeof filter.action === 'string' && row.action !== filter.action) continue; if (typeof filter.outcome === 'string' && row.outcome !== filter.outcome) continue; if (allowed !== undefined && row.scope_type !== 'global' && !(row.scope_type !== null && row.scope_id !== null && allowed.has((row.scope_type + ':' + row.scope_id) as ScopeKey))) continue; out.push({ id: row.id, action: row.action, scope: row.scope_type === null || row.scope_type === 'global' ? null : { type: row.scope_type, id: row.scope_id }, targetRef: row.target_ref ?? null, actor: row.actor, actorRole: row.actor_role, outcome: row.outcome, errorCode: row.error_code ?? null, before: parseJson(row.before_json, null), after: parseJson(row.after_json, null), policyVersion: row.policy_version, createdAt: row.created_at }); if (out.length >= limit) break; } return Object.freeze(out);
 }
 function writeControlAudit(host: MemoryServiceHost, entry: { action: string; scope: MemoryScope | null; targetRef?: string | null; actor: string; actorRole: string; outcome: string; errorCode?: string | null; before?: unknown; after?: unknown }): MemoryControlAuditEntry {
@@ -144,8 +155,8 @@ function summariseRecord(record: { versionId: string; evidenceTier: string; gove
 export async function applyMemoryControl(host: MemoryServiceHost, rawInput: MemoryControlInput | string, callerOrOptions?: unknown): Promise<MemoryControlResult> {
   let input: MemoryControlInput & Row = {} as MemoryControlInput & Row; try { input = typeof rawInput === 'string' ? JSON.parse(rawInput) as Row : rawInput as Row; } catch { input = {} as Row; }
   if (input === null || typeof input !== 'object' || Array.isArray(input)) input = {} as Row;
-  let caller: MemoryControlActor | undefined; if (isCallerLike(callerOrOptions)) caller = callerOrOptions as MemoryControlActor; else if (callerOrOptions !== null && typeof callerOrOptions === 'object' && isCallerLike((callerOrOptions as Row).caller)) caller = (callerOrOptions as Row).caller as MemoryControlActor; else if (isCallerLike(input.caller)) caller = input.caller;
-  const { role } = resolveRole(input, caller); const actor = typeof input.actor === 'string' && input.actor.length > 0 ? input.actor : caller?.userId ?? 'owner';
+  const caller = requireControlCaller(callerOrOptions);
+  const role = controlRoleFor(caller); const actor = caller.userId;
   const now = controlNow(host); const canonicalAction = (raw?: unknown): string => { if (typeof raw !== 'string' || raw.trim().length === 0) return ''; const value = raw.trim().toLowerCase().replace(/[ -]+/g, '_'); if (value === 'forget' || value === 'hard_delete') return 'delete'; if (value === 'set_never_ask' || value === 'neverask' || value === 'never_ask') return 'never_ask'; if (value === 'unpause' || value === 'clear_pause') return 'resume'; if (value === 'undo' || value === 'restore') return 'rollback'; if (value === 'fix' || value === 'user_correct') return 'correct'; return value; };
   let action = canonicalAction(input.action); let pauseDirective: PauseDirective | undefined; let neverAskValue: boolean | undefined = typeof input.neverAsk === 'boolean' ? input.neverAsk : undefined;
   if (action === '' && input.pause !== undefined) { pauseDirective = parsePauseDirective(input.pause); if (pauseDirective === undefined) { /* invalid pause value is reported below */ } action = pauseDirective !== undefined && pauseDirective.clear.length > 0 && pauseDirective.set.length === 0 ? 'resume' : 'pause'; }
@@ -185,8 +196,16 @@ export async function applyMemoryControl(host: MemoryServiceHost, rawInput: Memo
   return deny('MEMORY_CONTROL_INVALID', 'unsupported control action');
 }
 
+export function getMemoryQualityOpsForOwnerConsole(host: MemoryServiceHost): MemoryQualityOps {
+  return qualityOps(host, undefined, {});
+}
 export function getMemoryQualityOps(host: MemoryServiceHost, callerOrOptions?: unknown, maybeOptions?: unknown): MemoryQualityOps {
-  const caller = isCallerLike(callerOrOptions) ? callerOrOptions : isCallerLike((callerOrOptions as Row | undefined)?.caller) ? (callerOrOptions as Row).caller as MemoryCaller : undefined; const options = (isCallerLike(callerOrOptions) ? maybeOptions : callerOrOptions) as MemoryQualityOpsFilter | undefined ?? {}; const allowed = caller === undefined ? undefined : visibleScopeKeys(caller); const scopeFilter = options.scope; const matchesScope = (type: unknown, id: unknown): boolean => { if (allowed !== undefined && !allowed.has((String(type) + ':' + String(id)) as ScopeKey)) return false; if (scopeFilter === undefined) return true; const items = Array.isArray(scopeFilter) ? scopeFilter : [scopeFilter]; return items.some((item) => typeof item === 'string' ? type === item : item !== null && typeof item === 'object' && item.type === type && (item.id === undefined || item.id === '*' || item.id === id)); };
+  const caller = requireControlCaller(callerOrOptions);
+  const options = (maybeOptions !== null && typeof maybeOptions === 'object' && !Array.isArray(maybeOptions) ? maybeOptions : {}) as MemoryQualityOpsFilter;
+  return qualityOps(host, caller, options);
+}
+function qualityOps(host: MemoryServiceHost, caller: MemoryCaller | undefined, options: MemoryQualityOpsFilter): MemoryQualityOps {
+  const allowed = caller === undefined ? undefined : visibleScopeKeys(caller); const scopeFilter = options.scope; const matchesScope = (type: unknown, id: unknown): boolean => { if (allowed !== undefined && !allowed.has((String(type) + ':' + String(id)) as ScopeKey)) return false; if (scopeFilter === undefined) return true; const items = Array.isArray(scopeFilter) ? scopeFilter : [scopeFilter]; return items.some((item) => typeof item === 'string' ? type === item : item !== null && typeof item === 'object' && item.type === type && (item.id === undefined || item.id === '*' || item.id === id)); };
   const db = getLedgerDatabase(host.requireLedger()); const now = controlNow(host); const limit = typeof options.limit === 'number' && Number.isFinite(options.limit) ? Math.max(1, Math.min(500, Math.trunc(options.limit))) : 100;
   const versions = db.prepare('SELECT v.* FROM memory_record_versions v JOIN memory_records r ON r.logical_id = v.logical_id AND r.latest_version_id = v.version_id').all() as unknown as Row[]; const scopedVersions = versions.filter((row) => matchesScope(row.scope_type, row.scope_id));
   const candidateCount = scopedVersions.filter((row) => row.evidence_tier === 'candidate').length;

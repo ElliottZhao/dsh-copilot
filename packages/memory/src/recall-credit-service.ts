@@ -449,7 +449,7 @@ export function recordCounterfactualRun(host: RecallCreditHost, input: Counterfa
   let replayOK: boolean;
   if (irreversibleActions > 0) replayOK = false;
   else if (typeof raw.replayOK === 'boolean') replayOK = raw.replayOK && replayFailures === 0;
-  else replayOK = resetOK && replayFailures === 0;
+  else replayOK = false; // replay success must be explicitly evidenced; reset success alone is not a replay.
   const replayAttempted = irreversibleActions > 0 ? false : (typeof raw.replayAttempted === 'boolean' ? raw.replayAttempted : true);
   const snapshotRestored = typeof raw.snapshotRestored === 'boolean' ? raw.snapshotRestored : resetOK;
   const design = validateDesign(raw.design, 'paired_ablation');

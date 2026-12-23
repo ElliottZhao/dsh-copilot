@@ -170,10 +170,10 @@ export interface MemoryOpsCliDeps {
 }
 
 export interface MemoryOpsCliService {
-  getMemoryMetrics(): MemoryMetrics;
+  getMemoryMetrics(caller?: MemoryCaller): MemoryMetrics;
   getMemoryViewer(caller: MemoryCaller, options?: MemoryViewerOptions): Promise<MemoryViewerProjection> | MemoryViewerProjection;
   exportPagesMarkdown(caller: MemoryCaller, options?: { readonly scope?: MemoryScopeFilter | undefined; readonly limit?: number | undefined }): string;
-  listMemoryWebhooks(): readonly MemoryWebhookSubscription[];
+  listMemoryWebhooks(caller: MemoryCaller): readonly MemoryWebhookSubscription[];
   listMemoryWebhookDeliveries(filter?: MemoryWebhookDeliveryFilter): readonly MemoryWebhookDeliveryRecord[];
 }
 

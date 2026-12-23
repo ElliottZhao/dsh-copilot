@@ -1,4 +1,8 @@
-/** Model-facing tools: memory_search, memory_get, memory_remember. */
+/**
+ * Model-facing tools (12): memory_search, memory_get, memory_reflect, memory_remember,
+ * memory_list_observations, memory_get_observation, memory_page, memory_list_entities,
+ * memory_correct, memory_retract, memory_forget_request, memory_forget.
+ */
 import {
   MAX_MEMORY_CONTENT_CHARS,
   MEMORY_KINDS,
@@ -71,6 +75,25 @@ const FLAGS_SCHEMA = {
   required: ['candidate', 'disputed', 'stale', 'expired', 'notYetValid', 'historical'],
 } as const;
 
+const APPLICABILITY_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    conditions: { type: 'array', items: { type: 'string' } },
+    exceptions: { type: 'array', items: { type: 'string' } },
+    counterexamples: { type: 'array', items: { type: 'string' } },
+    validFrom: { type: 'string' },
+    validTo: { type: 'string' },
+  },
+  required: ['conditions', 'exceptions', 'counterexamples'],
+} as const;
+
+const LAST_OUTCOME_SCHEMA = {
+  oneOf: [
+    { type: 'object', additionalProperties: false, properties: { label: { type: 'string' }, ref: { oneOf: [{ type: 'string' }, { type: 'null' }] } }, required: ['label', 'ref'] },
+    { type: 'null' },
+  ],
+} as const;
+
 const CARD_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -96,8 +119,15 @@ const CARD_SCHEMA = {
     policyVersion: { type: 'string' },
     retentionStatus: { type: 'string' },
     flags: FLAGS_SCHEMA,
+    contextSummary: { type: 'string' },
+    applicability: APPLICABILITY_SCHEMA,
+    evidenceTier: { type: 'string' },
+    governanceStatus: { type: 'string' },
+    lastOutcome: LAST_OUTCOME_SCHEMA,
+    tokenCost: { type: 'integer' },
+    actions: { type: 'array', items: { type: 'string' } },
   },
-  required: ['id', 'logicalId', 'versionId', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'actionable', 'predicate', 'policyVersion', 'retentionStatus', 'flags'],
+  required: ['id', 'logicalId', 'versionId', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'actionable', 'predicate', 'policyVersion', 'retentionStatus', 'flags', 'contextSummary', 'applicability', 'evidenceTier', 'governanceStatus', 'lastOutcome', 'tokenCost', 'actions'],
 } as const;
 
 const TASK_EXPERIENCE_EVIDENCE_SCHEMA = {
@@ -280,6 +310,17 @@ function cardValue(record: MemoryRecord): Record<string, unknown> {
     policyVersion: record.policyVersion,
     retentionStatus: record.retentionStatus,
     flags: flagsOf(record),
+    contextSummary: record.excerpt,
+    applicability: {
+      conditions: [], exceptions: [], counterexamples: [],
+      ...(record.validFrom ? { validFrom: record.validFrom } : {}),
+      ...(record.validTo ? { validTo: record.validTo } : {}),
+    },
+    evidenceTier: record.status === 'active' && record.userConfirmed ? 'provisional' : 'candidate',
+    governanceStatus: record.flags.disputed ? 'disputed' : record.status === 'retracted' ? 'retired' : record.status === 'archived' || record.status === 'superseded' ? 'superseded' : 'active',
+    lastOutcome: { label: 'unknown', ref: null },
+    tokenCost: Math.ceil((record.excerpt ?? '').length / 4),
+    actions: ['correct', 'retract', 'forget', 'pause'],
   };
 }
 
@@ -676,6 +717,13 @@ export function createMemoryTools(
               entrenchment: { oneOf: [{ type: 'number' }, { type: 'null' }] },
               salience: { oneOf: [{ type: 'number' }, { type: 'null' }] },
               flags: FLAGS_SCHEMA,
+    contextSummary: { type: 'string' },
+    applicability: APPLICABILITY_SCHEMA,
+    evidenceTier: { type: 'string' },
+    governanceStatus: { type: 'string' },
+    lastOutcome: LAST_OUTCOME_SCHEMA,
+    tokenCost: { type: 'integer' },
+    actions: { type: 'array', items: { type: 'string' } },
               evidence: {
                 type: 'object',
                 additionalProperties: false,
@@ -724,6 +772,7 @@ export function createMemoryTools(
               'userConfirmed', 'recordedAt', 'assertedAt', 'updatedAt', 'validFrom', 'validTo',
               'policyVersion', 'generatorVersion', 'policyId', 'predicate', 'sensitivity', 'retentionStatus',
               'retentionPolicy', 'actionable', 'confidence', 'entrenchment', 'salience', 'flags', 'evidence', 'revisions',
+              'contextSummary', 'applicability', 'evidenceTier', 'governanceStatus', 'lastOutcome', 'tokenCost', 'actions',
             ],
           },
           taskExperience: TASK_EXPERIENCE_CARD_SCHEMA,

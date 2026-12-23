@@ -669,10 +669,10 @@ window.__ModuleLoader__.load({
       endpoint('getMemoryDetail', [['ref', 'string']]),
       endpoint('getRecallReceipt', [['recallEventId', 'string']]),
       endpoint('listRecallReceipts', [['filter', 'object']]),
-      endpoint('getMemoryQualityOps', []),
-      endpoint('getMemoryControlState', []),
-      endpoint('listMemoryControlAudit', [['limit', 'number']]),
-      endpoint('applyMemoryControl', [['input', 'object']]),
+      endpoint('getQualityOpsForPage', []),
+      endpoint('getMemoryControlStateForPage', []),
+      endpoint('listMemoryControlAuditForPage', [['limit', 'number']]),
+      endpoint('applyMemoryControlForPage', [['input', 'object']]),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -1095,18 +1095,18 @@ window.__ModuleLoader__.load({
         }
         function reloadControls() {
           var service = getService('copilotMemory');
-          if (!service || typeof service.getMemoryControlState !== 'function') return Promise.resolve();
-          return Promise.resolve(service.getMemoryControlState()).then(function (result) { var value = viewValue(result); if (value && typeof value === 'object' && 'neverAsk' in value) patchViews({ controlState: value }); }, function () {});
+          if (!service || typeof service.getMemoryControlStateForPage !== 'function') return Promise.resolve();
+          return Promise.resolve(service.getMemoryControlStateForPage()).then(function (result) { var value = viewValue(result); if (value && typeof value === 'object' && 'neverAsk' in value) patchViews({ controlState: value }); }, function () {});
         }
         function reloadAudit() {
           var service = getService('copilotMemory');
-          if (!service || typeof service.listMemoryControlAudit !== 'function') return Promise.resolve();
-          return Promise.resolve(service.listMemoryControlAudit(20)).then(function (result) { var value = viewValue(result); if (Array.isArray(value)) patchViews({ audit: value }); }, function () {});
+          if (!service || typeof service.listMemoryControlAuditForPage !== 'function') return Promise.resolve();
+          return Promise.resolve(service.listMemoryControlAuditForPage(20)).then(function (result) { var value = viewValue(result); if (Array.isArray(value)) patchViews({ audit: value }); }, function () {});
         }
         function reloadQuality() {
           var service = getService('copilotMemory');
-          if (!service || typeof service.getMemoryQualityOps !== 'function') { patchViews({ quality: null }); return Promise.resolve(); }
-          return Promise.resolve(service.getMemoryQualityOps()).then(function (result) { var value = viewValue(result); if (value && typeof value === 'object' && 'candidateCount' in value) patchViews({ quality: value }); }, function () {});
+          if (!service || typeof service.getQualityOpsForPage !== 'function') { patchViews({ quality: null }); return Promise.resolve(); }
+          return Promise.resolve(service.getQualityOpsForPage()).then(function (result) { var value = viewValue(result); if (value && typeof value === 'object' && 'candidateCount' in value) patchViews({ quality: value }); }, function () {});
         }
         function reloadReceipts() {
           var service = getService('copilotMemory');
@@ -1153,9 +1153,9 @@ window.__ModuleLoader__.load({
         }
         function runViewControl(input, successKey) {
           var service = getService('copilotMemory');
-          if (!service || typeof service.applyMemoryControl !== 'function') { patchViews({ error: 'unavailable' }); return Promise.resolve(); }
+          if (!service || typeof service.applyMemoryControlForPage !== 'function') { patchViews({ error: 'unavailable' }); return Promise.resolve(); }
           patchViews({ loading: true, error: '', message: '' });
-          return Promise.resolve(service.applyMemoryControl(input)).then(function (raw) {
+          return Promise.resolve(service.applyMemoryControlForPage(input)).then(function (raw) {
             var result = viewValue(raw);
             if (result && result.ok === false) { patchViews({ loading: false, error: t('viewsControlFailed') + ' ' + String(result.code || '') }); return; }
             patchViews({ loading: false, message: t(successKey || 'viewsActionDone'), correctRef: '', correctDraft: '', forgetRef: '', controlRef: '', controlVersion: '' });

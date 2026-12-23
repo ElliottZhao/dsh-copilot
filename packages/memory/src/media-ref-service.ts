@@ -4,7 +4,7 @@ import type { MemoryServiceHost } from './memory-service-host.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import type { SqliteDatabase } from './sqlite-backend.ts';
 import { nowIso } from './service-utils.ts';
-import { requireCaller, resolveScopeFilter, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
+import { requireCaller, resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
 import { containsSecretLikeText } from './safety.ts';
 import { activeSpaceRoles } from './team-acl-service.ts';
 import {
@@ -206,8 +206,24 @@ export function searchMediaRefs(host: MemoryServiceHost, caller: MemoryCaller, q
       let recordRefs: string[] = [];
       if (row.evidence_id !== null) {
         try {
-          const versions = db.prepare('SELECT logical_id, evidence_refs_json FROM memory_record_versions').all() as unknown as { logical_id: string; evidence_refs_json: string }[];
-          recordRefs = [...new Set(versions.filter((version) => version.evidence_refs_json.includes(row.evidence_id as string)).map((version) => version.logical_id))];
+          const versions = db.prepare('SELECT v.logical_id, v.evidence_refs_json, v.scope_type, v.scope_id, v.retention_status, v.evidence_tier, v.governance, v.validity, r.latest_version_id FROM memory_record_versions v JOIN memory_records r ON r.logical_id = v.logical_id').all() as unknown as {
+            logical_id: string; evidence_refs_json: string; scope_type: string; scope_id: string; retention_status: string;
+            evidence_tier: string; governance: string; validity: string; latest_version_id: string;
+          }[];
+          const visibleKeys = visibleScopeKeys(resolvedCaller);
+          const spaceRoles = activeSpaceRoles(db, resolvedCaller);
+          recordRefs = [...new Set(versions.filter((version) => {
+            if (version.retention_status !== 'active') return false;
+            if (version.evidence_tier !== 'provisional' && version.evidence_tier !== 'established') return false;
+            if (version.governance !== 'active' || version.validity !== 'current') return false;
+            const scopeVisible = visibleKeys.has(scopeKeyOf(version.scope_type as MemoryScope['type'], version.scope_id))
+              || (version.scope_type === 'team' && spaceRoles.has(version.scope_id));
+            if (!scopeVisible) return false;
+            try {
+              const refs: unknown = JSON.parse(version.evidence_refs_json);
+              return Array.isArray(refs) && refs.some((ref) => ref !== null && typeof ref === 'object' && (ref as { evidenceId?: unknown }).evidenceId === row.evidence_id);
+            } catch { return false; }
+          }).map((version) => version.logical_id))];
         } catch { recordRefs = []; }
       }
       hits.push({ mediaRef: mediaRefFromRow(row), ...(row.evidence_id === null ? {} : { evidenceId: row.evidence_id }), ...(row.envelope_id === null ? {} : { envelopeId: row.envelope_id }), recordRefs });

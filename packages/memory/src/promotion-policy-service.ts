@@ -643,8 +643,9 @@ export function recordVerificationEvidence(host: PromotionPolicyHost, rawInput: 
     } else if (kind === 'independent_evidence') {
       if (before.evidenceTier === 'candidate' && counts.independentEvidenceKeys >= DEFAULT_MIN_INDEPENDENT_EVIDENCE_FOR_PROVISIONAL) {
         target = { evidenceTier: 'provisional', governance: before.governance, validity: before.validity, decisionCode: POLICY_DECISION_CODES.PROMOTED_TO_PROVISIONAL, kind: 'promotion', reason: 'independent cross-source evidence corroboration reached the provisional threshold' };
-      } else if (before.evidenceTier === 'provisional' && counts.independentEvidenceKeys >= DEFAULT_MIN_INDEPENDENT_EVIDENCE_FOR_ESTABLISHED) {
-        target = { evidenceTier: 'established', governance: before.governance, validity: before.validity, decisionCode: POLICY_DECISION_CODES.PROMOTED_TO_ESTABLISHED, kind: 'promotion', reason: 'independent cross-source evidence corroboration reached the established threshold' };
+      } else if (before.evidenceTier === 'provisional' && counts.independentEvidenceKeys >= DEFAULT_MIN_INDEPENDENT_EVIDENCE_FOR_ESTABLISHED
+        && (counts.verificationPaths >= DEFAULT_MIN_INDEPENDENT_VERIFICATION_PATHS || counts.reuseSuccesses >= 1)) {
+        target = { evidenceTier: 'established', governance: before.governance, validity: before.validity, decisionCode: POLICY_DECISION_CODES.PROMOTED_TO_ESTABLISHED, kind: 'promotion', reason: 'independent cross-source evidence corroboration plus recorded independent verification paths or reuse successes reached the established threshold' };
       }
     } else if (kind === 'reuse_success') {
       if (before.evidenceTier === 'candidate' && counts.reuseSuccesses >= 1) {

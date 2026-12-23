@@ -179,8 +179,15 @@ test('reuse success and independent cross-source evidence can promote provisiona
     const two = service.recordVerificationEvidence({ memoryVersionId: r2.versionId, kind: 'independent_evidence', independenceKey: 'src:b' });
     assert.equal(two.decision.decisionCode, 'promoted_to_provisional');
     const three = service.recordVerificationEvidence({ memoryVersionId: two.record.versionId, kind: 'independent_evidence', independenceKey: 'src:c' });
-    assert.equal(three.decision.decisionCode, 'promoted_to_established');
-    assert.equal(three.record.evidenceTier, 'established');
+    // Independent cross-source evidence alone cannot establish a rule: recorded independent verification
+    // paths (or reuse successes) are required by the model-invocation gate.
+    assert.equal(three.decision.decisionCode, 'no_change');
+    assert.equal(three.record.evidenceTier, 'provisional');
+    const passA = service.recordVerificationEvidence({ memoryVersionId: three.record.versionId, kind: 'verification_pass', independenceKey: 'verify:r2:a', coveragePath: 'tests/r2-a', hardVerified: true });
+    assert.equal(passA.record.evidenceTier, 'provisional');
+    const passB = service.recordVerificationEvidence({ memoryVersionId: passA.record.versionId, kind: 'verification_pass', independenceKey: 'verify:r2:b', coveragePath: 'tests/r2-b', hardVerified: true });
+    assert.equal(passB.decision.decisionCode, 'promoted_to_established');
+    assert.equal(passB.record.evidenceTier, 'established');
   });
 });
 

@@ -2,6 +2,7 @@
 import { MemoryError, type MemoryScope } from './contracts.ts';
 import type { MemoryLedger } from './ledger.ts';
 import { hashText } from './safety.ts';
+import { getLedgerDatabase } from './ledger-database.ts';
 import type {
   EvalJob, EvalJobFilter, EvalJobInput, EvalJobStatus, EvaluateTaskOptions, EvaluationBatch,
   EvaluationRun, EvaluationServiceEventReader, GoalSpec, GoalSpecActor, GoalSpecInput, GoalSpecStatus,
@@ -9,6 +10,7 @@ import type {
   TaskOutcome, StrategyAssessment, StrategyAssessmentRequest, TrajectoryAssessment, StepAssessment,
   ProgressState, CriterionObservation, CriterionScore, GoalCriterion, TokenUsage, CriterionMet,
   HardGateSummary, HarmObservation, RegressionDetails, RequiredRegressionFlag, OutcomeVector,
+  TaskOutcomeClass,
 } from './evaluation-contracts.ts';
 import {
   classifyProgressStep, computeInformationGain, computeProgressRatio, computeProgressState,
@@ -413,7 +415,21 @@ async function runEvaluationCore(host: EvaluationHost, taskId: string, options: 
   const ratio = computeProgressRatio(initialMath, finalMath);
   const tokens = extractTokenUsage(slice.events, slice.replacedSeqs);
   const harm = extractHarm(slice.events, slice.replacedSeqs, loaded.sessionId, taskId);
-  const Y_T = slice.outcomeClass === 'verified_success' ? 1 : slice.outcomeClass === 'failed' ? 0 : null;
+  // Task outcomes consume host verification runs bound to this task/workspace/commit. Only a
+  // non-invalidated, bound, contract-backed verification_success can upgrade a completed turn.
+  let outcomeClass: TaskOutcomeClass = slice.outcomeClass;
+  let verificationRunIds: string[] = [];
+  try {
+    const db = getLedgerDatabase(host.requireLedger());
+    const rows = db.prepare('SELECT id, passed, outcome_class FROM verification_runs WHERE task_id = ? AND invalidated = 0').all(taskId) as unknown as {
+      readonly id: string; readonly passed: number | null; readonly outcome_class: string;
+    }[];
+    verificationRunIds = rows.map((row) => row.id);
+    if (outcomeClass === 'completed_unverified' && rows.some((row) => row.passed === 1 && row.outcome_class === 'verified_success')) {
+      outcomeClass = 'verified_success';
+    }
+  } catch { /* verification tables may be unavailable on an older ledger */ }
+  const Y_T = outcomeClass === 'verified_success' ? 1 : outcomeClass === 'failed' ? 0 : null;
   const utilityEval = computeUtilityEvaluation({ Y_T, tokens, harm, utility: plan.utility });
   const criteriaMet: CriterionMet[] = criteria.map((criterion) => {
     const score = finalScores.find((entry) => entry.id === criterion.id);
@@ -465,7 +481,7 @@ async function runEvaluationCore(host: EvaluationHost, taskId: string, options: 
   };
   const outcome: TaskOutcome = {
     id: outcomeId, batchId, taskId, sessionId: loaded.sessionId, turn: loaded.turn,
-    outcomeClass: slice.outcomeClass, stopReason: slice.stopReason, verificationRunIds: [],
+    outcomeClass, stopReason: slice.stopReason, verificationRunIds,
     summary: null, endedAt: slice.endedAt, scope, createdAt: now,
   };
   // Local strategy assessment: ΔP and utility stay separated from J/V/calibration/advantage.

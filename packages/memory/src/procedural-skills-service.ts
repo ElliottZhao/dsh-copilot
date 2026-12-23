@@ -350,9 +350,12 @@ function syncOneSkill(host: MemoryServiceHost, skillId: string, record: ContextM
   const wasEstablished = trust.lifecycle === 'established';
   // A candidate rule (never recall-eligible by definition) maps to the hidden draft lifecycle, not suspend.
   const activeAndCurrent = record.validity === 'current' && record.governance === 'active';
+  // modelInvocable requires BOTH established tier and an independent verification/reuse gate.
+  const modelGate = targetTier === 'established' ? safeVerificationPaths(host, record.logicalId) : { paths: [] as string[], reuseCount: 0 };
+  const modelGatePassed = targetTier === 'established' && (modelGate.paths.length >= 2 || modelGate.reuseCount >= 1);
   const targetLifecycle: MemorySkillLifecycle = targetTier === 'draft'
     ? (activeAndCurrent ? 'draft' : 'suspended')
-    : !eligible ? 'suspended' : targetTier === 'established' ? 'established' : 'provisional';
+    : !eligible ? 'suspended' : targetTier === 'established' ? (modelGatePassed ? 'established' : 'provisional') : 'provisional';
   const nextRuleVersion = latestVersionId;
   if (targetLifecycle === 'draft' || targetLifecycle === 'provisional') {
     if (wasEstablished) {
@@ -394,6 +397,7 @@ function syncOneSkill(host: MemoryServiceHost, skillId: string, record: ContextM
   const primaryExperienceId = experienceIds[0] ?? row.source_task_experience_id ?? '';
   const tools = primaryExperienceId.length > 0 ? observedToolNames(host, primaryExperienceId) : { observed: [], failing: [] };
   const paths = safeVerificationPaths(host, record.logicalId);
+  if (paths.paths.length < 2 && paths.reuseCount < 1) return;
   const description = composeAutoSkillDescription({ type: row.scope_type as MemorySkillScopeType, id: row.scope_id, label: row.scope_label }, 'established', paths.paths, paths.reuseCount);
   const content = composeAutoSkillContent({
     scope: { type: row.scope_type as MemorySkillScopeType, id: row.scope_id, label: row.scope_label }, classKey: trust.class_key,
