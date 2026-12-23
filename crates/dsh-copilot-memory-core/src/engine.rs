@@ -11,13 +11,13 @@ use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroun
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
-    MemoryGovernRequest, MemoryGovernResult, MemoryIndexReport, MemoryIngestRequest,
+    MemoryCaptureRequest, MemoryCaptureResult, MemoryGovernRequest, MemoryGovernResult, MemoryIndexReport, MemoryIngestRequest,
     MemoryIngestResult, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult,
     MemoryRecallRequest, MemoryRecallResult, MemoryRecord, MemoryRememberRequest,
-    MemoryRememberResult, MemorySensitivity, MemoryTransferRequest, MemoryTransferResult,
+    MemoryRememberResult, MemorySensitivity, MemoryStatus, MemoryTransferRequest, MemoryTransferResult,
 };
 use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
-use dsh_copilot_contracts::ports::{EmbedRequest, MemoryModels, RerankRequest};
+use dsh_copilot_contracts::ports::{EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, RerankRequest};
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
@@ -1502,6 +1502,125 @@ impl MemoryEngine {
         drop(registration);
         drop(guard);
         Ok(final_result)
+    }
+
+    /// Invoke the host extraction port with cancellation and a bounded model budget. Proposals are
+    /// validated again by `capture_with_models` before they can enter governance as candidates.
+    pub async fn extract_candidates_with_models<M: MemoryModels + Send + Sync>(
+        &self,
+        request: MemoryExtractionRequest,
+        ctx: CallCtx,
+        _runtime: CallRuntime,
+        token: Option<u32>,
+        models: &M,
+    ) -> Result<MemoryExtractionResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        if request.source_text.trim().is_empty() || request.source_text.chars().count() > 32_000 {
+            return Err(error::invalid("extraction sourceText must be a non-empty bounded string"));
+        }
+        let hard_deadline = deadline_from_ctx(&ctx)?;
+        let _guard = self.core.begin()?;
+        let _registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let soft_deadline = Utc::now() + ChronoDuration::milliseconds(15_000);
+        let effective_deadline = earlier(Some(soft_deadline), hard_deadline).unwrap_or(soft_deadline);
+        match await_model(models.extract_candidates(request, ctx), cancel, effective_deadline, hard_deadline).await {
+            Ok(value) => Ok(value),
+            Err(ModelFailure::Cancelled) => Err(cancelled_error()),
+            Err(ModelFailure::Deadline) => Err(deadline_error()),
+            Err(ModelFailure::Degrade(_)) => Err(error(DomainErrorCode::HostPortFailed, "memory extraction model failed")),
+        }
+    }
+
+    /// Production capture orchestration. Rust reads the captured envelope, decides whether/when to
+    /// ask the model port for extraction, validates proposals, and writes only candidates through
+    /// normal governance with deterministic ids (retries cannot duplicate a captured candidate).
+    pub async fn capture_with_models<M: MemoryModels + Send + Sync>(
+        &self,
+        request: MemoryCaptureRequest,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+        token: Option<u32>,
+        models: &M,
+    ) -> Result<MemoryCaptureResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        if request.envelope_id.trim().is_empty() || request.envelope_id.len() > 128 {
+            return Err(error::invalid("envelopeId must be a non-empty bounded string"));
+        }
+        let max_allowed = crate::model_orchestration::MAX_EXTRACTED_CANDIDATES as u32;
+        let max_candidates = request.max_candidates.unwrap_or(max_allowed);
+        if !(1..=max_allowed).contains(&max_candidates) {
+            return Err(error::invalid("maxCandidates must be an integer from 1 to 8"));
+        }
+        let hard_deadline = deadline_from_ctx(&ctx)?;
+        let _guard = self.core.begin()?;
+        let _registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let found = self.govern_with_token(
+            MemoryGovernRequest::GetEnvelope { id: request.envelope_id.clone() },
+            ctx.clone(), runtime.clone(), None,
+        ).await?;
+        let envelope = crate::model_orchestration::parse_capture_envelope(
+            found.data.as_ref().unwrap_or(&serde_json::Value::Null),
+        )?;
+        let mut degraded: Vec<String> = Vec::new();
+        if envelope.stale || envelope.retention_status != "active" {
+            degraded.push("envelope-not-active".to_string());
+            return Ok(MemoryCaptureResult { ok: true, envelope_id: envelope.id, candidates: vec![], records: vec![], rejected: 0, degraded });
+        }
+        if envelope.blocks.is_empty() {
+            degraded.push("envelope-empty".to_string());
+            return Ok(MemoryCaptureResult { ok: true, envelope_id: envelope.id, candidates: vec![], records: vec![], rejected: 0, degraded });
+        }
+
+        let existing_review = self.govern_with_token(
+            MemoryGovernRequest::Review {
+                scopes: Some(vec![envelope.scope.clone()]),
+                statuses: Some(vec![MemoryStatus::Candidate, MemoryStatus::Active, MemoryStatus::Disputed]),
+                limit: Some(100),
+            },
+            ctx.clone(), runtime.clone(), None,
+        ).await?;
+        let existing: Vec<String> = existing_review.records.unwrap_or_default().into_iter().map(|record| record.content).collect();
+        let extraction = crate::model_orchestration::extraction_request(&envelope, &existing);
+        let soft_deadline = Utc::now() + ChronoDuration::milliseconds(15_000);
+        let effective_deadline = earlier(Some(soft_deadline), hard_deadline).unwrap_or(soft_deadline);
+        let result = match await_model(models.extract_candidates(extraction, ctx.clone()), cancel.clone(), effective_deadline, hard_deadline).await {
+            Ok(value) => value,
+            Err(ModelFailure::Cancelled) => return Err(cancelled_error()),
+            Err(ModelFailure::Deadline) => return Err(deadline_error()),
+            Err(ModelFailure::Degrade(_)) => return Err(error(DomainErrorCode::HostPortFailed, "memory extraction model failed")),
+        };
+        let validated = crate::model_orchestration::validate_extracted_candidates(&result.candidates, &existing, max_candidates as usize);
+        let mut records: Vec<MemoryRecord> = Vec::new();
+        for (index, candidate) in validated.accepted.iter().enumerate() {
+            if cancel.load(Ordering::Acquire) { return Err(cancelled_error()); }
+            let digest = crate::safety::hash_text(&format!("{}:{}:{}", envelope.id, index, candidate.content));
+            let evidence_id = format!("evidence_extracted_{}", digest.chars().take(24).collect::<String>());
+            let record_id = format!("record_extracted_{}", digest.chars().take(24).collect::<String>());
+            let evidence_refs: Vec<String> = envelope.blocks.iter().map(|block| block.evidence_id.clone()).collect();
+            let input = dsh_copilot_contracts::memory::RememberInput {
+                content: candidate.content.clone(), kind: candidate.kind, scope: envelope.scope.clone(),
+                evidence_refs: if evidence_refs.is_empty() { None } else { Some(evidence_refs) },
+                predicate: candidate.predicate.clone(), confidence: candidate.confidence,
+            };
+            let mut candidate_runtime = runtime.clone();
+            candidate_runtime.ids = Some(vec![evidence_id, record_id]);
+            let saved = self.remember_with_token(
+                MemoryRememberRequest::Candidate { input }, ctx.clone(), candidate_runtime, None,
+            ).await?;
+            match saved.record {
+                Some(record) => records.push(record),
+                None => return Err(error(DomainErrorCode::MemoryLedgerUnavailable, "extracted candidate was not persisted")),
+            }
+        }
+        if validated.rejected > 0 && validated.accepted.is_empty() {
+            degraded.push("extraction-output-rejected".to_string());
+        }
+        Ok(MemoryCaptureResult {
+            ok: true, envelope_id: envelope.id,
+            candidates: validated.accepted, records, rejected: validated.rejected, degraded,
+        })
     }
 
     pub async fn maintain_with_models<M: MemoryModels + Send + Sync>(

@@ -110,7 +110,10 @@ export interface MemoryBackgroundPassOptions {
   readonly maxJobs?: number;
   /** Capture/consolidate/reflect executors. They may only call host ports (LLM, skills) — never the ledger. */
   readonly handlers: Partial<Record<MemoryBackgroundJobKind, MemoryBackgroundHandler>>;
-  readonly publicationGate: PublicationGate;
+  /** Restrict claims to the kinds this pass can actually execute; omitted keeps the legacy all-kind claim. */
+  readonly kinds?: readonly MemoryBackgroundJobKind[];
+  /** Optional when this pass only drains model work and is not responsible for skill outbox delivery. */
+  readonly publicationGate?: PublicationGate;
   readonly maxOutboxEntries?: number;
 }
 
@@ -141,7 +144,10 @@ export async function runMemoryBackgroundPass(
 ): Promise<MemoryBackgroundPassResult> {
   const leaseMs = options.leaseMs ?? 30_000;
   const maxJobs = options.maxJobs ?? 4;
-  const claimed = await queue.background({ action: 'claim', workerId: options.workerId, leaseMs, limit: maxJobs }, ctx);
+  const claimed = await queue.background({
+    action: 'claim', workerId: options.workerId, leaseMs, limit: maxJobs,
+    ...(options.kinds === undefined ? {} : { kinds: options.kinds }),
+  }, ctx);
   let completedJobs = 0;
   let failedJobs = 0;
   const jobs = claimed.jobs ?? [];
@@ -171,34 +177,38 @@ export async function runMemoryBackgroundPass(
     }
   }
 
-  const claimedEntries = await queue.outbox({ action: 'claim', workerId: options.workerId, leaseMs, limit: options.maxOutboxEntries ?? maxJobs }, ctx);
   let publishedOutbox = 0;
   let failedOutbox = 0;
-  const entries = claimedEntries.entries ?? [];
-  for (const entry of entries) {
-    const leaseToken = entry.leaseToken;
-    if (leaseToken === undefined) continue;
-    try {
-      const intent = entry.payload as { readonly action?: unknown; readonly publication?: unknown };
-      if (intent === null || typeof intent !== 'object' || (intent.action !== 'upsert' && intent.action !== 'withdraw') || intent.publication === undefined || intent.publication === null || typeof intent.publication !== 'object') {
-        throw new DomainError('MEMORY_INVALID_INPUT', 'outbox payload is not a publication intent', { retryable: false });
+  let claimedOutbox = 0;
+  if (options.publicationGate !== undefined) {
+    const claimedEntries = await queue.outbox({ action: 'claim', workerId: options.workerId, leaseMs, limit: options.maxOutboxEntries ?? maxJobs }, ctx);
+    const entries = claimedEntries.entries ?? [];
+    claimedOutbox = entries.length;
+    for (const entry of entries) {
+      const leaseToken = entry.leaseToken;
+      if (leaseToken === undefined) continue;
+      try {
+        const intent = entry.payload as { readonly action?: unknown; readonly publication?: unknown };
+        if (intent === null || typeof intent !== 'object' || (intent.action !== 'upsert' && intent.action !== 'withdraw') || intent.publication === undefined || intent.publication === null || typeof intent.publication !== 'object') {
+          throw new DomainError('MEMORY_INVALID_INPUT', 'outbox payload is not a publication intent', { retryable: false });
+        }
+        const receipt = await options.publicationGate.publish({
+          kind: 'memory-skill',
+          action: intent.action,
+          publication: intent.publication as SkillPublication,
+        }, ctx);
+        await queue.outbox({ action: 'ack', id: entry.id, workerId: options.workerId, leaseToken, receipt: { publicationId: receipt.publicationId, status: receipt.status } }, ctx);
+        publishedOutbox += 1;
+      } catch (error) {
+        const info = failureInfo(error);
+        await queue.outbox({
+          action: 'fail', id: entry.id, workerId: options.workerId, leaseToken,
+          errorCode: info.code, errorMessage: info.message, retryable: info.retryable,
+        }, ctx);
+        failedOutbox += 1;
       }
-      const receipt = await options.publicationGate.publish({
-        kind: 'memory-skill',
-        action: intent.action,
-        publication: intent.publication as SkillPublication,
-      }, ctx);
-      await queue.outbox({ action: 'ack', id: entry.id, workerId: options.workerId, leaseToken, receipt: { publicationId: receipt.publicationId, status: receipt.status } }, ctx);
-      publishedOutbox += 1;
-    } catch (error) {
-      const info = failureInfo(error);
-      await queue.outbox({
-        action: 'fail', id: entry.id, workerId: options.workerId, leaseToken,
-        errorCode: info.code, errorMessage: info.message, retryable: info.retryable,
-      }, ctx);
-      failedOutbox += 1;
     }
   }
 
-  return { claimedJobs: jobs.length, completedJobs, failedJobs, claimedOutbox: entries.length, publishedOutbox, failedOutbox };
+  return { claimedJobs: jobs.length, completedJobs, failedJobs, claimedOutbox, publishedOutbox, failedOutbox };
 }
