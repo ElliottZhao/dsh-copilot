@@ -45,7 +45,8 @@
   },
   "runtimeOnlyFields": {
     "CallCtx": ["signal"],
-    "MediaCallCtx": ["signal"]
+    "MediaCallCtx": ["signal"],
+    "MediaRuntimeStatus": ["detail"]
   },
   "samples": {
     "Principal": { "id": "owner", "kind": "owner" },

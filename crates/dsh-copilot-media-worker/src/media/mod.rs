@@ -64,7 +64,7 @@ impl MediaCoreConfig {
             db_path: db_path.into(),
             ffprobe_path: std::env::var_os("DSH_MEDIA_FFPROBE").map(PathBuf::from),
             ffmpeg_path: std::env::var_os("DSH_MEDIA_FFMPEG").map(PathBuf::from),
-            max_source_bytes: 4 * 1024 * 1024 * 1024,
+            max_source_bytes: std::env::var("DSH_MEDIA_MAX_SOURCE_BYTES").ok().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0).unwrap_or(4 * 1024 * 1024 * 1024),
         }
     }
 }

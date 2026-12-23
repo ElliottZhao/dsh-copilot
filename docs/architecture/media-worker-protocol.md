@@ -1,6 +1,6 @@
 # 媒体 worker 协议与运行时骨架（Issue #74）
 
-- 状态：已实现（协议骨架 + #75 媒体核心切片：资产/证据/覆盖/采样/read/inspect + #76 媒体检索与派生索引：`media.search`/索引维护/一致性修复/可选 embedding 混合检索；旧 `MediaService` 仍保留，等 #78 切换删除）
+- 状态：已实现并切换（#75 媒体核心、#76 检索/派生索引、#77 运行时/维护、#78 五工具/设置/授权/图像端口全部走 worker；旧 TS 媒体领域实现与旧测试已删除）
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)；契约基线：[domain-contracts.md](domain-contracts.md)
 - 范围：插件拥有的 Rust 媒体 worker 二进制、stdio 长度前缀 CBOR RPC、握手、请求/事件/信用/取消/产物、TS 宿主监督者与生命周期；#75 起含 Rust 独占媒体 SQLite（v6 原地升级到 v7）、结构探针/轻量音频活动与镜头切换分析、证据/覆盖、采样与 `media.open/overview/read/inspect`。检索与 defaults reconnaissance 仍由后续票实现。
 
@@ -122,6 +122,6 @@ pnpm --filter dsh-copilot-media smoke:worker  # 经 TS 监督者驱动真实二�
 
 - **#75/#76 领域方法与模型运行时**：沿用 `WireMessage` 版本化 map 与 `req` 分发；`methodPolicy()` 注册新方法的幂等/幂等键要求；worker 内新增 SQLite/模型/分析器模块并独占文件锁，宿主只经 `MediaWorker` 端口调用；反向 `host.infer`/产物/授权端口可新增带独立版本或可选字段的消息并由 golden 扩展。
 - **#77 宿主适配器**：插件已提供 `copilotMediaWorker` supervisor 实例；适配器将 `CallCtx`/`MediaCallCtx`、当前 turn 输入、图像能力、`attachments.saveImages` 映射到 `request/pullArtifact`；错误码由 `DomainError` 映射到既有 `MediaError`（不改旧领域实现，等 #78）。
-- **#78 切换与删除**：删除旧 `MediaService` TS 领域逻辑及测试后，媒体工具/设置远程方法改为围绕 Rust worker；worker 二进制随包打包/签名/多平台矩阵与 Electron Node 24 ABI 验收、`bin` 随包发布、取消/崩溃恢复的 spool 租约回收在后续票补齐。
+- **#78 已切换**：旧 `MediaService` TS 领域逻辑与旧测试已删除；五工具、apply 生命周期、Settings remote-methods、当前 turn Actor/grants、图像能力/同意与附件回写全部走 worker 适配层。worker 二进制随包打包/签名/多平台矩阵与 Electron Node 24 ABI 验收、取消/崩溃恢复的 spool 租约回收仍未完成。工具输出富展示字段/推理适配器/admin 其余角色的当前缺口见 `media-host-switch.md`。
 - #75 切片边界：`media.open/overview/read/inspect` 已真实经 worker RPC 端到端可用；媒体 SQLite 由 worker 独占，v6 老库原地升级到 v7；ffprobe/ffmpeg 通过 worker 内 sidecar 适配器真实调用；证据只追加，来源缺失/变更后历史证据保留但不再作为当前观察，显式删资产时 tombstone + 审计 + 级联删除。**#76 已补齐** `media.search` 与派生 FTS/embedding 索引：分词与词法评分、标签/说话人/精确标签/模态过滤、FTS 索引重建/损坏校验/版本不匹配重建、一致性检查/修复、可选 embedding 混合检索与降级、覆盖语义；`RustMediaModule.search` 经 true RPC 调用。仍未实现：inspect 的音频模态（返回缺失 `audio_not_configured`）、speech/tags/speakers/embedding 分析器运行时、模型管理与默认侦察编排；由 #77 与 Spec #55 子票扩展。
 - #77 切片：模型运行时与维护的 worker 切片见 [media-runtime-migration.md](media-runtime-migration.md)：pinned manifest/硬件探测/下载校验/档位与运行时监督/smoke/维护清理已进入 `runtime/` 与 `media/maintenance.rs`；`RustMediaAdministration` 经 `media.admin.runtime`/`media.admin.maintain` 暴露给设置页。仍未迁：speech/tags/speaker/embedding 推理适配器与 `MediaAdministration.index/analyze/music/inspectDelivery`。

@@ -199,7 +199,7 @@ test('media worker process supervision lives in the separately named runtime inf
   }
   // The Cordis entry only drives the supervisor lifecycle; it must not spawn directly or hold SQL.
   const entry = stripComments(read('packages/media/src/index.ts'));
-  assert.match(entry, /new MediaWorkerSupervisor\(\)/, 'plugin instance owns a media worker supervisor');
+  assert.match(entry, /new MediaWorkerSupervisor\(/, 'plugin instance owns a media worker supervisor');
   assert.doesNotMatch(entry, /from\s+['"](?:node:)?child_process['"]/, 'plugin entry must not import child_process');
 });
 

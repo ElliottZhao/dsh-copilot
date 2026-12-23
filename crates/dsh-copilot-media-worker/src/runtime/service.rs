@@ -13,6 +13,7 @@ use dsh_copilot_contracts::media::{
     MediaRuntimeAdminAction, MediaRuntimeAdminRequest, MediaRuntimeStatus,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::media::MediaError;
 use super::download::{find_verified_entry, remove_owned_path, safe_extract_zip, sha256_file, Fetcher, HttpFetcher};
@@ -297,6 +298,7 @@ impl RuntimeService {
             tier.model_id.is_some() && tier.requires.iter().all(|id| state.installed.contains_key(id))
                 && manifest.runtimes.iter().any(|runtime| tier.runtime_ids.contains(&runtime.id) && state.installed.contains_key(&runtime.artifact_id))
         });
+        let detail = self.settings_detail(&state, hardware.as_ref());
         MediaRuntimeStatus {
             generated_at: now_iso(),
             ready: self.manifest.is_some(),
@@ -308,7 +310,136 @@ impl RuntimeService {
             tag_available: false,
             semantic_search_available: false,
             notice: "Model and runtime management lives in the media worker; only pinned manifest ids are accepted and no path or credential is exposed.".into(),
+            detail: Some(detail),
         }
+    }
+
+    /// Presentation-only projection for the existing native Settings page. It is derived from the pinned
+    /// manifest, worker-owned state and hardware facts; it adds no path, credential, content or authority.
+    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>) -> Value {
+        let hardware_json = match hardware {
+            Some(h) => json!({
+                "probedAt": h.probed_at, "platform": h.platform, "arch": h.arch,
+                "ram": { "totalBytes": h.ram_total_bytes, "freeBytes": h.ram_free_bytes },
+                "disk": { "scope": "plugin_data", "totalBytes": h.disk_total_bytes, "freeBytes": h.disk_free_bytes },
+                "gpus": h.gpus.iter().map(|gpu| json!({
+                    "index": gpu.index, "name": gpu.name, "totalVramBytes": gpu.total_vram_bytes, "freeVramBytes": gpu.free_vram_bytes,
+                    "usedVramBytes": gpu.used_vram_bytes, "driverVersion": gpu.driver_version
+                })).collect::<Vec<_>>(),
+                "gpuStatus": h.gpu_status, "gpuBackend": h.gpu_backend, "gpuErrorCode": h.gpu_error_code,
+            }),
+            None => Value::Null,
+        };
+        let manifest = self.manifest.as_ref();
+        let mut artifacts: Vec<Value> = Vec::new();
+        let mut downloads: Vec<Value> = Vec::new();
+        let mut runtimes: Vec<Value> = Vec::new();
+        let mut tiers: Vec<Value> = Vec::new();
+        let mut installed_models: Vec<String> = Vec::new();
+        let mut installed_runtimes: Vec<String> = Vec::new();
+        let mut installed_components: Vec<String> = Vec::new();
+        let mut artifact_records: Vec<(String, u64)> = Vec::new();
+        let mut artifact_ids: Vec<String> = Vec::new();
+        if let Some(manifest) = manifest {
+            for artifact in &manifest.artifacts {
+                let installed = state.installed.get(&artifact.id);
+                let installed_state = if installed.is_some() { "installed" } else { "not_installed" };
+                let kind = match artifact.kind { ArtifactKind::Model => "model", ArtifactKind::Runtime => "runtime", ArtifactKind::Component => "component" };
+                if installed.is_some() {
+                    match artifact.kind {
+                        ArtifactKind::Model => installed_models.push(artifact.id.clone()),
+                        ArtifactKind::Runtime => installed_runtimes.push(artifact.id.clone()),
+                        ArtifactKind::Component => installed_components.push(artifact.id.clone()),
+                    }
+                }
+                artifact_ids.push(artifact.id.clone());
+                artifact_records.push((artifact.id.clone(), artifact.size_bytes));
+                artifacts.push(json!({
+                    "id": artifact.id, "kind": kind, "component": artifact.component, "version": artifact.version,
+                    "sizeBytes": artifact.size_bytes, "installedBytes": artifact.installed_bytes(), "sha256": artifact.sha256,
+                    "license": artifact.license, "verified": artifact.verified, "optional": artifact.optional,
+                    "state": installed_state, "installedAt": installed.map(|record| record.installed_at.clone()),
+                    "errorCode": Value::Null, "message": Value::Null, "notes": artifact.notes,
+                }));
+                downloads.push(json!({
+                    "artifactId": artifact.id, "state": installed_state, "receivedBytes": if installed.is_some() { artifact.size_bytes } else { 0 },
+                    "totalBytes": artifact.size_bytes, "progress": if installed.is_some() { Value::from(1.0) } else { Value::Null },
+                    "errorCode": Value::Null, "message": Value::Null, "retryable": false, "updatedAt": now_iso(),
+                }));
+            }
+            for runtime in &manifest.runtimes {
+                runtimes.push(json!({
+                    "id": runtime.id, "title": runtime.title, "artifactId": runtime.artifact_id, "requiresGpu": runtime.requires_gpu,
+                    "verified": runtime.verified, "experimental": runtime.experimental, "preferred": runtime.preferred,
+                    "selected": runtime.id == state.selected_runtime_id, "installed": state.installed.contains_key(&runtime.artifact_id), "notes": runtime.notes,
+                }));
+            }
+            let balanced_fits = manifest.tier("balanced").is_some_and(|tier| self.tier_fit(state, tier, hardware) == "fits");
+            for tier in &manifest.tiers {
+                let missing: Vec<String> = tier.requires.iter().filter(|id| !state.installed.contains_key(*id)).cloned().collect();
+                let additional_download: u64 = tier.requires.iter().filter(|id| !state.installed.contains_key(*id))
+                    .filter_map(|id| manifest.artifact(id)).map(|a| a.size_bytes).sum();
+                let additional_peak: u64 = tier.requires.iter().filter(|id| !state.installed.contains_key(*id))
+                    .filter_map(|id| manifest.artifact(id)).map(|a| a.size_bytes.saturating_add(if a.is_archive() { a.installed_bytes() } else { 0 })).sum();
+                let fit = self.tier_fit(state, tier, hardware);
+                let selected = tier.id == state.selected_tier;
+                tiers.push(json!({
+                    "id": tier.id, "title": tier.title, "summary": tier.summary, "rationale": tier.rationale,
+                    "capabilities": tier.capabilities, "requires": tier.requires, "runtimeIds": tier.runtime_ids, "modelId": tier.model_id,
+                    "downloadBytes": tier.download_bytes, "additionalDownloadBytes": additional_download,
+                    "diskEstimateBytes": tier.disk_estimate_bytes, "additionalPeakDiskBytes": additional_peak,
+                    "vramEstimateBytes": tier.vram_estimate_bytes, "vramBasis": tier.vram_basis, "licenseSummary": tier.license_summary,
+                    "verified": tier.verified, "recommended": tier.id == if balanced_fits { "balanced" } else { "light" },
+                    "optInQuality": tier.opt_in_quality, "selected": selected, "state": self.tier_state(state, tier),
+                    "missingArtifactIds": missing, "fit": fit, "degradeReason": Self::fit_degrade_code(fit),
+                }));
+            }
+        }
+        let selected_tier = manifest.and_then(|m| m.tier(&state.selected_tier));
+        let active_model = selected_tier.and_then(|tier| tier.model_id.clone());
+        let model_ready = selected_tier.is_some_and(|tier| tier.requires.iter().all(|id| state.installed.contains_key(id)));
+        let model_state = if manifest.is_none() { "error" } else if model_ready { "ready" } else { "not_ready" };
+        let balanced_fits = manifest.and_then(|m| m.tier("balanced")).is_some_and(|tier| self.tier_fit(state, tier, hardware) == "fits");
+        let recommended_tier = if balanced_fits { "balanced" } else { "light" };
+        let rationale_code = if manifest.is_none() || manifest.and_then(|m| m.tier("light")).is_none() { "no-tier-fits" }
+            else if balanced_fits { "balanced-fits" } else { "balanced-too-large" };
+        let runtime_state = if manifest.is_none() { "unavailable" } else if state.runtime_error_code.is_some() { "error" } else { "idle" };
+        let runtime_message = if manifest.is_none() { self.manifest_problem.clone().unwrap_or_else(|| "model-manifest-unavailable".into()) }
+            else { "Runtime supervision and idle TTL live in the media worker; no arbitrary path or command is accepted.".into() };
+        let manifest_problem = self.manifest_problem.clone();
+        let notice = manifest.map(|m| m.notice.clone()).unwrap_or_else(|| manifest_problem.unwrap_or_else(|| "Pinned manifest unavailable.".into()));
+        let artifact_count = artifacts.len();
+        let excluded_count = manifest.map(|m| m.excluded.len()).unwrap_or(0);
+        json!({
+            "hardware": hardware_json,
+            "models": {
+                "state": model_state, "activeModel": active_model, "installedModels": installed_models, "installedRuntimes": installed_runtimes,
+                "installedComponents": installed_components, "selectedTier": state.selected_tier, "selectedRuntimeId": state.selected_runtime_id,
+                "message": if manifest.is_none() { "Pinned manifest unavailable; no model can be selected or downloaded." } else { "Model catalogue and runtime actions are owned by the Rust media worker." },
+            },
+            "artifacts": artifacts,
+            "tiers": tiers,
+            "downloads": downloads,
+            "runtimes": runtimes,
+            "runtime": {
+                "state": runtime_state, "runtimeId": if state.selected_runtime_id.is_empty() { Value::Null } else { Value::from(state.selected_runtime_id.clone()) },
+                "modelId": active_model, "pid": Value::Null, "idleTtlMs": self.tuning.idle_ttl_ms,
+                "lastErrorCode": state.runtime_error_code, "message": runtime_message,
+                "lastSmoke": { "status": state.last_smoke.status, "at": Value::Null, "tierId": state.selected_tier, "runtimeId": if state.selected_runtime_id.is_empty() { Value::Null } else { Value::from(state.selected_runtime_id.clone()) },
+                    "diagnosticCode": state.last_smoke.diagnostic_code, "outputSummary": state.last_smoke.output_summary, "durationMs": Value::Null },
+            },
+            "recommendation": { "tierId": recommended_tier, "rationaleCode": rationale_code, "reasons": [] },
+            "policy": { "vramSafetyMarginBytes": self.tuning.vram_safety_margin_bytes, "minFreeDiskBytes": self.tuning.min_free_disk_bytes, "idleTtlMs": self.tuning.idle_ttl_ms },
+            "manifest": { "schemaVersion": 1, "artifactCount": artifact_count, "excludedCount": excluded_count, "notice": notice },
+            "capabilities": { "lightProbe": true, "lightStructural": true, "speechRecognition": false, "semanticSearch": false, "frameInspection": true,
+                "modelDownload": true, "runtimeManagement": true, "smokeTest": true, "soundMusicLabels": false },
+            "speech": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
+                "note": "Runtime assets can be installed by the worker, but the whisper.cpp inference adapter is not migrated yet; speech remains unavailable." },
+            "tag": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
+                "note": "ONNX tag inference is not migrated yet; sound/music labels remain unavailable.", "windowLevelOnly": true, "scoresCalibrated": false },
+            "diarization": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker",
+                "policy": "Anonymous local speaker labels only; never bound to a real identity.", "note": "The sherpa-onnx diarization adapter is not migrated yet; speaker attribution remains unavailable." },
+        })
     }
 
     pub fn smoke_state(&self) -> SmokeState { self.state.lock().unwrap().last_smoke.clone() }
