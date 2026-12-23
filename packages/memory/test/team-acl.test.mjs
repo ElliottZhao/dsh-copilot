@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -7,13 +6,14 @@ import { join } from 'node:path';
 import { MemoryLedger, CURRENT_SCHEMA_VERSION } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
+import { admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
 const DAY = 86_400_000;
-const owner = { userId: 'owner', sessionId: 's-owner', projectId: 'proj-owner', taskId: 'task-owner', cwd: '/tmp/owner' };
-const writer = { userId: 'writer', sessionId: 's-writer', projectId: 'proj-writer', taskId: 'task-writer', cwd: '/tmp/writer' };
-const reader = { userId: 'reader', sessionId: 's-reader', projectId: 'proj-reader', taskId: 'task-reader', cwd: '/tmp/reader' };
-const stranger = { userId: 'stranger', sessionId: 's-stranger', projectId: 'proj-stranger', taskId: 'task-stranger', cwd: '/tmp/stranger' };
+const owner = hostCaller({ userId: 'owner', sessionId: 's-owner', projectId: 'proj-owner', taskId: 'task-owner', cwd: '/tmp/owner' });
+const writer = hostCaller({ userId: 'writer', sessionId: 's-writer', projectId: 'proj-writer', taskId: 'task-writer', cwd: '/tmp/writer' });
+const reader = hostCaller({ userId: 'reader', sessionId: 's-reader', projectId: 'proj-reader', taskId: 'task-reader', cwd: '/tmp/reader' });
+const stranger = hostCaller({ userId: 'stranger', sessionId: 's-stranger', projectId: 'proj-stranger', taskId: 'task-stranger', cwd: '/tmp/stranger' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -35,7 +35,7 @@ async function seedEvidence(service, caller, marker = 'team marker') {
   return { evidenceId: env.envelope.evidenceIds[0], locator: env.envelope.blocks[0].locator, envelope: env.envelope };
 }
 async function admitSpaceRecord(service, spaceId, caller, evidence, overrides = {}) {
-  const admitted = await service.admitMemoryRecord({
+  const admitted = await admitProvisional(service, {
     claim: 'Team space claim ' + seq + ' with marker zebra', memoryType: 'fact', recordKind: 'commitment', scope: { type: 'team', id: spaceId },
     context: { taskGoal: 'Share team knowledge', situation: 'Team member working', trigger: 'Evidence arrives', beforeState: 'No record', action: 'Admit record', outcome: 'Shared' },
     evidenceRefs: [{ evidenceId: evidence.evidenceId, locator: evidence.locator, relation: 'supports', independenceKey: 't16:team:' + seq }],

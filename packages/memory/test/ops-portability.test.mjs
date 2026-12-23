@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -10,12 +9,13 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { runMemoryOpsCli } from '../dist/ops-cli.js';
-import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { grantMemoryHostWorkerAuthority } from '../dist/host-authority.js';
+import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
 const DAY = 86_400_000;
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' });
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(HERE, '..', 'cli.mjs');
 
@@ -28,7 +28,7 @@ async function withService(fn, config = {}, clock = manualClock(T0)) {
   const file = join(dir, 'memory.sqlite');
   const ledger = new MemoryLedger(file);
   const service = new MemoryService(ledger, resolveMemoryConfig(config), { clock: clock.now });
-  service.setWebhookWorkerAuthority(() => true);
+  grantMemoryHostWorkerAuthority(service);
   try { return await fn({ service, clock, ledger, file, dir }); }
   finally { try { ledger.close(); } catch {} try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {} }
 }
@@ -39,7 +39,7 @@ async function seedRecord(service, who = caller, claim = null) {
   const env = await service.ingestEnvelope({ schemaVersion: 1, sourceKind: 'local_file', sourceId: 't16-ops-src-' + seq, sourceLocator: '/t16/ops-' + seq + '.md', sourceTrust: 'host_verified', scope: 'task', chunks: [{ content: 'Ops evidence fixture ' + seq, locator: '/t16/ops-' + seq + '.md#L1', language: 'en' }] }, who);
   assert.equal(env.ok, true, JSON.stringify(env));
   const evidenceId = env.envelope.evidenceIds[0];
-  const admitted = await service.admitMemoryRecord({
+  const admitted = await admitProvisional(service, {
     claim: text, memoryType: 'fact', recordKind: 'commitment', scope: 'task',
     context: { taskGoal: 'Operate memory', situation: 'During ops test', trigger: 'Evidence arrives', beforeState: 'Old state', action: 'Mutate', outcome: 'Done' },
     evidenceRefs: [{ evidenceId, locator: env.envelope.blocks[0].locator, relation: 'supports', independenceKey: 't16:ops:' + seq }],
@@ -264,6 +264,7 @@ test('T16/CAP-17 host seam: apply(ctx, config) wires a host-provided content-fre
   try {
     mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(), extraServices: { memoryWebhookSink: sink } });
     const service = mounted.service;
+    grantMemoryHostWorkerAuthority(service);
     const hostCaller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
     assert.equal(typeof service.createMemorySpace, 'function'); assert.equal(typeof service.getMemoryMetrics, 'function');
     service.registerMemoryWebhook({ url: 'https://hooks.example.test/host', events: ['memory.space.created'] }, hostCaller);

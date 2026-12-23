@@ -298,6 +298,7 @@ export function purgeCommitment(
     ledger.clearConsolidationArtifacts();
     const revisions = Number(db.prepare('DELETE FROM commitment_revisions WHERE commitment_id = ?').run(row.id).changes);
     const commitments = Number(db.prepare('DELETE FROM commitments WHERE id = ?').run(row.id).changes);
+    try { db.prepare('DELETE FROM legacy_record_bridge WHERE commitment_id = ?').run(row.id); } catch { /* bridge table absent */ }
     let evidence = 0;
     const mediaRefs = deleteMediaRefsForEvidence(db, deletedEvidenceIds);
     for (const evidenceId of deletedEvidenceIds) {

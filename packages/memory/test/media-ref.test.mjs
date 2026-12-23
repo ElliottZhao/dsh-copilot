@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
@@ -9,11 +8,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
+import { admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
-const writerCaller = { userId: 'writer', sessionId: 's3', projectId: 'proj-3', taskId: 'task-3', cwd: '/tmp/writer' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' });
+const writerCaller = hostCaller({ userId: 'writer', sessionId: 's3', projectId: 'proj-3', taskId: 'task-3', cwd: '/tmp/writer' });
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 async function withService(fn, config = {}) {
@@ -39,7 +39,7 @@ async function ingestMedia(service, media, overrides = {}, who = caller) {
 }
 async function admitWithEvidence(service, who, env, overrides = {}) {
   const block = env.envelope.blocks[0];
-  return service.admitMemoryRecord({
+  return admitProvisional(service, {
     claim: overrides.claim ?? ('Media-backed claim ' + block.id), memoryType: 'fact', recordKind: 'commitment', scope: overrides.spaceId === undefined ? 'task' : { type: 'team', id: overrides.spaceId },
     context: { taskGoal: 'Cite multimodal evidence', situation: 'Reviewing media', trigger: 'Media arrives', beforeState: 'No record', action: 'Admit', outcome: 'Shared' },
     evidenceRefs: [{ evidenceId: block.evidenceId, locator: block.locator, relation: 'supports', independenceKey: 't16:media:' + block.id }],

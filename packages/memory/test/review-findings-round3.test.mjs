@@ -1,4 +1,4 @@
-import { originalAdmitMemoryRecord } from './admit-provisioned-patch.mjs';
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,9 +8,10 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { renderRecallCard } from '../dist/recall.js';
+import { admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
 async function withService(fn) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-review3-'));
   const ledger = new MemoryLedger(join(dir, 'memory.sqlite'));
@@ -47,10 +48,10 @@ test('review #13: admission derives actor from the host caller and rejects self-
     const agentProvisional = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'provisional', claim: 'Agent claims provisional.' }), agentCaller);
     assert.equal(agentProvisional.ok, false);
     assert.equal(agentProvisional.code, 'MEMORY_POLICY_ENGINE_ONLY');
-    const ownerProvisional = await originalAdmitMemoryRecord.call(service, recordInput(ev, { evidenceTier: 'provisional', claim: 'Owner claims provisional.' }), caller);
+    const ownerProvisional = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'provisional', claim: 'Owner claims provisional.' }), caller);
     assert.equal(ownerProvisional.ok, false, 'even a trusted host owner cannot self-assert provisional at admission');
     assert.equal(ownerProvisional.code, 'MEMORY_POLICY_ENGINE_ONLY');
-    const tierAttempt = await originalAdmitMemoryRecord.call(service, recordInput(ev, { evidenceTier: 'established', claim: 'Owner claims established.' }), caller);
+    const tierAttempt = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'established', claim: 'Owner claims established.' }), caller);
     assert.equal(tierAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
     const governanceAttempt = await service.admitMemoryRecord(recordInput(ev, { governance: 'disputed', claim: 'Agent claims disputed governance.' }), caller);
     assert.equal(governanceAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
@@ -89,7 +90,7 @@ test('review #12: a legacy commitment is bridged to a versioned MemoryRecord wit
 test('review #14: recall -> use -> verified outcome -> attribution -> credit -> posterior -> policy promotion end to end', async () => {
   await withService(async ({ service }) => {
     const ev = await evidence(service, 'loop');
-    const admitted = await service.admitMemoryRecord(recordInput(ev, { claim: 'Verified outcome credit loop claim.' }), caller);
+    const admitted = await admitProvisional(service, recordInput(ev, { claim: 'Verified outcome credit loop claim.' }), caller);
     assert.equal(admitted.ok, true, JSON.stringify(admitted));
     const record = admitted.record;
     for (let index = 1; index <= 14; index += 1) {

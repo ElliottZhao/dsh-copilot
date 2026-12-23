@@ -120,6 +120,22 @@ export function isSubagentSession(session: SessionLike): boolean {
     || (typeof session.header?.delegationDepth === 'number' && session.header.delegationDepth > 0);
 }
 
+/** Host-issued caller brand: only callers constructed by host-derived identity code can be trusted.
+ * A raw caller-shaped object passed to a public service method is NOT branded and is treated as
+ * agent-supplied (candidate-only, no normative authority, no pinning). */
+const hostIssuedCallers = new WeakSet<object>();
+
+export function isHostIssuedCaller(caller: unknown): boolean {
+  return (typeof caller === 'object' || typeof caller === 'function') && caller !== null && hostIssuedCallers.has(caller as object);
+}
+
+/** @internal Issue a frozen caller object from host-derived identity fields (never raw user input). */
+export function hostIssuedCaller(fields: MemoryCaller): MemoryCaller {
+  const frozen = Object.freeze({ ...fields });
+  hostIssuedCallers.add(frozen);
+  return frozen;
+}
+
 /**
  * Runtime task lineage. A task is one direct user turn in a main session and every local subagent
  * activation derived from it. The ids are host-derived and never accepted from model arguments.
@@ -233,7 +249,7 @@ export class CallerScopeRuntime {
       throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'memory tools require a live agent session');
     }
     const cwd = this.resolveCwd(session);
-    return {
+    return hostIssuedCaller({
       userId: 'owner',
       sessionId: session.id,
       projectId: resolveProjectId(cwd),
@@ -241,7 +257,7 @@ export class CallerScopeRuntime {
       cwd,
       isSubagent: isSubagentSession(session),
       ...(typeof agent?.id === 'string' && agent.id.length > 0 ? { agentId: agent.id } : {}),
-    };
+    });
   }
 
   callerFromSession(session: SessionLike | undefined, turn?: number): MemoryCaller {
@@ -254,14 +270,14 @@ export class CallerScopeRuntime {
     if (isSubagent) taskId = this.taskIdForSession(session.id);
     else if (typeof turn === 'number') taskId = this.taskIdForTurn(session.id, turn);
     else taskId = this.taskIdForSession(session.id);
-    return {
+    return hostIssuedCaller({
       userId: 'owner',
       sessionId: session.id,
       projectId: resolveProjectId(cwd),
       taskId,
       cwd,
       isSubagent,
-    };
+    });
   }
 }
 

@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
@@ -8,6 +7,9 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { getLedgerDatabase } from '../dist/ledger-database.js';
+import { Context, getTraceable } from '@deepseek-ai/cordis';
+import { attachMemoryServiceHostRuntime, grantMemoryHostWorkerAuthority } from '../dist/host-authority.js';
+import { hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
 const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
@@ -163,9 +165,18 @@ test('review round5: webhook delivery/emit/history require host worker authority
     assert.throws(() => service.listMemoryWebhookDeliveries(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
     assert.throws(() => service.emitMemoryWebhookEvent('memory.record.copied', {}), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
     await assert.rejects(async () => service.deliverMemoryWebhooks(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
-    service.setWebhookWorkerAuthority(() => false);
+    // No public setter exists; per-call invocation on the call-derived context is the only Remote authority.
+    assert.equal(typeof service.setWebhookWorkerAuthority, 'undefined');
+    const hostCtx = new Context();
+    attachMemoryServiceHostRuntime(service, hostCtx);
+    const agentView = getTraceable(hostCtx.extend({ invocation: { peer: { principal: { kind: 'agent' } } } }), service);
+    const ownerView = getTraceable(hostCtx.extend({ invocation: { peer: { principal: { kind: 'owner' } } } }), service);
+    assert.throws(() => agentView.listMemoryWebhookDeliveries(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    assert.throws(() => agentView.emitMemoryWebhookEvent('memory.record.copied', {}), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    assert.equal(typeof service.listMemoryWebhookDeliveries, 'function');
     assert.throws(() => service.listMemoryWebhookDeliveries(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
-    service.setWebhookWorkerAuthority(() => true);
+    assert.deepEqual(ownerView.listMemoryWebhookDeliveries(), []);
+    grantMemoryHostWorkerAuthority(service);
     assert.deepEqual(service.listMemoryWebhookDeliveries(), []);
     assert.equal(service.emitMemoryWebhookEvent('memory.record.copied', {}), 0);
     const report = await service.deliverMemoryWebhooks();
@@ -178,7 +189,10 @@ test('review round5: skill reuse evidence requires an authenticated caller and a
     assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
     const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
     assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }, agentCaller), (error) => error.code === 'MEMORY_POLICY_ENGINE_ONLY');
-    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'no-such-outcome', taskId: 'task-1' }, caller), (error) => error.code === 'MEMORY_EVIDENCE_REQUIRED');
-    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, taskId: 'task-1' }, caller), (error) => error.code === 'MEMORY_INVALID_INPUT');
+    // A raw in-process owner-shaped caller is not host-issued and cannot report verification evidence.
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }, caller), (error) => error.code === 'MEMORY_POLICY_ENGINE_ONLY');
+    const trustedCaller = hostCaller(caller);
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'no-such-outcome', taskId: 'task-1' }, trustedCaller), (error) => error.code === 'MEMORY_EVIDENCE_REQUIRED');
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, taskId: 'task-1' }, trustedCaller), (error) => error.code === 'MEMORY_INVALID_INPUT');
   });
 });

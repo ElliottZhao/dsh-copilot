@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -6,7 +5,7 @@ import { join } from 'node:path';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { MEMORY_USE_WEIGHTS, allocateMemoryCredit, computeUseWeight } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, admitProvisional, hostCaller,
 } from '../test-support/harness.mjs';
 
 const RECALL_SURFACES = ['auto_card', 'memory_search', 'memory_get', 'memory_reflect', 'page', 'observation', 'skill'];
@@ -1265,10 +1264,10 @@ test('versioned context MemoryRecord keeps old-version credit and receipt versio
   const h = await mountCredit();
   try {
     const s = h.service;
-    const caller = {
+    const caller = hostCaller({
       userId: 'owner', sessionId: 'sess-versioned', projectId: 'proj-versioned',
       taskId: 'task-versioned', cwd: h.repo,
-    };
+    });
     const ingested = await s.ingestEnvelope({
       schemaVersion: 1, sourceKind: 'local_file', sourceId: 'source-versioned',
       sourceLocator: '/repo/spec.md', sourceTrust: 'host_verified', scope: 'task',
@@ -1276,7 +1275,7 @@ test('versioned context MemoryRecord keeps old-version credit and receipt versio
     }, caller);
     assert.equal(ingested.ok, true);
     const evidenceId = ingested.envelope.evidenceIds[0];
-    const admitted = await s.admitMemoryRecord({
+    const admitted = await admitProvisional(s, {
       claim: 'Pagination uses a stable cursor token across pages.', memoryType: 'fact', scope: 'task',
       context: {
         taskGoal: 'Make pagination deterministic', situation: 'Repeated rows on page transitions',

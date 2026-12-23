@@ -10,6 +10,7 @@ import {
   type MemoryRecordHeaderRow, type MemoryRecordVersionRow,
 } from './memory-record-store.ts';
 import { insertPolicyDecision } from './promotion-policy-service.ts';
+import { syncLegacyRowFromBridge } from './legacy-record-bridge.ts';
 import { hashText } from './safety.ts';
 import { nowIso } from './service-utils.ts';
 import { resolveScopeFilter, scopeKeyOf, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
@@ -81,7 +82,7 @@ interface ResolvedTarget {
   readonly versions: readonly MemoryRecordVersionRow[];
 }
 
-function resolveVisibleRecord(ledger: MemoryLedger, ref: unknown, caller: MemoryCaller): ResolvedTarget | undefined {
+function resolveVisibleRecord(ledger: MemoryLedger, ref: unknown, caller: MemoryCaller, now: string): ResolvedTarget | undefined {
   if (typeof ref !== 'string' || ref.length === 0 || ref.length > MAX_ID_CHARS) return undefined;
   const db = getLedgerDatabase(ledger);
   let header: MemoryRecordHeaderRow | undefined = getRecordHeader(db, ref);
@@ -94,7 +95,7 @@ function resolveVisibleRecord(ledger: MemoryLedger, ref: unknown, caller: Memory
   if (!visibleScopeKeys(caller).has(key)) return undefined;
   const latestRow = getRecordVersionRow(db, header.latest_version_id);
   if (latestRow === undefined) return undefined;
-  const latest = recordRowToContextRecord(latestRow, new Date().toISOString());
+  const latest = recordRowToContextRecord(latestRow, now);
   return { header, latest, scope: { type: header.scope_type as MemoryScope['type'], id: header.scope_id }, scopeKey: key, versions: listVersionRowsForLogical(db, header.logical_id) };
 }
 
@@ -282,6 +283,8 @@ async function adjudicateCorrection(host: MemoryServiceHost, input: Adjudication
           });
         });
         if (nextRow !== undefined) {
+          // Dual-write compatibility: the legacy row + retrieval index must reflect the correction/retraction.
+          syncLegacyRowFromBridge(host, prevRow.logical_id);
           applied = true;
           newRecord = recordRowToContextRecord(nextRow, now);
           newVersionId = nextRow.version_id;
@@ -368,7 +371,7 @@ async function submitCorrection(host: MemoryServiceHost, input: MemoryCorrection
   try { ledger = host.requireLedger(); } catch (error) {
     return { ok: false, code: error instanceof MemoryError ? error.code : 'MEMORY_LEDGER_UNAVAILABLE', reason: 'memory ledger is unavailable', applied: false };
   }
-  const target = resolveVisibleRecord(ledger, input.id, caller);
+  const target = resolveVisibleRecord(ledger, input.id, caller, nowIso(host.clock));
   if (target === undefined || !scopeFilterAllows(input.scope, caller, target.scope)) {
     return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory record not found', applied: false };
   }
@@ -429,7 +432,7 @@ async function submitRetraction(host: MemoryServiceHost, input: MemoryRetraction
   try { ledger = host.requireLedger(); } catch (error) {
     return { ok: false, code: error instanceof MemoryError ? error.code : 'MEMORY_LEDGER_UNAVAILABLE', reason: 'memory ledger is unavailable', applied: false };
   }
-  const target = resolveVisibleRecord(ledger, input.id, caller);
+  const target = resolveVisibleRecord(ledger, input.id, caller, nowIso(host.clock));
   if (target === undefined || !scopeFilterAllows(input.scope, caller, target.scope)) {
     return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory record not found', applied: false };
   }
@@ -536,7 +539,7 @@ export async function memoryForgetRequest(host: MemoryServiceHost, input: Memory
   try { ledger = host.requireLedger(); } catch (error) {
     return { ok: false, code: error instanceof MemoryError ? error.code : 'MEMORY_LEDGER_UNAVAILABLE', reason: 'memory ledger is unavailable' };
   }
-  const target = resolveVisibleRecord(ledger, input.id, caller);
+  const target = resolveVisibleRecord(ledger, input.id, caller, nowIso(host.clock));
   if (target === undefined || !scopeFilterAllows(input.scope, caller, target.scope)) {
     return { ok: false, code: 'MEMORY_NOT_FOUND', reason: 'memory record not found' };
   }

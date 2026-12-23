@@ -1,4 +1,3 @@
-import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,11 +10,12 @@ import { resolveMemoryConfig } from '../dist/contracts.js';
 import { V10_COMPLIANCE_GUARD_TABLES, V10_NUMERIC_AUDIT_TABLES } from '../dist/compliance.js';
 import { MEMORY_EXPORT_V2_WHITELIST } from '../dist/correct-forget-contracts.js';
 import { rawLedgerDatabase } from '../test-support/db-faults.mjs';
+import { admitProvisional, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
 const DAY = 86_400_000;
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's2', projectId: 'proj-other', taskId: 'task-other', cwd: '/tmp/other' });
 const RAW_SECRET = 'api_key = abcdefghijklmnop';
 const RAW_EMAIL = 'alice.compliance@example.com';
 const RAW_PHONE = '13800138000';
@@ -41,7 +41,7 @@ async function seedRecord(service, overrides = {}) {
   }, caller);
   assert.equal(env.ok, true, JSON.stringify(env));
   const evidenceId = env.envelope.evidenceIds[0];
-  const admitted = await service.admitMemoryRecord({
+  const admitted = await admitProvisional(service, {
     claim: 'Compliance claim fixture ' + seq, memoryType: 'fact', recordKind: 'commitment', scope: 'task',
     context: { taskGoal: 'Keep memory compliant', situation: 'During a compliance test', trigger: 'Evidence arrives', beforeState: 'Old state', action: 'Mutate', outcome: 'Done' },
     evidenceRefs: [{ evidenceId, locator: env.envelope.blocks[0].locator, relation: 'supports', independenceKey: 't17:' + seq }],

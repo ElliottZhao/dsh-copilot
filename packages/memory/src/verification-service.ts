@@ -48,10 +48,13 @@ interface VerificationRuntimeState {
 const runtimes = new WeakMap<object, VerificationRuntimeState>();
 
 function stateOf(host: object): VerificationRuntimeState {
-  let state = runtimes.get(host);
+  // Cordis access proxies wrap the service instance; runtime state is keyed by the raw service.
+  let key: object = host;
+  try { const raw: unknown = Reflect.get(host, Symbol.for('cordis.original')); if (typeof raw === 'object' && raw !== null) key = raw; } catch { /* direct service instance */ }
+  let state = runtimes.get(key);
   if (state === undefined) {
     state = { hostService: undefined, commands: new Map(), inFlightByCommand: new Map(), inFlight: 0 };
-    runtimes.set(host, state);
+    runtimes.set(key, state);
   }
   return state;
 }

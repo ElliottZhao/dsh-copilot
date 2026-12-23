@@ -5,6 +5,7 @@ import {
   type ResolvedMemoryConfig, type MemorySearchQuery, type MemorySearchResult,
 } from './contracts.ts';
 import { hostScopeForType, resolveRequestedScope, visibleScopesFor } from './scope.ts';
+import { hostIssuedCaller } from './caller.ts';
 import { boundedText, hashText as sha256Text } from './safety.ts';
 import { containsSecretLikeText } from './secrets.ts';
 import { estimateTokens } from './retrieval.ts';
@@ -105,7 +106,7 @@ function resolveReflectCaller(value: unknown): MemoryCaller {
   if (value !== null && typeof value === 'object' && nonEmpty((value as { userId?: unknown }).userId)) {
     return value as MemoryCaller;
   }
-  return { userId: 'owner' };
+  return hostIssuedCaller({ userId: 'owner' });
 }
 
 function primaryScopeFor(caller: MemoryCaller, filter: readonly MemoryScope[]): MemoryScope {
