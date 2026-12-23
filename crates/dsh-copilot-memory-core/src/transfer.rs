@@ -229,7 +229,11 @@ fn parse_scope_value(value: Option<&Value>) -> Result<(String, String), DomainEr
 }
 
 fn required_bool(object: &Map<String, Value>, key: &str, default: bool) -> bool {
-    object.get(key).and_then(Value::as_bool).unwrap_or(default)
+    match object.get(key) {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(value)) => value.as_i64().unwrap_or(0) != 0,
+        _ => default,
+    }
 }
 
 fn rejected_secret(object: &Map<String, Value>, fields: &[&str]) -> bool {
