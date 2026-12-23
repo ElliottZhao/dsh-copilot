@@ -183,3 +183,12 @@ reconnaissance: {
 - **缓存/幂等键按 owner 拆分**：全局 `contentHash+...` 幂等键会让第二 session 未 opt-in 就 join/读取第一 session recon job。拆分：(a) content-addressed raw analyzer artifacts（contentHash+analyzer/model/params version，仅在调用方有自己 grant/opt-in 后复用）；(b) recon jobs/observations 按 principal/session/task lineage 拥有与键控，永不跨 owner 加入；purge/cancel 权限归属明确。测试两 session 相同 bytes：opt-in 前无 job 可见/结果复用；opt-in 后仅 raw artifacts 复用，各自授权/生命周期仍独立。
 - **第3轮发布门**：宿主未提供 agent-lineage taint/确认、provider serialization 级图像许可门控、MediaService/store 级 grant 校验前，默认自动 recon 不得发布启用；只能 explicit-user-request 或 text-only 隔离/关闭。E13 必须证明控制存在。
 - **第3轮 taint 生命周期**：host-owned 单调 taint；模型/媒体不得清除或改写；仅 host 在用户显式重置/新 clean task 且 untrusted context 不再进入时可清除并审计；用户可对具体动作 fresh confirmation。`authorizationFromExec` 只是来源 provenance；durable grant capability 独立、host-issued、可撤销，两者均校验。
+
+## 9. 原型实测（2026-12-23）
+
+- 问题：固定小预算下，“3 段真实转写 + 4 张关键帧”能否支撑一屏有用的概览？
+- 样本：Bilibili 公开 TED 演讲视频前 75.1 秒（480p）；下载到仓库外 scratch，未提交。
+- 实测：3 段 8 秒音频窗口（共 22.53 秒，30.0%）+ 4 张关键帧（6.033/24.033/45.067/66.100 秒）；打开 581ms、抽帧 735ms、总耗时约 9.1 秒（真实 Whisper Q5_0 CUDA）。
+- 结果：能支撑一屏**明确标注为部分**的概览：追求快乐的旧信念 → 读积极心理学研究生 → 数据称追逐快乐可能让人不快乐 → 客观条件变好但更多人无助的对照。局限：窗口把两句截断；部分关键主张来自画面字幕（不是听到的）；画面还有中文字幕、单词注释、搬运水印和推广文案，不能当演讲内容。
+- 结论：**流程可行，足以进入 `/to-spec`；不需要再做一轮 UI 原型**。原型脚本与复现说明在一次性分支 `prototype/media-recon-pilot`（`a93b907`），不留在 main。
+
