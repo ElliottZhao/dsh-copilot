@@ -347,6 +347,26 @@ export interface MediaInspectFrame {
   readonly artifact: ArtifactRef;
 }
 
+/** One untrusted transcript interval returned by a worker-owned audio analyzer. */
+export interface MediaInspectAudioSegment {
+  readonly evidenceId: string;
+  readonly streamIndex: number;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly text: string;
+}
+
+/** Speech analysis actually delivered or reused from worker-owned evidence. */
+export interface MediaInspectAudio {
+  readonly streamIndex: number;
+  readonly language?: string;
+  readonly segments: readonly MediaInspectAudioSegment[];
+  readonly analyzerId: string;
+  readonly analyzerVersion: string;
+  readonly model?: string;
+  readonly reused: boolean;
+}
+
 export interface MediaInspectResult {
   readonly mediaId: string;
   readonly status: 'ok' | 'partial' | 'gap';
@@ -356,6 +376,8 @@ export interface MediaInspectResult {
   readonly imageDelivery: 'images' | 'text_degraded' | 'not_requested';
   readonly reused: boolean;
   readonly notice: string;
+  /** Present only when the audio modality was requested and speech transcription ran or was reused. */
+  readonly audio?: MediaInspectAudio;
 }
 
 /** Five use-case methods only. Reconnaissance is an internal seam and is not a sixth tool. */
