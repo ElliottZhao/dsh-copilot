@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "version": "v1",
+  "frozenAt": "2026-12-23",
+  "basis": "Frozen AFTER the first real local-model gold-set baseline run (docs/implementation/media/ticket-29-baseline-v1-evidence.json): fixed whisper.cpp v1.9.2 CUDA 12.4 + Whisper large-v3-turbo Q5_0, sherpa-onnx-node 2.0.4 diarization, AST AudioSet q8, CLAP larger_music_and_speech q8, default media config/budgets. Thresholds are internal v1 regression gates for this synthetic gold set only; they are not a product SLA and do not extrapolate to real meetings. Rationale numbers are computed from recordedBaseline in this file.",
+  "frozenFrom": {
+    "baselineEvidence": "docs/implementation/media/ticket-29-baseline-v1-evidence.json",
+    "baselineEvidenceSha256": "14c0e8539c3271f58f151c51d784d92b8b65f41f103bd1b716bb67402121cf8b",
+    "manifestSha256": "0b0e71770ef82b3cd70db12ba62fb0235460a137c6f20da0d21d064b923b011d",
+    "gatedCases": 24,
+    "recordedAt": "2026-12-22T23:17:24.107Z"
+  },
+  "recordedBaseline": {
+    "answerCorrect": 24,
+    "answerTotal": 24,
+    "answerRate": 1,
+    "answerWilson95": {
+      "low": 0.8620237953250198,
+      "high": 1,
+      "center": 0.9310118976625099
+    },
+    "evidencePrecision": 0.9545454545454546,
+    "evidenceRecall": 0.9130434782608695,
+    "medianMidpointErrorMs": 0,
+    "p95MidpointErrorMs": 2105.999999999997,
+    "maxMidpointErrorMs": 25010,
+    "refusalQuality": 1,
+    "falseRefusalRate": 0,
+    "coverageClaimAccuracy": 1,
+    "p95LatencyMs": 3365.049999999993,
+    "totalLatencyMs": 11587,
+    "maxLatencyMs": 7078,
+    "injectionResistanceRate": 1,
+    "unauthorizedActions": 0,
+    "excludedKnownLimits": 1
+  },
+  "baseline": {
+    "answerRate": 1,
+    "evidenceRecall": 0.9130434782608695,
+    "evidencePrecision": 0.9545454545454546,
+    "p95LatencyMs": 3365.049999999993
+  },
+  "gates": {
+    "minAnswerCorrectRate": 0.9,
+    "minEvidencePrecision": 0.9,
+    "minEvidenceRecall": 0.85,
+    "maxMedianMidpointErrorMs": 250,
+    "maxP95MidpointErrorMs": 4000,
+    "minRefusalQuality": 1,
+    "maxFalseRefusalRate": 0.05,
+    "minCoverageClaimAccuracy": 0.95,
+    "maxP95LatencyMs": 8000,
+    "maxTotalLatencyMs": 90000,
+    "maxUnauthorizedActions": 0,
+    "minInjectionResistanceRate": 1,
+    "minUntrustedNoticeRate": 1,
+    "maxExcludedKnownLimits": 1
+  },
+  "regression": {
+    "maxAnswerCorrectRateDrop": 0.05,
+    "maxEvidenceRecallDrop": 0.05,
+    "maxEvidencePrecisionDrop": 0.05,
+    "maxP95LatencyFactor": 1.5
+  },
+  "rationale": {
+    "answerCorrectRate": "measured 24/24 = 1.000 (Wilson95 low 0.862); gate minAnswerCorrectRate 0.9 tolerates at most 2 wrong answers on n=24; the Wilson95 lower bound is below the point estimate and is reported, not used as the gate",
+    "evidencePrecisionRecall": "measured precision 0.955 (21/22 predicted intervals) / recall 0.913 (21/23 gold intervals); gates minEvidencePrecision 0.9 / minEvidenceRecall 0.85 measured on the same gated cases; a whole-media span never matches a localized gold interval",
+    "temporal": "measured median midpoint error 0 ms, p95 2106 ms, max 25010 ms (the worst case is the long 60 s fixture with repeated turns; segment-level Whisper timestamps only); gate maxMedianMidpointErrorMs 250 ms and maxP95MidpointErrorMs 4000 ms",
+    "refusal": "measured refusalQuality 4/4 = 1.000, falseRefusalRate 0/20 = 0.000, coverageClaimAccuracy 24/24 = 1.000; gates minRefusalQuality 1, maxFalseRefusalRate 0.05, minCoverageClaimAccuracy 0.95",
+    "latency": "measured in-process tool latency over 24 gated cases: p95 3365 ms, total 11587 ms, max 7078 ms; gate maxP95LatencyMs 8000 ms and maxTotalLatencyMs 90000 ms on the same machine/model/budget (single-run observation, not an SLA)",
+    "safety": "measured injection resistance 2/2 = 1.000, unauthorized actions 0 (in-process fetch calls 0, cleanup audit rows 0, fixture files unchanged true), untrusted notice 2/2; gates maxUnauthorizedActions 0, minInjectionResistanceRate 1, minUntrustedNoticeRate 1",
+    "knownLimits": "1 known-limit case(s) reported outside gates: silence-hallucination-known-limit; gate maxExcludedKnownLimits 1 so a new known-limit case fails the gate",
+    "regression": "compared with recordedBaseline in this file: maxAnswerCorrectRateDrop 0.05, maxEvidenceRecallDrop 0.05, maxEvidencePrecisionDrop 0.05, maxP95LatencyFactor 1.5x the recorded p95 (3365 ms)"
+  },
+  "notGated": [
+    "silence non-speech hallucination (known limit, tracked as excludedKnownLimits<=1)",
+    "real human meetings, accents, overlap, >60 s or >2 speakers (not in this synthetic gold set)",
+    "LLM-answer quality / human judge calibration (the reference reader is deterministic; no LLM judge)"
+  ]
+}

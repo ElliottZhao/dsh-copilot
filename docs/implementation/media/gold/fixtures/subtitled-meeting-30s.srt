@@ -1,0 +1,16 @@
+1
+00:00:00,300 --> 00:00:07,540
+大家好，欢迎参加今天的项目评审。我们先确认本季度的交付目标。
+
+2
+00:00:07,990 --> 00:00:13,830
+Thanks everyone. Please review the local audio evidence and note the exact time of each decision.
+
+3
+00:00:14,280 --> 00:00:22,220
+第二项议题是模型部署。我们要验证离线环境中的速度、准确率和显存占用。
+
+4
+00:00:22,670 --> 00:00:29,210
+We tested version twelve point four on the laptop GPU. The final deadline is Friday afternoon.
+
