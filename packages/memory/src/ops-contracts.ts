@@ -175,6 +175,8 @@ export interface MemoryOpsCliService {
   exportPagesMarkdown(caller: MemoryCaller, options?: { readonly scope?: MemoryScopeFilter | undefined; readonly limit?: number | undefined }): string;
   listMemoryWebhooks(caller: MemoryCaller): readonly MemoryWebhookSubscription[];
   listMemoryWebhookDeliveries(filter?: MemoryWebhookDeliveryFilter): readonly MemoryWebhookDeliveryRecord[];
+  /** Host-installed worker authority for trusted local CLI processing. */
+  setWebhookWorkerAuthority?(verifier: (() => boolean) | undefined): void;
 }
 
 export interface MemoryOpsWebhookEventPayload {

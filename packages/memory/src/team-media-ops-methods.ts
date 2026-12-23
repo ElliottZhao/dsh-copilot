@@ -25,6 +25,7 @@ import { forgetMemoryRecord } from './memory-record-service.ts';
 import { evidenceRef } from './commitment-records.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import { ensureLegacyBridgeForRef } from './legacy-record-bridge.ts';
+import { getRecordHeader } from './memory-record-store.ts';
 import { applyMemoryControl as applyMemoryControlImpl, getMemoryControlState as getMemoryControlStateImpl, listMemoryControlAudit as listMemoryControlAuditImpl, getMemoryQualityOpsForOwnerConsole, OWNER_CONSOLE_CALLER } from './memory-control-service.ts';
 import type { MemoryControlAuditEntry, MemoryControlInput, MemoryControlResult, MemoryControlState, MemoryQualityOps } from './views-control-contracts.ts';
 
@@ -67,10 +68,21 @@ declare module './service.ts' {
     resolveBridgedRecordRef(ref: string): string;
     /** Host-only: install the verifier that authenticates owner-console Remote invocations. */
     setOwnerConsoleAuthority(verifier: (() => boolean) | undefined): void;
+    /** Host-only: install the verifier that authenticates the internal webhook worker seam. */
+    setWebhookWorkerAuthority(verifier: (() => boolean) | undefined): void;
+    /** Current policy versionId for a rule logicalId (skill render receipts). */
+    resolveRuleVersionId(logicalId: string): string | undefined;
   }
 }
 
 const ownerConsoleAuthorities = new WeakMap<object, () => boolean>();
+const webhookWorkerAuthorities = new WeakMap<object, () => boolean>();
+function requireWebhookWorker(service: object): void {
+  const verifier = webhookWorkerAuthorities.get(service);
+  let allowed = false;
+  try { allowed = typeof verifier === 'function' && verifier() === true; } catch { allowed = false; }
+  if (!allowed) throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'webhook delivery is restricted to the host-installed worker seam');
+}
 function requireHostOwnerConsole(service: object): void {
   const verifier = ownerConsoleAuthorities.get(service);
   let allowed = false;
@@ -125,13 +137,17 @@ export function installTeamMediaOpsMethods(MemoryServiceClass: { prototype: obje
   define('listMemoryWebhooks', function (this: MemoryService, caller: MemoryCaller) { return listMemoryWebhooks(this, caller); });
   define('removeMemoryWebhook', function (this: MemoryService, id: string, caller: MemoryCaller) { return removeMemoryWebhook(this, id, caller); });
   define('setMemoryWebhookSink', function (this: MemoryService, sink: MemoryWebhookSink | undefined) { (this as unknown as { memoryWebhookSink?: MemoryWebhookSink | undefined }).memoryWebhookSink = sink; });
-  define('deliverMemoryWebhooks', function (this: MemoryService, options: { readonly limit?: number | undefined } = {}) { return deliverMemoryWebhooks(this, options); });
-  define('listMemoryWebhookDeliveries', function (this: MemoryService, filter: MemoryWebhookDeliveryFilter = {}) { return listMemoryWebhookDeliveries(this, filter); });
-  define('emitMemoryWebhookEvent', function (this: MemoryService, type: string, data: Readonly<Record<string, unknown>> = {}) { return emitMemoryWebhookEvent(this, type, data); });
+  define('setWebhookWorkerAuthority', function (this: MemoryService, verifier: (() => boolean) | undefined) { if (verifier === undefined) webhookWorkerAuthorities.delete(this); else webhookWorkerAuthorities.set(this, verifier); });
+  define('deliverMemoryWebhooks', function (this: MemoryService, options: { readonly limit?: number | undefined } = {}) { requireWebhookWorker(this); return deliverMemoryWebhooks(this, options); });
+  define('listMemoryWebhookDeliveries', function (this: MemoryService, filter: MemoryWebhookDeliveryFilter = {}) { requireWebhookWorker(this); return listMemoryWebhookDeliveries(this, filter); });
+  define('emitMemoryWebhookEvent', function (this: MemoryService, type: string, data: Readonly<Record<string, unknown>> = {}) { requireWebhookWorker(this); return emitMemoryWebhookEvent(this, type, data); });
   define('setOwnerConsoleAuthority', function (this: MemoryService, verifier: (() => boolean) | undefined) { if (verifier === undefined) ownerConsoleAuthorities.delete(this); else ownerConsoleAuthorities.set(this, verifier); });
   define('getQualityOpsForPage', function (this: MemoryService) { requireHostOwnerConsole(this); return getMemoryQualityOpsForOwnerConsole(this); });
   define('getMemoryControlStateForPage', function (this: MemoryService) { requireHostOwnerConsole(this); return getMemoryControlStateImpl(this, OWNER_CONSOLE_CALLER); });
   define('listMemoryControlAuditForPage', function (this: MemoryService, limit?: number) { requireHostOwnerConsole(this); return listMemoryControlAuditImpl(this, OWNER_CONSOLE_CALLER, typeof limit === 'number' ? { limit } : {}); });
   define('applyMemoryControlForPage', function (this: MemoryService, input: MemoryControlInput | string) { requireHostOwnerConsole(this); return applyMemoryControlImpl(this, input, OWNER_CONSOLE_CALLER); });
   define('resolveBridgedRecordRef', function (this: MemoryService, ref: string) { return ensureLegacyBridgeForRef(this, ref); });
+  define('resolveRuleVersionId', function (this: MemoryService, logicalId: string) {
+    try { return getRecordHeader(getLedgerDatabase(this.requireLedger()), logicalId)?.latest_version_id; } catch { return undefined; }
+  });
 }

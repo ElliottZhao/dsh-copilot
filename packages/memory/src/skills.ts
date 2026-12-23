@@ -36,6 +36,11 @@ interface SkillLookupOptionsLike {
   readonly cwd?: string | undefined;
   readonly host?: string | undefined;
   readonly signal?: AbortSignal | undefined;
+  /** Optional host render context forwarded by the skill consumer for recall receipts. */
+  readonly sessionId?: string | undefined;
+  readonly taskId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly turn?: number | undefined;
 }
 
 export interface SkillProviderLike {
@@ -47,6 +52,8 @@ export interface SkillProviderLike {
 export interface MemorySkillProviderOptions {
   /** Plugin-owned writable directory containing one <name>/SKILL.md per confirmed skill. */
   readonly skillsDir: string;
+  /** Actual provider render/load callback: fired by get() with the rendered skill content. */
+  readonly onRendered?: (event: { readonly skill: StoredMemorySkill; readonly lookup: SkillLookupOptionsLike }) => void | Promise<void>;
 }
 
 function invocationFor(skill: StoredMemorySkill): { readonly modelInvocable: boolean; readonly userInvocable: boolean } {
@@ -66,7 +73,7 @@ function metadataFor(skill: StoredMemorySkill): Readonly<Record<string, unknown>
 export { SKILL_SOURCE };
 
 export function createMemorySkillProvider(options: MemorySkillProviderOptions): SkillProviderLike {
-  const { skillsDir } = options;
+  const { skillsDir, onRendered } = options;
   return {
     name: SKILL_PROVIDER_NAME,
     async list(lookup) {
@@ -88,6 +95,7 @@ export function createMemorySkillProvider(options: MemorySkillProviderOptions): 
       lookup.signal?.throwIfAborted();
       const skill = readMemorySkillFile(skillsDir, candidate.name);
       if (skill === undefined) return undefined;
+      if (onRendered !== undefined) { try { await onRendered({ skill, lookup }); } catch { /* receipt instrumentation is fail-open */ } }
       return {
         name: skill.name,
         description: skill.description,

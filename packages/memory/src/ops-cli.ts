@@ -19,6 +19,8 @@ function fail(message: string, exitCode = 2): MemoryOpsCliResult {
 export async function runMemoryOpsCli(command: string, deps: MemoryOpsCliDeps): Promise<MemoryOpsCliResult> {
   const normalized = command.trim().toLowerCase();
   try {
+    // The local operator CLI is a trusted host worker; gate the public instance methods accordingly.
+    if (typeof deps.service.setWebhookWorkerAuthority === 'function') deps.service.setWebhookWorkerAuthority(() => true);
     if (normalized === 'help' || normalized === '--help' || normalized === '-h') return { exitCode: 0, stdout: MEMORY_OPS_CLI_USAGE + '\n', stderr: '' };
     if (normalized === 'metrics') return { exitCode: 0, stdout: JSON.stringify(deps.service.getMemoryMetrics(), null, 2) + '\n', stderr: '' };
     if (normalized === 'webhooks' || normalized === 'webhooks-list') {

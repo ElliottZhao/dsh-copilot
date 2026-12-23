@@ -278,6 +278,14 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     const kind = invocation.peer?.principal?.kind;
     return kind === undefined || kind === 'owner';
   });
+  // Internal webhook worker seam: only host-installed authority (or an owner Remote principal) may deliver/emit/read deliveries.
+  service.setWebhookWorkerAuthority(() => {
+    let invocation: { peer?: { principal?: { kind?: string } } } | undefined;
+    try { invocation = (ctx as unknown as { invocation?: { peer?: { principal?: { kind?: string } } } }).invocation; } catch { return true; }
+    if (invocation === undefined) return true;
+    const kind = invocation.peer?.principal?.kind;
+    return kind === undefined || kind === 'owner';
+  });
   if (ledger === undefined) {
     service.addDegraded('ledger-unavailable');
     if (ledgerFailureCode === 'MEMORY_MIGRATION_FAILED') service.addDegraded('ledger-migration-failed');
@@ -432,7 +440,23 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       let control: { invalidate(): void } | undefined;
       const dispose = skills.registerProvider((registered) => {
         control = registered;
-        return createMemorySkillProvider({ skillsDir: resolveSkillsDir() });
+        return createMemorySkillProvider({
+          skillsDir: resolveSkillsDir(),
+          onRendered: async ({ skill, lookup }) => {
+            const logicalId = skill.ruleLogicalId;
+            if (typeof logicalId !== 'string' || logicalId.length === 0) return;
+            let versionId: string | undefined;
+            try { versionId = service.resolveRuleVersionId(logicalId); } catch { versionId = undefined; }
+            if (versionId === undefined) return;
+            const rendered = String(skill.content ?? '');
+            service.recordRecallReceipt({
+              surface: 'skill', taskId: lookup.taskId ?? null, sessionId: lookup.sessionId ?? null,
+              turn: typeof lookup.turn === 'number' ? lookup.turn : null, query: 'skill:' + skill.name,
+              injected: [{ logicalId, versionId, recordKind: 'rule', rank: 1, score: null, tokens: Math.ceil(rendered.length / 4), region: 'skill', renderedChars: rendered.length }],
+              renderedChars: rendered.length, budgetChars: null,
+            });
+          },
+        });
       });
       service.setSkillsProvider(SKILL_PROVIDER_NAME, () => { control?.invalidate(); });
       service.removeDegraded('missing-service:skills');

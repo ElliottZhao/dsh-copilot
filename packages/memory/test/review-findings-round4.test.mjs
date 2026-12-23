@@ -157,3 +157,28 @@ test('review round4 E2E: failed real host verification -> failed evaluateTask ->
     assert.ok(decisions.some((decision) => decision.applied === true && (decision.kind === 'demotion' || decision.decisionCode === 'invalidated_by_negative_evidence')), JSON.stringify(decisions.map((d) => [d.kind, d.decisionCode, d.applied])));
   });
 });
+
+test('review round5: webhook delivery/emit/history require host worker authority', async () => {
+  await withService(async ({ service }) => {
+    assert.throws(() => service.listMemoryWebhookDeliveries(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    assert.throws(() => service.emitMemoryWebhookEvent('memory.record.copied', {}), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    await assert.rejects(async () => service.deliverMemoryWebhooks(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    service.setWebhookWorkerAuthority(() => false);
+    assert.throws(() => service.listMemoryWebhookDeliveries(), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    service.setWebhookWorkerAuthority(() => true);
+    assert.deepEqual(service.listMemoryWebhookDeliveries(), []);
+    assert.equal(service.emitMemoryWebhookEvent('memory.record.copied', {}), 0);
+    const report = await service.deliverMemoryWebhooks();
+    assert.equal(report.attempted, 0);
+  });
+});
+
+test('review round5: skill reuse evidence requires an authenticated caller and a recorded task outcome', async () => {
+  await withService(async ({ service }) => {
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }, agentCaller), (error) => error.code === 'MEMORY_POLICY_ENGINE_ONLY');
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'no-such-outcome', taskId: 'task-1' }, caller), (error) => error.code === 'MEMORY_EVIDENCE_REQUIRED');
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, taskId: 'task-1' }, caller), (error) => error.code === 'MEMORY_INVALID_INPUT');
+  });
+});

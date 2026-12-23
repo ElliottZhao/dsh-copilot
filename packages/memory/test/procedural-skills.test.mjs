@@ -37,6 +37,19 @@ async function seedRecord(service, scopeId, claim) {
   return admitted.record;
 }
 
+let reuseOutcomeSeq = 0;
+async function recordSkillOutcome(service, taskId, failed = false) {
+  reuseOutcomeSeq += 1;
+  const base = Date.parse(BASE_TIME) + reuseOutcomeSeq * 10000;
+  const ev = (seq, type, data) => ({ seq, time: base + seq * 10, type, data });
+  const evaluation = await service.evaluateTask(taskId, { sessionId: 's-' + taskId, events: [
+    ev(0, 'turn/start', { turn: 1 }),
+    ev(1, 'user/message', { id: 'u-' + taskId, role: 'user', content: [{ type: 'text', text: 'run skill reuse' }], source: { kind: 'user' } }),
+    ev(2, 'turn/end', { turn: 1, reason: failed ? { kind: 'failed' } : { kind: 'completed' } }),
+  ] });
+  return evaluation.outcome.id;
+}
+
 function experienceInput(overrides = {}) {
   return {
     lineage: {
@@ -231,25 +244,34 @@ test('reuse success establishes a provisional skill; negative evidence or failed
       let skill = await service.getMemorySkill(drafted.skill.id);
       assert.equal(skill.lifecycle, 'provisional');
       assert.equal(skill.modelInvocable, false);
-      const reuse = service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: true, outcomeRef: 'reuse-1', taskId: 'task-2' });
+      const outcomeReuse = await recordSkillOutcome(service, 'task-2');
+      const reuse = service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: true, outcomeRef: outcomeReuse, taskId: 'task-2' }, caller);
       assert.equal(reuse.decision.decisionCode, 'promoted_to_established');
-      // review #16: the skill surface writes a recall receipt with the linked rule logicalId + true versionId.
-      assert.match(reuse.recallEventId ?? '', /^recall_/);
-      const skillReceipts = service.listRecallReceipts({ surface: 'skill' });
-      assert.equal(skillReceipts.length, 1);
-      assert.equal(skillReceipts[0].surface, 'skill');
-      assert.equal(skillReceipts[0].taskId, 'task-2');
-      assert.equal(skillReceipts[0].injected.length, 1);
-      assert.equal(skillReceipts[0].injected[0].logicalId, rule.logicalId);
-      assert.match(skillReceipts[0].injected[0].versionId, /^mver_/);
+      // review #16: reuse evidence alone is not a render; the actual skill provider load writes the skill receipt.
+      assert.equal(service.listRecallReceipts({ surface: 'skill' }).length, 0, 'reuse evidence must not synthesise a render receipt');
       skill = await service.getMemorySkill(drafted.skill.id);
       assert.equal(skill.lifecycle, 'established');
       assert.equal(skill.modelInvocable, true);
       assert.ok(skill.filePath && existsSync(skill.filePath));
+      const loadedSkill = await skills.modelLoad(skill.name, { sessionId: 's1', taskId: 'task-2', turn: 3 });
+      assert.equal(typeof loadedSkill.content, 'string');
+      const skillReceipts = service.listRecallReceipts({ surface: 'skill' });
+      assert.equal(skillReceipts.length, 1);
+      assert.equal(skillReceipts[0].surface, 'skill');
+      assert.equal(skillReceipts[0].taskId, 'task-2');
+      assert.equal(skillReceipts[0].sessionId, 's1');
+      assert.equal(skillReceipts[0].turn, 3);
+      assert.ok(skillReceipts[0].renderedChars > 0);
+      assert.equal(skillReceipts[0].injected.length, 1);
+      assert.equal(skillReceipts[0].injected[0].logicalId, rule.logicalId);
+      assert.match(skillReceipts[0].injected[0].versionId, /^mver_/);
+      assert.ok(skillReceipts[0].injected[0].tokens > 0);
+      assert.equal(skillReceipts[0].injected[0].renderedChars, loadedSkill.content.length);
       const publishedFile = skill.filePath;
       const publishedContent = skill.content;
 
-      const failed = service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: false, outcomeRef: 'reuse-bad', taskId: 'task-3' });
+      const outcomeBad = await recordSkillOutcome(service, 'task-3', true);
+      const failed = service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: false, outcomeRef: outcomeBad, taskId: 'task-3' }, caller);
       assert.equal(failed.skill.lifecycle, 'suspended');
       assert.equal(failed.skill.modelInvocable, false);
       assert.equal(existsSync(publishedFile), false, 'failed reuse immediately removes the published SKILL.md');
@@ -261,7 +283,8 @@ test('reuse success establishes a provisional skill; negative evidence or failed
       const drafted2 = await service.draftAutomatedMemorySkill({ taskExperienceId: second.record.id });
       const rule2 = drafted2.rule;
       service.recordVerificationEvidence({ memoryVersionId: rule2.versionId, kind: 'verification_pass', independenceKey: 'k-pass-2', coveragePath: 'tests/x', hardVerified: true });
-      service.recordMemorySkillReuse({ skillId: drafted2.skill.id, succeeded: true, outcomeRef: 'reuse-2', taskId: 'task-4' });
+      const outcomeReuse2 = await recordSkillOutcome(service, 'task-4');
+      service.recordMemorySkillReuse({ skillId: drafted2.skill.id, succeeded: true, outcomeRef: outcomeReuse2, taskId: 'task-4' }, caller);
       const established2 = await service.getMemorySkill(drafted2.skill.id);
       assert.equal(established2.lifecycle, 'established');
       const originalContent = established2.content;
@@ -426,7 +449,8 @@ test('import restores procedural trust state and versions; retention expires old
       const saved = await mounted.service.recordTaskExperience(experienceInput());
       const drafted = await mounted.service.draftAutomatedMemorySkill({ taskExperienceId: saved.record.id });
       mounted.service.recordVerificationEvidence({ memoryVersionId: drafted.rule.versionId, kind: 'verification_pass', independenceKey: 'k-import', coveragePath: 'tests/import', hardVerified: true });
-      mounted.service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: true, outcomeRef: 'reuse-import', taskId: 'task-9' });
+      const outcomeImport = await recordSkillOutcome(mounted.service, 'task-9');
+      mounted.service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: true, outcomeRef: outcomeImport, taskId: 'task-9' }, caller);
       const established = await mounted.service.getMemorySkill(drafted.skill.id);
       assert.equal(established.lifecycle, 'established');
       exported = await mounted.service.exportMemories();
