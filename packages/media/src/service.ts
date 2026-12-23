@@ -5548,11 +5548,20 @@ export class MediaService {
 
   private jobSummary(row: MediaSpeechJobRow): MediaTaskSummary {
     const allowed: readonly MediaTaskStatus[] = ['queued', 'running', 'probing', 'indexing', 'analyzing', 'complete', 'partial', 'failed', 'cancelled'];
+    const startedAt = row.started_at ?? null;
+    const finishedAt = row.finished_at ?? null;
+    let durationMs: number | null = null;
+    if (startedAt !== null && finishedAt !== null) {
+      const diff = Date.parse(finishedAt) - Date.parse(startedAt);
+      if (Number.isFinite(diff) && diff >= 0) durationMs = diff;
+    }
     return {
       taskId: row.job_id, mediaId: row.media_id, kind: 'speech_transcript',
       status: allowed.includes(row.status as MediaTaskStatus) ? row.status as MediaTaskStatus : 'failed',
       progress: typeof row.progress === 'number' && Number.isFinite(row.progress) ? Math.max(0, Math.min(1, row.progress)) : 0,
       diagnosticCode: row.diagnostic_code, createdAt: row.created_at, updatedAt: row.updated_at,
+      startedAt, finishedAt, durationMs, analyzerId: row.analyzer_id, analyzerVersion: row.analyzer_version,
+      model: row.analyzer_model, paramsHash: row.params_hash, callsMade: row.calls_made, parentJobId: null,
     };
   }
 

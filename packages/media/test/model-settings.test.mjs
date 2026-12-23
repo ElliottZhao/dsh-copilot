@@ -474,6 +474,8 @@ test('pinned manifest has three tiers, exact hashes and explicit NO-GO exclusion
   assert.equal(manifest.artifacts.find((item) => item.id === 'whisper-turbo-q8_0').sizeBytes, 874188075);
   assert.equal(manifest.excluded.some((item) => /Qwen3-ASR/iu.test(item.id)), true);
   assert.equal(manifest.artifacts.some((item) => /Qwen3|LFM3/iu.test(item.id)), false);
+  assert.equal(manifest.artifacts.some((item) => item.id === 'ast-audioset-q8' || item.id === 'clap-combined-q8'), false,
+    'label/embedding artifacts that are not wired to the model manager must not be offered as dead downloads');
   assert.equal(Array.isArray(all), true);
   assert.throws(() => mediaPlugin.parseMediaManifest({ ...manifest, artifacts: [{ ...manifest.artifacts[0], sourceUrl: 'http://insecure.invalid/a' }] }), /https URL/);
 });

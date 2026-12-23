@@ -79,54 +79,6 @@
       "notes": "Explicit high-quality option. On the single fixed synthetic sample quality was the same as Q5_0 while using more memory and time; it is not a default and no better quality is promised."
     },
     {
-      "id": "ast-audioset-q8",
-      "kind": "component",
-      "component": "AST AudioSet labels (ONNX q8)",
-      "version": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX @ 2fe67046c486b8b8bc90a7b469239b2dec822f72",
-      "sourceUrl": "https://huggingface.co/onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX/resolve/2fe67046c486b8b8bc90a7b469239b2dec822f72/onnx/model_quantized.onnx",
-      "sha256": "65116d63d3a34eae4dbb9c403e0f2dd48ef5c576aa38eb4e298e15c5c3d5f741",
-      "sizeBytes": 90592065,
-      "license": {
-        "name": "BSD-3-Clause (upstream model); ONNX conversion repository declares no license",
-        "url": "https://huggingface.co/onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
-        "note": "Conversion-repository licensing is unverified and needs compliance confirmation before redistribution."
-      },
-      "verified": true,
-      "optional": true,
-      "install": {
-        "kind": "file",
-        "fileName": "model_quantized.onnx",
-        "installedBytes": 90592065
-      },
-      "vramObservedPeakIncrementBytes": 492830720,
-      "vramBasis": "Phase 0B DirectML adapter 1 observation: +470 MiB with 250 ms sampling; not a guaranteed peak and not applicable to CPU fallback.",
-      "notes": "Phase 0B optional sound-label component. Not part of a selectable tier in this build; no inference wiring or runtime package provisioning is claimed yet. Downloading only stores and verifies the pinned model file."
-    },
-    {
-      "id": "clap-combined-q8",
-      "kind": "component",
-      "component": "LAION CLAP combined audio/text embedding (ONNX q8)",
-      "version": "Xenova/larger_clap_music_and_speech @ e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
-      "sourceUrl": "https://huggingface.co/Xenova/larger_clap_music_and_speech/resolve/e9fd5ac1dbf3280936a7fc3ec8a020453ff184db/onnx/model_quantized.onnx",
-      "sha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
-      "sizeBytes": 204941195,
-      "license": {
-        "name": "Apache-2.0 (upstream model); ONNX conversion repository declares no license",
-        "url": "https://huggingface.co/laion/larger_clap_music_and_speech",
-        "note": "Conversion-repository licensing is unverified and needs compliance confirmation before redistribution."
-      },
-      "verified": true,
-      "optional": true,
-      "install": {
-        "kind": "file",
-        "fileName": "model_quantized.onnx",
-        "installedBytes": 204941195
-      },
-      "vramObservedPeakIncrementBytes": 506462208,
-      "vramBasis": "Phase 0B DirectML adapter 1 observation: +483 MiB with 250 ms sampling; not a guaranteed peak and not applicable to CPU fallback.",
-      "notes": "Phase 0B selected combined CLAP embedding/zero-shot component. #25 adds an optional local MediaEmbeddingAdapter that can load this q8 file together with a full local processor/text-processing/config repository cache and locally installed @huggingface/transformers/onnxruntime-node modules (DirectML explicit deviceId or CPU fallback), with no cloud API or implicit download. Natural-language text-query retrieval was unreliable on the small fixture and the text encoder is English-only, so hybrid ranking is thresholded and lexical-first. This manifest entry still only downloads and verifies the pinned ONNX file: runtime npm packages and processor/text-processing/config files are not provisioned here, so embedding search stays unconfigured unless they are supplied explicitly."
-    },
-    {
       "id": "diarization-segmentation-3.0",
       "kind": "component",
       "component": "pyannote segmentation 3.0 (sherpa ONNX)",
@@ -312,5 +264,5 @@
       "evidence": "phase0a-decision.md sections 1, 4.1 and 5.1"
     }
   ],
-  "notice": "Model and runtime source URLs, versions, byte sizes, SHA-256 pins, licenses and observed phase-0 estimates are captured from the committed phase0A/phase0B decisions and evidence. Optional components are outside selectable tiers in this build. Anonymous speaker diarization inference (#23) is wired only when the operator supplies the unpinned sherpa-onnx-node runtime package externally plus verified diarization component files; label/embedding inference remains not wired. No artifact is downloaded until the Settings client sends an explicit confirmation for a known artifact ID; the Remote API never accepts a URL or path parameter."
+  "notice": "Model and runtime source URLs, versions, byte sizes, SHA-256 pins, licenses and observed phase-0 estimates are captured from the committed phase0A/phase0B decisions and evidence. Only Whisper tiers and verified diarization ONNX components are listed as downloadable artifacts. Label and embedding inference are not provisioned by the model manager: they require an operator-supplied local runtime module and full model snapshot via the documented environment seams. No artifact is downloaded until the Settings client sends an explicit confirmation for a known artifact ID; the Remote API never accepts a URL or path parameter."
 }

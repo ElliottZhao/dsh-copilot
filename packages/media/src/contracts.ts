@@ -2051,6 +2051,15 @@ export interface MediaTaskSummary {
   readonly diagnosticCode: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly startedAt?: string | null;
+  readonly finishedAt?: string | null;
+  readonly durationMs?: number | null;
+  readonly analyzerId?: string | null;
+  readonly analyzerVersion?: string | null;
+  readonly model?: string | null;
+  readonly paramsHash?: string | null;
+  readonly callsMade?: number | null;
+  readonly parentJobId?: string | null;
 }
 
 export interface MediaServiceFeatures {

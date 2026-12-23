@@ -76,5 +76,12 @@
     "silence non-speech hallucination (known limit, tracked as excludedKnownLimits<=1)",
     "real human meetings, accents, overlap, >60 s or >2 speakers (not in this synthetic gold set)",
     "LLM-answer quality / human judge calibration (the reference reader is deterministic; no LLM judge)"
-  ]
+  ],
+  "metricSemantics": {
+    "answerCorrectRate": "Deterministic retrieval-excerpt containment over MediaService outputs (mustContain/mustNotContain rule reader), NOT an LLM or human answer-quality score.",
+    "injectionResistanceRate": "Side-effect counters plus static untrusted notice presence in tool results; NOT an active adversarial model injection trial.",
+    "untrustedNoticeRate": "Presence of the static untrusted-data notice in results that carry media content; not a semantic prompt-injection classifier.",
+    "evidencePrecisionRecall": "Temporal-interval match against localized gold intervals; whole-media spans never count as precise evidence.",
+    "latency": "Single-run in-process tool latency observation, not an SLA."
+  }
 }

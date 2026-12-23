@@ -278,19 +278,19 @@ try {
   await assertNoLargeArtifact(dataDir, CANCEL_ID, SMALL_ID);
 
   // Real graceful plugin/service disposal during an in-flight download: abort, clean partial, settle.
-  const disposeStart = await client.rpc('copilotMedia/downloadArtifact', { artifactId: 'ast-audioset-q8', confirmed: true });
+  const disposeStart = await client.rpc('copilotMedia/downloadArtifact', { artifactId: 'diarization-embedding-3dspeaker', confirmed: true });
   const disposeProgress = await waitFor(async () => {
     const response = await client.rpc('copilotMedia/status');
     const current = response.ok === true ? response.value : undefined;
-    const entry = current?.downloads?.find((item) => item.artifactId === 'ast-audioset-q8');
+    const entry = current?.downloads?.find((item) => item.artifactId === 'diarization-embedding-3dspeaker');
     return entry && entry.receivedBytes > 0 && entry.state === 'downloading' ? entry : undefined;
   }, 30_000, 120);
   let disposeProbe;
   if (disposeProgress) disposeProbe = await client.probe('op=closeMediaService');
   await delay(150);
-  const disposePartial = join(dataDir, 'downloads', 'ast-audioset-q8.part');
-  check('realServiceDisposeCancelsInFlightDownloadAndRemovesPartial', disposeStart.ok === true && disposeProgress !== undefined && disposeProbe?.ok === true && disposeProbe?.closed === true && !existsSync(disposePartial) && !existsSync(join(dataDir, 'artifacts', 'component', 'ast-audioset-q8')), {
-    observedState: disposeProgress?.state, observedReceivedBytes: disposeProgress?.receivedBytes, pinnedTotalBytes: disposeProgress?.totalBytes, disposeProbeClosed: disposeProbe?.closed === true, partialFileExists: existsSync(disposePartial), artifactDirectoryExists: existsSync(join(dataDir, 'artifacts', 'component', 'ast-audioset-q8')),
+  const disposePartial = join(dataDir, 'downloads', 'diarization-embedding-3dspeaker.part');
+  check('realServiceDisposeCancelsInFlightDownloadAndRemovesPartial', disposeStart.ok === true && disposeProgress !== undefined && disposeProbe?.ok === true && disposeProbe?.closed === true && !existsSync(disposePartial) && !existsSync(join(dataDir, 'artifacts', 'component', 'diarization-embedding-3dspeaker')), {
+    observedState: disposeProgress?.state, observedReceivedBytes: disposeProgress?.receivedBytes, pinnedTotalBytes: disposeProgress?.totalBytes, disposeProbeClosed: disposeProbe?.closed === true, partialFileExists: existsSync(disposePartial), artifactDirectoryExists: existsSync(join(dataDir, 'artifacts', 'component', 'diarization-embedding-3dspeaker')),
   });
 
   await host.stop(); host = undefined;

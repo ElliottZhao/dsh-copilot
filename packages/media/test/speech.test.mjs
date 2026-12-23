@@ -416,6 +416,15 @@ test('speech evidence is immutable across reopen and new analyzer versions; jobs
     const tasks = await second.service.listTasks();
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0].status, 'complete');
+    assert.equal(tasks[0].analyzerId, 'fake-speech');
+    assert.equal(tasks[0].analyzerVersion, '1');
+    assert.equal(tasks[0].model, 'm1');
+    assert.match(tasks[0].paramsHash, /^[0-9a-f]{64}$/);
+    assert.equal(tasks[0].callsMade, 1);
+    assert.equal(tasks[0].parentJobId, null);
+    assert.equal(typeof tasks[0].startedAt, 'string');
+    assert.equal(typeof tasks[0].finishedAt, 'string');
+    assert.ok(typeof tasks[0].durationMs === 'number' && tasks[0].durationMs >= 0);
   } finally { second.service.close(); }
 
   // A new analyzer identity cannot reuse old coverage: it re-analyzes the window with a new run id + params hash and never edits v1 evidence.

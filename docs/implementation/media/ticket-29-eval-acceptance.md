@@ -171,3 +171,9 @@ node packages/media/eval/ticket-29-acceptance.mjs      # 手动真实 clean-prof
 - [x] 干净 DSH profile 上真实本地小媒体端到端：§6，47/47 checks：安装/启停 → open/overview → 转写/搜索/读取（真实说话人/标签/语义）→ 图像门控 inspect（真实图像块 + 真实抽取）→ 配置页下载/切换/清理 → TTL/显式删除清理 → 卸载无残留。
 - [x] 脚本可重复、记录模型/运行时版本与哈希/预算/覆盖；新增回归套件进入项目测试入口；确定性测试无网络/模型：§7。
 - [x] 最终文档与限制一致；未验证项与阶段 0 回退明确列出：§8。
+
+## 10. 代码审查后更正：指标语义
+
+- `answerCorrectRate` 是确定性规则读者对**检索摘录包含**的判定，不是 LLM/人工答案质量分数；`injectionResistanceRate` 与 `untrustedNoticeRate` 是副作用计数器与静态 untrusted notice 存在性信号，不是主动对抗模型注入演练。
+- 这些门控保留为 v1 内部确定性回归信号，不应被表述为已验证的答案质量或安全质量；`thresholds-v1.json` 的 `metricSemantics` 与 `notGated` 已明确记录该边界。
+- 若未来要做答案质量或真实注入评测，需要独立的 LLM/人工 rubric 与主动边界攻击臂，不在当前合成金标范围内。

@@ -26,3 +26,11 @@ Review inputs (outside the repo): C:\Users\ellio\.dsh\media-spec-review\review-s
 - `node node_modules/typescript/bin/tsc -p packages/media/tsconfig.json --noEmit` and root `tsc -p tsconfig.json --noEmit` — pass.
 - `node --test packages/media/test/*.test.mjs` — 124 tests / 124 pass / 0 fail.
 - New tests: ticket-26 live analyzer re-resolution; media_inspect failed host image attachment; adjusted speech analyzer-generation coverage expectations.
+
+## Follow-up residual pass (2026-12-23)
+
+- Spec major #2: removed unwired `ast-audioset-q8` and `clap-combined-q8` from the built-in downloadable manifest (with a regression assertion), retargeted the #26 in-flight-dispose eval to `diarization-embedding-3dspeaker`. The two diarization ONNX components remain because `diarization.ts` consumes them from `dataDir/artifacts/component/...` when the operator supplies the sherpa runtime. Label/embedding inference remains explicitly operator-provisioned via env seams.
+- Spec major #5: documented honest metric semantics in `thresholds-v1.json` (`metricSemantics`), `freeze-thresholds.mjs`, and ticket-29 doc §10: answer gates are deterministic retrieval containment; safety gates are side-effect/notice regression signals, not a real answerer or active injection trial. Gates were not removed/re-frozen in this pass (residual).
+- Spec major #6: inspected installed DSH `@deepseek-ai/dsh-attachment-local` docs/source via the running Electron runtime: DSH local attachments are durable, content-addressed and never expire automatically; there is no expiry/status API on `AttachmentStore`. Production therefore detects missing/unreadable attachment files via source stat/hash invalidation, and the optional `attachmentAvailability` seam remains for future expiry-capable providers. No host API was invented.
+- Spec minor #7 (partial): MediaTaskSummary for speech jobs now includes content-free `startedAt`, `finishedAt`, `durationMs`, `analyzerId`, `analyzerVersion`, `model`, `paramsHash`, `callsMade`, `parentJobId`; regression assertions added. Request-record latency/cost fields were not added.
+- Manifest and metrics changes verified by full media build/typecheck/test suite.
