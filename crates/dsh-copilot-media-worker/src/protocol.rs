@@ -139,6 +139,7 @@ pub struct Blob {
     pub artifact_id: String,
     pub offset: u64,
     pub total_bytes: u64,
+    #[serde(with = "serde_bytes")]
     pub data: Vec<u8>,
     pub eof: bool,
 }
