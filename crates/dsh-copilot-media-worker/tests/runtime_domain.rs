@@ -83,3 +83,29 @@ fn manifest_rejects_unsafe_install_names_and_unknown_runtime_links() {
     bad_runtime["runtimes"][0]["artifactId"] = json!("test-model");
     assert!(dsh_copilot_media_worker::runtime::ModelManifest::parse(&bad_runtime.to_string()).is_err());
 }
+
+#[test]
+fn nvidia_smi_csv_parses_into_vram_snapshot_facts() {
+    use dsh_copilot_media_worker::runtime::hardware::{max_free_vram, parse_nvidia_smi_csv, HardwareSnapshot};
+    let gpus = parse_nvidia_smi_csv("0, NVIDIA GeForce RTX 4060 Laptop GPU, 8188, 3072, 5116, 555.99\n1, Other GPU, 4096, 1024, 3072, 555.99\nnot-a-gpu\n");
+    assert_eq!(gpus.len(), 2);
+    assert_eq!(gpus[0].index, 0);
+    assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+    assert_eq!(gpus[0].total_vram_bytes, Some(8188 * 1024 * 1024));
+    assert_eq!(gpus[0].free_vram_bytes, Some(3072 * 1024 * 1024));
+    assert_eq!(gpus[0].driver_version.as_deref(), Some("555.99"));
+    let snapshot = HardwareSnapshot { probed_at: "t".into(), platform: "win32".into(), arch: "x64".into(), ram_total_bytes: 1, ram_free_bytes: 1, disk_total_bytes: None, disk_free_bytes: None, gpus, gpu_status: "available".into(), gpu_backend: "nvidia-smi".into(), gpu_error_code: None };
+    assert_eq!(max_free_vram(&snapshot), Some(3072 * 1024 * 1024));
+}
+
+#[test]
+fn system_hardware_probe_reports_local_ram_and_degrades_without_gpu() {
+    use dsh_copilot_media_worker::runtime::hardware::probe_system;
+    let dir = std::env::temp_dir();
+    let snapshot = probe_system(&dir, Some(Path::new("Z:/definitely-not-nvidia-smi.exe")), 100);
+    assert!(snapshot.ram_total_bytes > 0, "a local memory reading must exist");
+    assert_eq!(snapshot.gpu_status, "unavailable");
+    assert_eq!(snapshot.gpu_backend, "none");
+    assert_eq!(snapshot.gpu_error_code.as_deref(), Some("gpu-probe-unavailable"));
+    assert!(!snapshot.probed_at.is_empty());
+}
