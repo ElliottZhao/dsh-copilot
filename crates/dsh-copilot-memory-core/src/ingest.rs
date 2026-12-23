@@ -98,6 +98,15 @@ fn validate_envelope(envelope: &MemoryEnvelopeInput) -> Result<(), DomainErrorIn
     if envelope.sensitivity == Some(MemorySensitivity::Secret) {
         return Err(error(DomainErrorCode::MemoryContentBlocked, "secret envelope content is not stored"));
     }
+    if let Some(source_trust) = envelope.source_trust.as_deref() {
+        let value = source_trust.trim();
+        if !safe_label(value, 64) {
+            return Err(error::invalid("sourceTrust must be a non-empty bounded label"));
+        }
+        if contains_secret_like_text(value) {
+            return Err(error(DomainErrorCode::MemoryContentBlocked, "an envelope source field looks like a credential and is not stored"));
+        }
+    }
     if envelope.blocks.is_empty() {
         return Err(error::invalid("envelope must contain at least one block"));
     }
@@ -110,7 +119,7 @@ fn validate_envelope(envelope: &MemoryEnvelopeInput) -> Result<(), DomainErrorIn
 fn normalize_blocks(envelope: &MemoryEnvelopeInput) -> Result<(Vec<NormalizedBlock>, String), DomainErrorInfo> {
     let source_locator = envelope.source_locator.trim().to_string();
     let source_kind = envelope.source_kind.trim();
-    let trust = default_trust(source_kind).to_string();
+    let trust = envelope.source_trust.as_deref().map(str::trim).unwrap_or_else(|| default_trust(source_kind)).to_string();
     let mut ordered: Vec<&MemoryEnvelopeBlockInput> = envelope.blocks.iter().collect();
     let mut ordinals = HashSet::new();
     for block in &ordered {
@@ -257,7 +266,7 @@ fn ingest_envelope(conn: &mut Connection, envelope: &MemoryEnvelopeInput, ctx: &
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
 
-    let source_trust = default_trust(source_kind);
+    let source_trust = envelope.source_trust.as_deref().map(str::trim).unwrap_or_else(|| default_trust(source_kind));
     for (index, block) in retained.iter().enumerate() {
         let content_hash = hash_text(&block.content);
         let evidence_occurred_at = block.occurred_at.clone().or_else(|| occurred_at.clone());

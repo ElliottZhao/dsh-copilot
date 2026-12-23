@@ -34,6 +34,7 @@ export interface MemoryEnvelopeInput {
   readonly recordedAt?: string;
   readonly occurredAt?: string;
   readonly sensitivity?: MemorySensitivity;
+  readonly sourceTrust?: string;
   readonly scope?: ScopeRef;
   readonly blocks: readonly MemoryEnvelopeBlockInput[];
 }
@@ -80,6 +81,8 @@ export interface MemoryRecord {
   readonly actionable: boolean;
   readonly pinned: boolean;
   readonly flags: MemoryRecordFlags;
+  /** Monotonic revision; omitted on recall cards to preserve legacy result shape. */
+  readonly rev?: number;
 }
 
 export interface MemoryRecallRequest {
@@ -122,7 +125,16 @@ export interface RememberInput {
 
 export type MemoryRememberRequest =
   | { readonly action: 'candidate'; readonly input: RememberInput }
-  | { readonly action: 'proposal'; readonly input: RememberInput & { readonly attemptAutoActivate?: boolean } };
+  | { readonly action: 'proposal'; readonly input: RememberInput & {
+    readonly attemptAutoActivate?: boolean;
+    readonly sensitivity?: MemorySensitivity;
+    readonly origin?: string;
+    readonly sourceTrust?: string;
+    readonly validFrom?: string;
+    readonly validTo?: string;
+    readonly assertedAt?: string;
+    readonly reason?: string;
+  } };
 
 export interface MemoryRememberResult {
   readonly accepted: boolean;
@@ -139,14 +151,31 @@ export type MemoryGovernRequest =
       readonly limit?: number;
     }
   | { readonly action: 'get'; readonly id: string }
-  | { readonly action: 'confirm' | 'reject' | 'retract' | 'archive'; readonly id: string; readonly reason: string }
-  | { readonly action: 'correct'; readonly id: string; readonly content: string; readonly reason: string }
+  | { readonly action: 'confirm' | 'reject' | 'retract' | 'archive'; readonly id: string; readonly reason: string; readonly expectedRev?: number }
+  | { readonly action: 'correct' | 'supersede'; readonly id: string; readonly content: string; readonly reason: string; readonly expectedRev?: number }
   | {
       readonly action: 'forget';
       readonly id: string;
       readonly reason: string;
       readonly target?: 'commitment' | 'record' | 'envelope' | 'task-data';
-    };
+      readonly expectedRev?: number;
+    }
+  | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
+  | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all'; readonly limit?: number }
+  | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput }
+  | { readonly action: 'draft-skill'; readonly taskExperienceId: string; readonly name?: string; readonly description?: string; readonly content?: string; readonly scope?: 'user' | 'project' | 'task' }
+  | { readonly action: 'confirm-skill'; readonly id: string; readonly reason?: string; readonly approveModelInvocation?: boolean; readonly expectedRev?: number }
+  | { readonly action: 'update-skill'; readonly id: string; readonly description?: string; readonly content?: string; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'reject-skill' | 'retract-skill' | 'revoke-skill'; readonly id: string; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'set-skill-model-invocable'; readonly id: string; readonly allowed: boolean; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'rollback-skill'; readonly id: string; readonly version: number; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'list-skills'; readonly query?: string; readonly status?: string; readonly limit?: number }
+  | { readonly action: 'get-skill'; readonly idOrName: string }
+  | { readonly action: 'list-skill-outbox'; readonly status?: string; readonly limit?: number }
+  | { readonly action: 'acknowledge-skill-outbox'; readonly outboxId: string; readonly status: 'published' | 'withdrawn'; readonly receipt?: JsonValue }
+  | { readonly action: 'get-envelope'; readonly id: string }
+  | { readonly action: 'list-envelopes'; readonly scopes?: readonly ScopeRef[]; readonly sourceKind?: string; readonly sourceId?: string; readonly limit?: number }
+  | { readonly action: 'mark-envelope-stale'; readonly id: string; readonly reason: string };
 
 export interface MemoryGovernResult {
   readonly ok: boolean;
@@ -155,6 +184,104 @@ export interface MemoryGovernResult {
   readonly deleted?: boolean;
   readonly code?: DomainErrorCode;
   readonly reason?: string;
+  readonly rev?: number;
+  readonly audit?: readonly JsonValue[];
+  readonly data?: JsonValue;
+}
+
+export interface TaskExperienceLineage {
+  readonly taskId: string;
+  readonly rootSessionId: string;
+  readonly rootTurn: number;
+  readonly parentSessionId: string;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly depth: number;
+  readonly ancestorRunIds: readonly string[];
+  readonly activationIndex: number;
+}
+
+export interface TaskExperienceEvidenceRef {
+  readonly sessionId: string;
+  readonly seq: number;
+  readonly eventType: string;
+  readonly sourceKind: string;
+  readonly sourceRef: string;
+  readonly excerpt: string;
+  readonly time: number;
+  readonly messageId?: string;
+}
+
+export interface TaskExperienceInput {
+  readonly lineage: TaskExperienceLineage;
+  readonly taskId: string;
+  readonly projectId?: string;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly stopReason: string;
+  readonly outcome: 'success' | 'negative_candidate';
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly recordedAt?: string;
+  readonly sourceKind?: 'main_agent' | 'local_subagent' | 'external_agent' | 'untrusted';
+  readonly intent?: string;
+  readonly outcomeClass?: 'verified_success' | 'completed_unverified' | 'failed' | 'cancelled' | 'corrected' | 'timeout';
+  readonly verificationRunIds?: readonly string[];
+}
+
+export interface TaskExperienceRecord {
+  readonly id: string;
+  readonly recordType: 'task_experience';
+  readonly layer: 'history_candidate';
+  readonly label: string;
+  readonly status: 'candidate' | 'promoted' | 'rejected';
+  readonly outcome: 'success' | 'negative_candidate';
+  readonly taskScope: ScopeRef;
+  readonly taskId: string;
+  readonly projectId?: string;
+  readonly lineage: TaskExperienceLineage;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly stopReason: string;
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly candidate: boolean;
+  readonly historical: boolean;
+  readonly trusted: boolean;
+  readonly sourceKind: 'main_agent' | 'local_subagent' | 'external_agent' | 'untrusted';
+  readonly outcomeClass: string;
+  readonly verificationRunIds: readonly string[];
+  readonly intent?: string;
+  readonly active: false;
+  readonly recordedAt: string;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly updatedAt: string;
+  readonly promotedCommitmentId?: string;
+  readonly promotedAt?: string;
+  readonly promotionMethod?: string;
+  readonly promotion: { readonly state: 'not_promoted' | 'promoted'; readonly requires: readonly ['rule', 'user_confirmation'] };
+}
+
+export interface TaskExperienceRule { readonly id: string; readonly verified: boolean }
+export interface TaskExperiencePromotionInput {
+  readonly id: string;
+  readonly kind: MemoryKind;
+  readonly content?: string;
+  readonly scope?: 'project' | 'task';
+  readonly userConfirmed?: boolean;
+  readonly rule?: TaskExperienceRule;
 }
 
 export interface MemoryTransferDocument {

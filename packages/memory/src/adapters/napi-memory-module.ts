@@ -165,25 +165,28 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   }
 
   private runtimeForRemember(request: MemoryRememberRequest): string {
-    if (request.action !== 'candidate') return this.runtimeJsonForNow();
-    const refs = request.input.evidenceRefs ?? [];
-    const ids: string[] = [];
-    if (refs.length === 0) ids.push(this.ids.next('evidence'));
-    ids.push(this.ids.next('record'));
+    // Both candidate and proposal allocate a primary evidence/claim id plus a record id; Rust decides
+    // whether evidence is reused or created and never lets the host author the governance outcome.
+    const ids = request.action === 'candidate'
+      ? [this.ids.next('evidence'), this.ids.next('record')]
+      : [this.ids.next('record'), this.ids.next('evidence')];
     return JSON.stringify({ now: this.clock.now(), ids });
   }
 
   private runtimeForGovern(request: MemoryGovernRequest): string {
-    if (request.action === 'correct') {
-      return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('evidence'), this.ids.next('commitment')] });
+    const now = this.clock.now();
+    switch (request.action) {
+      case 'correct':
+      case 'supersede':
+        return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
+      case 'record-task-experience':
+      case 'draft-skill':
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
+      case 'promote-task-experience':
+        return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
+      default:
+        return JSON.stringify({ now });
     }
-    if (request.action === 'forget') {
-      // Cascades may need one audit id per memory record touched; the core consumes only what it needs.
-      const ids: string[] = [];
-      for (let index = 0; index < 64; index += 1) ids.push(this.ids.next('audit'));
-      return JSON.stringify({ now: this.clock.now(), ids });
-    }
-    return this.runtimeJsonForNow();
   }
 
   private runtimeForTransfer(request: MemoryTransferRequest): string {

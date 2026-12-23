@@ -31,7 +31,7 @@ async fn seed(engine: &MemoryEngine) {
     let t0 = "2026-12-23T10:00:00.000Z";
     let envelope = MemoryIngestRequest::Envelope { envelope: MemoryEnvelopeInput {
         source_kind: "session_log".to_string(), source_id: "s1:turn:1".to_string(), source_locator: "session://sess-alpha/events/1".to_string(),
-        source_hash: None, recorded_at: Some(t0.to_string()), occurred_at: Some(t0.to_string()), sensitivity: None, scope: Some(project()),
+        source_hash: None, recorded_at: Some(t0.to_string()), occurred_at: Some(t0.to_string()), sensitivity: None, source_trust: None, scope: Some(project()),
         blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: "Portable memory uses Rust.".to_string(), locator: Some("message:1".to_string()), occurred_at: None }],
     } };
     let ingested = engine.ingest(envelope, ctx("seed-ingest"), runtime(t0, &["env_port_1", "ev_port_1"])).await.unwrap();
@@ -39,9 +39,9 @@ async fn seed(engine: &MemoryEngine) {
     let remembered = engine.remember(MemoryRememberRequest::Candidate { input: RememberInput {
         content: "Portable memory uses Rust.".to_string(), kind: MemoryKind::Decision, scope: project(),
         evidence_refs: Some(vec!["ev_port_1".to_string()]), predicate: Some("stack".to_string()), confidence: Some(0.75),
-    } }, ctx("seed-remember"), runtime("2026-12-23T10:01:00.000Z", &["rec_port_1"])).await.unwrap();
+    } }, ctx("seed-remember"), runtime("2026-12-23T10:01:00.000Z", &["ev_auto_port_1", "rec_port_1"])).await.unwrap();
     assert_eq!(remembered.record.unwrap().id, "rec_port_1");
-    let _ = engine.govern(MemoryGovernRequest::Confirm { id: "rec_port_1".to_string(), reason: "confirmed".to_string() }, ctx("seed-confirm"), runtime("2026-12-23T10:02:00.000Z", &[])).await.unwrap();
+    let _ = engine.govern(MemoryGovernRequest::Confirm { id: "rec_port_1".to_string(), reason: "confirmed".to_string(), expected_rev: None }, ctx("seed-confirm"), runtime("2026-12-23T10:02:00.000Z", &[])).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -125,7 +125,7 @@ async fn secrets_never_export_and_forget_rewrites_existing_snapshot_copies() {
 
     let backup = engine.transfer(MemoryTransferRequest::CreateBackup, ctx("backup"), runtime("2026-12-23T10:04:00.000Z", &["copy_b1"])).await.unwrap();
     let copy_id = backup.copy.unwrap().id;
-    let forgotten = engine.govern(MemoryGovernRequest::Forget { id: "rec_port_1".to_string(), reason: "erase".to_string(), target: Some(MemoryForgetTarget::Commitment) }, ctx("forget"), runtime("2026-12-23T10:05:00.000Z", &["audit_1"])).await.unwrap();
+    let forgotten = engine.govern(MemoryGovernRequest::Forget { id: "rec_port_1".to_string(), reason: "erase".to_string(), target: Some(MemoryForgetTarget::Commitment), expected_rev: None }, ctx("forget"), runtime("2026-12-23T10:05:00.000Z", &["audit_1"])).await.unwrap();
     assert!(forgotten.ok && forgotten.deleted == Some(true));
     let copy_document = engine.transfer(MemoryTransferRequest::GetCopy { id: copy_id.clone() }, ctx("get-copy"), runtime("2026-12-23T10:06:00.000Z", &[])).await.unwrap().document.unwrap();
     let copy_text = serde_json::to_string(&copy_document).unwrap();
@@ -177,7 +177,7 @@ async fn import_rejects_invalid_secret_or_truncated_documents_atomically_and_acc
     assert!(imported.ok);
     let summary = imported.imported.unwrap();
     assert_eq!(summary.commitments, 1);
-    assert_eq!(summary.evidence, 1);
+    assert_eq!(summary.evidence, 2, "candidate primary evidence and its referenced supporting evidence both round-trip");
     assert_eq!(summary.revisions, 2);
     let recalled = target_engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "Portable".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("recall-after"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
     assert_eq!(recalled.total, 1);

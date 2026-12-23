@@ -357,10 +357,10 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     crate::ingest::execute_ingest(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Ingest)
                 }
                 WriteCommand::Remember { request, ctx, runtime } => {
-                    crate::remember::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember)
+                    crate::governance::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember)
                 }
                 WriteCommand::Govern { request, ctx, runtime } => {
-                    crate::govern::execute_govern(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Govern)
+                    crate::governance::transitions::execute_govern(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Govern)
                 }
                 WriteCommand::Transfer { request, ctx, runtime } => {
                     crate::transfer::execute_transfer(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Transfer)
