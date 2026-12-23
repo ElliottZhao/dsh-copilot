@@ -108,6 +108,7 @@
       "recordedAt": "2026-12-23T10:00:01.000Z",
       "occurredAt": "2026-12-23T10:00:00.000Z",
       "sensitivity": "normal",
+      "sourceTrust": "session_log",
       "scope": { "kind": "project", "id": "git-0123456789abcdef" },
       "blocks": [
         { "ordinal": 0, "content": "The project uses Rust domain cores.", "locator": "message:4", "occurredAt": "2026-12-23T10:00:00.000Z" }
@@ -142,6 +143,7 @@
       "assertedAt": "2026-12-23T10:00:00.000Z",
       "recordedAt": "2026-12-23T10:00:01.000Z",
       "updatedAt": "2026-12-23T10:00:02.000Z",
+      "rev": 3,
       "validFrom": "2026-12-23T10:00:00.000Z",
       "validTo": "2027-12-23T10:00:00.000Z",
       "policyVersion": "1",
@@ -205,7 +207,9 @@
       "records": [],
       "deleted": false,
       "code": "MEMORY_NOT_FOUND",
-      "reason": "confirmed"
+      "reason": "confirmed",
+      "rev": 2,
+      "audit": []
     },
     "MemoryTransferDocument": {
       "format": "dsh-copilot-memory-transfer",

@@ -34,6 +34,7 @@ export interface MemoryEnvelopeInput {
   readonly recordedAt?: string;
   readonly occurredAt?: string;
   readonly sensitivity?: MemorySensitivity;
+  readonly sourceTrust?: string;
   readonly scope?: ScopeRef;
   readonly blocks: readonly MemoryEnvelopeBlockInput[];
 }
@@ -80,6 +81,8 @@ export interface MemoryRecord {
   readonly actionable: boolean;
   readonly pinned: boolean;
   readonly flags: MemoryRecordFlags;
+  /** Monotonic revision; omitted on recall cards to preserve legacy result shape. */
+  readonly rev?: number;
 }
 
 export interface MemoryRecallRequest {
@@ -122,7 +125,16 @@ export interface RememberInput {
 
 export type MemoryRememberRequest =
   | { readonly action: 'candidate'; readonly input: RememberInput }
-  | { readonly action: 'proposal'; readonly input: RememberInput & { readonly attemptAutoActivate?: boolean } };
+  | { readonly action: 'proposal'; readonly input: RememberInput & {
+    readonly attemptAutoActivate?: boolean;
+    readonly sensitivity?: MemorySensitivity;
+    readonly origin?: string;
+    readonly sourceTrust?: string;
+    readonly validFrom?: string;
+    readonly validTo?: string;
+    readonly assertedAt?: string;
+    readonly reason?: string;
+  } };
 
 export interface MemoryRememberResult {
   readonly accepted: boolean;
@@ -139,13 +151,14 @@ export type MemoryGovernRequest =
       readonly limit?: number;
     }
   | { readonly action: 'get'; readonly id: string }
-  | { readonly action: 'confirm' | 'reject' | 'retract' | 'archive'; readonly id: string; readonly reason: string }
-  | { readonly action: 'correct'; readonly id: string; readonly content: string; readonly reason: string }
+  | { readonly action: 'confirm' | 'reject' | 'retract' | 'archive'; readonly id: string; readonly reason: string; readonly expectedRev?: number }
+  | { readonly action: 'correct' | 'supersede'; readonly id: string; readonly content: string; readonly reason: string; readonly expectedRev?: number }
   | {
       readonly action: 'forget';
       readonly id: string;
       readonly reason: string;
       readonly target?: 'commitment' | 'record' | 'envelope' | 'task-data';
+      readonly expectedRev?: number;
     };
 
 export interface MemoryGovernResult {
@@ -155,6 +168,8 @@ export interface MemoryGovernResult {
   readonly deleted?: boolean;
   readonly code?: DomainErrorCode;
   readonly reason?: string;
+  readonly rev?: number;
+  readonly audit?: readonly JsonValue[];
 }
 
 export interface MemoryTransferDocument {

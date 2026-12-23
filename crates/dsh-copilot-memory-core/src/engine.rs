@@ -4,7 +4,7 @@ use crate::migrations;
 use crate::runtime::{CallRuntime, JobControl, OpenOptions, deadline_from_ctx};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
-use dsh_copilot_contracts::memory::{MemoryIngestRequest, MemoryIngestResult, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult};
+use dsh_copilot_contracts::memory::{MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult};
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
@@ -56,11 +56,13 @@ struct CancelState {
 pub(crate) enum WriteCommand {
     Ingest { request: MemoryIngestRequest, ctx: CallCtx, runtime: CallRuntime },
     Remember { request: MemoryRememberRequest, ctx: CallCtx, runtime: CallRuntime },
+    Govern { request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime },
 }
 
 enum WriteReply {
     Ingest(MemoryIngestResult),
     Remember(MemoryRememberResult),
+    Govern(MemoryGovernResult),
 }
 
 struct WriteJob {
@@ -338,7 +340,10 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     crate::ingest::execute_ingest(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Ingest)
                 }
                 WriteCommand::Remember { request, ctx, runtime } => {
-                    crate::remember::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember)
+                    crate::governance::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember)
+                }
+                WriteCommand::Govern { request, ctx, runtime } => {
+                    crate::governance::transitions::execute_govern(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Govern)
                 }
             }
         }));
@@ -485,6 +490,32 @@ impl MemoryEngine {
 
     pub async fn recall(&self, request: MemoryRecallRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryRecallResult, DomainErrorInfo> {
         self.recall_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn govern(&self, request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryGovernResult, DomainErrorInfo> {
+        self.govern_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn govern_with_token(&self, request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryGovernResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Govern { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Govern(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
     }
 
     pub async fn recall_with_token(&self, request: MemoryRecallRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryRecallResult, DomainErrorInfo> {

@@ -2,10 +2,10 @@
 pub mod engine;
 pub mod error;
 mod ingest;
+mod governance;
 pub mod migrations;
 mod napi_bridge;
 mod recall;
-mod remember;
 pub mod runtime;
 pub mod safety;
 pub mod scopes;

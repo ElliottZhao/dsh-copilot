@@ -155,12 +155,17 @@ export class NapiMemoryModule implements MemoryModule {
   }
 
   private runtimeForRemember(request: MemoryRememberRequest): string {
-    if (request.action !== 'candidate') return this.runtimeJsonForNow();
-    const refs = request.input.evidenceRefs ?? [];
-    const ids: string[] = [];
-    if (refs.length === 0) ids.push(this.ids.next('evidence'));
-    ids.push(this.ids.next('record'));
+    // Both candidate and proposal allocate a primary evidence/claim id plus a record id; Rust decides
+    // whether evidence is reused or created and never lets the host author the governance outcome.
+    const ids = request.action === 'candidate'
+      ? [this.ids.next('evidence'), this.ids.next('record')]
+      : [this.ids.next('record'), this.ids.next('evidence')];
     return JSON.stringify({ now: this.clock.now(), ids });
+  }
+
+  private runtimeForGovern(request: MemoryGovernRequest): string {
+    if (request.action !== 'correct' && request.action !== 'supersede') return this.runtimeJsonForNow();
+    return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('record'), this.ids.next('evidence')] });
   }
 
   private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string): Promise<T> {
@@ -198,7 +203,7 @@ export class NapiMemoryModule implements MemoryModule {
   }
 
   async govern(input: MemoryGovernRequest, ctx: CallCtx): Promise<MemoryGovernResult> {
-    return this.invoke<MemoryGovernResult>('govern', input, ctx, this.runtimeJsonForNow());
+    return this.invoke<MemoryGovernResult>('govern', input, ctx, this.runtimeForGovern(input));
   }
 
   async transfer(input: MemoryTransferRequest, ctx: CallCtx): Promise<MemoryTransferResult> {

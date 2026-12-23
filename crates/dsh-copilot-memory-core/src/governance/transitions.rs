@@ -1,0 +1,677 @@
+//! Governance reads and atomic lifecycle transitions (confirm/reject/retract/archive/correct/supersede/forget).
+use crate::error::{self, error};
+use crate::governance::conflicts::{
+    adjudication_id, adjudication_json, classify_source_class, scope_label, IncomingParty,
+};
+use crate::governance::policy::{get_predicate_policy, GOVERNANCE_POLICY_ID};
+use crate::governance::store::{
+    append_revision, audit_entries, find_cross_scope_conflicts, find_same_scope_conflicts,
+    insert_evidence, latest_rev, load_commitment, load_visible_record, normalize_reason,
+    record_with_rev, NewEvidence, NewRevision,
+};
+use crate::governance::write::{insert_superseding_record, NewSupersedingRecord};
+use crate::recall::{commitment_from_row, kind_text, parse_kind, CommitmentRowData, COMMITMENT_COLUMNS};
+use crate::runtime::{CallRuntime, JobControl};
+use crate::safety::{bounded_text, contains_secret_like_text, hash_text};
+use crate::scopes::{actor_authorizes, parse_scope_kind, scope_kind_str};
+use crate::timeutil;
+use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
+use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
+use dsh_copilot_contracts::memory::{
+    MemoryForgetTarget, MemoryGovernRequest, MemoryGovernResult, MemoryRecord, MemorySensitivity, MemoryStatus,
+};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde_json::{json, Value};
+
+fn status_text(status: MemoryStatus) -> &'static str {
+    match status {
+        MemoryStatus::Candidate => "candidate", MemoryStatus::Active => "active", MemoryStatus::Disputed => "disputed",
+        MemoryStatus::Superseded => "superseded", MemoryStatus::Retracted => "retracted", MemoryStatus::Archived => "archived",
+        MemoryStatus::Rejected => "rejected",
+    }
+}
+fn parse_status_text(value: &str) -> MemoryStatus {
+    match value { "active" => MemoryStatus::Active, "disputed" => MemoryStatus::Disputed, "superseded" => MemoryStatus::Superseded, "retracted" => MemoryStatus::Retracted, "archived" => MemoryStatus::Archived, "rejected" => MemoryStatus::Rejected, _ => MemoryStatus::Candidate }
+}
+fn sensitivity_text(value: &str) -> &'static str {
+    match value { "private" => "private", "secret" => "secret", _ => "normal" }
+}
+
+fn success(record: MemoryRecord, rev: u32, audit: Option<Vec<Value>>) -> MemoryGovernResult {
+    MemoryGovernResult { ok: true, record: Some(record), records: None, deleted: None, code: None, reason: None, rev: Some(rev), audit }
+}
+
+fn check_expected_rev(conn: &Connection, id: &str, expected: Option<u32>) -> Result<u32, DomainErrorInfo> {
+    let rev = latest_rev(conn, id)?;
+    if let Some(expected) = expected {
+        if expected != rev {
+            return Err(error(DomainErrorCode::Conflict, "memory revision conflict"));
+        }
+    }
+    Ok(rev)
+}
+
+fn load_and_finish(conn: &Connection, id: &str, now_dt: chrono::DateTime<chrono::Utc>) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    let row = load_commitment(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryLedgerUnavailable, "memory record is unavailable"))?;
+    let record = record_with_rev(conn, &row, now_dt)?;
+    let rev = latest_rev(conn, id)?;
+    let audit = audit_entries(conn, id)?;
+    Ok(success(record, rev, Some(audit)))
+}
+
+fn review(conn: &Connection, scopes: Option<&[ScopeRef]>, statuses: Option<&[MemoryStatus]>, limit: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let limit = match limit {
+        Some(value) if (1..=100).contains(&value) => value as usize,
+        Some(_) => return Err(error::invalid("limit must be an integer from 1 to 100")),
+        None => 50,
+    };
+    let mut requested_scopes: Vec<(String, String)> = Vec::new();
+    if let Some(scopes) = scopes {
+        if scopes.is_empty() { return Err(error::invalid("scopes must contain at least one authorized scope")); }
+        for scope in scopes {
+            if !actor_authorizes(&ctx.actor, scope) { return Err(error::forbidden("requested scope is not authorized")); }
+            let key = (scope_kind_str(scope.kind).to_string(), scope.id.clone());
+            if !requested_scopes.contains(&key) { requested_scopes.push(key); }
+        }
+    }
+    let wanted_statuses: Vec<String> = match statuses {
+        Some(values) => values.iter().map(|value| status_text(*value).to_string()).collect(),
+        None => vec!["candidate".to_string(), "disputed".to_string()],
+    };
+    let now_dt = runtime.clock_now()?;
+    let mut statement = conn.prepare(&format!("SELECT {COMMITMENT_COLUMNS} FROM commitments ORDER BY updated_at DESC, id ASC"))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+    let rows = statement.query_map([], commitment_from_row)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+    let mut matched: Vec<CommitmentRowData> = Vec::new();
+    let mut scanned = 0u32;
+    for entry in rows {
+        scanned += 1;
+        if scanned % 64 == 0 { control.checkpoint()?; }
+        let row = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        let scope = ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() };
+        if !actor_authorizes(&ctx.actor, &scope) { continue; }
+        if !requested_scopes.is_empty() && !requested_scopes.contains(&(row.scope_type.clone(), row.scope_id.clone())) { continue; }
+        if !wanted_statuses.contains(&row.status) { continue; }
+        matched.push(row);
+    }
+    let total = matched.len() as u32;
+    let mut records = Vec::new();
+    for row in matched.into_iter().take(limit) {
+        records.push(record_with_rev(conn, &row, now_dt)?);
+    }
+    Ok(MemoryGovernResult { ok: true, record: None, records: Some(records), deleted: None, code: None, reason: None, rev: None, audit: None })
+}
+
+fn get(conn: &Connection, id: &str, ctx: &CallCtx, runtime: &CallRuntime) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    let row = load_visible_record(conn, id, ctx)?;
+    let now_dt = runtime.clock_now()?;
+    let record = record_with_rev(conn, &row, now_dt)?;
+    let rev = latest_rev(conn, id)?;
+    let audit = audit_entries(conn, id)?;
+    Ok(success(record, rev, Some(audit)))
+}
+
+fn normalize_transition_reason(reason: &str, fallback: &str) -> Result<String, DomainErrorInfo> {
+    normalize_reason(reason, fallback)
+}
+
+fn confirm(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let safe_reason = normalize_transition_reason(reason, "user_confirmed")?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let row = load_visible_record(&tx, id, ctx)?;
+    let _rev = check_expected_rev(&tx, id, expected_rev)?;
+    if row.status == "active" {
+        let record = record_with_rev(&tx, &row, now_dt)?;
+        let rev = latest_rev(&tx, id)?;
+        let audit = audit_entries(&tx, id)?;
+        tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        return Ok(success(record, rev, Some(audit)));
+    }
+    if row.status != "candidate" && row.status != "disputed" {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, &format!("cannot confirm a {} memory", row.status)));
+    }
+    let scope = ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() };
+    let cross = find_cross_scope_conflicts(&tx, parse_kind(&row.kind), &row.content, row.predicate.as_deref(), &scope, &ctx.actor, Some(&row.id))?;
+    if !cross.is_empty() {
+        let mut changed = false;
+        if row.status != "disputed" {
+            let reason_text = "cross-scope conflict with an existing commitment; existing records were not overwritten";
+            let adj_id = adjudication_id(&now, "system", "cross_scope_dispute", &row.id, &cross[0].id);
+            let incoming = IncomingParty {
+                id: &row.id, kind: parse_kind(&row.kind), status: "disputed", content: &row.content, excerpt: &row.excerpt,
+                source_trust: &row.source_trust, valid_from: row.valid_from.as_deref(), valid_to: row.valid_to.as_deref(),
+                asserted_at: &row.asserted_at, recorded_at: &row.recorded_at,
+            };
+            let adjudication = adjudication_json(
+                &adj_id, &scope, row.predicate.as_deref(), row.predicate.as_deref().and_then(|p| get_predicate_policy(p, Some(&row.policy_version))),
+                None, "cross_scope_dispute", reason_text, &cross, incoming, "system", &now, false, true, None, None,
+            );
+            tx.execute("UPDATE commitments SET status = 'disputed', user_confirmed = 0, updated_at = ?1 WHERE id = ?2", params![now, row.id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let details = json!({
+                "conflictingIds": cross.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(),
+                "conflictingScopes": cross.iter().map(|entry| format!("{}:{}", entry.scope_type, entry.scope_id)).collect::<Vec<_>>(),
+                "adjudication": adjudication,
+            });
+            append_revision(&tx, &row, NewRevision {
+                from_status: Some(&row.status), to_status: "disputed", reason: "cross_scope_conflict_on_confirm", actor: "system",
+                at: &now, policy_version: &row.policy_version, generator_version: &row.generator_version,
+                policy_id: row.policy_id.as_deref(), decision_code: Some("cross_scope_conflict_on_confirm"), details: Some(&details),
+            })?;
+            changed = true;
+        }
+        control.checkpoint()?;
+        tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let _ = changed;
+        return Err(error(DomainErrorCode::MemoryScopeConflict, "cross-scope conflict with an existing commitment; existing records were not overwritten"));
+    }
+    let same = find_same_scope_conflicts(&tx, parse_kind(&row.kind), &row.content, row.predicate.as_deref(), &scope, Some(&row.id))?;
+    let active_conflicts: Vec<CommitmentRowData> = same.iter().filter(|entry| entry.status == "active").cloned().collect();
+    let mut adjudication: Option<Value> = None;
+    let policy = row.predicate.as_deref().and_then(|value| get_predicate_policy(value, Some(&row.policy_version)).or_else(|| get_predicate_policy(value, None)));
+    if !same.is_empty() {
+        let adj_id = adjudication_id(&now, "user", "user_resolved_dispute", &row.id, &same[0].id);
+        let incoming = IncomingParty {
+            id: &row.id, kind: parse_kind(&row.kind), status: "active", content: &row.content, excerpt: &row.excerpt,
+            source_trust: &row.source_trust, valid_from: row.valid_from.as_deref(), valid_to: row.valid_to.as_deref(),
+            asserted_at: &row.asserted_at, recorded_at: &row.recorded_at,
+        };
+        let loser_ids: Vec<String> = active_conflicts.iter().map(|entry| entry.id.clone()).collect();
+        let created = adjudication_json(
+            &adj_id, &scope, row.predicate.as_deref(), policy, Some(policy.map(|p| p.conflict_policy).unwrap_or("user-correction")),
+            "user_resolved_dispute", &safe_reason, &same, incoming, "user", &now, false, false, Some(&row.id), Some(&loser_ids),
+        );
+        let details = json!({ "adjudication": created });
+        tx.execute("UPDATE commitments SET status = 'active', user_confirmed = 1, updated_at = ?1 WHERE id = ?2", params![now, row.id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        append_revision(&tx, &row, NewRevision {
+            from_status: Some(&row.status), to_status: "active", reason: &safe_reason, actor: "user", at: &now,
+            policy_version: &row.policy_version, generator_version: &row.generator_version,
+            policy_id: row.policy_id.as_deref(), decision_code: Some("user_resolved_dispute"), details: Some(&details),
+        })?;
+        for target in &active_conflicts {
+            tx.execute("UPDATE commitments SET valid_to = ?1, updated_at = ?1 WHERE id = ?2", params![now, target.id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let target_details = json!({
+                "adjudication": created, "previousValidTo": target.valid_to, "closedValidTo": now, "updatedBy": row.id,
+            });
+            append_revision(&tx, target, NewRevision {
+                from_status: Some("active"), to_status: "active", reason: &format!("user_confirmed_replacement: {safe_reason}"),
+                actor: "user", at: &now, policy_version: &target.policy_version, generator_version: &target.generator_version,
+                policy_id: target.policy_id.as_deref(), decision_code: Some("user_resolved_dispute"), details: Some(&target_details),
+            })?;
+        }
+        adjudication = Some(created);
+    } else {
+        tx.execute("UPDATE commitments SET status = 'active', user_confirmed = 1, updated_at = ?1 WHERE id = ?2", params![now, row.id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        append_revision(&tx, &row, NewRevision {
+            from_status: Some(&row.status), to_status: "active", reason: &safe_reason, actor: "user", at: &now,
+            policy_version: &row.policy_version, generator_version: &row.generator_version,
+            policy_id: row.policy_id.as_deref(), decision_code: Some("user_confirmed"), details: None,
+        })?;
+    }
+    let _ = adjudication;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    load_and_finish(conn, id, now_dt)
+}
+
+fn reject(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let safe_reason = normalize_transition_reason(reason, "user_rejected")?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let row = load_visible_record(&tx, id, ctx)?;
+    let _ = check_expected_rev(&tx, id, expected_rev)?;
+    if row.status == "rejected" {
+        let record = record_with_rev(&tx, &row, now_dt)?;
+        let rev = latest_rev(&tx, id)?;
+        let audit = audit_entries(&tx, id)?;
+        tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        return Ok(success(record, rev, Some(audit)));
+    }
+    if row.status != "candidate" && row.status != "disputed" {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, &format!("cannot reject a {} memory", row.status)));
+    }
+    tx.execute("UPDATE commitments SET status = 'rejected', user_confirmed = 0, updated_at = ?1 WHERE id = ?2", params![now, row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    append_revision(&tx, &row, NewRevision {
+        from_status: Some(&row.status), to_status: "rejected", reason: &safe_reason, actor: "user", at: &now,
+        policy_version: &row.policy_version, generator_version: &row.generator_version,
+        policy_id: row.policy_id.as_deref(), decision_code: Some("user_rejected"), details: None,
+    })?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    load_and_finish(conn, id, now_dt)
+}
+
+fn terminal(conn: &mut Connection, id: &str, target: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let fallback = format!("user_{target}");
+    let safe_reason = normalize_transition_reason(reason, &fallback)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let row = load_visible_record(&tx, id, ctx)?;
+    let _ = check_expected_rev(&tx, id, expected_rev)?;
+    let allowed: &[&str] = if target == "retracted" {
+        &["candidate", "active", "disputed", "retracted"]
+    } else {
+        &["candidate", "active", "disputed", "superseded", "retracted", "archived"]
+    };
+    if !allowed.contains(&row.status.as_str()) {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, &format!("cannot {target} a {} memory", row.status)));
+    }
+    if row.status == target {
+        let record = record_with_rev(&tx, &row, now_dt)?;
+        let rev = latest_rev(&tx, id)?;
+        let audit = audit_entries(&tx, id)?;
+        tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        return Ok(success(record, rev, Some(audit)));
+    }
+    tx.execute("UPDATE commitments SET status = ?1, updated_at = ?2 WHERE id = ?3", params![target, now, row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let decision = if target == "retracted" { "user_retracted" } else { "user_archived" };
+    append_revision(&tx, &row, NewRevision {
+        from_status: Some(&row.status), to_status: target, reason: &safe_reason, actor: "user", at: &now,
+        policy_version: &row.policy_version, generator_version: &row.generator_version,
+        policy_id: row.policy_id.as_deref(), decision_code: Some(decision), details: None,
+    })?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    load_and_finish(conn, id, now_dt)
+}
+
+fn supersede(conn: &mut Connection, id: &str, content: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl, decision: &str) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let trimmed = content.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 4_000 {
+        return Err(error::invalid("correction content must be a non-empty bounded string"));
+    }
+    if contains_secret_like_text(trimmed) {
+        return Err(error(DomainErrorCode::MemoryContentBlocked, "correction looks like a credential or secret and is not stored"));
+    }
+    let stored = bounded_text(trimmed, 500);
+    let fallback = if decision == "user_correction" { "user_correction" } else { "user_supersede" };
+    let safe_reason = normalize_transition_reason(reason, fallback)?;
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let mut ids = runtime.ids();
+    let new_record_id = ids.next()?;
+    let new_evidence_id = ids.next()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let row = load_visible_record(&tx, id, ctx)?;
+    let _ = check_expected_rev(&tx, id, expected_rev)?;
+    if row.status != "candidate" && row.status != "active" && row.status != "disputed" {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, &format!("cannot correct a {} memory", row.status)));
+    }
+    if stored == row.content {
+        return Err(error::invalid("correction content must differ from the current content"));
+    }
+    let scope = ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() };
+    let policy = row.predicate.as_deref().and_then(|value| get_predicate_policy(value, Some(&row.policy_version)).or_else(|| get_predicate_policy(value, None)));
+    let adj_id = adjudication_id(&now, "user", decision, &new_record_id, &row.id);
+    let incoming = IncomingParty {
+        id: &new_record_id, kind: parse_kind(&row.kind), status: "active", content: &stored,
+        excerpt: &bounded_text(&stored, 240), source_trust: "user_direct", valid_from: Some(&now), valid_to: None,
+        asserted_at: &now, recorded_at: &now,
+    };
+    let loser_ids = vec![row.id.clone()];
+    let adjudication = adjudication_json(
+        &adj_id, &scope, row.predicate.as_deref(), policy, Some(policy.map(|p| p.conflict_policy).unwrap_or("user-correction")),
+        decision, &safe_reason, std::slice::from_ref(&row), incoming, "user", &now, false, false, Some(&new_record_id), Some(&loser_ids),
+    );
+    let sensitivity = sensitivity_text(&row.sensitivity);
+    let excerpt = bounded_text(&stored, 240);
+    let source_ref = format!("correction:{}#{}", row.id, new_evidence_id);
+    insert_evidence(&tx, &NewEvidence {
+        id: &new_evidence_id, scope: &scope, source_kind: fallback, source_session_id: None, source_ref: &source_ref,
+        excerpt: &stored, occurred_at: None, recorded_at: &now, source_trust: "user_direct", sensitivity,
+        retention_status: "active", created_at: &now,
+    })?;
+    let mut prior_evidence = Vec::new();
+    {
+        let mut statement = tx.prepare("SELECT evidence_id FROM commitment_evidence WHERE commitment_id = ?1 ORDER BY CASE relation WHEN 'primary' THEN 0 ELSE 1 END, linked_at ASC, evidence_id ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let prior_rows = statement.query_map([&row.id], |entry| entry.get::<_, String>(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        for entry in prior_rows {
+            let evidence_id = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            if evidence_id != new_evidence_id { prior_evidence.push((evidence_id, "prior".to_string())); }
+        }
+    }
+    if prior_evidence.is_empty() {
+        if let Some(evidence_id) = &row.evidence_id { prior_evidence.push((evidence_id.clone(), "prior".to_string())); }
+    }
+    let derivation = json!({
+        "origin": if decision == "user_correction" { "user_correction" } else { "user_supersede" },
+        "generatorVersion": "dsh-copilot-memory/governance-1", "premiseIds": [row.id], "inference": false,
+    }).to_string();
+    let details = json!({ "supersedesId": row.id, "previousStatus": row.status, "reason": safe_reason, "adjudication": adjudication });
+    insert_superseding_record(&tx, &NewSupersedingRecord {
+        id: &new_record_id, kind: parse_kind(&row.kind), scope: &scope, content: &stored, excerpt: &excerpt,
+        evidence_id: &new_evidence_id, status: "active", reason: &safe_reason, now: &now, asserted_at: &now,
+        predicate: row.predicate.as_deref(), policy_id: row.policy_id.as_deref().unwrap_or(GOVERNANCE_POLICY_ID),
+        policy_version: &row.policy_version, sensitivity: row.sensitivity.as_str(),
+        retention_policy: row.retention_policy.as_deref(), derivation_json: &derivation,
+        confidence: row.confidence, entrenchment: row.entrenchment, salience: row.salience,
+        supersedes_id: &row.id, extra_evidence: &prior_evidence, decision_code: decision, details: &details,
+    })?;
+    tx.execute("UPDATE commitments SET status = 'superseded', superseded_by_id = ?1, updated_at = ?2 WHERE id = ?3", params![new_record_id, now, row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let old_details = json!({ "supersededBy": new_record_id, "reason": safe_reason, "adjudication": adjudication });
+    let old_reason = if decision == "user_correction" { format!("corrected_by_user: {safe_reason}") } else { format!("superseded_by_user: {safe_reason}") };
+    append_revision(&tx, &row, NewRevision {
+        from_status: Some(&row.status), to_status: "superseded", reason: &old_reason, actor: "user", at: &now,
+        policy_version: &row.policy_version, generator_version: &row.generator_version,
+        policy_id: row.policy_id.as_deref(), decision_code: Some(decision), details: Some(&old_details),
+    })?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    load_and_finish(conn, &new_record_id, now_dt)
+}
+
+fn scrub_derived(conn: &Connection, commitment_id: &str, deleted_evidence: &[String], now: &str) -> Result<Value, DomainErrorInfo> {
+    let is_deleted_evidence = |value: &str| deleted_evidence.iter().any(|id| id == value);
+    let json_array_hits = |raw: &str| -> bool {
+        serde_json::from_str::<Value>(raw).ok().and_then(|value| value.as_array().cloned()).is_some_and(|entries| entries.iter().any(|entry| entry.as_str().is_some_and(is_deleted_evidence)))
+    };
+    let mut observations_stale = 0u64;
+    {
+        let mut statement = conn.prepare("SELECT id, evidence_ids_json, contradiction_evidence_ids_json, quote_refs_json, stale FROM observations")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, i64>(4)?)))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mut hits = Vec::new();
+        for entry in rows {
+            let (id, evidence_ids, contradiction_ids, quote_refs, stale) = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            if stale == 1 { continue; }
+            let quote_hit = serde_json::from_str::<Value>(&quote_refs).ok().and_then(|value| value.as_array().cloned()).is_some_and(|entries| entries.iter().any(|entry| entry.get("evidenceId").and_then(Value::as_str).is_some_and(is_deleted_evidence)));
+            if json_array_hits(&evidence_ids) || json_array_hits(&contradiction_ids) || quote_hit { hits.push(id); }
+        }
+        for id in hits {
+            observations_stale += conn.execute("UPDATE observations SET stale = 1, stale_reason = COALESCE(stale_reason, 'source_deleted'), statement = '', quote_refs_json = '[]', updated_at = ?1 WHERE id = ?2", params![now, id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+        }
+    }
+    let mut pages_stale = 0u64;
+    {
+        let mut statement = conn.prepare("SELECT id, citations_json, stale FROM pages")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mut hits = Vec::new();
+        for entry in rows {
+            let (id, citations, stale) = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            if stale == 1 { continue; }
+            let hit = serde_json::from_str::<Value>(&citations).ok().and_then(|value| value.as_array().cloned()).is_some_and(|entries| entries.iter().any(|entry| {
+                let memory = entry.get("memoryId").and_then(Value::as_str);
+                let version = entry.get("versionId").and_then(Value::as_str);
+                memory == Some(commitment_id) || version == Some(commitment_id) || version.is_some_and(is_deleted_evidence) || memory.is_some_and(is_deleted_evidence)
+            }));
+            if hit { hits.push(id); }
+        }
+        for id in hits {
+            pages_stale += conn.execute("UPDATE pages SET stale = 1, stale_reason = COALESCE(stale_reason, 'source_deleted'), updated_at = ?1 WHERE id = ?2", params![now, id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+        }
+    }
+    let mut world_predictions = 0u64;
+    {
+        let deletable: Vec<String> = {
+            let mut statement = conn.prepare("SELECT id, rule_refs_json, hypothesis_refs_json, state_refs_json, evidence_refs_json, outcome_ref FROM world_predictions")
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, Option<String>>(5)?)))
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let mut ids = Vec::new();
+            for entry in rows {
+                let (id, rule_refs, hypothesis_refs, state_refs, evidence_refs, outcome_ref) = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+                let refs_hit = [rule_refs.as_str(), hypothesis_refs.as_str(), state_refs.as_str(), outcome_ref.as_deref().unwrap_or("")].iter().any(|raw| raw.contains(commitment_id));
+                if refs_hit || json_array_hits(&evidence_refs) { ids.push(id); }
+            }
+            ids
+        };
+        for id in deletable {
+            world_predictions += conn.execute("DELETE FROM world_predictions WHERE id = ?1", [id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+        }
+    }
+    let mut world_rules = 0u64;
+    {
+        let deletable: Vec<String> = {
+            let mut statement = conn.prepare("SELECT id, logical_id, evidence_refs_json FROM world_rules")
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let mut ids = Vec::new();
+            for entry in rows {
+                let (id, logical_id, evidence_refs) = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+                if logical_id == commitment_id || json_array_hits(&evidence_refs) { ids.push(id); }
+            }
+            ids
+        };
+        for id in deletable {
+            world_rules += conn.execute("DELETE FROM world_rules WHERE id = ?1", [id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+        }
+    }
+    Ok(json!({ "observationsStale": observations_stale, "pagesStale": pages_stale, "worldPredictions": world_predictions, "worldRules": world_rules }))
+}
+
+fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let safe_reason = normalize_transition_reason(reason, "user_forgot")?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let row = load_visible_record(&tx, id, ctx)?;
+    let _ = check_expected_rev(&tx, id, expected_rev)?;
+    let mut linked: Vec<String> = Vec::new();
+    if let Some(primary) = &row.evidence_id { linked.push(primary.clone()); }
+    {
+        let mut statement = tx.prepare("SELECT evidence_id FROM commitment_evidence WHERE commitment_id = ?1 ORDER BY evidence_id ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let rows = statement.query_map([&row.id], |entry| entry.get::<_, String>(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        for entry in rows {
+            let evidence_id = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            if !linked.contains(&evidence_id) { linked.push(evidence_id); }
+        }
+    }
+    let mut deleted_evidence: Vec<String> = Vec::new();
+    for evidence_id in &linked {
+        let direct: i64 = tx.query_row("SELECT COUNT(*) FROM commitments WHERE id <> ?1 AND evidence_id = ?2", params![row.id, evidence_id], |r| r.get(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let linked_elsewhere: i64 = tx.query_row("SELECT COUNT(*) FROM commitment_evidence WHERE commitment_id <> ?1 AND evidence_id = ?2", params![row.id, evidence_id], |r| r.get(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        if direct == 0 && linked_elsewhere == 0 { deleted_evidence.push(evidence_id.clone()); }
+    }
+    let target_revisions: u64 = tx.query_row("SELECT COUNT(*) FROM commitment_revisions WHERE commitment_id = ?1", [&row.id], |r| r.get::<_, i64>(0))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    let removed_links = tx.execute("DELETE FROM commitment_evidence WHERE commitment_id = ?1", [&row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    tx.execute("DELETE FROM commitment_revisions WHERE commitment_id = ?1", [&row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    // Preserve the surviving chain's status while removing dangling foreign-key references to erased content.
+    tx.execute("UPDATE commitments SET superseded_by_id = NULL WHERE superseded_by_id = ?1", [&row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    tx.execute("UPDATE commitments SET supersedes_id = NULL WHERE supersedes_id = ?1", [&row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    tx.execute("DELETE FROM commitments WHERE id = ?1", [&row.id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let mut envelope_blocks = 0u64;
+    let mut envelopes = 0u64;
+    let mut affected_envelopes: Vec<String> = Vec::new();
+    for evidence_id in &deleted_evidence {
+        let ids: Vec<String> = {
+            let mut statement = tx.prepare("SELECT envelope_id FROM memory_envelope_blocks WHERE evidence_id = ?1 ORDER BY envelope_id ASC")
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let rows = statement.query_map([evidence_id], |entry| entry.get::<_, String>(0))
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let mut ids = Vec::new();
+            for entry in rows { ids.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?); }
+            ids
+        };
+        for envelope_id in ids {
+            if !affected_envelopes.contains(&envelope_id) { affected_envelopes.push(envelope_id.clone()); }
+            envelope_blocks += tx.execute("DELETE FROM memory_envelope_blocks WHERE envelope_id = ?1 AND evidence_id = ?2", params![envelope_id, evidence_id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+        }
+    }
+    for envelope_id in &affected_envelopes {
+        let remaining: i64 = tx.query_row("SELECT COUNT(*) FROM memory_envelope_blocks WHERE envelope_id = ?1", [envelope_id], |r| r.get(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        if remaining == 0 {
+            envelopes += tx.execute("DELETE FROM memory_envelopes WHERE id = ?1", [envelope_id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+        } else {
+            tx.execute("UPDATE memory_envelopes SET stale = 1, stale_reason = COALESCE(stale_reason, 'evidence_forgotten'), updated_at = ?1 WHERE id = ?2", params![now, envelope_id])
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        }
+    }
+    for evidence_id in &deleted_evidence {
+        tx.execute("DELETE FROM commitment_evidence WHERE evidence_id = ?1", [evidence_id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        tx.execute("DELETE FROM evidence WHERE id = ?1", [evidence_id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    }
+    // Other commitments/revisions must no longer carry references to content erased above.
+    let derivations: Vec<(String, String)> = {
+        let mut statement = tx.prepare("SELECT id, derivation_json FROM commitments WHERE derivation_json IS NOT NULL")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let rows = statement.query_map([], |entry| Ok((entry.get::<_, String>(0)?, entry.get::<_, String>(1)?)))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mut values = Vec::new();
+        for entry in rows { values.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?); }
+        values
+    };
+    for (other_id, raw) in derivations {
+        if let Ok(mut derivation) = serde_json::from_str::<Value>(&raw) {
+            if let Some(premises) = derivation.get_mut("premiseIds").and_then(Value::as_array_mut) {
+                let before = premises.len();
+                premises.retain(|entry| entry.as_str().is_some_and(|value| value != id && !deleted_evidence.iter().any(|evidence| evidence == value)));
+                if premises.len() != before {
+                    tx.execute("UPDATE commitments SET derivation_json = ?1 WHERE id = ?2", params![derivation.to_string(), other_id])
+                        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+                }
+            }
+        }
+    }
+    let mut other_revisions = 0u64;
+    {
+        let revisions: Vec<(i64, String, Option<String>)> = {
+            let mut statement = tx.prepare("SELECT id, snapshot_json, details_json FROM commitment_revisions")
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let rows = statement.query_map([], |entry| Ok((entry.get::<_, i64>(0)?, entry.get::<_, String>(1)?, entry.get::<_, Option<String>>(2)?)))
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+            let mut values = Vec::new();
+            for entry in rows { values.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?); }
+            values
+        };
+        for (revision_id, snapshot, details) in revisions {
+            let serialized = format!("{}\n{}", snapshot, details.unwrap_or_default());
+            if serialized.contains(id) || deleted_evidence.iter().any(|evidence| serialized.contains(evidence)) {
+                other_revisions += tx.execute("DELETE FROM commitment_revisions WHERE id = ?1", [revision_id])
+                    .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+            }
+        }
+    }
+    let derived = scrub_derived(&tx, id, &deleted_evidence, &now)?;
+    let counts = json!({
+        "commitments": 1, "evidence": deleted_evidence.len(), "revisions": target_revisions + other_revisions,
+        "commitmentEvidence": removed_links, "otherRevisionsRemoved": other_revisions,
+        "envelopeBlocks": envelope_blocks, "envelopes": envelopes, "derived": derived,
+    });
+    let audit_id = format!("del_{}", &hash_text(&format!("{now}|{id}|{}", ctx.request_id))[..24]);
+    tx.execute(
+        "INSERT INTO deletion_audit(id, commitment_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json) VALUES (?1, ?2, ?3, ?4, 'user', ?5, 'deleted', ?6, ?7)",
+        params![audit_id, id, row.scope_type, row.scope_id, safe_reason, now, counts.to_string()],
+    ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forget", "counts": counts})]) })
+}
+
+fn forget_envelope(conn: &mut Connection, id: &str, reason: &str, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let safe_reason = normalize_transition_reason(reason, "user_forgot")?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let found: Option<(String, String)> = tx.query_row("SELECT scope_type, scope_id FROM memory_envelopes WHERE id = ?1", [id], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let Some((scope_type, scope_id)) = found else { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); };
+    let scope = ScopeRef { kind: parse_scope_kind(&scope_type), id: scope_id.clone() };
+    if !actor_authorizes(&ctx.actor, &scope) { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); }
+    let evidence_ids: Vec<String> = {
+        let mut statement = tx.prepare("SELECT evidence_id FROM memory_envelope_blocks WHERE envelope_id = ?1 ORDER BY ordinal ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let rows = statement.query_map([id], |entry| entry.get::<_, String>(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mut ids = Vec::new();
+        for entry in rows { ids.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?); }
+        ids
+    };
+    for evidence_id in &evidence_ids {
+        let used: i64 = tx.query_row("SELECT (SELECT COUNT(*) FROM commitments WHERE evidence_id = ?1) + (SELECT COUNT(*) FROM commitment_evidence WHERE evidence_id = ?1)", [evidence_id], |row| row.get(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        if used > 0 {
+            return Err(error(DomainErrorCode::Conflict, "memory envelope is still referenced by a commitment"));
+        }
+    }
+    let blocks = tx.execute("DELETE FROM memory_envelope_blocks WHERE envelope_id = ?1", [id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    let envelopes = tx.execute("DELETE FROM memory_envelopes WHERE id = ?1", [id])
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    let mut evidence_removed = 0u64;
+    for evidence_id in &evidence_ids {
+        evidence_removed += tx.execute("DELETE FROM evidence WHERE id = ?1", [evidence_id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    }
+    let derived = scrub_derived(&tx, "", &evidence_ids, &now)?;
+    let counts = json!({ "envelopes": envelopes, "envelopeBlocks": blocks, "evidence": evidence_removed, "derived": derived });
+    let audit_id = format!("del_{}", &hash_text(&format!("{now}|{id}|{}", ctx.request_id))[..24]);
+    tx.execute(
+        "INSERT INTO deletion_audit(id, commitment_id, scope_type, scope_id, actor, reason_code, outcome, deleted_at, counts_json) VALUES (?1, ?2, ?3, ?4, 'user', ?5, 'deleted', ?6, ?7)",
+        params![audit_id, id, scope_type, scope_id, safe_reason, now, counts.to_string()],
+    ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forgetEnvelope", "counts": counts})]) })
+}
+
+pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    match request {
+        MemoryGovernRequest::Review { scopes, statuses, limit } => review(conn, scopes.as_deref(), statuses.as_deref(), limit, ctx, &runtime, control),
+        MemoryGovernRequest::Get { id } => get(conn, &id, ctx, &runtime),
+        MemoryGovernRequest::Confirm { id, reason, expected_rev } => confirm(conn, &id, &reason, expected_rev, ctx, &runtime, control),
+        MemoryGovernRequest::Reject { id, reason, expected_rev } => reject(conn, &id, &reason, expected_rev, ctx, &runtime, control),
+        MemoryGovernRequest::Retract { id, reason, expected_rev } => terminal(conn, &id, "retracted", &reason, expected_rev, ctx, &runtime, control),
+        MemoryGovernRequest::Archive { id, reason, expected_rev } => terminal(conn, &id, "archived", &reason, expected_rev, ctx, &runtime, control),
+        MemoryGovernRequest::Correct { id, content, reason, expected_rev } => supersede(conn, &id, &content, &reason, expected_rev, ctx, runtime, control, "user_correction"),
+        MemoryGovernRequest::Supersede { id, content, reason, expected_rev } => supersede(conn, &id, &content, &reason, expected_rev, ctx, runtime, control, "user_supersede"),
+        MemoryGovernRequest::Forget { id, reason, target, expected_rev } => match target.unwrap_or(MemoryForgetTarget::Commitment) {
+            MemoryForgetTarget::Commitment => forget_commitment(conn, &id, &reason, expected_rev, ctx, &runtime, control),
+            MemoryForgetTarget::Envelope => forget_envelope(conn, &id, &reason, ctx, &runtime, control),
+            MemoryForgetTarget::Record => Err(error(DomainErrorCode::Unsupported, "memory record forgetting is not available in this slice")),
+            MemoryForgetTarget::TaskData => Err(error(DomainErrorCode::Unsupported, "task data forgetting is not available in this slice")),
+        },
+    }
+}
+
+// Keep imports referenced by downstream modules and error mapping checks.
+#[allow(dead_code)] fn _status_roundtrip(value: MemoryStatus) -> MemoryStatus { parse_status_text(status_text(value)) }
+#[allow(dead_code)] fn _scope_util(scope: &ScopeRef) -> String { let _ = scope_label(scope); let _ = classify_source_class("", None); let _ = IncomingParty { id: "", kind: dsh_copilot_contracts::memory::MemoryKind::Fact, status: "candidate", content: "", excerpt: "", source_trust: "", valid_from: None, valid_to: None, asserted_at: "", recorded_at: "" }; let _ = MemorySensitivity::Normal; let _ = kind_text(dsh_copilot_contracts::memory::MemoryKind::Fact); scope.id.clone() }

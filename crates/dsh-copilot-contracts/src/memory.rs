@@ -63,6 +63,8 @@ pub struct MemoryEnvelopeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitivity: Option<MemorySensitivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_trust: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<ScopeRef>,
     pub blocks: Vec<MemoryEnvelopeBlockInput>,
 }
@@ -120,6 +122,9 @@ pub struct MemoryRecord {
     pub actionable: bool,
     pub pinned: bool,
     pub flags: MemoryRecordFlags,
+    /// Monotonic revision of this commitment; absent on recall cards to keep the legacy read DTO stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +201,20 @@ pub struct MemoryProposalInput {
     pub confidence: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt_auto_activate: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<MemorySensitivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_trust: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asserted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,16 +248,19 @@ pub enum MemoryGovernRequest {
         limit: Option<u32>,
     },
     Get { id: String },
-    Confirm { id: String, reason: String },
-    Reject { id: String, reason: String },
-    Retract { id: String, reason: String },
-    Archive { id: String, reason: String },
-    Correct { id: String, content: String, reason: String },
+    Confirm { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Reject { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Retract { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Archive { id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Correct { id: String, content: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    Supersede { id: String, content: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
     Forget {
         id: String,
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<MemoryForgetTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_rev: Option<u32>,
     },
 }
 
@@ -265,6 +287,10 @@ pub struct MemoryGovernResult {
     pub code: Option<crate::error::DomainErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
