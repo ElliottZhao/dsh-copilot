@@ -277,6 +277,9 @@ pub enum MemoryGovernRequest {
     GetSkill { id_or_name: String },
     ListSkillOutbox { #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     AcknowledgeSkillOutbox { outbox_id: String, status: String, #[serde(default, skip_serializing_if = "Option::is_none")] receipt: Option<Value> },
+    GetEnvelope { id: String },
+    ListEnvelopes { #[serde(default, skip_serializing_if = "Option::is_none")] scopes: Option<Vec<ScopeRef>>, #[serde(default, skip_serializing_if = "Option::is_none")] source_kind: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    MarkEnvelopeStale { id: String, reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

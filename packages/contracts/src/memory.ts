@@ -172,7 +172,10 @@ export type MemoryGovernRequest =
   | { readonly action: 'list-skills'; readonly query?: string; readonly status?: string; readonly limit?: number }
   | { readonly action: 'get-skill'; readonly idOrName: string }
   | { readonly action: 'list-skill-outbox'; readonly status?: string; readonly limit?: number }
-  | { readonly action: 'acknowledge-skill-outbox'; readonly outboxId: string; readonly status: 'published' | 'withdrawn'; readonly receipt?: JsonValue };
+  | { readonly action: 'acknowledge-skill-outbox'; readonly outboxId: string; readonly status: 'published' | 'withdrawn'; readonly receipt?: JsonValue }
+  | { readonly action: 'get-envelope'; readonly id: string }
+  | { readonly action: 'list-envelopes'; readonly scopes?: readonly ScopeRef[]; readonly sourceKind?: string; readonly sourceId?: string; readonly limit?: number }
+  | { readonly action: 'mark-envelope-stale'; readonly id: string; readonly reason: string };
 
 export interface MemoryGovernResult {
   readonly ok: boolean;

@@ -684,6 +684,9 @@ pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest
         MemoryGovernRequest::GetSkill { id_or_name } => crate::governance::skills::execute_skill(conn, "get-skill", &json!({ "idOrName": id_or_name }), ctx, runtime, control),
         MemoryGovernRequest::ListSkillOutbox { status, limit } => crate::governance::skills::execute_skill(conn, "list-skill-outbox", &json!({ "status": status, "limit": limit }), ctx, runtime, control),
         MemoryGovernRequest::AcknowledgeSkillOutbox { outbox_id, status, receipt } => crate::governance::skills::execute_skill(conn, "acknowledge-skill-outbox", &json!({ "outboxId": outbox_id, "status": status, "receipt": receipt }), ctx, runtime, control),
+        MemoryGovernRequest::GetEnvelope { id } => crate::governance::envelopes::get_envelope(conn, &id, ctx),
+        MemoryGovernRequest::ListEnvelopes { scopes, source_kind, source_id, limit } => crate::governance::envelopes::list_envelopes(conn, scopes.as_deref(), source_kind.as_deref(), source_id.as_deref(), limit, ctx, control),
+        MemoryGovernRequest::MarkEnvelopeStale { id, reason } => crate::governance::envelopes::mark_stale(conn, &id, &reason, ctx, &runtime, control),
     }
 }
 

@@ -403,3 +403,55 @@ async fn failed_audit_write_rolls_back_status_update_and_allows_clean_retry() {
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envelope_projection_staleness_and_scope_filters_are_first_reason_wins() {
+    let (dir, engine) = open("envelopes").await;
+    engine.ingest(envelope_with(&["First block.", "Second block."], None), ctx("ingest"), rt("2026-12-23T10:00:02.000Z", &["env_1", "ev_1", "ev_2"])).await.unwrap();
+    let got = engine.govern(MemoryGovernRequest::GetEnvelope { id: "env_1".into() }, ctx("get-env"), rt("2026-12-23T10:00:02.000Z", &[])).await.unwrap();
+    let envelope = &got.data.as_ref().unwrap()["envelope"];
+    assert_eq!(envelope["id"], "env_1");
+    assert_eq!(envelope["schemaVersion"], 1);
+    assert_eq!(envelope["sourceKind"], "session_log");
+    assert_eq!(envelope["sourceTrust"], "session_log");
+    assert_eq!(envelope["stale"], false);
+    assert_eq!(envelope["scope"], serde_json::json!({"kind":"project","id":"proj-alpha"}));
+    assert_eq!(envelope["blocks"].as_array().unwrap().len(), 2);
+    assert_eq!(envelope["blocks"][0]["evidenceId"], "ev_1");
+    assert_eq!(envelope["blocks"][1]["content"], "Second block.");
+
+    let other = Actor { principal: Principal { id: "other".into(), kind: PrincipalKind::User }, scopes: vec![ScopeRef { kind: ScopeKind::Project, id: "proj-other".into() }], is_subagent: false, agent_id: None, cwd: None, roles: vec![] };
+    let hidden = engine.govern(MemoryGovernRequest::GetEnvelope { id: "env_1".into() }, ctx_for(&other, "hidden-env"), rt("2026-12-23T10:00:02.000Z", &[])).await.unwrap_err();
+    let missing = engine.govern(MemoryGovernRequest::GetEnvelope { id: "env_missing".into() }, ctx_for(&other, "missing-env"), rt("2026-12-23T10:00:02.000Z", &[])).await.unwrap_err();
+    assert_eq!(hidden.code, DomainErrorCode::MemoryNotFound);
+    assert_eq!(hidden.message, missing.message);
+    let hidden_stale = engine.govern(MemoryGovernRequest::MarkEnvelopeStale { id: "env_1".into(), reason: "forged".into() }, ctx_for(&other, "hidden-stale"), rt("2026-12-23T10:00:02.000Z", &[])).await.unwrap_err();
+    assert_eq!(hidden_stale.code, DomainErrorCode::MemoryNotFound);
+
+    let listed = engine.govern(MemoryGovernRequest::ListEnvelopes { scopes: Some(vec![scope()]), source_kind: Some("session_log".into()), source_id: Some("session-alpha:turn:1".into()), limit: Some(10) }, ctx("list-env"), rt("2026-12-23T10:00:02.000Z", &[])).await.unwrap();
+    assert_eq!(listed.data.as_ref().unwrap()["total"], 1);
+    assert_eq!(listed.data.as_ref().unwrap()["envelopes"][0]["id"], "env_1");
+    let forbidden = engine.govern(MemoryGovernRequest::ListEnvelopes { scopes: Some(vec![ScopeRef { kind: ScopeKind::Project, id: "proj-other".into() }]), source_kind: None, source_id: None, limit: None }, ctx("list-forbidden"), rt("2026-12-23T10:00:02.000Z", &[])).await.unwrap_err();
+    assert_eq!(forbidden.code, DomainErrorCode::Forbidden);
+
+    let secret = engine.govern(MemoryGovernRequest::MarkEnvelopeStale { id: "env_1".into(), reason: "token=abcdef123456789".into() }, ctx("stale-secret"), rt("2026-12-23T10:00:03.000Z", &[])).await.unwrap_err();
+    assert_eq!(secret.code, DomainErrorCode::MemoryContentBlocked);
+    let marked = engine.govern(MemoryGovernRequest::MarkEnvelopeStale { id: "env_1".into(), reason: "source updated".into() }, ctx("stale"), rt("2026-12-23T10:00:03.000Z", &[])).await.unwrap();
+    assert_eq!(marked.data.as_ref().unwrap()["envelope"]["stale"], true);
+    assert_eq!(marked.data.as_ref().unwrap()["envelope"]["staleReason"], "source updated");
+    let again = engine.govern(MemoryGovernRequest::MarkEnvelopeStale { id: "env_1".into(), reason: "second reason".into() }, ctx("stale-again"), rt("2026-12-23T10:00:04.000Z", &[])).await.unwrap();
+    assert_eq!(again.data.as_ref().unwrap()["envelope"]["staleReason"], "source updated", "the first stale reason is preserved");
+    assert_eq!(again.data.as_ref().unwrap()["envelope"]["blocks"].as_array().unwrap().len(), 2, "marking stale never rewrites evidence or blocks");
+
+    let new_snapshot = engine.ingest(envelope_with(&["First block.", "Second block."], None), ctx("ingest-again"), rt("2026-12-23T10:00:05.000Z", &["env_2", "ev_3", "ev_4"])).await.unwrap();
+    assert_eq!(new_snapshot.reused, false);
+    assert_eq!(new_snapshot.envelope_id.as_deref(), Some("env_2"));
+    let after = engine.govern(MemoryGovernRequest::ListEnvelopes { scopes: None, source_kind: None, source_id: None, limit: None }, ctx("list-after"), rt("2026-12-23T10:00:05.000Z", &[])).await.unwrap();
+    assert_eq!(after.data.as_ref().unwrap()["total"], 2);
+    assert_eq!(after.data.as_ref().unwrap()["envelopes"][0]["id"], "env_2");
+    assert_eq!(after.data.as_ref().unwrap()["envelopes"][0]["previousEnvelopeId"], "env_1");
+    assert_eq!(after.data.as_ref().unwrap()["envelopes"][0]["stale"], false);
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
