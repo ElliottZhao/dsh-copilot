@@ -162,7 +162,17 @@ export type MemoryGovernRequest =
     };
   | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
   | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all'; readonly limit?: number }
-  | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput };
+  | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput }
+  | { readonly action: 'draft-skill'; readonly taskExperienceId: string; readonly name?: string; readonly description?: string; readonly content?: string; readonly scope?: 'user' | 'project' | 'task' }
+  | { readonly action: 'confirm-skill'; readonly id: string; readonly reason?: string; readonly approveModelInvocation?: boolean; readonly expectedRev?: number }
+  | { readonly action: 'update-skill'; readonly id: string; readonly description?: string; readonly content?: string; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'reject-skill' | 'retract-skill' | 'revoke-skill'; readonly id: string; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'set-skill-model-invocable'; readonly id: string; readonly allowed: boolean; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'rollback-skill'; readonly id: string; readonly version: number; readonly reason?: string; readonly expectedRev?: number }
+  | { readonly action: 'list-skills'; readonly query?: string; readonly status?: string; readonly limit?: number }
+  | { readonly action: 'get-skill'; readonly idOrName: string }
+  | { readonly action: 'list-skill-outbox'; readonly status?: string; readonly limit?: number }
+  | { readonly action: 'acknowledge-skill-outbox'; readonly outboxId: string; readonly status: 'published' | 'withdrawn'; readonly receipt?: JsonValue };
 
 export interface MemoryGovernResult {
   readonly ok: boolean;

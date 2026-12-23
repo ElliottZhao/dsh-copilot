@@ -119,6 +119,13 @@ fn to_record(conn: &Connection, row: &ExperienceRow) -> Result<TaskExperienceRec
     })
 }
 
+pub(crate) fn load_experience_record(conn: &Connection, id: &str) -> Result<Option<TaskExperienceRecord>, DomainErrorInfo> {
+    match read_by_id(conn, id)? {
+        Some(row) => Ok(Some(to_record(conn, &row)?)),
+        None => Ok(None),
+    }
+}
+
 fn result(data: Value) -> MemoryGovernResult {
     MemoryGovernResult { ok: true, record: None, records: None, deleted: None, code: None, reason: None, rev: None, audit: None, data: Some(data) }
 }

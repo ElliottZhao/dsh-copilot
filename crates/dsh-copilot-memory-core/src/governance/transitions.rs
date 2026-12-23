@@ -672,6 +672,18 @@ pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest
         MemoryGovernRequest::RecordTaskExperience { input } => crate::governance::tasks::record_task_experience(conn, &input, ctx, &runtime, control),
         MemoryGovernRequest::SearchTaskExperiences { query, scope, limit } => crate::governance::tasks::search_task_experiences(conn, &query, scope.as_deref(), limit, ctx, control),
         MemoryGovernRequest::PromoteTaskExperience { input } => crate::governance::tasks::promote_task_experience(conn, &input, ctx, runtime, control),
+        MemoryGovernRequest::DraftSkill { task_experience_id, name, description, content, scope } => crate::governance::skills::execute_skill(conn, "draft-skill", &json!({ "taskExperienceId": task_experience_id, "name": name, "description": description, "content": content, "scope": scope }), ctx, runtime, control),
+        MemoryGovernRequest::ConfirmSkill { id, reason, approve_model_invocation, expected_rev } => crate::governance::skills::execute_skill(conn, "confirm-skill", &json!({ "id": id, "reason": reason, "approveModelInvocation": approve_model_invocation, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::UpdateSkill { id, description, content, reason, expected_rev } => crate::governance::skills::execute_skill(conn, "update-skill", &json!({ "id": id, "description": description, "content": content, "reason": reason, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::RejectSkill { id, reason, expected_rev } => crate::governance::skills::execute_skill(conn, "reject-skill", &json!({ "id": id, "reason": reason, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::RetractSkill { id, reason, expected_rev } => crate::governance::skills::execute_skill(conn, "retract-skill", &json!({ "id": id, "reason": reason, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::RevokeSkill { id, reason, expected_rev } => crate::governance::skills::execute_skill(conn, "revoke-skill", &json!({ "id": id, "reason": reason, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::SetSkillModelInvocable { id, allowed, reason, expected_rev } => crate::governance::skills::execute_skill(conn, "set-skill-model-invocable", &json!({ "id": id, "allowed": allowed, "reason": reason, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::RollbackSkill { id, version, reason, expected_rev } => crate::governance::skills::execute_skill(conn, "rollback-skill", &json!({ "id": id, "version": version, "reason": reason, "expectedRev": expected_rev }), ctx, runtime, control),
+        MemoryGovernRequest::ListSkills { query, status, limit } => crate::governance::skills::execute_skill(conn, "list-skills", &json!({ "query": query, "status": status, "limit": limit }), ctx, runtime, control),
+        MemoryGovernRequest::GetSkill { id_or_name } => crate::governance::skills::execute_skill(conn, "get-skill", &json!({ "idOrName": id_or_name }), ctx, runtime, control),
+        MemoryGovernRequest::ListSkillOutbox { status, limit } => crate::governance::skills::execute_skill(conn, "list-skill-outbox", &json!({ "status": status, "limit": limit }), ctx, runtime, control),
+        MemoryGovernRequest::AcknowledgeSkillOutbox { outbox_id, status, receipt } => crate::governance::skills::execute_skill(conn, "acknowledge-skill-outbox", &json!({ "outboxId": outbox_id, "status": status, "receipt": receipt }), ctx, runtime, control),
     }
 }
 

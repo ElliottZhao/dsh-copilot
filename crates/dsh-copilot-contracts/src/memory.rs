@@ -265,6 +265,18 @@ pub enum MemoryGovernRequest {
     RecordTaskExperience { input: TaskExperienceInput },
     SearchTaskExperiences { query: String, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     PromoteTaskExperience { input: TaskExperiencePromotionInput },
+    DraftSkill { task_experience_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String> },
+    ConfirmSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] approve_model_invocation: Option<bool>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    UpdateSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RejectSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RetractSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RevokeSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    SetSkillModelInvocable { id: String, allowed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    RollbackSkill { id: String, version: u32, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
+    ListSkills { #[serde(default, skip_serializing_if = "Option::is_none")] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    GetSkill { id_or_name: String },
+    ListSkillOutbox { #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    AcknowledgeSkillOutbox { outbox_id: String, status: String, #[serde(default, skip_serializing_if = "Option::is_none")] receipt: Option<Value> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

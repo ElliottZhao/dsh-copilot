@@ -164,8 +164,19 @@ export class NapiMemoryModule implements MemoryModule {
   }
 
   private runtimeForGovern(request: MemoryGovernRequest): string {
-    if (request.action !== 'correct' && request.action !== 'supersede') return this.runtimeJsonForNow();
-    return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('record'), this.ids.next('evidence')] });
+    const now = this.clock.now();
+    switch (request.action) {
+      case 'correct':
+      case 'supersede':
+        return JSON.stringify({ now, ids: [this.ids.next('record'), this.ids.next('evidence')] });
+      case 'record-task-experience':
+      case 'draft-skill':
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
+      case 'promote-task-experience':
+        return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
+      default:
+        return JSON.stringify({ now });
+    }
   }
 
   private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string): Promise<T> {

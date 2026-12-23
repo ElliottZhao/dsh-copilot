@@ -2,6 +2,7 @@
 //! predicate policy gates, audits, and atomic deletion cascades.
 pub(crate) mod conflicts;
 pub(crate) mod policy;
+pub(crate) mod skills;
 pub(crate) mod store;
 pub(crate) mod tasks;
 pub(crate) mod transitions;
