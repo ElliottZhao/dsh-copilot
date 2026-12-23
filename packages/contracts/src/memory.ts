@@ -1,5 +1,5 @@
 /** Host-agnostic memory domain contract: use cases, administration, and wire DTOs. */
-import type { ArtifactRef, CallCtx, ScopeRef } from './core.ts';
+import type { CallCtx, ScopeRef } from './core.ts';
 import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
 import { MEMORY_CONTRACT_VERSION } from './versions.ts';
