@@ -2,7 +2,7 @@
 
 - 日期：2026-12-23
 - 对象：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、相关研究/设计文档
-- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止；security 与 privacy/cost 子代理在加固后返回了补充发现（见 §7、§8）；systems/accuracy 未返回可用发现。以下四视角由 lead 按同一范围独立完成并合并子代理补充。
+- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止；security 与 privacy/cost 子代理在加固后返回了补充发现（见 §7、§8、§10）；systems/accuracy 未返回。以下四视角由 lead 按同一范围独立完成并合并子代理补充。
 
 ## 0. 结论
 
@@ -139,3 +139,23 @@ privacy/cost 子代理在 `3c039bb` 加固后复审，返回 3 个 release-block
 9. **F9 Medium：输出/上下文上限无数字** — 无 observations/max chars/per-turn 聚合上限；片段可达 8000 字符。已定义 reconMaxObservations=20、observationChars=400、totalChars=4000、per-turn 帧/像素/字节上限；截断标 truncated/coverage unknown；不重发缓存 observations。
 
 外部依据：OWASP LLM10:2025 Unbounded Consumption <https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/>；EDPB Guidelines 05/2020 Consent <https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en>。
+
+## 9. 第 2 轮复跑（self-review）
+
+3 个 r2 子代理因运行时缺工具中止，r2-security 返回补充发现（见 §10）。lead 自审并修复的一致性缺口：
+
+1. **多附件 cap 与“每个媒体概览”冲突**：`reconMaxMediaPerTurn=3` 会截断更多附件。已明确：前 3 个自动 recon；其余显式 `deferred_budget` + 可继续；每个已处理媒体分别概览 + 整体摘要；不静默丢弃/伪造。
+2. **纯音频/无语音无内容依据**：默认 tags 关闭让音乐/无语音媒体仅剩结构。已改 `reconIncludeTags='fallback'`：仅无语音且存在音频流时，最多 `reconMaxTagWindows=2` 窗 AST 标签（VRAM/预算准入；不可用降级）。
+3. **术语表持久化措辞**与 v1 不持久化自由文本摘要冲突：已改。
+4. **跨会话复用 vs access grant**：明确须当前用户重新提供同一来源或显式 opt-in 记忆来源并通过 grant；仅凭 mediaId 不跨会话复用。
+5. 设计 §0/§3.1/§5.2、ADR §10 与 GLOSSARY 同步。
+
+## 10. 第 2 轮安全红队补充发现（r2-security）
+
+1. **High：taint 可经子代理委托和 read-shaped egress 绕过** — per-session taint 只覆盖直接读取媒体的 agent；委派工具给新子代理、web_search/web_fetch 的 query/URL 等出站读不是 side-effecting write 但可外泄。Fix：host-owned monotonic taint 沿 agent lineage/task tree 传播到 spawned/forked/resumed、compaction、后台 continuation；委托/调度/代码执行/出站读均 propagation/sink；需要绑定具体动作/目标的 fresh user confirmation；E13 添加委托与 search/fetch 外泄对抗用例。
+2. **High：图像上传策略没有 provider egress 的执行者** — 插件只能看到 inputModalities 与 saveImages；真正发送在后续 model request，endpoint/account/tenant/credential 可能变化；插件没有 observe/veto API，重检是 TOCTOU。Fix：host/provider adapter 在请求序列化处按实际 endpoint/credential/tenant/model/policy 执行 conditional-media 门控；explicit per-session opt-in；route/policy 变化→text-only fallback；插件只收 boolean/policy 决策。
+3. **High：image blocks/VLM frame_observation 逃逸 field-level provenance/taint** — 图像块没有 source/trust/evidence 元数据；pixels 可含指令；`limits`/`text` 无 origin；frame_observation 无 trusted producer，若由主代理 prose 缓存会绕过摘要不持久化。Fix：host content blocks 带 out-of-band metadata（origin tool_media、trust untrusted_media、mediaId/evidenceId/time/hash）并触发 taint；frame_observation 只来自 host-owned 隔离提取 API（fixed schema、签名绑定 frame hash/PTS/model/run/prompt version），类型 `model_inferred_from_frame` 非 observed，缓存即 quarantine；否则会话本地、重看原始帧。
+4. **High：turn-bound access grants 与异步 recon/turn 轮换冲突、无 data-layer 执行点** — 新 turn 无原始附件，旧 grant 是否仍有效未定；public service methods 不做 grant 检查，tool adapter 检查可被 in-process 调用绕过。Fix：分离 source provenance 与 host-issued durable revocable grant capability（principal、mediaId/source、ops、expiry、lineage scope）；同 session turn 轮换继续/显式续授，跨 session/fork 默认拒绝；job-scoped attenuated capability；在 MediaService/store 每个 public read/mutation 强制检查 caller identity。
+5. **Medium：全局幂等键与 per-owner/session 缓存隔离冲突** — 第二 session 可 join/读取第一 session recon job。Fix：拆分 content-addressed raw analyzer artifacts（在有自己 grant/opt-in 后复用）与 per-principal/session/task-lineage owned recon jobs/observations（不跨 owner join）；purge/cancel 归属明确；测试相同 bytes 两 session 隔离及 opt-in 后仅 raw artifacts 复用。
+
+外部依据：[Greshake 2302.12173](https://arxiv.org/abs/2302.12173)、[Design Patterns for Securing LLM Agents 2506.08837](https://arxiv.org/abs/2506.08837)、[Instruction Hierarchy 2404.13208](https://arxiv.org/abs/2404.13208)（taint/委托）、[OWASP LLM10](https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/)。

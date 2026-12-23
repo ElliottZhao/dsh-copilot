@@ -57,7 +57,7 @@ ADR-0009 的 v1 默认行为是：`media_open` 只做轻量探测，默认不自
 
 ## 10. 成本/隐私红队补充（2026-12-23）
 
-1. **默认预算与允许分析器**：采用设计 §3.1 的 fail-closed 默认值（`reconMaxAudioMs=30000`、3 个音频窗、4 帧、`reconMaxTotalPixels=4147200`、`reconMaxWallMs=60000`、`reconMaxAnalyzerCalls=8`、`reconMaxObservations=20`、每 turn 3 媒体/60s 音频/8 帧、每 session 180s/24 帧/20 speech calls 等）；默认只做 ASR 窗口 + 关键帧 + 结构，`reconIncludeTags=false`、`reconIncludeDiarization=false`、`reconIncludeEmbedding=false`；VRAM 准入与 job 结束释放。
+1. **默认预算与允许分析器**：采用设计 §3.1 的 fail-closed 默认值（`reconMaxAudioMs=30000`、3 个音频窗、4 帧、`reconMaxTotalPixels=4147200`、`reconMaxWallMs=60000`、`reconMaxAnalyzerCalls=8`、`reconMaxObservations=20`、每 turn 3 媒体/60s 音频/8 帧、每 session 180s/24 帧/20 speech calls 等）；默认只做 ASR 窗口 + 关键帧 + 结构；`reconIncludeTags='fallback'` 仅在采样音频无语音且存在音频流时对最多 2 窗做 AST 标签（有语音/画面信息优先，标签器不可用降级）；`reconIncludeDiarization=false`、`reconIncludeEmbedding=false`。多附件超过每 turn 3 个时，其余标 `deferred_budget` 并给继续选项，不静默丢弃。启用 VRAM 准入与 job 结束释放。
 2. **宿主接缝**：必须把 host `sessionId`/`turnId` 传入所有 `MediaOperationOptions`，持久化并校验 owner/grant；recon 使用独立队列/计数账本，不占用交互 speech 预算；有全局标签/分离上限、背压、`deferred_budget`、幂等键、无自动重试风暴。
 3. **取消/归属**：recon job owner 持久化；turn abort/session close 取消 queued/running recon，释放模型/临时文件；通过现有工具可选参数或设置/宿主提供取消（不新增第六工具）。
 4. **open 成本**：全文件 hash + 两次结构扫描计入 open/recon 预算；设置 decoded duration/bytes 上限；超预算返回 probe-only/partial + “recon not run”。
@@ -66,3 +66,12 @@ ADR-0009 的 v1 默认行为是：`media_open` 只做轻量探测，默认不自
 7. **昂贵 confirm**：`confirm:true` 必须由宿主验证的用户确认（turn token/UI），模型不能自证；每 turn 硬上限独立于模型；E13 对抗测试尝试 confirm 升级并断言 0 次未授权花费。
 8. **输出数字上限**：使用 reconMaxObservations/Chars 与 per-turn 帧/像素/字节上限；截断标 truncated/coverage unknown；不重发缓存 observations。
 9. **外部依据**：OWASP LLM10:2025 Unbounded Consumption <https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/>；EDPB Guidelines 05/2020 Consent <https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en>。
+
+## 11. 第 2 轮安全红队补充（2026-12-23）
+
+1. **Taint 沿任务树/委托传播**：host-owned 单调 taint 标签沿 agent lineage（spawned/forked/resumed、compaction、后台 continuation）传播；委托/调度/代码执行包装/出站 read（web_search/web_fetch 的 query/URL）都是 propagation/sink；需绑定具体动作的 fresh user confirmation，否则阻止；E13 要求未确认子代理副作用 0、媒体诱发出站数据 0。
+2. **图像上传许可在 provider 出口**：host/provider adapter 在请求序列化处按实际 endpoint/credential/tenant/model/policy 执行 conditional-media 门控；自动媒体帧上传需 explicit per-session opt-in；route/account/policy 变更或 consent 缺失则 text-only fallback；插件只接收 boolean/policy 决策，不能把 saveImages 当作上传许可。
+3. **图像块/frame_observation provenance**：host content blocks 带 out-of-band metadata（origin tool_media、trust untrusted_media、mediaId/evidenceId/frame hash/time）并触发 taint；`frame_observation` 仅来自 host-owned 隔离提取 API（固定 schema、签名绑定 frame hash/PTS/model/run/prompt version），类型 `model_inferred_from_frame`，不得标 observed；否则仅会话本地、不缓存。
+4. **持久 grant 与 turn 轮换**：分离来源 provenance 与 host-issued durable revocable grant capability（principal、mediaId/source、ops、expiry、lineage scope）；同 session turn 轮换继续/显式续授，跨 session/fork 默认拒绝；job-scoped attenuated capability；在 MediaService/store 每个 public read/mutation 强制校验，不能只靠 tool adapter/可选字段。
+5. **缓存/幂等键按 owner 拆分**：content-addressed raw analyzer artifacts 可（在有各自 grant/opt-in 前提下）复用；recon jobs/observations 按 principal/session/task lineage 拥有并键控，不跨 owner 加入；purge/cancel 归属明确；测试两 session 同 bytes 的隔离与 opt-in 后仅 raw artifacts 复用。
+6. **第2轮 self-review 一致性修复**：`reconIncludeTags='fallback'`（无语音音频最多 2 窗 AST）；多附件超过每 turn 3 个显式 deferred_budget；v1 不持久化自由文本摘要；跨会话复用需重新提供来源/显式 opt-in + grant。
