@@ -386,6 +386,87 @@
       "tasks": [{ "jobId": "job-1", "kind": "speech", "status": "completed", "progress": 1.0 }], "missing": []
     },
     "ReconCancelRequest": { "mediaId": "media-1", "jobId": "job-1", "reason": "user cancelled" },
-    "ReconCancelResult": { "mediaId": "media-1", "cancelled": true, "jobIds": ["job-1"], "status": "cancelled" }
+    "ReconCancelResult": { "mediaId": "media-1", "cancelled": true, "jobIds": ["job-1"], "status": "cancelled" },
+    "SessionReadRequest": { "sessionId": "session-1", "fromSeq": 0, "toSeqExclusive": 100, "limit": 50 },
+    "SessionEvent": {
+      "sessionId": "session-1", "seq": 4, "kind": "user/message", "occurredAt": "2026-12-23T10:00:00.000Z",
+      "payload": { "role": "user", "content": [{ "type": "text", "text": "Review the architecture" }] }
+    },
+    "SessionEventsPage": {
+      "events": [{ "sessionId": "session-1", "seq": 4, "kind": "user/message", "occurredAt": "2026-12-23T10:00:00.000Z", "payload": { "role": "user" } }],
+      "nextSeq": null
+    },
+    "MediaInputsResolveRequest": { "turnId": "session-1:turn:2", "locator": "D:/media/meeting.mp4", "attachmentId": "attachment-7" },
+    "StoreRequest": { "kind": "memory-ledger", "namespace": "default" },
+    "StoreDescriptor": {
+      "kind": "memory-ledger", "dataDir": "C:/data/memory", "databasePath": "C:/data/memory/memory.sqlite",
+      "schemaVersion": 12, "lockMode": "exclusive"
+    },
+    "ModelTarget": { "provider": "host", "model": "reasoner", "credentialRef": "memory-extract" },
+    "HostInferRequest": {
+      "operation": "complete", "target": { "provider": "host", "model": "reasoner", "credentialRef": "memory-extract" },
+      "input": { "messages": [{ "role": "user", "content": "Extract candidates" }] }, "timeoutMs": 5000
+    },
+    "HostInferUsage": { "inputTokens": 10, "outputTokens": 20 },
+    "HostInferResult": { "output": { "text": "result" }, "usage": { "inputTokens": 10, "outputTokens": 20 } },
+    "MemoryExtractionRequest": {
+      "sourceText": "Use Rust domain cores.", "sourceKind": "session_log",
+      "scopes": [{ "kind": "project", "id": "git-0123456789abcdef" }], "existingCandidates": ["Use TypeScript services."],
+      "model": { "provider": "host", "model": "reasoner", "credentialRef": "memory-extract" }
+    },
+    "ExtractedCandidate": {
+      "content": "Use Rust domain cores.", "kind": "decision", "predicate": "project.architecture_decision",
+      "confidence": 0.9, "evidenceExcerpt": "Use Rust domain cores."
+    },
+    "MemoryExtractionResult": {
+      "candidates": [{ "content": "Use Rust domain cores.", "kind": "decision", "predicate": "project.architecture_decision", "confidence": 0.9, "evidenceExcerpt": "Use Rust domain cores." }]
+    },
+    "EmbedRequest": { "texts": ["Use Rust domain cores."], "model": { "provider": "host", "model": "embed", "credentialRef": "memory-embed" } },
+    "EmbedResult": { "vectors": [[0.1, 0.2]], "model": "embed" },
+    "RerankRequest": {
+      "query": "architecture", "documents": ["Use TypeScript services.", "Use Rust domain cores."],
+      "model": { "provider": "host", "model": "rerank", "credentialRef": "memory-rerank" }
+    },
+    "RerankResult": { "order": [1, 0], "scores": [0.9, 0.4] },
+    "OutboundCheckRequest": {
+      "kind": "image", "principalId": "owner", "purpose": "display_inline", "sourceKind": "derived_artifact",
+      "mediaId": "media-1", "attachmentId": "attachment-7", "mediaType": "image/jpeg"
+    },
+    "OutboundDecision": { "allowed": false, "code": "MEDIA_CONFIRMATION_REQUIRED", "reason": "image consent is required" },
+    "SkillPublication": {
+      "outboxId": "outbox-1", "skillName": "rust-migration", "description": "Migration checklist",
+      "content": "1. Define contracts.", "scope": { "kind": "project", "id": "git-0123456789abcdef" }, "version": "1"
+    },
+    "PublicationRequest": {
+      "kind": "memory-skill", "action": "upsert",
+      "publication": { "outboxId": "outbox-1", "skillName": "rust-migration", "description": "Migration checklist", "content": "1. Define contracts.", "scope": { "kind": "project", "id": "git-0123456789abcdef" }, "version": "1" }
+    },
+    "PublicationReceipt": { "publicationId": "skill-1", "status": "published" },
+    "ImageAttachment": {
+      "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
+      "width": 1280, "height": 720, "label": "frame at 1000ms"
+    },
+    "SaveImagesRequest": {
+      "requestId": "inspect-request-1",
+      "images": [{ "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }, "width": 1280, "height": 720, "label": "frame at 1000ms" }]
+    },
+    "SavedAttachment": {
+      "attachmentId": "attachment-new", "artifactId": "artifact-frame-0", "mediaType": "image/jpeg",
+      "width": 1280, "height": 720, "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "MediaProbeRequest": { "hostPath": "D:/media/meeting.mp4", "contentHash": "sha256:media" },
+    "MediaProbeSummary": { "durationMs": 60000, "container": "mp4", "streamCount": 2, "audioStreams": 1, "videoStreams": 1 },
+    "MediaFrameTarget": { "atMs": 1000, "width": 1280, "height": 720 },
+    "MediaFrameExtractRequest": { "hostPath": "D:/media/meeting.mp4", "targets": [{ "atMs": 1000, "width": 1280, "height": 720 }] },
+    "MediaFrameArtifact": {
+      "atMs": 1000, "width": 1280, "height": 720,
+      "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+    },
+    "MediaRangeAnalyzeRequest": {
+      "hostPath": "D:/media/meeting.mp4", "streamIndex": 1, "range": { "startMs": 0, "endMs": 60000 }, "language": "en"
+    },
+    "MediaTranscriptSegment": { "streamIndex": 1, "startMs": 1000, "endMs": 2500, "text": "the architecture migration", "language": "en" },
+    "MediaTagObservation": { "startMs": 1000, "endMs": 2000, "label": "speech", "score": 0.8 },
+    "MediaSpeakerTurn": { "startMs": 1000, "endMs": 2500, "speakerId": "speaker-a" }
   }
 }

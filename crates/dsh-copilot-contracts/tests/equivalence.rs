@@ -5,6 +5,7 @@ use dsh_copilot_contracts::error::{DomainErrorInfo, default_retryable};
 use dsh_copilot_contracts::manifest::contract_manifest;
 use dsh_copilot_contracts::media::*;
 use dsh_copilot_contracts::memory::*;
+use dsh_copilot_contracts::ports::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -131,6 +132,44 @@ fn rust_media_admin_and_reconnaissance_dtos_match_golden_samples() {
     let _: ReconSnapshot = assert_sample("ReconSnapshot");
     let _: ReconCancelRequest = assert_sample("ReconCancelRequest");
     let _: ReconCancelResult = assert_sample("ReconCancelResult");
+}
+
+#[test]
+fn rust_port_dtos_match_golden_samples() {
+    let _: SessionReadRequest = assert_sample("SessionReadRequest");
+    let _: SessionEvent = assert_sample("SessionEvent");
+    let _: SessionEventsPage = assert_sample("SessionEventsPage");
+    let _: MediaInputsResolveRequest = assert_sample("MediaInputsResolveRequest");
+    let _: StoreRequest = assert_sample("StoreRequest");
+    let _: StoreDescriptor = assert_sample("StoreDescriptor");
+    let _: ModelTarget = assert_sample("ModelTarget");
+    let _: HostInferRequest = assert_sample("HostInferRequest");
+    let _: HostInferUsage = assert_sample("HostInferUsage");
+    let _: HostInferResult = assert_sample("HostInferResult");
+    let _: MemoryExtractionRequest = assert_sample("MemoryExtractionRequest");
+    let _: ExtractedCandidate = assert_sample("ExtractedCandidate");
+    let _: MemoryExtractionResult = assert_sample("MemoryExtractionResult");
+    let _: EmbedRequest = assert_sample("EmbedRequest");
+    let _: EmbedResult = assert_sample("EmbedResult");
+    let _: RerankRequest = assert_sample("RerankRequest");
+    let _: RerankResult = assert_sample("RerankResult");
+    let _: OutboundCheckRequest = assert_sample("OutboundCheckRequest");
+    let _: OutboundDecision = assert_sample("OutboundDecision");
+    let _: SkillPublication = assert_sample("SkillPublication");
+    let _: PublicationRequest = assert_sample("PublicationRequest");
+    let _: PublicationReceipt = assert_sample("PublicationReceipt");
+    let _: ImageAttachment = assert_sample("ImageAttachment");
+    let _: SaveImagesRequest = assert_sample("SaveImagesRequest");
+    let _: SavedAttachment = assert_sample("SavedAttachment");
+    let _: MediaProbeRequest = assert_sample("MediaProbeRequest");
+    let _: MediaProbeSummary = assert_sample("MediaProbeSummary");
+    let _: MediaFrameTarget = assert_sample("MediaFrameTarget");
+    let _: MediaFrameExtractRequest = assert_sample("MediaFrameExtractRequest");
+    let _: MediaFrameArtifact = assert_sample("MediaFrameArtifact");
+    let _: MediaRangeAnalyzeRequest = assert_sample("MediaRangeAnalyzeRequest");
+    let _: MediaTranscriptSegment = assert_sample("MediaTranscriptSegment");
+    let _: MediaTagObservation = assert_sample("MediaTagObservation");
+    let _: MediaSpeakerTurn = assert_sample("MediaSpeakerTurn");
 }
 
 #[test]

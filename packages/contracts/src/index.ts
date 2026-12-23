@@ -3,6 +3,7 @@ export * from './json.ts';
 export * from './versions.ts';
 export * from './core.ts';
 export * from './error.ts';
+export * from './ports.ts';
 export { contractManifest, DEFAULT_RETRYABLE_ERROR_CODES, CONTRACT_SCHEMA_VERSION } from './manifest.ts';
 export type { ContractManifest } from './manifest.ts';
 export {
