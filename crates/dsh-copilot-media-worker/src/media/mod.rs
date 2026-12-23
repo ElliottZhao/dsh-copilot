@@ -1,5 +1,6 @@
 //! Rust-owned media domain core: SQLite storage, migrations, probing, evidence/coverage, sampling, reading and inspection.
 
+mod admin;
 mod error;
 mod maintenance;
 mod migrations;
