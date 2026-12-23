@@ -91,7 +91,14 @@
 
 ## 6. 实际验证（本分支最终复跑）
 
-> 待最终集成合并后填写。
+> 以下为 `review-fixes` 最终提交前的实际复跑（集成分支 b8d4499 已合入，无冲突、无额外提交）。
+
+- 环境：Windows win32-x64，Niubash；Node v26.14.0；pnpm 12.25.1；rustc/cargo 1.100.1；`CARGO_BUILD_JOBS=2`；离线依赖 store `C:/Users/ellio/.dsh/pnpm-store/v11`（frozen install，lockfile 未改）。
+- 合并：`git merge integration/spec-67-rust-core` → `Already up to date.`（集成分支 tip 仍为 b8d4499）。
+- `pnpm typecheck`：exit 0（contracts/root/memory/media 全通过）。
+- `pnpm test`：exit 0；Node 输出条目 contracts 11（= 8 条具名测试 + 3 个 `test/types/*.ts` 编译探针）、architecture 11、memory 21、media 39，全部 pass、0 fail。JS 具名测试合计 **79**（8+11+21+39），Node 报告条目合计 82。
+- `CARGO_BUILD_JOBS=2 pnpm test:cargo`：exit 0；25 个 test-result 总计 **107 passed / 0 failed**（contracts 6、memory-core 39、media-worker 62；其中新增：技能 outbox gate 断言、M-04 扩展加载、B1 TTL、B5 重启哈希、B2 prune 单测、B6 redirect、B9 repair 错误码、B11 sidecar 有界读等）。
+- 上述为最终提交前的实际复跑；未运行真实 DSH clean-profile、`pnpm build` 发布产物冒烟、签名、跨平台/Node 22.18 或真实 UI 验收（见 §4 未修复项）。
 
 ## 7. 限制
 
