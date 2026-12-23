@@ -148,6 +148,7 @@ fn remember_candidate(conn: &mut Connection, input: &RememberInput, ctx: &CallCt
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory retrieval index write failed"))?;
     crate::retrieval::graph::sync_graph_if_needed(&tx)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory retrieval index write failed"))?;
+    crate::store::index_commitment(&tx, &record_id, &hash_text(&stored), &now)?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
 

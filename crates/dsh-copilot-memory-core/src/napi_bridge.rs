@@ -4,10 +4,12 @@ use crate::error::{self, encode_native_error, error};
 use crate::runtime::{CallRuntime, OpenOptions};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
+use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryOutboxRequest};
 use dsh_copilot_contracts::memory::{
     MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest,
-    MemoryRememberRequest,
+    MemoryRememberRequest, MemoryTransferRequest,
 };
+use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::ports::{
     EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
     RerankRequest, RerankResult,
@@ -216,96 +218,78 @@ impl JsMemoryCore {
     }
 
     #[napi]
-    pub async fn remember(
-        &self,
-        request_json: String,
-        ctx_json: String,
-        runtime_json: Option<String>,
-        cancel_token: Option<u32>,
-    ) -> napi::Result<String> {
-        let request: MemoryRememberRequest =
-            parse(&request_json, "invalid memory remember request")?;
+    pub async fn remember(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryRememberRequest = parse(&request_json, "invalid memory remember request")?;
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
-        let result = self
-            .inner
-            .remember_with_token(request, ctx, runtime, cancel_token)
-            .await
-            .map_err(to_napi)?;
+        let result = self.inner.remember_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 
     #[napi]
-    pub async fn govern(
-        &self,
-        request_json: String,
-        ctx_json: String,
-        runtime_json: Option<String>,
-        cancel_token: Option<u32>,
-    ) -> napi::Result<String> {
+    pub async fn govern(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
         let request: MemoryGovernRequest = parse(&request_json, "invalid memory govern request")?;
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
-        let _ = runtime.now;
-        let result = self
-            .inner
-            .govern_with_token(request, ctx, cancel_token)
-            .await
-            .map_err(to_napi)?;
+        let result = self.inner.govern_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 
     #[napi]
-    pub async fn transfer(
-        &self,
-        _request_json: String,
-        _ctx_json: String,
-        _runtime_json: Option<String>,
-        _cancel_token: Option<u32>,
-    ) -> napi::Result<String> {
-        Err(to_napi(error(
-            DomainErrorCode::Unsupported,
-            "memory transfer is not available in this slice",
-        )))
+    pub async fn transfer(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryTransferRequest = parse(&request_json, "invalid memory transfer request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.transfer_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
     }
 
     #[napi]
-    pub async fn maintain(
-        &self,
-        _request_json: String,
-        _ctx_json: String,
-        _runtime_json: Option<String>,
-        _cancel_token: Option<u32>,
-    ) -> napi::Result<String> {
-        Err(to_napi(error(
-            DomainErrorCode::Unsupported,
-            "memory maintain is not available in this slice",
-        )))
+    pub async fn maintain(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryMaintainRequest = parse(&request_json, "invalid memory maintain request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.maintain_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
     }
 
     #[napi]
-    pub async fn maintain_with_models(
-        &self,
-        request_json: String,
-        ctx_json: String,
-        runtime_json: Option<String>,
-        cancel_token: Option<u32>,
-        models: ModelsCallback,
-    ) -> napi::Result<String> {
-        let request: MemoryMaintainRequest =
-            parse(&request_json, "invalid memory maintain request")?;
+    pub async fn maintain_with_models(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryMaintainRequest = parse(&request_json, "invalid memory maintain request")?;
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let port = NapiModels { callback: models };
-        let result = self
-            .inner
-            .maintain_with_models(request, ctx, runtime, cancel_token, &port)
-            .await
-            .map_err(to_napi)?;
+        let result = self.inner.maintain_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn transfer_stream(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryTransferStreamRequest = parse(&request_json, "invalid memory transfer stream request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.transfer_stream_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn background(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryBackgroundRequest = parse(&request_json, "invalid memory background request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.background_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn outbox(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryOutboxRequest = parse(&request_json, "invalid memory outbox request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.outbox_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 }
-
 #[allow(dead_code)]
 fn _keep_error_helper_linked() -> DomainErrorInfo {
     error::invalid("unused")

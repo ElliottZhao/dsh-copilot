@@ -7,14 +7,16 @@ use crate::runtime::{CallRuntime, JobControl, OpenOptions, deadline_from_ctx};
 use crate::safety::{bounded_text, contains_secret_like_text};
 use crate::timeutil;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest, MemoryOutboxResult};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryGovernRequest, MemoryGovernResult, MemoryIndexReport, MemoryIngestRequest,
     MemoryIngestResult, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult,
     MemoryRecallRequest, MemoryRecallResult, MemoryRecord, MemoryRememberRequest,
-    MemoryRememberResult, MemorySensitivity,
+    MemoryRememberResult, MemorySensitivity, MemoryTransferRequest, MemoryTransferResult,
 };
+use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
 use dsh_copilot_contracts::ports::{EmbedRequest, MemoryModels, RerankRequest};
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
@@ -69,34 +71,16 @@ pub(crate) enum VectorPrepareMode {
 }
 
 pub(crate) enum WriteCommand {
-    Ingest {
-        request: MemoryIngestRequest,
-        ctx: CallCtx,
-        runtime: CallRuntime,
-    },
-    Remember {
-        request: MemoryRememberRequest,
-        ctx: CallCtx,
-        runtime: CallRuntime,
-    },
-    SyncVectors {
-        space: EmbeddingSpace,
-        items: Vec<VectorItem>,
-        generation: String,
-        now: String,
-    },
-    ReplaceVectors {
-        space: EmbeddingSpace,
-        items: Vec<VectorItem>,
-        generation: String,
-        now: String,
-    },
-    RebuildDerived,
-    Forget {
-        target: Option<dsh_copilot_contracts::memory::MemoryForgetTarget>,
-        id: String,
-        ctx: CallCtx,
-    },
+    Ingest { request: MemoryIngestRequest, ctx: CallCtx, runtime: CallRuntime },
+    Remember { request: MemoryRememberRequest, ctx: CallCtx, runtime: CallRuntime },
+    Govern { request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime },
+    Transfer { request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime },
+    Maintain { request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime },
+    TransferStream { request: MemoryTransferStreamRequest, ctx: CallCtx, runtime: CallRuntime },
+    Background { request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime },
+    Outbox { request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime },
+    SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
+    ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
 
 pub(crate) struct VectorWriteReply {
@@ -107,9 +91,13 @@ pub(crate) struct VectorWriteReply {
 pub(crate) enum WriteReply {
     Ingest(MemoryIngestResult),
     Remember(MemoryRememberResult),
-    Vectors(VectorWriteReply),
-    Index(MemoryIndexReport),
     Govern(MemoryGovernResult),
+    Transfer(MemoryTransferResult),
+    Maintain(MemoryMaintainResult),
+    TransferStream(MemoryTransferStreamResult),
+    Background(MemoryBackgroundResult),
+    Outbox(MemoryOutboxResult),
+    Vectors(VectorWriteReply),
 }
 
 struct WriteJob {
@@ -134,13 +122,13 @@ pub(crate) enum ReadCommand {
         space: EmbeddingSpace,
         mode: VectorPrepareMode,
     },
-    VerifyDerived,
+    VerifyMaintenanceIndex,
 }
 
 pub(crate) enum ReadReply {
     Recall(MemoryRecallResult),
     Prepared(VectorPreparation),
-    Verified(retrieval::DerivedVerification),
+    Index(MemoryIndexReport),
 }
 
 struct ReadJob {
@@ -416,11 +404,10 @@ impl Core {
         retrieval::initialize_derived(&conn)
             .map_err(|_| error::migration_failed("memory retrieval index initialization failed"))?;
         let sqlite_vec_version = match sqlite_vec_path.as_deref() {
-            Some(path) => {
-                vector::load_extension_into(&conn, path, vector::PINNED_SQLITE_VEC_VERSION).ok()
-            }
+            Some(path) => vector::load_extension_into(&conn, path, vector::PINNED_SQLITE_VEC_VERSION).ok(),
             None => None,
         };
+        crate::store::ensure_aux_schema(&conn)?;
         let mut reader_connections = Vec::with_capacity(readers);
         for _ in 0..readers {
             let reader = Connection::open_with_flags(
@@ -513,193 +500,69 @@ impl Drop for Core {
     }
 }
 
+fn sync_after_mutation(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    retrieval::prune_orphans(conn)?;
+    retrieval::fts::sync_fts_if_needed(conn).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory retrieval index unavailable"))?;
+    retrieval::graph::sync_graph_if_needed(conn).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory retrieval index unavailable"))?;
+    Ok(())
+}
+
 fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
     while let Ok(job) = rx.recv() {
-        let WriteJob {
-            command,
-            control,
-            reply,
-        } = job;
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || -> Result<WriteReply, DomainErrorInfo> {
-                control.checkpoint()?;
-                match command {
-                    WriteCommand::Ingest {
-                        request,
-                        ctx,
-                        runtime,
-                    } => crate::ingest::execute_ingest(&mut conn, request, &ctx, runtime, &control)
-                        .map(WriteReply::Ingest),
-                    WriteCommand::Remember {
-                        request,
-                        ctx,
-                        runtime,
-                    } => crate::remember::execute_remember(
-                        &mut conn, request, &ctx, runtime, &control,
-                    )
-                    .map(WriteReply::Remember),
-                    WriteCommand::SyncVectors {
-                        space,
-                        items,
-                        generation,
-                        now,
-                    } => {
-                        let tx = conn
-                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                            .map_err(|err| {
-                                error::sqlite_failure(
-                                    &err,
-                                    DomainErrorCode::MemoryLedgerWriteFailed,
-                                    "vector index write failed",
-                                )
-                            })?;
-                        control.checkpoint()?;
-                        let active = vector::active_space(&tx).map_err(|err| {
-                            error::sqlite_failure(
-                                &err,
-                                DomainErrorCode::MemoryLedgerUnavailable,
-                                "vector index is unavailable",
-                            )
-                        })?;
-                        if let Some((current, _, _)) = &active {
-                            if current != &space {
-                                tx.rollback().ok();
-                                return Ok(WriteReply::Vectors(VectorWriteReply {
-                                    written: 0,
-                                    applied: false,
-                                }));
-                            }
-                        }
-                        if active.is_none() {
-                            vector::activate_space(&tx, &space, &generation, &now)?;
-                        }
-                        let written =
-                            vector::write_vectors(&tx, &space, &items, &generation, &now)?;
-                        control.checkpoint()?;
-                        tx.commit().map_err(|err| {
-                            error::sqlite_failure(
-                                &err,
-                                DomainErrorCode::MemoryLedgerWriteFailed,
-                                "vector index write failed",
-                            )
-                        })?;
-                        Ok(WriteReply::Vectors(VectorWriteReply {
-                            written,
-                            applied: true,
-                        }))
-                    }
-                    WriteCommand::ReplaceVectors {
-                        space,
-                        items,
-                        generation,
-                        now,
-                    } => {
-                        let tx = conn
-                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                            .map_err(|err| {
-                                error::sqlite_failure(
-                                    &err,
-                                    DomainErrorCode::MemoryLedgerWriteFailed,
-                                    "vector index write failed",
-                                )
-                            })?;
-                        control.checkpoint()?;
-                        let active = vector::active_space(&tx).map_err(|err| {
-                            error::sqlite_failure(
-                                &err,
-                                DomainErrorCode::MemoryLedgerUnavailable,
-                                "vector index is unavailable",
-                            )
-                        })?;
-                        if active
-                            .as_ref()
-                            .is_some_and(|(current, _, _)| current != &space)
-                        {
-                            vector::mark_all_stale(&tx, &now).map_err(|err| {
-                                error::sqlite_failure(
-                                    &err,
-                                    DomainErrorCode::MemoryLedgerWriteFailed,
-                                    "vector index write failed",
-                                )
-                            })?;
-                        }
-                        vector::activate_space(&tx, &space, &generation, &now)?;
-                        let written =
-                            vector::replace_space_vectors(&tx, &space, &items, &generation, &now)?;
-                        control.checkpoint()?;
-                        tx.commit().map_err(|err| {
-                            error::sqlite_failure(
-                                &err,
-                                DomainErrorCode::MemoryLedgerWriteFailed,
-                                "vector index write failed",
-                            )
-                        })?;
-                        Ok(WriteReply::Vectors(VectorWriteReply {
-                            written,
-                            applied: true,
-                        }))
-                    }
-                    WriteCommand::RebuildDerived => {
-                        let tx = conn
-                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                            .map_err(|err| {
-                                error::sqlite_failure(
-                                    &err,
-                                    DomainErrorCode::MemoryLedgerWriteFailed,
-                                    "memory retrieval index write failed",
-                                )
-                            })?;
-                        control.checkpoint()?;
-                        retrieval::rebuild_derived(&tx)?;
-                        control.checkpoint()?;
-                        tx.commit().map_err(|err| {
-                            error::sqlite_failure(
-                                &err,
-                                DomainErrorCode::MemoryLedgerWriteFailed,
-                                "memory retrieval index write failed",
-                            )
-                        })?;
-                        let expected: i64 = conn
-                            .query_row("SELECT COUNT(*) FROM commitments", [], |row| row.get(0))
-                            .map_err(|err| {
-                                error::sqlite_failure(
-                                    &err,
-                                    DomainErrorCode::MemoryLedgerUnavailable,
-                                    "memory retrieval index unavailable",
-                                )
-                            })?;
-                        let indexed: i64 = conn
-                            .query_row("SELECT COUNT(*) FROM commitment_fts", [], |row| row.get(0))
-                            .map_err(|err| {
-                                error::sqlite_failure(
-                                    &err,
-                                    DomainErrorCode::MemoryLedgerUnavailable,
-                                    "memory retrieval index unavailable",
-                                )
-                            })?;
-                        Ok(WriteReply::Index(MemoryIndexReport {
-                            ok: true,
-                            expected: expected.max(0) as u64,
-                            indexed: indexed.max(0) as u64,
-                            missing: 0,
-                            repaired: true,
-                        }))
-                    }
-                    WriteCommand::Forget { target, id, ctx } => {
-                        crate::retrieval::deletion::execute_forget(
-                            &mut conn, target, &id, &ctx, &control,
-                        )
-                        .map(WriteReply::Govern)
-                    }
+        let WriteJob { command, control, reply } = job;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<WriteReply, DomainErrorInfo> {
+            control.checkpoint()?;
+            match command {
+                WriteCommand::Ingest { request, ctx, runtime } => crate::ingest::execute_ingest(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Ingest),
+                WriteCommand::Remember { request, ctx, runtime } => crate::remember::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember),
+                WriteCommand::Govern { request, ctx, runtime } => {
+                    let value = crate::govern::execute_govern(&mut conn, request, &ctx, runtime, &control)?;
+                    sync_after_mutation(&conn)?;
+                    Ok(WriteReply::Govern(value))
                 }
-            },
-        ));
-        let result = outcome.unwrap_or_else(|_| {
-            Err(error(
-                DomainErrorCode::Internal,
-                "memory core operation failed",
-            ))
-        });
+                WriteCommand::Transfer { request, ctx, runtime } => {
+                    let value = crate::transfer::execute_transfer(&mut conn, request, &ctx, runtime, &control)?;
+                    sync_after_mutation(&conn)?;
+                    Ok(WriteReply::Transfer(value))
+                }
+                WriteCommand::Maintain { request, ctx, runtime } => {
+                    let action = request.action;
+                    let value = crate::maintenance::execute_maintain(&mut conn, request, &ctx, runtime, &control)?;
+                    if action != MemoryMaintainAction::VerifyIndex { sync_after_mutation(&conn)?; }
+                    Ok(WriteReply::Maintain(value))
+                }
+                WriteCommand::TransferStream { request, ctx, runtime } => {
+                    let value = crate::transfer_stream::execute_transfer_stream(&mut conn, request, &ctx, runtime, &control)?;
+                    sync_after_mutation(&conn)?;
+                    Ok(WriteReply::TransferStream(value))
+                }
+                WriteCommand::Background { request, ctx, runtime } => crate::background::execute_background(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Background),
+                WriteCommand::Outbox { request, ctx, runtime } => crate::background::execute_outbox(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Outbox),
+                WriteCommand::SyncVectors { space, items, generation, now } => {
+                    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
+                    control.checkpoint()?;
+                    let active = vector::active_space(&tx).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "vector index is unavailable"))?;
+                    if let Some((current, _, _)) = &active { if current != &space { tx.rollback().ok(); return Ok(WriteReply::Vectors(VectorWriteReply { written: 0, applied: false })); } }
+                    if active.is_none() { vector::activate_space(&tx, &space, &generation, &now)?; }
+                    let written = vector::write_vectors(&tx, &space, &items, &generation, &now)?;
+                    control.checkpoint()?;
+                    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
+                    Ok(WriteReply::Vectors(VectorWriteReply { written, applied: true }))
+                }
+                WriteCommand::ReplaceVectors { space, items, generation, now } => {
+                    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
+                    control.checkpoint()?;
+                    let active = vector::active_space(&tx).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "vector index is unavailable"))?;
+                    if active.as_ref().is_some_and(|(current, _, _)| current != &space) { vector::mark_all_stale(&tx, &now).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?; }
+                    vector::activate_space(&tx, &space, &generation, &now)?;
+                    let written = vector::replace_space_vectors(&tx, &space, &items, &generation, &now)?;
+                    control.checkpoint()?;
+                    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
+                    Ok(WriteReply::Vectors(VectorWriteReply { written, applied: true }))
+                }
+            }
+        }));
+        let result = outcome.unwrap_or_else(|_| Err(error(DomainErrorCode::Internal, "memory core operation failed")));
         let _ = reply.send(result);
     }
 }
@@ -762,9 +625,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                         })?;
                         Ok(ReadReply::Prepared(VectorPreparation { active, items }))
                     }
-                    ReadCommand::VerifyDerived => {
-                        retrieval::verify_derived(&conn).map(ReadReply::Verified)
-                    }
+                    ReadCommand::VerifyMaintenanceIndex => crate::maintenance::verify_index(&conn, &control).map(ReadReply::Index),
                 }
             },
         ));
@@ -1114,57 +975,137 @@ impl MemoryEngine {
         drop(guard);
         Ok(result)
     }
-    pub async fn recall(
-        &self,
-        request: MemoryRecallRequest,
-        ctx: CallCtx,
-        runtime: CallRuntime,
-    ) -> Result<MemoryRecallResult, DomainErrorInfo> {
+
+    pub async fn govern(&self, request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryGovernResult, DomainErrorInfo> {
+        self.govern_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn govern_with_token(&self, request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryGovernResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Govern { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Govern(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn transfer(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryTransferResult, DomainErrorInfo> {
+        self.transfer_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn transfer_with_token(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryTransferResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Transfer { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Transfer(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn maintain(&self, request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryMaintainResult, DomainErrorInfo> {
+        self.maintain_internal(request, ctx, runtime, None, None::<&NoModels>).await
+    }
+
+    pub async fn maintain_with_token(&self, request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryMaintainResult, DomainErrorInfo> {
+        self.maintain_internal(request, ctx, runtime, token, None::<&NoModels>).await
+    }
+
+    pub async fn transfer_stream_with_token(&self, request: MemoryTransferStreamRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryTransferStreamResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::TransferStream { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::TransferStream(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn background_with_token(&self, request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryBackgroundResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Background { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Background(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn outbox_with_token(&self, request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryOutboxResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Outbox { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Outbox(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn recall(&self, request: MemoryRecallRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryRecallResult, DomainErrorInfo> {
         self.recall_with_token(request, ctx, runtime, None).await
     }
 
-    /// Index-aware hard deletion (forget) for retrieval ticket #71; other governance actions remain UNSUPPORTED here.
-    pub async fn govern_with_token(
-        &self,
-        request: MemoryGovernRequest,
-        ctx: CallCtx,
-        token: Option<u32>,
-    ) -> Result<MemoryGovernResult, DomainErrorInfo> {
-        match request {
-            MemoryGovernRequest::Forget { id, target, .. } => {
-                validate_ctx(&ctx)?;
-                let deadline_at = deadline_from_ctx(&ctx)?;
-                let guard = self.core.begin()?;
-                let registration = self.core.register_cancel(token);
-                let cancel = self.core.cancel_flag(token);
-                let reply = self
-                    .submit_write(
-                        WriteCommand::Forget { target, id, ctx },
-                        JobControl {
-                            cancel,
-                            deadline_at,
-                        },
-                    )
-                    .await?;
-                let result = match reply {
-                    WriteReply::Govern(value) => value,
-                    _ => {
-                        return Err(error(
-                            DomainErrorCode::Internal,
-                            "memory core worker returned an unexpected reply",
-                        ));
-                    }
-                };
-                drop(registration);
-                drop(guard);
-                Ok(result)
-            }
-            _ => Err(error(
-                DomainErrorCode::Unsupported,
-                "memory governance is not available in this slice",
-            )),
-        }
-    }
     pub async fn recall_with_token(
         &self,
         request: MemoryRecallRequest,
@@ -1559,15 +1500,6 @@ impl MemoryEngine {
         Ok(final_result)
     }
 
-    pub async fn maintain(
-        &self,
-        request: MemoryMaintainRequest,
-        ctx: CallCtx,
-        runtime: CallRuntime,
-    ) -> Result<MemoryMaintainResult, DomainErrorInfo> {
-        self.maintain_internal(request, ctx, runtime, None, None::<&NoModels>)
-            .await
-    }
     pub async fn maintain_with_models<M: MemoryModels + Send + Sync>(
         &self,
         request: MemoryMaintainRequest,
@@ -1580,200 +1512,72 @@ impl MemoryEngine {
             .await
     }
     async fn maintain_internal<M: MemoryModels + Send + Sync>(
-        &self,
-        request: MemoryMaintainRequest,
-        ctx: CallCtx,
-        runtime: CallRuntime,
-        token: Option<u32>,
-        models: Option<&M>,
+        &self, request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>, models: Option<&M>,
     ) -> Result<MemoryMaintainResult, DomainErrorInfo> {
         validate_ctx(&ctx)?;
         let deadline_at = deadline_from_ctx(&ctx)?;
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
-        let control = JobControl {
-            cancel: cancel.clone(),
-            deadline_at,
-        };
+        let control = JobControl { cancel: cancel.clone(), deadline_at };
         let action = request.action;
         match action {
             MemoryMaintainAction::RebuildIndex => {
-                let reply = self
-                    .submit_write(WriteCommand::RebuildDerived, control.clone())
-                    .await?;
-                let mut report = match reply {
-                    WriteReply::Index(report) => report,
-                    _ => {
-                        return Err(error(
-                            DomainErrorCode::Internal,
-                            "memory core worker returned an unexpected reply",
-                        ));
-                    }
-                };
+                let reply = self.submit_write(WriteCommand::Maintain { request, ctx: ctx.clone(), runtime: runtime.clone() }, control.clone()).await?;
+                let mut result = match reply { WriteReply::Maintain(value) => value, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
+                let mut report = result.index.take().unwrap_or(MemoryIndexReport { ok: false, expected: 0, indexed: 0, missing: 0, repaired: true });
                 if let (Some(models), Some(space)) = (models, runtime.embedding_space()?) {
-                    let prepared = self
-                        .submit_read(
-                            ReadCommand::PrepareVectors {
-                                space: space.clone(),
-                                mode: VectorPrepareMode::Rebuild,
-                            },
-                            control.clone(),
-                        )
-                        .await?;
-                    let items = match prepared {
-                        ReadReply::Prepared(prep) => prep.items,
-                        _ => Vec::new(),
-                    };
+                    let prepared = self.submit_read(ReadCommand::PrepareVectors { space: space.clone(), mode: VectorPrepareMode::Rebuild }, control.clone()).await?;
+                    let items = match prepared { ReadReply::Prepared(prep) => prep.items, _ => Vec::new() };
                     let mut embedded: Vec<VectorItem> = Vec::new();
                     let mut failure: Option<String> = None;
                     for batch in items.chunks(32) {
-                        let request_embed = EmbedRequest {
-                            texts: batch.iter().map(|row| row.content.clone()).collect(),
-                            model: None,
-                        };
-                        match await_model(
-                            models.embed(request_embed, ctx.clone()),
-                            cancel.clone(),
-                            deadline_at.unwrap_or_else(|| Utc::now() + ChronoDuration::seconds(30)),
-                            deadline_at,
-                        )
-                        .await
-                        {
-                            Ok(result) => {
-                                if result.model.trim() != space.model
-                                    || result.vectors.len() != batch.len()
-                                {
-                                    failure = Some("embedding-model-mismatch".to_string());
-                                    break;
-                                }
+                        let request_embed = EmbedRequest { texts: batch.iter().map(|row| row.content.clone()).collect(), model: None };
+                        match await_model(models.embed(request_embed, ctx.clone()), cancel.clone(), deadline_at.unwrap_or_else(|| Utc::now() + ChronoDuration::seconds(30)), deadline_at).await {
+                            Ok(embed_result) => {
+                                if embed_result.model.trim() != space.model || embed_result.vectors.len() != batch.len() { failure = Some("embedding-model-mismatch".to_string()); break; }
                                 let mut bad = false;
-                                for (row, vector) in batch.iter().zip(result.vectors.iter()) {
-                                    if vector::validate_vector(vector, space.dimension).is_err() {
-                                        bad = true;
-                                        break;
-                                    }
-                                    embedded.push(VectorItem {
-                                        commitment_id: row.id.clone(),
-                                        content_hash: row.content_hash.clone(),
-                                        vector: vector.clone(),
-                                    });
+                                for (row, vector) in batch.iter().zip(embed_result.vectors.iter()) {
+                                    if vector::validate_vector(vector, space.dimension).is_err() { bad = true; break; }
+                                    embedded.push(VectorItem { commitment_id: row.id.clone(), content_hash: row.content_hash.clone(), vector: vector.clone() });
                                 }
-                                if bad {
-                                    failure = Some("embedding-dimension-mismatch".to_string());
-                                    break;
-                                }
+                                if bad { failure = Some("embedding-dimension-mismatch".to_string()); break; }
                             }
                             Err(ModelFailure::Cancelled) => return Err(cancelled_error()),
                             Err(ModelFailure::Deadline) => return Err(deadline_error()),
-                            Err(ModelFailure::Degrade(_)) => {
-                                failure = Some("vector-failed".to_string());
-                                break;
-                            }
+                            Err(ModelFailure::Degrade(_)) => { failure = Some("vector-failed".to_string()); break; }
                         }
                     }
-                    if failure.is_none() {
-                        let write_now = runtime
-                            .clock_now()
-                            .map(timeutil::format_iso)
-                            .unwrap_or_else(|_| timeutil::now_iso());
+                    if let Some(_code) = failure { report.ok = false; report.missing = items.len() as u64; }
+                    else {
+                        let write_now = runtime.clock_now().map(timeutil::format_iso).unwrap_or_else(|_| timeutil::now_iso());
                         let generation = vector::vector_generation(&space, &embedded, &write_now);
-                        match self
-                            .submit_write(
-                                WriteCommand::ReplaceVectors {
-                                    space,
-                                    items: embedded.clone(),
-                                    generation,
-                                    now: write_now,
-                                },
-                                control.clone(),
-                            )
-                            .await
-                        {
-                            Ok(WriteReply::Vectors(reply))
-                                if reply.applied && reply.written == embedded.len() =>
-                            {
-                                report.ok = report.ok && reply.written == items.len();
-                                report.missing = (items.len().saturating_sub(reply.written)) as u64;
-                            }
-                            Ok(WriteReply::Vectors(reply)) => {
-                                report.ok = false;
-                                report.missing = items.len().saturating_sub(reply.written) as u64;
-                                let _ = reply.applied;
-                            }
-                            Ok(_) => {
-                                report.ok = false;
-                            }
-                            Err(err) => {
-                                if matches!(
-                                    err.code,
-                                    DomainErrorCode::Cancelled | DomainErrorCode::DeadlineExceeded
-                                ) {
-                                    return Err(err);
-                                }
-                                report.ok = false;
-                                report.missing = items.len() as u64;
-                            }
+                        let reply = self.submit_write(WriteCommand::ReplaceVectors { space, items: embedded.clone(), generation, now: write_now }, control.clone()).await;
+                        match reply {
+                            Ok(WriteReply::Vectors(written)) if written.applied && written.written == embedded.len() => { report.ok = report.ok && written.written == items.len(); report.missing = items.len().saturating_sub(written.written) as u64; }
+                            Ok(WriteReply::Vectors(written)) => { report.ok = false; report.missing = items.len().saturating_sub(written.written) as u64; }
+                            Ok(_) => { report.ok = false; }
+                            Err(err) => { if matches!(err.code, DomainErrorCode::Cancelled | DomainErrorCode::DeadlineExceeded) { return Err(err); } report.ok = false; report.missing = items.len() as u64; }
                         }
-                    } else {
-                        report.ok = false;
-                        report.missing = items.len() as u64;
                     }
                 }
-                drop(registration);
-                drop(guard);
-                Ok(MemoryMaintainResult {
-                    action,
-                    ok: report.ok,
-                    status: None,
-                    retention: None,
-                    maintenance: None,
-                    index: Some(report),
-                })
+                result.ok = report.ok; result.index = Some(report);
+                drop(registration); drop(guard); Ok(result)
             }
             MemoryMaintainAction::VerifyIndex => {
-                let reply = self
-                    .submit_read(ReadCommand::VerifyDerived, control)
-                    .await?;
-                let verification = match reply {
-                    ReadReply::Verified(value) => value,
-                    _ => {
-                        return Err(error(
-                            DomainErrorCode::Internal,
-                            "memory core worker returned an unexpected reply",
-                        ));
-                    }
-                };
-                let report = MemoryIndexReport {
-                    ok: verification.ok,
-                    expected: verification.expected,
-                    indexed: verification.indexed,
-                    missing: verification.missing,
-                    repaired: false,
-                };
-                drop(registration);
-                drop(guard);
-                Ok(MemoryMaintainResult {
-                    action,
-                    ok: report.ok,
-                    status: None,
-                    retention: None,
-                    maintenance: None,
-                    index: Some(report),
-                })
+                let reply = self.submit_read(ReadCommand::VerifyMaintenanceIndex, control).await?;
+                let report = match reply { ReadReply::Index(report) => report, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
+                drop(registration); drop(guard);
+                Ok(MemoryMaintainResult { action, ok: report.ok, status: None, retention: None, maintenance: None, index: Some(report) })
             }
             _ => {
-                drop(registration);
-                drop(guard);
-                Err(error(
-                    DomainErrorCode::Unsupported,
-                    "memory maintain action is not available in this slice",
-                ))
+                let reply = self.submit_write(WriteCommand::Maintain { request, ctx, runtime }, control).await?;
+                let value = match reply { WriteReply::Maintain(value) => value, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
+                drop(registration); drop(guard); Ok(value)
             }
         }
     }
 }
-
 #[allow(dead_code)]
 fn _unused(err: DomainErrorInfo) -> Result<(), DomainErrorInfo> {
     engine_read_failure(err)

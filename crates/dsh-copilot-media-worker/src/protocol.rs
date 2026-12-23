@@ -27,9 +27,11 @@ pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEFAULT_PULL_MAX_BYTES: u32 = 256 * 1024;
 pub const MAX_PULL_MAX_BYTES: u32 = 512 * 1024;
 pub const MAX_ERROR_MESSAGE_CHARS: usize = 256;
-pub const SUPPORTED_CAPABILITIES: [&str; 6] =
-    ["status", "ping", "cancel", "credit", "events", "artifacts"];
+pub const SUPPORTED_CAPABILITIES: [&str; 7] =
+    ["status", "ping", "cancel", "credit", "events", "artifacts", "media"];
 pub const REQUIRED_CAPABILITIES: [&str; 2] = ["status", "ping"];
+/// Method names defined by the versioned media worker method manifest (#75 slice).
+pub const MEDIA_METHODS: [&str; 4] = ["media.open", "media.overview", "media.read", "media.inspect"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

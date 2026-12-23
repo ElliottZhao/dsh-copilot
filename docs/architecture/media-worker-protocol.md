@@ -1,8 +1,8 @@
 # 媒体 worker 协议与运行时骨架（Issue #74）
 
-- 状态：已实现（骨架；旧 `MediaService` 仍保留，等 #78 切换删除）
+- 状态：已实现（协议骨架 + #75 媒体核心切片：资产/证据/覆盖/采样/read/inspect；旧 `MediaService` 仍保留，等 #78 切换删除）
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)；契约基线：[domain-contracts.md](domain-contracts.md)
-- 范围：插件拥有的 Rust 媒体 worker 二进制、stdio 长度前缀 CBOR RPC、握手、请求/事件/信用/取消/产物、TS 宿主监督者与生命周期；不含媒体数据库、模型与分析器业务。
+- 范围：插件拥有的 Rust 媒体 worker 二进制、stdio 长度前缀 CBOR RPC、握手、请求/事件/信用/取消/产物、TS 宿主监督者与生命周期；#75 起含 Rust 独占媒体 SQLite（v6 原地升级到 v7）、结构探针/轻量音频活动与镜头切换分析、证据/覆盖、采样与 `media.open/overview/read/inspect`。检索与 defaults reconnaissance 仍由后续票实现。
 
 ## 1. 模块与边界
 
@@ -15,7 +15,9 @@
 | TS 传输/协议 | `packages/media/src/infrastructure/media-worker/{protocol,cbor}.ts` | 与 Rust 等价的帧、canonical CBOR 编解码与封闭式校验 |
 | TS 监督者/端口实现 | `.../supervisor.ts`、`process-tree.ts`、`index.ts` | 懒启动、握手校验、ReqId、信用窗口、取消/截止、产物校验、崩溃失败、重启代次、空闲退出、排空/卸载清理；实现 `dsh-copilot-contracts` 的 `MediaWorker` 端口 |
 | 插件生命周期 | `packages/media/src/index.ts` | 每个插件实例构造一个懒 `MediaWorkerSupervisor`，`ctx.effect` 拥有卸载清理；提供 `copilotMediaWorker` 供 #75+ 适配器使用 |
-| 端口契约 | `packages/contracts/src/worker.ts` | `MediaWorker`、选项、快照与协议常量；根导出和 `./worker` 导出 |
+| 端口契约 | `packages/contracts/src/worker.ts` | `MediaWorker`、选项、快照与协议常量；根导出和 `./worker` 导出；协商能力追加 `media` |
+| 媒体领域核心（#75） | `crates/dsh-copilot-media-worker/src/media/` | SQLite schema v1–v7 迁移（v7 预留 sampling policy 字段与 recon 表）、证据只追加触发器、派生覆盖/时间线、cursor read、采样计划、真实 ffprobe/ffmpeg sidecar、artifact 缓存 |
+| 宿主无关媒体适配器（#75） | `packages/media/src/adapters/rust-media-module.ts` | `RustMediaModule` 仅经 `MediaWorker` 端口翻译 `MediaCallCtx`、错误码与五用例；`search` 明确返回 `MEDIA_NOT_IMPLEMENTED`；不写 SQL、不 spawn、不 fetch |
 | 构建/暂存 | `packages/media/scripts/build-media-worker.mjs` | 编译并复制到固定路径 `packages/media/bin/<platform>-<arch>/dsh-copilot-media-worker[.exe]`；不提供任意路径环境开关 |
 
 该运行时模块单独命名并位于 `packages/media/src/infrastructure/media-worker/`（不在 `adapters/`），不承载业务 SQL、模型、数据库或旧 `MediaService` 领域逻辑；`test/architecture-boundaries.test.mjs` 新增了越界与无网络/无裸打印检查。
@@ -63,6 +65,8 @@
 - `status`：幂等；返回 `worker`, `protocolVersion`, `schemaVersion`, `workerPid`, `uptimeMs`, `activeJobs`, `completedJobs`。
 - `ping`：幂等；参数 `delayMs?`、`echo?`；可被取消/截止打断，返回 `pong`, `workerPid`, `uptimeMs`, `echo?`。
 - `stream`：参考 job 方法（为 #75+ 验证信用/取消/产物通道）：要求宿主 `jobId`；参数 `events?`(≤10000)、`eventBytes?`(≤64KiB)、`delayMs?`、`artifactBytes?`(≤64MiB)、`artifactSeed?`。依次发送 `accepted`，按信用发送 `event`，完成发送 `done`；有产物时 `result.artifact` 为 `ArtifactRef`。
+- `media.open` / `media.overview` / `media.read` / `media.inspect`（#75）：参数固定为 `{ input, ctx }`；`input` 对应 `packages/contracts/src/media.ts` / `crates/dsh-copilot-contracts/src/media.rs` 的同名 DTO；`ctx` 为 `MediaCallCtx` 的 wire 形态（`signal` 为 runtime-only 不跨 wire）。`media.open` / `media.read` / `media.inspect` 要求 `idempotencyKey`；`media.overview` 幂等。`media.inspect` 若需要随后 `pull` 帧产物，请求必须带宿主生成的 `jobId`；done 后该 job 可接受 `credit/pull`。方法清单与幂等策略见共享黄金 `crates/dsh-copilot-media-worker/tests/media-methods-v1.json`，Rust 与 TS 各校验一次。
+- worker 通过环境变量 `DSH_MEDIA_DB_PATH` 打开宿主拥有的媒体 SQLite；未配置时 `status/ping` 仍可用，`media.*` 以 `MEDIA_STORE_UNAVAILABLE` fail-closed。`DSH_MEDIA_FFMPEG` / `DSH_MEDIA_FFPROBE` 可覆盖 sidecar 绝对路径；默认从 PATH 解析，不经过 shell。领域失败统一为 `MEDIA_*` 稳定码（例如未授权 `MEDIA_SOURCE_UNAUTHORIZED`、源文件不存在/已变更 `MEDIA_SOURCE_NOT_FILE`、预算 `MEDIA_BUDGET_EXCEEDED`）。worker 基础设施取消/截止仍分别发送 `CANCELLED` / `DEADLINE_EXCEEDED`；`RustMediaModule` 把它们映射为 `MEDIA_CANCELLED` / `MEDIA_TIMEOUT`，其它 `MEDIA_*` 原样传递。
 - 测试钩子（仅 `DSH_MEDIA_WORKER_TEST_HOOKS=1`）：`test.effect`（要求 `idempotencyKey`，同键去重并模拟一次可重试失败 `failRetryableOnce`）、`test.spawnDescendant`（返回测试后代 pid）。生产未设置该环境时返回 `UNSUPPORTED`。
 
 错误码：未知方法返回 `fail{code:UNSUPPORTED}` 且连接保持健康；畸形帧/未知类型/超限/错误 flags 返回 `fail{code:INVALID_INPUT}` 后退出 2（fail-closed）；重复 ReqId → `INVALID_INPUT`；重复/超长 jobId → `CONFLICT`/`INVALID_INPUT`；取消 → `CANCELLED`；超时 → `DEADLINE_EXCEEDED`；产物缺失 → `NOT_FOUND`；宿主产物校验失败 → `MEDIA_HASH_MISMATCH`。所有错误消息为有界静态诊断，不含路径/转写/凭据/参数。
@@ -85,7 +89,7 @@
 
 - worker 的 `done.result.artifact` 只给 `ArtifactRef{artifactId, mediaType, bytes, sha256}`；字节留在 worker，宿主不写文件系统。
 - 宿主 `pullArtifact(ref, {jobId, maxBytes?, signal?, deadlineMs?, hostTimeoutMs?})` 循环授信 + `pull`，校验每块 `artifactId/offset/totalBytes/eof/maxBytes` 与最终长度，再计算 SHA-256 与 `ref.sha256` 比较；不匹配抛 `DomainError(MEDIA_HASH_MISMATCH)`，不把数据交给调用方。
-- 骨架产物保存在 worker 内存（按 job 关联）；#76+ 改为 spool/临时文件并继承 worker 清理与恢复语义。
+- `media.inspect` 的帧字节在 worker 内写入 `<DB parent>/media-worker-artifacts/`（先写临时目录再重命名），SQLite 保存 artifact/evidence/sampling plan 引用；worker 内存按 job 关联 `ArtifactRef`，未崩溃时通过 `pull` 分块读取并校验 SHA-256。同请求缓存可复用已落盘产物而不重复追加证据；崩溃后的 spool 租约回收仍属后续票。
 
 ## 8. 生命周期与进程清理
 
@@ -117,4 +121,4 @@ pnpm --filter dsh-copilot-media smoke:worker  # 经 TS 监督者驱动真实二�
 - **#75/#76 领域方法与模型运行时**：沿用 `WireMessage` 版本化 map 与 `req` 分发；`methodPolicy()` 注册新方法的幂等/幂等键要求；worker 内新增 SQLite/模型/分析器模块并独占文件锁，宿主只经 `MediaWorker` 端口调用；反向 `host.infer`/产物/授权端口可新增带独立版本或可选字段的消息并由 golden 扩展。
 - **#77 宿主适配器**：插件已提供 `copilotMediaWorker` supervisor 实例；适配器将 `CallCtx`/`MediaCallCtx`、当前 turn 输入、图像能力、`attachments.saveImages` 映射到 `request/pullArtifact`；错误码由 `DomainError` 映射到既有 `MediaError`（不改旧领域实现，等 #78）。
 - **#78 切换与删除**：删除旧 `MediaService` TS 领域逻辑及测试后，媒体工具/设置远程方法改为围绕 Rust worker；worker 二进制随包打包/签名/多平台矩阵与 Electron Node 24 ABI 验收、`bin` 随包发布、取消/崩溃恢复的 spool 租约回收在后续票补齐。
-- 当前骨架边界：产物仅内存 spool；无媒体 SQLite/schema v7/模型/ffmpeg 进程（仅有测试后代）；仅 stdio 传输（未实现 Windows 命名管道备选）；`stream`/测试钩子仅为协议参考方法，不冒充领域工具；TS 校验器与 Rust serde 结构保持一致，但新增消息字段时须同时更新两端校验、golden-v1 与文档。
+- #75 切片边界：`media.open/overview/read/inspect` 已真实经 worker RPC 端到端可用；媒体 SQLite 由 worker 独占，v6 老库原地升级到 v7；ffprobe/ffmpeg 通过 worker 内 sidecar 适配器真实调用；证据只追加，来源缺失/变更后历史证据保留但不再作为当前观察，显式删资产时 tombstone + 审计 + 级联删除。仍未实现：`media.search`（适配器明确 `MEDIA_NOT_IMPLEMENTED`）、inspect 的音频模态（返回缺失 `audio_not_configured`）、speech/tags/speakers/embedding、模型管理与默认侦察编排；这些由 #76/#77 与 Spec #55 子票扩展。

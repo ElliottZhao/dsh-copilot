@@ -1,5 +1,4 @@
 //! Host-independent retrieval: FTS5 tokens/ranking, optional sqlite-vec, graph CTE and RRF fusion.
-pub(crate) mod deletion;
 pub mod filter;
 pub mod fts;
 pub mod fusion;
@@ -130,4 +129,18 @@ pub fn purge_evidence(
     })?;
     vector::purge_evidence(conn, evidence_ids)?;
     Ok(Vec::new())
+}
+
+/// Remove derived rows whose authoritative commitment no longer exists. Used after write use cases
+/// owned by sibling tickets (governance/transfer) that share this ledger transaction owner.
+pub fn prune_orphans(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    fts::ensure_fts(conn).map_err(db_error)?;
+    conn.execute("DELETE FROM commitment_fts WHERE commitment_id NOT IN (SELECT id FROM commitments)", []).map_err(db_error)?;
+    let orphan_ids: Vec<String> = {
+        let mut statement = conn.prepare("SELECT DISTINCT v.commitment_id FROM vector_entries v LEFT JOIN commitments c ON c.id = v.commitment_id WHERE c.id IS NULL").map_err(db_error)?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(db_error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?
+    };
+    for id in orphan_ids { vector::purge_commitment(conn, &id)?; }
+    Ok(())
 }

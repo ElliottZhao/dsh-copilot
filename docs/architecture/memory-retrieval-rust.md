@@ -15,7 +15,6 @@
 | `src/retrieval/graph.rs` | 由 commitments/relations 派生的 typed-edge 索引、`about` claim 派生（与旧 hash 一致）、`WITH RECURSIVE reach` 递归 CTE 可达性与旧 BFS 稳定顺序/深度/关系过滤/预算。 |
 | `src/retrieval/fusion.rs` | RRF_K=60，FTS/vector 权重 1、graph 0.9；source trust、freshness、status 校准与全部平局规则。 |
 | `src/retrieval/search.rs` | 完整检索管线：FTS5 → 失败时确定性 fallback → 可选向量 → 图 → 融合；输出 `total`、stale 标记与退化标签。 |
-| `src/retrieval/deletion.rs` | 最小 index-aware `forget` 级联（commitment/record/envelope）：同事务删除 FTS/vec0/图行并恢复 graph signature，供 #72 的完整保留/审计策略调用/替换。 |
 | `src/engine.rs` | 既有单写线程 + 有界读线程不变；新增模型阶段编排：读线程准备 → 宿主 `MemoryModels.embed/rerank` → 写线程校验写入 → 读线程最终分页。 |
 | `src/napi_bridge.rs` | `recallWithModels` / `maintainWithModels` 接收异步 JS callback（只传模型请求/结果），`govern forget` 路由到级联。 |
 | `packages/memory/src/adapters/napi-memory-module.ts` | 仅翻译 `MemoryModels` 端口、embedding/rerank 配置、`AbortSignal`；不含检索 SQL/评分算法。支持 `models`、`embedding`、`rerank`、`sqliteVecPath`。 |
@@ -68,13 +67,13 @@
 - `remember candidate` 在同一写事务内写 commitments 后更新该行 FTS 行并同步 graph signature/edges；旧 TS 实现与旧测试不受影响。
 - `maintain rebuild-index`：writer 短事务重建 FTS5 与 graph（丢弃并重建派生表，动不了 authoritative 表），携带 embedding 配置+模型时再嵌入全部可嵌入 commitments 并 `replaceSpaceVectors`（清孤儿 vec0/旧条目）；嵌入失败只把 index.ok 置 false 并保留 FTS/graph 修复。
 - `maintain verify-index`：在 reader 连接只读比较 FTS 缺失/多余/重复、graph 缺失/多余边与 signature、vector metadata hash/孤儿、以及加载扩展时的 vec0 行数差异。`MemoryIndexReport` 的 expected/indexed/missing 映射 FTS 统计，ok 综合三路。
-- `govern forget`（commitment 默认/record/envelope）：授权 scope 后同事务清除 commitment_evidence/revisions/commitments（envelope 还清证据/块/信封）、FTS 行、vector 元数据与 vec0 行、graph 边与 memory_relations，并重建剩余 graph signature；后续 verify/rebuild 保持 ok。完整的审计/撤回/删除策略由 #72 接管并可复用这些 helper。
+- 与已合并的 #70/#72 治理/保留实现协作：完整 `govern forget` 级联继续由 `govern.rs` 执行；writer 在成功写用例（govern/transfer/transfer stream/maintain）后调用 `prune_orphans` + `sync_fts_if_needed` + `sync_graph_if_needed`，删除/纠错/导入后无孤儿 FTS/vec0 元数据、graph signature 与边集恢复一致。`maintenance.rs` 的 rebuild/verify 已接入 `retrieval::rebuild_derived`/`verify_derived`，保留 #72 的 `memory_maintenance_index` 检查。
 
 ## 6. 黄金对照与契约测试
 
 - 既有 `legacy-v10.sqlite` / `legacy-v9.sqlite` 与 `legacy-recall.expected.json` 10 例仍通过（`tests/engine.rs` 9 个旧测试全绿）。
 - 新增 `test-support/fixtures/retrieval-corpus-v10.sqlite` 与 `retrieval-golden.expected.json`：由旧 TS `MemoryService.search` 固定生成，覆盖同分同时间按 id 平局、中文长/短/混合查询、默认图深度邻居、limit 截断与 total；`tests/retrieval.rs` 从冻结文件复制运行并要求逐字段相等（独立脚本 `generate-retrieval-golden.mjs` 只作来源记录，测试不运行旧 TS）。
-- Rust 新增 8 个集成测试：真实 FTS5 中文混合、真实 sqlite-vec 0.1.9 加载+vec0 表/行数+KNN、图递归 CTE 深度/关系/实体桥接、深查重排成功/非法/超时、verify 漂移+rebuild 修复、forget 三路级联、预算/取消。
+- Rust 新增 8 个检索测试：真实 FTS5 中文混合、真实 sqlite-vec 0.1.9 加载+vec0 表/行数+KNN、图递归 CTE 深度/关系/实体桥接、深查重排成功/非法/超时、verify 漂移+rebuild 修复、forget 三路级联、预算/取消。
 - TS `packages/memory/test/memory-core-retrieval.test.mjs` 5 个真实 addon 测试：MemoryModels 异步 callback 的向量 KNN/模型维度/space 不匹配、深查重排、800ms 慢端口降级（返回本地词法结果）、forget 级联后 verify/rebuild、AbortSignal 取消挂起模型调用。
 - 旧 TS/旧测试仍全绿，生产未加回退开关；旧检索算法未删除，待 #73 一次切换。
 
@@ -82,27 +81,27 @@
 
 ```sh
 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline
-# 9 旧 engine 测试 + 8 新 retrieval 测试全部通过
+# engine 9 + retrieval 8 + merged governance/retention 4 + portability 4 + background 2 + transfer_stream 3 全部通过
 
 node --test packages/memory/test/memory-core-contract.test.mjs packages/memory/test/memory-core-plugin.test.mjs packages/memory/test/memory-core-retrieval.test.mjs
 # 旧 6 + 新 5 全部通过（真实 Node 26.14 addon + sqlite-vec DLL）
 
 pnpm --filter dsh-copilot-memory test
-# build（release addon + 固定 vec 资产）后 memory 433/433 通过（含旧检索/混合检索/embedding 测试）
+# build（release addon + 固定 vec 资产）后 memory 436/436 通过（旧 TS 检索/混合检索/embedding + 新治理/保留/流转测试）
 
 pnpm typecheck
 # contracts + memory + media + root 全通过
 
 pnpm test
-# contracts + architecture boundaries + memory 433 + media 143 全部通过
+# contracts + architecture boundaries + memory 436 + media 全部通过
 ```
 
 ## 8. 已知边界/后续扩展
 
 - 未修改 `MemoryModule` 公共 DTO；graphDepth/relations、embedding/rerank 配置通过 `CallRuntime` runtime-only JSON（TS 适配器 options）传入，模型仍只能经 `MemoryModels` 端口。
 - 重排候选上限内部夹取到 20（与 recall `limit` 上限一致）；旧 TS 配置可到 30，如需完全覆盖 #73 可放宽内部 warm read 上限。
-- `maintain` 只实现 `rebuild-index`/`verify-index`；`status/retention/storage` 留给 #72，`govern` 只实现 `forget`，其余动作留给 #70。
+- `maintain` 的全部动作与完整 `govern` 已由合并入本分支的 #70/#72 实现提供；本票的 model-aware `maintain_with_models` 与索引 rebuild/verify 已接入其事务与 `memory_maintenance_index` 语义。
 - 派生索引在 open 时同步修复，若需要不阻塞 open 的后台修复可在 #72 调度层调整；读连接遇到漂移走 FTS fallback，图索引漂移需 rebuild/verify。
 - sqlite-vec 资产来自 npm `sqlite-vec@0.1.9` 可选平台包；构建脚本在 win32-x64 实测加载 `vec0.dll` 并通过 `vec_version()` 校验，其它平台需 CI 原生矩阵验证。
-- `forget envelope` 在存在额外外键引用（observations/pages 等）的复杂旧账本上需由 #72 补全完整级联；本轮最小级联覆盖检索索引和证据/承诺主表。
+- `forget envelope`/软保留的完整审计与外键级联由合并后的 #72 实现；writer 后同步负责保证检索派生索引与最终账本一致。
 - 旧 TS 检索实现/SQL 仍保留（#73 切换时删除）；新增 TS 适配器没有检索算法或检索 SQL。

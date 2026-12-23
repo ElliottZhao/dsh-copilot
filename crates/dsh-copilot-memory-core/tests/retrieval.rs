@@ -835,14 +835,14 @@ async fn forget_cascades_fts_vec0_graph_and_verify_then_rebuild_remain_consisten
         .unwrap();
     assert_eq!(populated.total, 2);
     let forgotten = engine
-        .govern_with_token(
+        .govern(
             dsh_copilot_contracts::memory::MemoryGovernRequest::Forget {
                 id: "mem_a".to_string(),
                 reason: "ticket-71-cascade".to_string(),
                 target: None,
             },
             ctx(),
-            None,
+            runtime("2026-12-23T11:00:00.000Z", &["audit_1"]),
         )
         .await
         .unwrap();
