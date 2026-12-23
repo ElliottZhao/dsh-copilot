@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Copilot media",
-    "description": "Local, auditable audio/video evidence for DeepSeek Harness copilot: opaque media assets, light structural observations with per-stream coverage, on-demand bounded local Whisper speech transcripts, window-level sound/music label evidence with explicit gaps, optional anonymous speaker turns with independent time-overlap alignments and speaker filtering (honest degradation without a local diarizer), a derived rebuildable full-text/label index plus an optional local embedding index with hybrid/semantic media_search ranking and explicit degraded lexical fallback, reserved Music Work/Recording/Media Asset contracts, five media tools, and a native Settings section for hardware-aware, confirmation-gated model/runtime management."
+    "description": "Local, auditable audio/video evidence for DeepSeek Harness copilot. One plugin-owned Rust media worker owns the SQLite store, source hashing/probing, ffmpeg frame extraction, coverage/evidence semantics, derived FTS/embedding search and pinned model/runtime management. The thin TypeScript host adapts current-turn source authority, image capability/consent, host attachment write-back, the fixed five media tools and the native Settings remote-methods. Speech recognition, sound/music labels, speaker diarization and ONNX embedding inference adapters are not yet migrated and are reported honestly as unavailable; missing coverage remains unknown."
   }
 }

@@ -440,37 +440,6 @@
       "source": "packages/media/src/service.ts",
       "mappings": [
         {
-          "target": "MediaModule.open",
-          "methods": [
-            "openMedia"
-          ]
-        },
-        {
-          "target": "MediaModule.overview",
-          "methods": [
-            "getMediaOverview"
-          ]
-        },
-        {
-          "target": "MediaModule.search",
-          "methods": [
-            "searchMedia"
-          ]
-        },
-        {
-          "target": "MediaModule.read",
-          "methods": [
-            "readMedia",
-            "getEvidence"
-          ]
-        },
-        {
-          "target": "MediaModule.inspect",
-          "methods": [
-            "inspectMedia"
-          ]
-        },
-        {
           "target": "MediaAdministration.runtime",
           "methods": [
             "getStatus",
@@ -487,66 +456,6 @@
           ]
         },
         {
-          "target": "MediaAdministration.index",
-          "methods": [
-            "getEmbeddingIndexStatus",
-            "rebuildEmbeddingIndex",
-            "dropEmbeddingIndex",
-            "getSearchIndexStatus",
-            "rebuildSearchIndex",
-            "dropSearchIndex"
-          ]
-        },
-        {
-          "target": "MediaAdministration.analyze",
-          "methods": [
-            "rerunLightAnalysis",
-            "cancelDiarizationJob",
-            "resumeDiarizationJob",
-            "rerunSpeakerAnalysis",
-            "rerunDiarizationAnalysis",
-            "rerunTagAnalysis",
-            "cancelSpeechJob",
-            "resumeSpeechJob",
-            "rerunSpeechAnalysis"
-          ]
-        },
-        {
-          "target": "MediaAdministration.maintain",
-          "methods": [
-            "deleteMedia",
-            "purgeMedia",
-            "listCleanupAudit",
-            "getSourceState",
-            "refreshSourceState",
-            "refreshSourceStates",
-            "runMaintenance",
-            "getMaintenanceStatus",
-            "checkConsistency",
-            "repairConsistency",
-            "getMigrationStatus",
-            "listTasks",
-            "listRequests",
-            "listSamplingPlans"
-          ]
-        },
-        {
-          "target": "MediaAdministration.music",
-          "methods": [
-            "registerMusicWork",
-            "registerMusicRecording",
-            "linkMusicRecordingToAsset",
-            "exportMusicDomain"
-          ]
-        },
-        {
-          "target": "MediaAdministration.inspectDelivery",
-          "methods": [
-            "confirmInspectDelivery",
-            "rejectInspectDelivery"
-          ]
-        },
-        {
           "target": "host-adapter:diagnostics",
           "methods": [
             "addDegraded",
@@ -557,15 +466,7 @@
           "target": "host-adapter:plugin-lifecycle",
           "methods": [
             "setToolsRegistered",
-            "close",
-            "startMaintenance",
-            "stopMaintenance"
-          ]
-        },
-        {
-          "target": "host-adapter:attachment-writeback",
-          "methods": [
-            "getInspectFrameImage"
+            "toolTimeoutMs"
           ]
         }
       ]

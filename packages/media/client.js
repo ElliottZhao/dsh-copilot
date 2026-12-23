@@ -140,15 +140,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: 'Action failed. Refresh the status and try again.',
       policyLine: 'Policy: VRAM safety margin {vram} · keep {disk} free disk · idle unload {ttl}',
       capabilitiesHeading: 'Capabilities in this build',
-      capabilitiesLine: 'Available: light probing, structural overview, lexical or optional local semantic/hybrid search over indexed transcripts and sound/music labels, bounded frame inspection (ffmpeg/ffprobe; host image blocks only when the current session model accepts images), optional anonymous speaker diarization/attribution when configured, pinned model/runtime download and verification, tier/runtime selection, cleanup and minimal runtime smoke test. Not available: speech recognition, sound/music labels or speaker attribution without a configured local analyzer, embedding search without a configured adapter, or frame inspection without image capability.',
-      capabilitiesLineSpeech: 'Available: light probing, structural overview, on-demand local speech transcription for bounded windows, window-level sound/music label evidence when configured, anonymous speaker turns/alignments when configured, lexical or optional local semantic/hybrid search with evidence coverage, bounded frame inspection with host image gating, pinned model/runtime download and verification, cleanup and minimal runtime smoke test. Not available: embedding search without a configured adapter, or frame inspection without image capability.',
+      capabilitiesLine: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, ffprobe/ffmpeg structural evidence and coverage, bounded frame extraction with verified host attachment write-back, derived FTS search with explicit lexical fallback when no query embedding is available, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Not yet migrated: whisper.cpp, sherpa-onnx and ONNX inference adapters, so speech recognition, sound/music labels, speaker attribution and semantic query embeddings remain unavailable rather than simulated.',
+      capabilitiesLineSpeech: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, structural evidence and coverage, bounded frame extraction with host image gating, derived FTS search with explicit lexical fallback, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Speech recognition, sound/music labels, speaker attribution and ONNX embedding inference adapters are not yet migrated and stay unavailable; no cloud audio API is used.',
       speechConfiguredLine: 'Local speech analyzer configured: {analyzer} (model {model}). No cloud audio API is used.',
       speechUnconfiguredLine: 'No local speech analyzer is configured; speech coverage remains unknown.',
       statusLine: 'Contract v{contract} · schema v{schema} · {ready}',
       ready: 'ready',
       degraded: 'degraded',
       degradedLine: 'Degraded: {reasons}',
-      readyNote: 'The light tier is built in. Verified local speech, speaker and sound/music tag analyzers, when configured, run only on demand for bounded windows. Transcript and label evidence is searchable lexically, with optional local embedding hybrid/semantic ranking and explicit lexical fallback. Labels are window-level uncalibrated analyzer scores, not Music Work attributes or precise event boundaries. Frame inspection uses local ffmpeg/ffprobe and the current session image-capable model route, otherwise returning text-only degradation.',
+      readyNote: 'All media domain rules, SQLite access and sidecar supervision live in the Rust worker; this page only shows a read-only worker projection. Installed runtime assets do not imply an inference adapter is available: whisper.cpp, sherpa-onnx and ONNX inference are not yet migrated. Frame inspection uses worker-side ffmpeg/ffprobe and the current session image-capable route, otherwise returning explicit text-only degradation. Missing coverage stays unknown.',
       privacy: 'Only read-only hardware facts, pinned manifest metadata and model/runtime state are shown. This page never renders media content, filesystem paths or credentials. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
     };
     var zh = {
@@ -286,15 +286,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: '操作失败。请刷新状态后重试。',
       policyLine: '策略：显存安全余量 {vram} · 保留空闲磁盘 {disk} · 空闲卸载 {ttl}',
       capabilitiesHeading: '本构建的能力',
-      capabilitiesLine: '可用：轻量探测、结构概览、对已索引转写与声音/音乐标签的词法或可选本地 embedding 语义/混合检索、有界抽帧查看（ffmpeg/ffprobe；仅当前会话模型支持图像时返回宿主图像块）、配置后的匿名说话人分离/归因、固定模型/运行时下载校验、档位切换、清理和最小 smoke test。不可用：未配置本地分析器时的语音识别、声音/音乐标签或说话人归因，未配置适配器时的语义检索，或不支持图像时的抽帧图像交付。',
-      capabilitiesLineSpeech: '可用：轻量探测、结构概览、有限窗口按需本地语音转写、配置后的窗口级声音/音乐标签证据、配置后的匿名说话人轮次/对齐、带证据覆盖说明的词法或可选本地语义/混合检索、受图像能力门控的有界抽帧、固定模型/运行时下载校验、清理和最小 smoke test。不可用：未配置适配器时的语义检索，或不支持图像时的抽帧图像交付。',
+      capabilitiesLine: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、ffprobe/ffmpeg 结构证据与覆盖、带宿主附件回写校验的有界抽帧、派生 FTS 检索（无查询 embedding 时显式词法降级）、固定清单模型/运行时下载校验、档位切换、清理和最小 smoke test。尚未迁入：whisper.cpp、sherpa-onnx 与 ONNX 推理适配器，因此语音识别、声音/音乐标签、说话人归因与语义查询 embedding 按事实保持不可用，不做模拟。',
+      capabilitiesLineSpeech: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、结构证据与覆盖、受图像能力门控的有界抽帧、派生 FTS 检索及显式词法降级、固定模型/运行时下载校验、档位切换、清理和最小 smoke test。语音识别、声音/音乐标签、说话人归因与 ONNX embedding 推理适配器尚未迁入并保持不可用；不使用云端音频 API。',
       speechConfiguredLine: '已配置本地语音分析器：{analyzer}（模型 {model}）。不使用云端音频 API。',
       speechUnconfiguredLine: '未配置本地语音分析器；语音覆盖保持未知。',
       statusLine: '契约 v{contract} · schema v{schema} · {ready}',
       ready: '就绪',
       degraded: '降级',
       degradedLine: '降级原因：{reasons}',
-      readyNote: '轻量档为内置能力。配置后的本地语音、说话人与声音/音乐标签分析器只在需要时对有限窗口运行；转写与标签证据可词法检索，并可选本地 embedding 混合/语义排序及显式词法降级。标签是窗口级、未校准的分析器分数，不是音乐作品属性或精确事件边界。抽帧查看使用本地 ffmpeg/ffprobe 与当前会话的 image-capable 模型路由，否则返回纯文字降级。',
+      readyNote: '全部媒体领域规则、SQLite 与 sidecar 监督都在 Rust worker 中；本页只展示 worker 的只读投影。已安装运行时资产不代表推理适配器已可用：whisper.cpp、sherpa-onnx 与 ONNX 推理尚未迁入。抽帧使用 worker 内 ffmpeg/ffprobe 与当前会话图像能力路由，否则明确纯文字降级；未覆盖范围保持未知。',
       privacy: '仅显示只读硬件事实、固定清单元数据与模型/运行时状态。此页从不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
     };
     function strictCodec(typeSymbol) {
