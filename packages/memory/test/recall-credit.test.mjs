@@ -24,9 +24,9 @@ async function mountCredit(options = {}) {
 }
 
 async function seedActive(service, content, kind = 'preference') {
-  const candidate = await service.rememberCandidate({ kind, content, scope: 'user' }, { userId: 'owner' });
+  const candidate = await service.rememberCandidate({ kind, content, scope: 'user' }, hostCaller({ userId: 'owner' }));
   assert.equal(candidate.accepted, true);
-  const confirmed = await service.confirm(candidate.record.id, 'confirmed for recall-credit test', { userId: 'owner' }, 'user');
+  const confirmed = await service.confirm(candidate.record.id, 'confirmed for recall-credit test', hostCaller({ userId: 'owner' }), 'user');
   assert.equal(confirmed.ok, true);
   return candidate.record.id;
 }
@@ -200,7 +200,7 @@ test('memory_use requires a rendered id@version in this turn, memory_get expands
   const h = await mountCredit();
   try {
     const id = await seedActive(h.service, 'MEMORY_USE_MARKER: prefer pnpm scripts for checks');
-    const bridged = await h.service.get(id, { userId: 'owner' }, { scope: 'user' });
+    const bridged = await h.service.get(id, hostCaller({ userId: 'owner' }), { scope: 'user' });
     const lg = bridged.logicalId;
     const ver = bridged.versionId;
     const session = { id: 'session-use', header: { cwd: h.repo } };

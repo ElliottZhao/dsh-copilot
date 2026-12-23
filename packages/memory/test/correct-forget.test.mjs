@@ -363,7 +363,7 @@ test('deleteTaskData clears task progress/step/trajectory/reflection/counterfact
     registerFakeDecision(service);
     const taskId = 'task-del';
     const sessionId = 'session-del';
-    const taskCaller = { userId: 'owner', sessionId, projectId: 'proj-1', taskId, cwd: '/tmp/demo' };
+    const taskCaller = hostCaller({ userId: 'owner', sessionId, projectId: 'proj-1', taskId, cwd: '/tmp/demo' });
     // _seedRecord above used the default task-1 caller; use an inline record for this task scope.
     const evidenceEnv = await service.ingestEnvelope({
       schemaVersion: 1, sourceKind: 'local_file', sourceId: 'del-src', sourceLocator: '/del/source.md', sourceTrust: 'host_verified', scope: 'task',
@@ -473,7 +473,7 @@ test('deleteSessionData removes records tied to the session, refuses cross-scope
     registerFakeDecision(service);
     const taskId = 'task-sess-del';
     const sessionId = 'session-sess-del';
-    const sCaller = { userId: 'owner', sessionId, projectId: 'proj-1', taskId, cwd: '/tmp/demo' };
+    const sCaller = hostCaller({ userId: 'owner', sessionId, projectId: 'proj-1', taskId, cwd: '/tmp/demo' });
     await service.defineGoalSpec({ taskId, statement: 'session deletion', goalAuthority: 'user_explicit', criteria: [{ id: 'c1', weight: 1, kind: 'assertion', check: 'c1' }] });
     const evaluation = await service.evaluateTask(taskId, { sessionId, events: [ev(0, 'turn/start', { turn: 1 }), userEv(1, 'work'), resultEv(2, 1, 'c1', true), ev(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } })] });
     assert.ok(evaluation.trajectoryAssessment);
@@ -508,7 +508,7 @@ test('deleteSessionData removes records tied to the session, refuses cross-scope
     // Recreate data so the delete has a row to trip the trigger.
     await service.defineGoalSpec({ taskId: 'task-fail', statement: 'failure path', goalAuthority: 'user_explicit', criteria: [{ id: 'c1', weight: 1, kind: 'assertion', check: 'c1' }] });
     await service.evaluateTask('task-fail', { sessionId: 'session-fail', events: [ev(0, 'turn/start', { turn: 1 }), userEv(1, 'work'), resultEv(2, 1, 'c1', true), ev(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } })] });
-    const failCaller = { userId: 'owner', sessionId: 'session-fail', projectId: 'proj-1', taskId: 'task-fail', cwd: '/tmp/demo' };
+    const failCaller = hostCaller({ userId: 'owner', sessionId: 'session-fail', projectId: 'proj-1', taskId: 'task-fail', cwd: '/tmp/demo' });
     assert.ok(service.getTaskEvaluation('task-fail').trajectoryAssessment);
     const failed = service.deleteTaskData('task-fail', failCaller);
     assert.equal(failed.ok, false, JSON.stringify(failed));
@@ -539,7 +539,7 @@ test('apply() tool seam: memory_correct/memory_retract proposals are adjudicated
     try {
       const service = mounted.service;
       for (const name of ['memory_correct', 'memory_retract', 'memory_forget_request', 'memory_forget']) assert.ok(tools.get(name), name + ' tool is registered');
-      const callerU = { userId: 'owner', sessionId: 's1' };
+      const callerU = hostCaller({ userId: 'owner', sessionId: 's1' });
       const env = await service.ingestEnvelope({
         schemaVersion: 1, sourceKind: 'local_file', sourceId: 'tool-src', sourceLocator: '/tool.md', sourceTrust: 'host_verified', scope: 'user', scopeConfirmed: true,
         chunks: [{ content: 'Tool evidence content', locator: '/tool.md#L1', language: 'en' }],

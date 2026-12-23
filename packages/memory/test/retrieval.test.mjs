@@ -4,8 +4,7 @@ import assert from 'node:assert/strict';
 import { openRawDb } from '../test-support/db-faults.mjs';
 import { join } from 'node:path';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 test('FTS5 retrieval matches Chinese short, long, mixed and Latin identifier queries', async () => {
   const home = makeTempHome();
@@ -13,7 +12,7 @@ test('FTS5 retrieval matches Chinese short, long, mixed and Latin identifier que
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const short = await service.rememberCandidate({ kind: 'preference', content: '回答先给结论，再展开说明。', scope: 'user' }, caller);
     const long = await service.rememberCandidate({ kind: 'constraint', content: '发布前必须运行数据库迁移失败回滚演练。', scope: 'user' }, caller);
     const latin = await service.rememberCandidate({ kind: 'fact', content: 'The memory_search tool uses SQLite FTS5 with CJK bigram tokens.', scope: 'user' }, caller);
@@ -72,8 +71,8 @@ test('hard structured filters run before ranking: scope, kind, status, validity,
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-p1' };
-    const other = { userId: 'owner', sessionId: 's2', projectId: 'git-p2' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-p1' });
+    const other = hostCaller({ userId: 'owner', sessionId: 's2', projectId: 'git-p2' });
     const a = await service.rememberCandidate({ kind: 'fact', content: 'alpha needle fact', scope: 'user' }, caller);
     const b = await service.rememberCandidate({ kind: 'decision', content: 'alpha needle decision', scope: 'user' }, caller);
     const c = await service.rememberCandidate({ kind: 'fact', content: 'alpha needle project one', scope: 'project' }, caller);
@@ -156,7 +155,7 @@ test('search cards carry bounded provenance and flags; history is labelled; get 
     const tools = makeFakeTools();
     const mounted = await mountMemory({ config: { maxExcerptChars: 100 }, tools, skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const exec = toolExec();
     const active = await service.rememberCandidate({ kind: 'preference', content: 'cardmark active fact', scope: 'user' }, caller);
     await service.confirm(active.record.id, 'confirmed', caller, 'user');
@@ -243,7 +242,7 @@ test('search enforces count, character and token budgets and rejects overlong in
       tools, skills: makeFakeSkills(), credentials: makeFakeCredentials(),
     });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1' });
     const exec = toolExec();
     for (let index = 0; index < 5; index += 1) {
       await service.rememberCandidate({ kind: 'fact', content: `budgetmark ${index} ` + 'y'.repeat(100), scope: 'user' }, caller);
@@ -271,7 +270,7 @@ test('search enforces count, character and token budgets and rejects overlong in
         tools: tools2, skills: makeFakeSkills(), credentials: makeFakeCredentials(),
       });
       for (let index = 0; index < 3; index += 1) {
-        await mounted2.service.rememberCandidate({ kind: 'fact', content: `预算标记${index}` + '汉'.repeat(20), scope: 'user' }, { userId: 'owner', sessionId: 's1' });
+        await mounted2.service.rememberCandidate({ kind: 'fact', content: `预算标记${index}` + '汉'.repeat(20), scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 's1' }));
       }
       const tokenBounded = await tools2.get('memory_search').execute({ query: '预算标记', limit: 10 }, toolExec());
       const hanChars = tokenBounded.cards.reduce((sum, card) => sum + card.excerpt.length, 0);
@@ -311,7 +310,7 @@ test('owner console search reuses the same filtered FTS5 retrieval across scopes
   try {
     const mounted = await mountMemory({ tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials() });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-ui' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-ui' });
     const user = await service.rememberCandidate({ kind: 'fact', content: 'ownerui user needle', scope: 'user' }, caller);
     const project = await service.rememberCandidate({ kind: 'decision', content: 'ownerui project needle', scope: 'project' }, caller);
     const old = await service.rememberCandidate({ kind: 'fact', content: 'ownerui historical needle', scope: 'user' }, caller);

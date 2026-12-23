@@ -20,7 +20,7 @@ function manualClock(startIso) {
 let seq = 0;
 async function seedRecord(service, scopeId, claim) {
   seq += 1;
-  const scopeCaller = { userId: 'owner', sessionId: 's1', taskId: scopeId, cwd: '/tmp/demo' };
+  const scopeCaller = hostCaller({ userId: 'owner', sessionId: 's1', taskId: scopeId, cwd: '/tmp/demo' });
   const env = await service.ingestEnvelope({
     schemaVersion: 1, sourceKind: 'local_file', sourceId: 'proc-src-' + seq, sourceLocator: '/proc/spec-' + seq + '.md',
     sourceTrust: 'host_verified', scope: 'task', chunks: [{ content: 'T13 fixture ' + seq, locator: '/proc/spec-' + seq + '.md#L1', language: 'en' }],
@@ -365,9 +365,9 @@ test('same-class experiences merge, capacity caps new skills per scope, and scop
       assert.ok(merged.skill.audit.some((entry) => entry.action === 'merged'));
       assert.deepEqual(merged.skill.automation.sourceTaskExperienceIds.slice().sort(), [first.record.id, second.record.id].sort());
       assert.equal((await service.listMemorySkillRecords()).length, 1, 'same-class experience does not create a duplicate skill');
-      const callerVisible = await service.listMemorySkillsForCaller({ userId: 'owner', taskId: 'task-1' });
+      const callerVisible = await service.listMemorySkillsForCaller(hostCaller({ userId: 'owner', taskId: 'task-1' }));
       assert.equal(callerVisible.length, 1);
-      const callerOther = await service.listMemorySkillsForCaller({ userId: 'owner', taskId: 'task-other' });
+      const callerOther = await service.listMemorySkillsForCaller(hostCaller({ userId: 'owner', taskId: 'task-other' }));
       assert.equal(callerOther.length, 0, 'skills are scope-filtered for callers');
 
       // Independent explicit merge of two distinct skills.
@@ -413,14 +413,14 @@ test('skill records participate in deletion, retention, export/import and audit'
       assert.equal(exported.taskExperiences[0].sourceKind, 'local_subagent');
 
       // forget rule revokes linked skill
-      const ruleForget = await service.forgetMemoryRecord(rule.logicalId, 'user removed rule', { userId: 'owner', taskId: 'task-1' });
+      const ruleForget = await service.forgetMemoryRecord(rule.logicalId, 'user removed rule', hostCaller({ userId: 'owner', taskId: 'task-1' }));
       assert.equal(ruleForget.ok, true, JSON.stringify(ruleForget));
       let skill = await service.getMemorySkill(drafted.skill.id);
       assert.equal(skill.lifecycle, 'revoked');
       assert.equal(skill.modelInvocable, false);
 
       // forgetMemorySkill scrubs content, removes file and records audit
-      const forgotten = await service.forgetMemorySkill(drafted.skill.id, 'user asked to forget', { userId: 'owner', taskId: 'task-1' });
+      const forgotten = await service.forgetMemorySkill(drafted.skill.id, 'user asked to forget', hostCaller({ userId: 'owner', taskId: 'task-1' }));
       assert.equal(forgotten.ok, true);
       assert.equal(forgotten.deleted, true);
       skill = await service.getMemorySkill(drafted.skill.id);

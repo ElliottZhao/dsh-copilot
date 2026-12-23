@@ -132,7 +132,7 @@ test('AC-CAP-13-N2/N3: owner controls pause scopes and neverAsk with TTL, persis
     assert.ok(audit.some((entry) => entry.action === 'pause' && entry.outcome === 'applied'));
     assert.ok(audit.some((entry) => entry.action === 'resume'));
     assert.equal(JSON.stringify(audit).includes('This admission must wait'), false);
-    const denied = await service.applyMemoryControl({ pause: 'learning', scope: 'task' }, { userId: 'agent', role: 'agent', taskId: 'task-1', sessionId: 's1' });
+    const denied = await service.applyMemoryControl({ pause: 'learning', scope: 'task' }, hostCaller({ userId: 'agent', role: 'agent', taskId: 'task-1', sessionId: 's1' }));
     assert.equal(denied.ok, false);
     assert.equal(denied.code, 'MEMORY_CONTROL_FORBIDDEN');
     const other = await service.applyMemoryControl({ pause: 'learning', scope: { type: 'task', id: 'task-1' } }, otherCaller);

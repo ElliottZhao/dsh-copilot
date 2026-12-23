@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanupHome, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 import { resolveMemoryConfig } from '../dist/index.js';
 
 const BASE_TIME = 1_700_000_000_000;
@@ -32,7 +32,7 @@ test('derived consolidation artifacts keep bounded per-session retention while t
     });
     const service = mounted.service;
     assert.equal(service.getStatus().retention.consolidationArtifactRetention, 3);
-    const caller = { userId: 'owner', sessionId: 's-prune' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-prune' });
     const seed = await service.rememberCandidate({ kind: 'fact', content: 'retention pruning scope marker', scope: 'user' }, caller);
     assert.equal(seed.accepted, true);
     const session = { id: 's-prune', header: { cwd: home } };
@@ -76,7 +76,7 @@ test('a commitment change stales only fresh artifacts whose inputRefs overlap th
   try {
     const mounted = await mountMemory({ config: { embeddingEnabled: false, rerankEnabled: false } });
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's-stale' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-stale' });
     const alpha = await service.rememberCandidate({ kind: 'fact', content: 'staleness scope alpha marker', scope: 'user' }, caller);
     const beta = await service.rememberCandidate({ kind: 'fact', content: 'staleness scope beta marker', scope: 'user' }, caller);
     const alphaArtifact = await service.recordConsolidationArtifact({
@@ -135,7 +135,7 @@ async function runConsolidationCase(content, candidate) {
       extraServices: { llm, agentDefaultModel: defaultModel() },
     });
     const service = mounted.service;
-    const seed = await service.rememberCandidate({ kind: 'fact', content, scope: 'user' }, { userId: 'owner', sessionId: 's-guard' });
+    const seed = await service.rememberCandidate({ kind: 'fact', content, scope: 'user' }, hostCaller({ userId: 'owner', sessionId: 's-guard' }));
     assert.equal(seed.accepted, true, 'test seed memory is accepted: ' + content);
     const session = { id: 's-guard', header: { cwd: home } };
     mounted.ctx.emit('session/event', session, compactionEvent(0, 'cmp-guard'));

@@ -1,3 +1,4 @@
+import { hostCaller } from '../test-support/harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,9 +9,9 @@ import {
 
 const DAY = 86_400_000;
 
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' };
-const otherProject = { userId: 'owner', sessionId: 's3', projectId: 'proj-2', taskId: 's3:turn:1' };
-const otherUser = { userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 's-other:turn:1' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' });
+const otherProject = hostCaller({ userId: 'owner', sessionId: 's3', projectId: 'proj-2', taskId: 's3:turn:1' });
+const otherUser = hostCaller({ userId: 'other', sessionId: 's-other', projectId: 'proj-other', taskId: 's-other:turn:1' });
 
 async function rememberAndConfirm(h, content, evidenceRefs) {
   const remembered = await h.service.rememberCandidate({ kind: 'fact', content, scope: 'task', evidenceRefs }, caller);

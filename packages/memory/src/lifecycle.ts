@@ -1,7 +1,7 @@
 /** Host lifecycle wiring: event intake listeners, recall pre-step and subagent observers. */
 import type { Context } from '@deepseek-ai/cordis';
 import type { MemoryExtractor, ResolvedMemoryConfig } from './contracts.ts';
-import { CallerScopeRuntime, isSubagentSession, resolveHostCwd, resolveProjectId, type SessionLike } from './caller.ts';
+import { CallerScopeRuntime, createHostCallerAuthority, isSubagentSession, resolveHostCwd, resolveProjectId, type SessionLike } from './caller.ts';
 import { isReplaceSurface, type SessionEventLike } from './capture.ts';
 import { BackgroundLlmRuntime, type HostLlmLike } from './background-llm.ts';
 import type { MemoryService } from './service.ts';
@@ -74,7 +74,7 @@ export function attachLifecycle(
   config: ResolvedMemoryConfig,
   options: LifecycleOptions = {},
 ): LifecycleHandle {
-  const runtime = options.scopeRuntime ?? new CallerScopeRuntime((session) => resolveHostCwd(ctx, session));
+  const runtime = options.scopeRuntime ?? new CallerScopeRuntime((session) => resolveHostCwd(ctx, session), createHostCallerAuthority());
   const backgroundLlm = new BackgroundLlmRuntime({
     getConfig: () => service.config,
     getLlm: () => hostLlmFromContext(ctx),

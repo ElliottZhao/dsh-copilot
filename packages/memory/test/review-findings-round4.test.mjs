@@ -12,7 +12,7 @@ import { attachMemoryServiceHostRuntime, grantMemoryHostWorkerAuthority } from '
 import { hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
 const DAY = 86400000;
 function manualClock(startIso) { let current = Date.parse(startIso); return { now() { return new Date(current); }, advance(ms) { current += ms; } }; }
 async function withService(fn) {
@@ -190,7 +190,7 @@ test('review round5: skill reuse evidence requires an authenticated caller and a
     const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
     assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }, agentCaller), (error) => error.code === 'MEMORY_POLICY_ENGINE_ONLY');
     // A raw in-process owner-shaped caller is not host-issued and cannot report verification evidence.
-    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }, caller), (error) => error.code === 'MEMORY_POLICY_ENGINE_ONLY');
+    assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'out-1', taskId: 'task-1' }, { ...caller }), (error) => error.code === 'MEMORY_POLICY_ENGINE_ONLY');
     const trustedCaller = hostCaller(caller);
     assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, outcomeRef: 'no-such-outcome', taskId: 'task-1' }, trustedCaller), (error) => error.code === 'MEMORY_EVIDENCE_REQUIRED');
     assert.throws(() => service.recordMemorySkillReuse({ skillId: 'skill-x', succeeded: true, taskId: 'task-1' }, trustedCaller), (error) => error.code === 'MEMORY_INVALID_INPUT');

@@ -24,6 +24,7 @@ import {
   isRowInAuthorizedScope,
   resolveAuthorizedScope,
 } from './scope-authorization.ts';
+import { isTrustedHostCaller } from './caller.ts';
 
 import {
   normalizeStatus,
@@ -198,6 +199,7 @@ export async function forget(host: MemoryServiceHost,
   caller: MemoryCaller,
   scope: MemoryScopeFilter,
 ): Promise<MemoryDeletionResult> {
+  if (!isTrustedHostCaller(caller)) return { ok: false, code: 'MEMORY_CONTEXT_UNAVAILABLE', reason: 'legacy governance requires a host-issued, non-agent caller', deleted: false };
   if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
     return { ok: false, code: 'MEMORY_INVALID_INPUT', reason: 'memory id must be a non-empty bounded string', deleted: false };
   }

@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 import {
   ENVELOPE_T0 as T0, envelopeInput, makeEnvelopeService as makeService,
 } from '../test-support/envelope-fixtures.mjs';
 
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 's1:turn:1' });
 
 test('duplicate active snapshot ingest reuses the envelope and evidence without new writes', async () => {
   const h = makeService();
@@ -211,7 +210,7 @@ test('markEnvelopeStale is idempotent, preserves the first reason and content, a
     assert.equal(missing.ok, false);
     assert.equal(missing.code, 'MEMORY_NOT_FOUND');
     assert.equal(missing.envelope, undefined);
-    const invisibleCaller = { userId: 'other', sessionId: 's2', taskId: 's2:turn:1' };
+    const invisibleCaller = hostCaller({ userId: 'other', sessionId: 's2', taskId: 's2:turn:1' });
     const invisible = await h.service.markEnvelopeStale(other.envelope.id, 'source_removed', invisibleCaller);
     assert.equal(invisible.ok, false);
     assert.equal(invisible.code, 'MEMORY_NOT_FOUND');
@@ -256,7 +255,7 @@ test('same content from different source ids, locators or scopes stays independe
     assert.equal(d.envelope.sourceId, a.envelope.sourceId);
     assert.equal(d.envelope.sourceLocator, a.envelope.sourceLocator);
     assert.deepEqual(d.envelope.scope, { type: 'session', id: caller.sessionId });
-    const taskOnly = { userId: 'owner', taskId: caller.taskId };
+    const taskOnly = hostCaller({ userId: 'owner', taskId: caller.taskId });
     const listedForTask = await h.service.listEnvelopes(taskOnly, { sourceKind: 'web_page' });
     assert.deepEqual(new Set(listedForTask.map((env) => env.id)), new Set([a.envelope.id, b.envelope.id, c.envelope.id]));
     assert.equal(await h.service.getEnvelope(d.envelope.id, taskOnly), undefined);

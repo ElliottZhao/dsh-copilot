@@ -6,8 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryLedger, MemoryService, resolveMemoryConfig } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 import {
   assistantMessage, event, userMessage,
 } from '../test-support/envelope-fixtures.mjs';
@@ -34,7 +33,7 @@ test('a completed turn with captured evidence creates one linked session_log env
     assert.equal(service.getStatus().counts.total, 0, 'capture stays asynchronous');
     await service.whenIdle();
 
-    const caller = { userId: 'owner', sessionId: session.id };
+    const caller = hostCaller({ userId: 'owner', sessionId: session.id });
     const records = await service.listForReview({ scope: 'session', limit: 50 }, caller);
     assert.equal(records.length, 1);
     const record = records[0];
@@ -141,7 +140,7 @@ test('session_log blocks preserve each existing evidence sourceKind/sourceTrust 
     for (const item of events) ctx.emit('session/event', session, item);
     await service.whenIdle();
 
-    const caller = { userId: 'owner', sessionId: session.id };
+    const caller = hostCaller({ userId: 'owner', sessionId: session.id });
     const records = await service.listForReview({ scope: 'session', limit: 50 }, caller);
     assert.equal(records.length, 4, 'no extra candidate is produced by the adapter');
     const expectedKinds = ['user_statement', 'file_observation', 'tool_result', 'assistant_final_reply'];
@@ -214,7 +213,7 @@ test('replay, duplicate triggers and remount reuse the turn envelope while diffe
       event(1, 'user/message', userMessage('u1', '记住：同一个 turn 的重复触发只能留下一个信封。')),
       event(2, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
     ];
-    const caller = { userId: 'owner', sessionId: session.id };
+    const caller = hostCaller({ userId: 'owner', sessionId: session.id });
     for (const item of turnOne) ctx.emit('session/event', session, item);
     await service.whenIdle();
     const established = service.getStatus().counts.total;
@@ -317,7 +316,7 @@ test('completed turns without capturable evidence, failed turns, cancelled turns
     ];
     for (const item of events) ctx.emit('session/event', session, item);
     await service.whenIdle();
-    const caller = { userId: 'owner', sessionId: session.id };
+    const caller = hostCaller({ userId: 'owner', sessionId: session.id });
     assert.equal((await service.listForReview({ scope: 'session', limit: 50 }, caller)).length, 0);
     assert.equal(service.getStatus().counts.total, 0);
     assert.deepEqual(await service.listEnvelopes(caller, { sourceKind: 'session_log' }), []);
@@ -352,7 +351,7 @@ test('a failure after the session_log envelope starts writing rolls back envelop
     const service = new MemoryService(ledger, resolveMemoryConfig({}), {
       clock: () => new Date('2026-06-01T00:00:00.000Z'), idGenerator,
     });
-    const caller = { userId: 'owner', sessionId: 's-rollback' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-rollback' });
     const input = {
       runKey: 's-rollback:turn:1', sessionId: 's-rollback', turn: 1,
       candidates: [
@@ -414,7 +413,7 @@ test('host LLM-extracted capture records its derivation model and still exposes 
     for (const item of events) ctx.emit('session/event', session, item);
     await service.whenIdle();
     assert.equal(llmCalls.length, 1, 'the host route was used for extraction');
-    const caller = { userId: 'owner', sessionId: session.id };
+    const caller = hostCaller({ userId: 'owner', sessionId: session.id });
     const envelopes = await service.listEnvelopes(caller, { sourceKind: 'session_log' });
     assert.equal(envelopes.length, 1);
     const envelope = envelopes[0];

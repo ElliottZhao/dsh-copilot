@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Real DSH pre-launch comparison harness: memory-enabled profile vs no-memory baseline on real coding tasks. */
 import { spawnSync } from 'node:child_process';
+import { hostIssuedCaller } from '../dist/caller.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -106,7 +107,7 @@ async function seedTaskMemories(home, taskDir, task) {
   try {
     const projectId = resolveProjectId(taskDir);
     if (projectId === undefined) throw new Error('real eval task repo has no project id');
-    const caller = { userId: 'owner', sessionId: 'real-eval-seed', projectId, cwd: taskDir };
+    const caller = hostIssuedCaller({ userId: 'owner', sessionId: 'real-eval-seed', projectId, cwd: taskDir });
     for (const seed of task.seedMemories) {
       const candidate = await service.rememberCandidate({ kind: seed.kind, content: seed.content, scope: 'project' }, caller);
       if (!candidate.accepted) throw new Error('real eval seed memory rejected');

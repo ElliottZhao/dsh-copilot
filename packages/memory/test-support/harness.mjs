@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Context } from '@deepseek-ai/cordis';
+import { Context, getTraceable } from '@deepseek-ai/cordis';
+import { attachMemoryServiceHostRuntime } from '../dist/host-authority.js';
 import * as memoryPlugin from '../dist/index.js';
 import { autoAdjudicateNewRecord } from '../dist/conflict-service.js';
 import { hostIssuedCaller } from '../dist/caller.js';
@@ -180,3 +181,16 @@ export async function admitProvisional(service, input, caller, options = {}) {
   try { autoAdjudicateNewRecord(service, promotion.record, caller); } catch { /* mirrors service admission reconciliation */ }
   return { ...admitted, record: promotion.record, candidate: admitted.candidate };
 }
+const ownerViews = new WeakMap();
+/** Cordis access view carrying a host-authenticated owner invocation for legacy owner-console governance tests. */
+export function ownerViewFor(service) {
+  const cached = ownerViews.get(service); if (cached !== undefined) return cached;
+  const raw = (() => { try { return service[Symbol.for('cordis.original')] ?? service; } catch { return service; } })();
+  const hostCtx = raw.ctx;
+  const ctx = hostCtx !== undefined && typeof hostCtx.extend === 'function' ? hostCtx : new Context();
+  if (ctx !== hostCtx) attachMemoryServiceHostRuntime(raw, ctx);
+  const view = getTraceable(ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } } } }), raw);
+  ownerViews.set(service, view); ownerViews.set(raw, view);
+  return view;
+}
+

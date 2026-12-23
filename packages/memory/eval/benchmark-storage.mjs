@@ -6,6 +6,7 @@
  * never pass/fail thresholds; correctness booleans gate the exit code.
  */
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { hostIssuedCaller } from '../dist/caller.js';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -118,7 +119,7 @@ export async function runStorageBenchmark(overrides = {}) {
     correctness: {},
   };
   try {
-    const caller = { userId: 'owner', sessionId: 'storage-bench' };
+    const caller = hostIssuedCaller({ userId: 'owner', sessionId: 'storage-bench' });
     const source = await mount(sourceHome);
     const service = source.service;
     const ids = [];

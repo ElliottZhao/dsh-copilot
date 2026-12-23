@@ -1,3 +1,4 @@
+import { hostCaller } from '../test-support/harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { runGrowthGateEval, evaluateGrowthGate, loadGrowthGateFixture } from '..
 import { buildCapabilityAcceptanceMatrix, loadCapabilityAcceptanceManifest } from '../eval/lib/capability-acceptance.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);

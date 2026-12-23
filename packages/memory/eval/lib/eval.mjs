@@ -12,8 +12,10 @@ import { runCodingTask } from '../scenarios/coding-task.mjs';
 
 export const OFFLINE_FIXTURE_PATH = fileURLToPath(new URL('../fixtures/offline-eval.json', import.meta.url));
 
+import { brandFixtureCallers } from './fixture-branding.mjs';
+
 export function loadFixture(path = OFFLINE_FIXTURE_PATH) {
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return brandFixtureCallers(JSON.parse(readFileSync(path, 'utf8')));
 }
 
 export const SCENARIOS = [

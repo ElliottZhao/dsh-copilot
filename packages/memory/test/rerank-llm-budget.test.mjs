@@ -10,8 +10,7 @@ import {
   SiliconFlowRerankProvider,
 } from '../dist/index.js';
 import {
-  cleanupHome, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const KEY = 'sk-fixture-abcdef1234567890';
 
@@ -365,7 +364,7 @@ test('deep memory_search reranks via /v1/rerank only on the explicit deep path; 
   });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's-deep', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-deep', projectId: 'git-p1' });
     const alpha = await service.rememberCandidate({ kind: 'fact', content: 'rerankmark alpha fact', scope: 'user' }, caller);
     const beta = await service.rememberCandidate({ kind: 'fact', content: 'rerankmark beta fact', scope: 'user' }, caller);
     const gamma = await service.rememberCandidate({ kind: 'fact', content: 'rerankmark gamma fact', scope: 'user' }, caller);
@@ -463,7 +462,7 @@ test('rerank 429/5xx/timeout/invalid/auth failures and missing credentials fall 
   });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's-fallback', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-fallback', projectId: 'git-p1' });
     const records = [];
     for (const word of ['alpha', 'beta', 'gamma']) {
       const record = await service.rememberCandidate({ kind: 'fact', content: `fallbackmark ${word} fact`, scope: 'user' }, caller);
@@ -551,7 +550,7 @@ test('deep-search budget bounds a hanging rerank and automatic recall budget abo
       const service = mounted.service;
       assert.equal(service.config.deepSearchBudgetMs, 120);
       assert.equal(service.getStatus().externalRerank.deepSearchBudgetMs, 120);
-      const caller = { userId: 'owner', sessionId: 's-budget', projectId: 'git-p1' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-budget', projectId: 'git-p1' });
       const first = await service.rememberCandidate({ kind: 'fact', content: 'budgetmark alpha fact', scope: 'user' }, caller);
       const second = await service.rememberCandidate({ kind: 'fact', content: 'budgetmark beta fact', scope: 'user' }, caller);
       assert.equal(first.accepted && second.accepted, true);
@@ -603,7 +602,7 @@ test('deep-search budget bounds a hanging rerank and automatic recall budget abo
       assert.equal(service.config.recallBudgetMs, 80);
       assert.equal(resolveMemoryConfig({}).recallBudgetMs, 800);
       assert.equal(resolveMemoryConfig({}).deepSearchBudgetMs, 3000);
-      const caller = { userId: 'owner', sessionId: 's-recall', projectId: 'git-p1' };
+      const caller = hostCaller({ userId: 'owner', sessionId: 's-recall', projectId: 'git-p1' });
       const written = await service.rememberCandidate({ kind: 'fact', content: 'recallhangmark durable fact', scope: 'user' }, caller);
       assert.equal(written.accepted, true);
       const confirmed = await service.confirm(written.record.id, 'confirmed for recall', caller, 'user');
@@ -678,10 +677,10 @@ test('externalInference off per scope blocks rerank and embedding while allowed 
   });
   try {
     const service = mounted.service;
-    const offCaller = { userId: 'owner', sessionId: 's-off', projectId: 'git-p1', cwd: projectDir };
+    const offCaller = hostCaller({ userId: 'owner', sessionId: 's-off', projectId: 'git-p1', cwd: projectDir });
     const sessionRecord = await service.rememberCandidate({ kind: 'fact', content: 'offscopemark session local fact', scope: 'session' }, offCaller);
     assert.equal(sessionRecord.accepted, true);
-    const taskCaller = { userId: 'owner', sessionId: 's-off', projectId: 'git-p1', taskId: 'task-1', cwd: projectDir };
+    const taskCaller = hostCaller({ userId: 'owner', sessionId: 's-off', projectId: 'git-p1', taskId: 'task-1', cwd: projectDir });
     const taskRecord = await service.rememberCandidate({ kind: 'fact', content: 'offscopemark task local fact', scope: 'task' }, taskCaller);
     assert.equal(taskRecord.accepted, true);
     assert.equal(fetchSpy.calls.length, 0, 'writes in off scopes never send embeddings');
@@ -914,7 +913,7 @@ test('per-scope external inference off suppresses lifecycle ctx.llm requests whi
     for (const event of offEvents) mounted.ctx.emit('session/event', offSession, event);
     await service.whenIdle();
     assert.equal(llmCalls.length, 0, 'session with externalInference off must not call ctx.llm');
-    const offRecords = await service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: 's-off' });
+    const offRecords = await service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: 's-off' }));
     assert.equal(offRecords.some((record) => /OFF_SCOPE_LLM_BLOCKED_MARKER/u.test(record.content)), true);
     assert.equal(service.getStatus().externalInference.operations.llm.skipped >= 1, true);
     assert.equal(service.getStatus().externalInference.operations.llm.requests, 0);
@@ -935,7 +934,7 @@ test('per-scope external inference off suppresses lifecycle ctx.llm requests whi
     assert.equal(llmCalls[0].model, 'host-m');
     assert.equal(llmCalls[0].purpose, 'copilot-memory');
     assert.equal(llmCalls[0].maxTokens, 800);
-    const onRecords = await service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: 's-on' });
+    const onRecords = await service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: 's-on' }));
     assert.equal(onRecords.some((record) => /LLM_SCOPE_ALLOWED_MARKER/u.test(record.content)), true);
     const llmStats = service.getStatus().externalInference.operations.llm;
     assert.equal(llmStats.requests, 1);
@@ -971,7 +970,7 @@ test('per-scope external inference off suppresses lifecycle ctx.llm requests whi
       assert.equal(mountedOff.service.getStatus().externalInference.operations.embedding.requests, 0);
       assert.equal(mountedOff.service.getStatus().externalInference.operations.rerank.requests, 0);
       assert.equal(mountedOff.service.getStatus().externalInference.operations.llm.requests, 0, 'the global off mount sent no external LLM request');
-      const records = await mountedOff.service.listForReview({ scope: 'session', limit: 20 }, { userId: 'owner', sessionId: 's-global-off' });
+      const records = await mountedOff.service.listForReview({ scope: 'session', limit: 20 }, hostCaller({ userId: 'owner', sessionId: 's-global-off' }));
       assert.equal(records.some((record) => /GLOBAL_OFF_LOCAL_CAPTURE_MARKER/u.test(record.content)), true);
     } finally {
       await mountedOff.dispose();
@@ -1003,7 +1002,7 @@ test('rerank switch, endpoint and deep-search budget are volatile hot config wit
   });
   try {
     const service = mounted.service;
-    const caller = { userId: 'owner', sessionId: 's-hot', projectId: 'git-p1' };
+    const caller = hostCaller({ userId: 'owner', sessionId: 's-hot', projectId: 'git-p1' });
     await service.rememberCandidate({ kind: 'fact', content: 'hotrerankmark alpha fact', scope: 'user' }, caller);
     await service.rememberCandidate({ kind: 'fact', content: 'hotrerankmark beta fact', scope: 'user' }, caller);
     const deep = () => service.search({ query: 'hotrerankmark', scope: 'user', limit: 2, deep: true }, caller);

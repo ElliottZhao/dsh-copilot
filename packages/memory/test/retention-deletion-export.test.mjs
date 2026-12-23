@@ -1,3 +1,4 @@
+import { hostCaller, ownerViewFor } from '../test-support/harness.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { rawLedgerDatabase } from '../test-support/db-faults.mjs';
 
 const DAY = 86_400_000;
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'git-demo', taskId: 's1:turn:1', cwd: '/tmp/demo' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -192,7 +193,7 @@ test('hard delete cascades through evidence, commitments, revisions, FTS5, vec0,
     const statusBefore = service.getStatus();
     const revisionsBefore = (await service.get(targetId, caller, { scope: 'user', includeHistory: true })).revisions.length;
 
-    const deletion = await service.forgetForOwnerConsole(targetId, 'forget via owner console');
+    const deletion = await ownerViewFor(service).forgetForOwnerConsole(targetId, 'forget via owner console');
     assert.equal(deletion.ok, true);
     assert.equal(deletion.deleted, true);
     assert.equal(deletion.counts.commitments, 1);
@@ -247,7 +248,7 @@ test('hard delete cascades through evidence, commitments, revisions, FTS5, vec0,
     assert.equal(auditText.includes('ev_'), false);
     assert.equal((await service.getDeletionAudit(targetId)).commitmentId, targetId);
 
-    const again = await service.forgetForOwnerConsole(targetId);
+    const again = await ownerViewFor(service).forgetForOwnerConsole(targetId);
     assert.equal(again.ok, true);
     assert.equal(again.deleted, false);
     assert.equal(again.alreadyDeleted, true);
@@ -266,7 +267,7 @@ test('hard delete is scoped, rolls back atomically on failure, and can be retrie
   await withClockedService({}, T0, async ({ service, ledger }) => {
     const target = await service.rememberCandidate({ kind: 'fact', content: 'atomic delete marker wallabygamma', scope: 'user' }, caller);
     const targetId = target.record.id;
-    const outsider = { userId: 'someone-else', sessionId: 'other-session' };
+    const outsider = hostCaller({ userId: 'someone-else', sessionId: 'other-session' });
     const denied = await service.forget(targetId, 'not mine', outsider, 'user');
     assert.equal(denied.ok, false);
     assert.equal(denied.deleted, false);
@@ -274,7 +275,7 @@ test('hard delete is scoped, rolls back atomically on failure, and can be retrie
 
     const copy = await service.createExport();
     rawLedgerDatabase(ledger).exec("CREATE TRIGGER t11_fail_delete_audit BEFORE INSERT ON deletion_audit BEGIN SELECT RAISE(ABORT, 'forced delete failure'); END");
-    await assert.rejects(async () => service.forgetForOwnerConsole(targetId));
+    await assert.rejects(async () => ownerViewFor(service).forgetForOwnerConsole(targetId));
     assert.ok(await service.get(targetId, caller, { scope: 'user', includeHistory: true }), 'commitment must survive a failed cascade');
     assert.ok((await service.getEvidence(target.record.evidence.id, caller, { scope: 'user' })).excerpt.includes('wallabygamma'), 'evidence excerpt must survive a failed cascade');
     assert.equal((await service.get(targetId, caller, { scope: 'user', includeHistory: true })).revisions.length, 1);

@@ -7,10 +7,10 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { getLedgerDatabase } from '../dist/ledger-database.js';
-import { CallerScopeRuntime, hostIssuedCaller } from '../dist/caller.js';
+import { CallerScopeRuntime, createHostCallerAuthority, hostIssuedCaller } from '../dist/caller.js';
 import { attachMemoryServiceHostRuntime } from '../dist/host-authority.js';
 import { getTraceable } from '@deepseek-ai/cordis';
-import { cleanupHome, hostCaller, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, hostCaller, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, ownerViewFor, withEnv } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
 const DAY = 86_400_000;
@@ -123,8 +123,38 @@ test('final blocker D: raw caller-shaped objects cannot get trusted admission, p
     const spreadCopy = { ...caller };
     const spreadPin = await service.admitMemoryRecord(recordInput(ev, { claim: 'Spread copy tries to pin.', pinned: true }), spreadCopy);
     assert.equal(spreadPin.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
-    // Real host-issued caller (runtime derivation) can pin an explicit user preference.
-    const runtime = new CallerScopeRuntime();
+    // A publicly constructible CallerScopeRuntime has NO host authority: its callers are not trusted.
+    const publicRuntime = new CallerScopeRuntime();
+    const publicCaller = publicRuntime.callerFromSession({ id: 's1', header: { cwd: '/tmp/demo' } }, 1);
+    assert.equal(publicCaller.taskId, 's1:turn:1');
+    const publicEv = await evidenceFor(service, 'src-final-d-public', publicCaller);
+    const publicPin = await service.admitMemoryRecord(recordInput(publicEv, { claim: 'Public runtime cannot pin without host authority.', pinned: true, scope: { type: 'task', id: publicCaller.taskId } }), publicCaller);
+    assert.equal(publicPin.ok, false, JSON.stringify(publicPin));
+    assert.equal(publicPin.code, 'MEMORY_PIN_REQUIRES_AUTHORITY');
+    const publicLegacy = await service.rememberCandidate({ kind: 'fact', content: 'PUBLICRUNTIMETOKEN legacy confirm attempt.', scope: 'task' }, publicCaller);
+    assert.equal(publicLegacy.accepted, true);
+    const publicConfirm = await service.confirm(publicLegacy.record.id, 'public runtime tries to confirm', publicCaller, 'task');
+    assert.equal(publicConfirm.ok, false, JSON.stringify(publicConfirm));
+    assert.equal(publicConfirm.code, 'MEMORY_CONTEXT_UNAVAILABLE');
+    const publicAfter = await service.getMemoryRecord(publicLegacy.record.logicalId, publicCaller);
+    assert.equal(publicAfter.evidenceTier, 'candidate', 'untrusted public runtime confirmation must not promote');
+    assert.equal(publicAfter.recallEligible, false);
+    // Raw shape cannot confirm a legacy candidate through governance either.
+    const rawLegacy = await service.rememberCandidate({ kind: 'fact', content: 'RAWGOVERNANCETOKEN legacy confirm attempt.', scope: 'task' }, caller);
+    assert.equal(rawLegacy.accepted, true);
+    const rawConfirm = await service.confirm(rawLegacy.record.id, 'raw owner shape tries to confirm', rawOwnerShape, 'task');
+    assert.equal(rawConfirm.ok, false, JSON.stringify(rawConfirm));
+    assert.equal(rawConfirm.code, 'MEMORY_CONTEXT_UNAVAILABLE');
+    const rawAfter = await service.getMemoryRecord(rawLegacy.record.logicalId, caller);
+    assert.equal(rawAfter.evidenceTier, 'candidate');
+    assert.equal(rawAfter.recallEligible, false);
+    // The owner-console governance entry requires owner invocation, while the owner view can confirm.
+    await assert.rejects(async () => service.confirmForOwnerConsole(rawLegacy.record.id, 'raw owner-console attempt'), (error) => error.code === 'MEMORY_CONTEXT_UNAVAILABLE');
+    const ownerConfirmed = await ownerViewFor(service).confirmForOwnerConsole(rawLegacy.record.id, 'owner console confirms');
+    assert.equal(ownerConfirmed.ok, true, JSON.stringify(ownerConfirmed));
+    assert.equal(ownerConfirmed.record.status, 'active');
+    // Real host-issued caller (host-capability runtime adapter) can pin an explicit user preference.
+    const runtime = new CallerScopeRuntime(undefined, createHostCallerAuthority());
     const runtimeCaller = runtime.callerFromSession({ id: 's1', header: { cwd: '/tmp/demo' } }, 1);
     assert.equal(runtimeCaller.taskId, 's1:turn:1');
     const runtimeEvidence = await evidenceFor(service, 'src-final-d-runtime', runtimeCaller);
@@ -142,6 +172,8 @@ test('final blocker D: raw caller-shaped objects cannot get trusted admission, p
     // The brand is not part of the public package index export.
     const index = await import('../dist/index.js');
     assert.equal(index.hostIssuedCaller, undefined);
+    assert.equal(index.CallerScopeRuntime, undefined, 'public index must not expose the caller-minting class');
+    assert.equal(index.createHostCallerAuthority, undefined);
     assert.equal(typeof hostIssuedCaller, 'function');
   });
 });
@@ -231,5 +263,32 @@ test('final blocker B: expired evidence retires the legacy row without bridging;
     assert.equal(promoted.recallEligible, true);
     assert.ok(evKinds().includes('legacy_activation'));
     assert.equal(evKinds().includes('verification_pass'), false, 'legacy activation is never recorded as independent verification');
+  });
+});
+
+test('final round2: policy invalidation/demotion is reflected on the legacy-view search card (status, actionable, flags, recallEligible)', async () => {
+  await withService(async ({ service, ledger }) => {
+    const legacy = await service.rememberCandidate({ kind: 'fact', content: 'POLICYDEMOTIONTOKEN claim governed by policy.', scope: 'task' }, caller);
+    assert.equal(legacy.accepted, true);
+    const confirmed = await service.confirm(legacy.record.id, 'confirm bridged', caller, 'task');
+    assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+    const logicalId = legacy.record.logicalId;
+    const before = await service.getMemoryRecord(logicalId, caller);
+    assert.equal(before.evidenceTier, 'provisional');
+    assert.equal(before.recallEligible, true);
+    const negative = service.recordVerificationEvidence({ memoryVersionId: before.versionId, kind: 'counterexample', independenceKey: 'final-neg-1', hardVerified: true });
+    assert.equal(negative.record.recallEligible, false, JSON.stringify({ validity: negative.record.validity, governance: negative.record.governance }));
+    const search = await service.search({ query: 'POLICYDEMOTIONTOKEN', scope: 'task' }, caller);
+    const card = search.items.find((item) => item.id === legacy.record.id);
+    assert.ok(card, 'legacy card still resolves for audit/history searches');
+    assert.equal(card.status, 'retracted', 'invalidated policy version must not present the legacy view as active');
+    assert.equal(card.actionable, false);
+    assert.equal(card.recallEligible, false);
+    assert.equal(card.flags.historical, true);
+    assert.equal(card.validity, 'invalidated');
+    const db = getLedgerDatabase(ledger);
+    assert.equal(db.prepare('SELECT status FROM commitments WHERE id = ?').get(legacy.record.id).status, 'active', 'the raw legacy row was not rewritten; the governed view is correctly mapped');
+    // Auto recall filters on actionable/recallEligible: the invalidated legacy view is not eligible.
+    assert.equal(card.actionable && card.recallEligible, false);
   });
 });

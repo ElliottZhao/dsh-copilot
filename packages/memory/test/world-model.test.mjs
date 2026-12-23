@@ -7,11 +7,11 @@ import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
 import { renderRecallCard, renderRecallCardDetailed } from '../dist/recall.js';
-import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
+import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
-const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
-const otherCaller = { userId: 'other', sessionId: 's2', projectId: 'proj-2', taskId: 'task-2', cwd: '/tmp/other' };
+const caller = hostCaller({ userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' });
+const otherCaller = hostCaller({ userId: 'other', sessionId: 's2', projectId: 'proj-2', taskId: 'task-2', cwd: '/tmp/other' });
 
 function manualClock(startIso) {
   let current = Date.parse(startIso);
@@ -664,10 +664,10 @@ test('pre-step recall injects the state card and calibrated open predictions ins
     });
     try {
       const service = mounted.service;
-      const worldCaller = { userId: 'owner', sessionId: 's-world', projectId: 'proj-1', taskId: 'task-w1', cwd: home };
-      const memory = await service.rememberCandidate({ kind: 'constraint', content: 'RECALL_WORLD_MARKER always run the widget deploy check', scope: 'user' }, { userId: 'owner' });
+      const worldCaller = hostCaller({ userId: 'owner', sessionId: 's-world', projectId: 'proj-1', taskId: 'task-w1', cwd: home });
+      const memory = await service.rememberCandidate({ kind: 'constraint', content: 'RECALL_WORLD_MARKER always run the widget deploy check', scope: 'user' }, hostCaller({ userId: 'owner' }));
       assert.equal(memory.accepted, true);
-      const confirmed = await service.confirm(memory.record.id, 'confirmed for world recall test', { userId: 'owner' }, 'user');
+      const confirmed = await service.confirm(memory.record.id, 'confirmed for world recall test', hostCaller({ userId: 'owner' }), 'user');
       assert.equal(confirmed.ok, true);
       service.createPage({ name: 'Widget state', content: 'Widget deploy state is green and checked', scope: 'user' }, worldCaller);
       for (const [taskId, p, y] of [['task-a', 0.9, true], ['task-a', 0.9, true], ['task-b', 0.1, false], ['task-b', 0.1, false]]) {

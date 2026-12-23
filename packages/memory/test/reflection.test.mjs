@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 async function mountReflection({ config = {}, extraServices = {} } = {}) {
   const home = makeTempHome();
@@ -17,11 +16,11 @@ async function mountReflection({ config = {}, extraServices = {} } = {}) {
 }
 
 async function seedActive(service, content, kind = 'fact') {
-  const candidate = await service.rememberCandidate({ kind, content, scope: 'user' }, { userId: 'owner' });
+  const candidate = await service.rememberCandidate({ kind, content, scope: 'user' }, hostCaller({ userId: 'owner' }));
   assert.equal(candidate.accepted, true);
-  const confirmed = await service.confirm(candidate.record.id, 'confirmed for reflection test', { userId: 'owner' }, 'user');
+  const confirmed = await service.confirm(candidate.record.id, 'confirmed for reflection test', hostCaller({ userId: 'owner' }), 'user');
   assert.equal(confirmed.ok, true);
-  const refreshed = await service.get(candidate.record.id, { userId: 'owner' }, { scope: 'user' });
+  const refreshed = await service.get(candidate.record.id, hostCaller({ userId: 'owner' }), { scope: 'user' });
   return refreshed ?? candidate.record;
 }
 
@@ -122,7 +121,7 @@ test('explicit memory_reflect uses host LLM when available, validates citations,
   });
   try {
     active = await seedActive(h.service, 'REFLECT_LLM_MARKER migration uses single v10 schema');
-    const result = await h.service.reflect({ query: 'REFLECT_LLM_MARKER migration', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-llm-session' });
+    const result = await h.service.reflect({ query: 'REFLECT_LLM_MARKER migration', budget: 'low' }, hostCaller({ userId: 'owner', sessionId: 'reflect-llm-session' }));
     assert.equal(result.mode, 'explicit');
     assert.equal(result.citations.length, 1);
     assert.equal(result.citations[0].memoryId, active.logicalId);
@@ -142,7 +141,7 @@ test('explicit memory_reflect uses host LLM when available, validates citations,
     assert.equal(costs[0].totalTokens, 18);
     assert.equal(costs[0].traceId, result.episodeId);
     assert.equal(JSON.stringify(costs).includes('REFLECT_LLM_MARKER'), false);
-    const replay = await h.service.reflect({ query: 'REFLECT_LLM_MARKER migration', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-llm-session' });
+    const replay = await h.service.reflect({ query: 'REFLECT_LLM_MARKER migration', budget: 'low' }, hostCaller({ userId: 'owner', sessionId: 'reflect-llm-session' }));
     assert.equal(replay.episodeId, result.episodeId);
     assert.equal(llm.calls.length, 1, 'cached episode does not call the model again');
   } finally {
@@ -493,7 +492,7 @@ test('requestReflection supports every trigger kind idempotently and startup rec
 test('explicit memory_reflect degrades to empty recall fallback and to deterministic recall on model failure, recording unknown-token skipped/failure costs', async () => {
   const empty = await mountReflection({ config: { externalInference: false } });
   try {
-    const result = await empty.service.reflect({ query: 'NO_SUCH_REFLECT_MEMORY_ZZZ', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-empty' });
+    const result = await empty.service.reflect({ query: 'NO_SUCH_REFLECT_MEMORY_ZZZ', budget: 'low' }, hostCaller({ userId: 'owner', sessionId: 'reflect-empty' }));
     assert.equal(result.citations.length, 0);
     assert.equal(result.synthesis, '');
     assert.equal(result.derived, true);
@@ -520,7 +519,7 @@ test('explicit memory_reflect degrades to empty recall fallback and to determini
   });
   try {
     const active = await seedActive(failed.service, 'REFLECT_EXPLICIT_FAIL_MARKER keep the command');
-    const result = await failed.service.reflect({ query: 'REFLECT_EXPLICIT_FAIL_MARKER', budget: 'low' }, { userId: 'owner', sessionId: 'reflect-explicit-fail' });
+    const result = await failed.service.reflect({ query: 'REFLECT_EXPLICIT_FAIL_MARKER', budget: 'low' }, hostCaller({ userId: 'owner', sessionId: 'reflect-explicit-fail' }));
     assert.equal(result.citations.length, 1);
     assert.equal(result.citations[0].memoryId, active.logicalId);
     assert.match(result.synthesis, /REFLECT_EXPLICIT_FAIL_MARKER/);

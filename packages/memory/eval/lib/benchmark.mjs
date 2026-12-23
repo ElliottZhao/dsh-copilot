@@ -1,5 +1,6 @@
 /** Multi-round offline latency benchmark and configurable budget calibration for memory recall/deep search. */
 import { performance } from 'node:perf_hooks';
+import { hostIssuedCaller } from '../../dist/caller.js';
 import {
   createDeterministicIds, createFixedEmbeddingProvider, createFixedRerankProvider,
   createHangingEmbeddingProvider, createManualClock, mountEvalMemory, withOfflineNetworkGuard,
@@ -100,7 +101,7 @@ async function measurePreStep(ctx, { sessionId, turn, text }) {
 }
 
 async function seedActiveDataset(service, size) {
-  const caller = { userId: 'owner', sessionId: 'bench-seed' };
+  const caller = hostIssuedCaller({ userId: 'owner', sessionId: 'bench-seed' });
   for (let index = 0; index < size; index += 1) {
     const record = await service.rememberCandidate({
       kind: index % 4 === 0 ? 'preference' : index % 4 === 1 ? 'constraint' : 'fact',
@@ -174,7 +175,7 @@ async function runBudgetEnforcement({ enforcementRecallBudgetMs, enforcementDeep
   });
   try {
     const service = recallMounted.service;
-    const caller = { userId: 'owner', sessionId: 'bench-enforce-seed' };
+    const caller = hostIssuedCaller({ userId: 'owner', sessionId: 'bench-enforce-seed' });
     for (let index = 0; index < 3; index += 1) {
       const record = await service.rememberCandidate({ kind: 'fact', content: makeDatasetContent(index), scope: 'user' }, caller);
       await service.confirm(record.record.id, 'benchmark budget fixture', caller, 'user');
@@ -207,7 +208,7 @@ async function runBudgetEnforcement({ enforcementRecallBudgetMs, enforcementDeep
   });
   try {
     const service = deepMounted.service;
-    const caller = { userId: 'owner', sessionId: 'bench-enforce-seed' };
+    const caller = hostIssuedCaller({ userId: 'owner', sessionId: 'bench-enforce-seed' });
     for (let index = 0; index < 4; index += 1) {
       const record = await service.rememberCandidate({ kind: 'fact', content: makeDatasetContent(index), scope: 'user' }, caller);
       await service.confirm(record.record.id, 'benchmark budget fixture', caller, 'user');
@@ -219,7 +220,7 @@ async function runBudgetEnforcement({ enforcementRecallBudgetMs, enforcementDeep
     await service.setRerankProvider(createFixedRerankProvider({ model: 'bench-hanging-rerank-v1', mode: 'hang' }));
     const started = performance.now();
     const searchResult = await service.search({ query: QUERY_TEMPLATES[0], scope: 'user', deep: true, limit: 3 },
-      { userId: 'owner', sessionId: 'bench-enforce-deep', projectId: 'git-bench' });
+      hostIssuedCaller({ userId: 'owner', sessionId: 'bench-enforce-deep', projectId: 'git-bench' }));
     const elapsed = performance.now() - started;
     result.deepElapsedMs = round3(elapsed);
     result.deepReranked = searchResult.reranked === true;
@@ -275,7 +276,7 @@ export async function runBenchmark(input = {}) {
         budgetMs: recallBudgetMs, rerank,
       });
       const deep = await runDeepWorkload({
-        service, caller: { userId: 'owner', sessionId: 'bench-deep' },
+        service, caller: hostIssuedCaller({ userId: 'owner', sessionId: 'bench-deep' }),
         rounds, warmupRounds, queriesPerRound, budgetMs: deepSearchBudgetMs, rerank,
       });
       return {

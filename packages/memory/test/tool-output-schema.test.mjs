@@ -4,8 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import {
-  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv,
-} from '../test-support/harness.mjs';
+  cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, memoryPlugin, mountMemory, withEnv, hostCaller } from '../test-support/harness.mjs';
 
 // DSH 0.3.0-rc.4 validates a successful tool body with the same exported
 // validateJsonSchemaValue(tool.output.schema, detached, 'value') call used by
@@ -41,7 +40,7 @@ test('memory_get returns a card that conforms to its strict declared output sche
       const scored = await mounted.service.proposeCommitment({
         kind: 'fact', content: 'schema check numeric confidence fields', scope: 'user',
         confidence: 0.8, entrenchment: 0.6, salience: 0.4,
-      }, { userId: 'owner' });
+      }, hostCaller({ userId: 'owner' }));
       const scoredDetail = await get.execute({ id: scored.record.id }, exec);
       assert.equal(typeof scoredDetail.card.confidence, 'number');
       assert.equal(typeof scoredDetail.card.entrenchment, 'number');
@@ -131,9 +130,9 @@ test('memory_remember outputs conform to the declared schema for stored, rejecte
       assert.equal(rejected.accepted, false);
       assert.equal(rejected.code, 'MEMORY_INVALID_INPUT');
       assertToolOutputConforms(remember, rejected);
-      const rule = await service.rememberCandidate({ kind: 'constraint', content: '测试命令：pnpm test', scope: 'user' }, { userId: 'owner' });
+      const rule = await service.rememberCandidate({ kind: 'constraint', content: '测试命令：pnpm test', scope: 'user' }, hostCaller({ userId: 'owner' }));
       assert.equal(rule.accepted, true);
-      assert.equal((await service.confirm(rule.record.id, 'confirmed for conflict schema check', { userId: 'owner' }, 'user')).ok, true);
+      assert.equal((await service.confirm(rule.record.id, 'confirmed for conflict schema check', hostCaller({ userId: 'owner' }), 'user')).ok, true);
       const conflicting = await remember.execute({ kind: 'constraint', content: '测试命令：npm test', scope: 'project' }, exec);
       assert.equal(conflicting.accepted, true);
       assert.equal(conflicting.code, 'MEMORY_SCOPE_CONFLICT');
@@ -172,7 +171,7 @@ test('memory_search outputs conform to the declared schema for empty, candidate 
       const candidate = await search.execute({ query: '中文', deep: false }, exec);
       assert.equal(candidate.cards.length, 1);
       assertToolOutputConforms(search, candidate);
-      assert.equal((await mounted.service.confirm(remembered.id, 'confirmed for recall', { userId: 'owner' }, 'user')).ok, true);
+      assert.equal((await mounted.service.confirm(remembered.id, 'confirmed for recall', hostCaller({ userId: 'owner' }), 'user')).ok, true);
       const active = await search.execute({ query: '中文', deep: false }, exec);
       assert.equal(active.cards[0].status, 'active');
       assertToolOutputConforms(search, active);
