@@ -10,6 +10,7 @@ import { containsSecretLikeText } from './secrets.ts';
 import { nowIso, safeBoundedStringList } from './service-utils.ts';
 import { requireCaller, visibleScopeKeys, scopeKeyOf } from './scope.ts';
 import { recordVerificationEvidence } from './promotion-policy-service.ts';
+import { recordRecallReceipt } from './recall-credit-service.ts';
 import { getRecordHeader, getRecordVersionRow, recordRowToContextRecord, type MemoryRecordVersionRow } from './memory-record-store.ts';
 import type { ContextMemoryRecord } from './record-contracts.ts';
 import type { TaskOutcomeClass } from './evaluation-contracts.ts';
@@ -598,7 +599,26 @@ export function recordMemorySkillReuse(host: MemoryServiceHost, rawInput: Memory
   const rule = readRuleRecord(host, trust.rule_logical_id);
   if (refreshedRow === undefined) throw new MemoryError('MEMORY_LEDGER_UNAVAILABLE', 'memory skill could not be read back');
   void now;
-  return { skill: memorySkillRecord(ledger, refreshedRow), ...(rule === undefined ? {} : { rule }), evidence: result.evidence, decision: result.decision };
+  // Skill surface receipt: an actually rendered/invoked model-invocable skill writes recall_events
+  // with the linked rule logicalId + real versionId so exposure can later be attributed and credited.
+  let recallEventId: string | undefined;
+  if (rule !== undefined && refreshedRow.disable_model_invocation !== 1) {
+    try {
+      const text = String(rule.claim ?? '');
+      const receipt = recordRecallReceipt(host, {
+        surface: 'skill',
+        taskId: typeof rawInput.taskId === 'string' && rawInput.taskId.trim().length > 0 ? rawInput.taskId.trim() : null,
+        sessionId: null, turn: null, query: 'skill:' + found.row.id,
+        injected: [{
+          logicalId: rule.logicalId, versionId: rule.versionId, recordKind: 'rule', rank: 1, score: null,
+          tokens: Math.ceil(text.length / 4), region: 'skill', renderedChars: text.length,
+        }],
+        renderedChars: text.length, budgetChars: null, scope: rule.scope,
+      });
+      recallEventId = receipt.recallEventId;
+    } catch { /* receipts are instrumentation and must not fail skill reuse evidence */ }
+  }
+  return { skill: memorySkillRecord(ledger, refreshedRow), ...(rule === undefined ? {} : { rule }), evidence: result.evidence, decision: result.decision, ...(recallEventId === undefined ? {} : { recallEventId }) };
 }
 
 function downgradeSkill(host: MemoryServiceHost, row: SkillRow, trust: SkillTrustRow, lifecycle: 'suspended' | 'revoked', reason: string, now: string): boolean {

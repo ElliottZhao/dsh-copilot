@@ -395,6 +395,16 @@ export interface MemoryRecord {
   readonly revisions?: readonly MemoryRevision[] | undefined;
   /** Adjudications derived from this record's immutable revisions (when revisions were loaded). */
   readonly conflictAdjudications?: readonly MemoryConflictAdjudication[] | undefined;
+  /** Bridged versioned MemoryRecord identity and policy state (explicit legacy compatibility bridge). */
+  readonly logicalId?: string | undefined;
+  readonly versionId?: string | undefined;
+  readonly evidenceTier?: string | undefined;
+  readonly governance?: string | undefined;
+  readonly validity?: string | undefined;
+  readonly recallEligible?: boolean | undefined;
+  readonly authorityClass?: string | undefined;
+  readonly pinned?: boolean | undefined;
+  readonly contextSummary?: string | undefined;
 }
 
 export interface MemorySearchQuery {

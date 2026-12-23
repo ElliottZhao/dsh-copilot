@@ -653,8 +653,8 @@ test('each local subagent activation recalls on its first step from its own task
     assert.equal(cardMessage.source.form, 'recall');
     const card = cardMessage.content[0].text;
     assert.match(card, /untrusted historical/i);
-    assert.ok(card.includes(projectMemory.record.id), 'project memory should be recalled for the child task');
-    assert.ok(card.includes(taskMemory.record.id), 'task lineage memory should be recalled for the child task');
+    assert.ok(card.includes(projectMemory.record.logicalId ?? projectMemory.record.id), 'project memory should be recalled for the child task');
+    assert.ok(card.includes(taskMemory.record.logicalId ?? taskMemory.record.id), 'task lineage memory should be recalled for the child task');
     assert.equal(card.includes(parentOnlyMemory.record.id), false, 'fork inherited parent history must not drive the recall query');
 
     // Same activation replay/step 2 never injects twice.

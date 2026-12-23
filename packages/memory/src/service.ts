@@ -337,7 +337,7 @@ import type {
 import { getLearningFeed as getLearningFeedView, getMemoryDetail as getMemoryDetailView } from './views-control-service.ts';
 import { applyMemoryControl as applyMemoryControlImpl, getMemoryControlState as getMemoryControlStateImpl, listMemoryControlAudit as listMemoryControlAuditImpl, getMemoryQualityOps as getMemoryQualityOpsImpl, getMemoryQualityOpsForOwnerConsole, OWNER_CONSOLE_CALLER, isMemoryControlPaused as isMemoryControlPausedImpl, readMemoryControlConfigOverlay, isLearningAdmissionPaused, recordAdmissionOutcome } from './memory-control-service.ts';
 import type { MemoryControlInput, MemoryControlResult, MemoryControlState, MemoryControlAuditEntry, MemoryQualityOps, MemoryDetail, MemoryLearningFeed, MemoryControlPauseKind } from './views-control-contracts.ts';
-
+import { advanceOutcomeLoop } from './memory-loop-service.ts';
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 export { SKILL_PROVIDER_NAME };
 
@@ -757,7 +757,7 @@ export class MemoryService {
     return runEvalJobs(this, { ...options, kind: 'reflection' });
   }
   /** @internal Evaluation lifecycle bridge: schedule a background reflection for a new outcome. */
-  onTaskOutcomeCreated(outcome: TaskOutcome): void { scheduleOutcomeReflection(this, outcome); }
+  onTaskOutcomeCreated(outcome: TaskOutcome): void { try { advanceOutcomeLoop(this, outcome); } catch { /* fail-open */ } scheduleOutcomeReflection(this, outcome); }
   /** @internal Evaluation eval_jobs bridge: execute one reflection job. */
   async runReflectionJob(job: EvalJob, nowDate: Date): Promise<ReflectionJobOutcome> { return executeReflectionJob(this, job, nowDate); }
   /** @internal Evaluation eval_jobs bridge: mirror terminal/retry job state into the episode. */

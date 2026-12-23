@@ -232,6 +232,15 @@ test('reuse success establishes a provisional skill; negative evidence or failed
       assert.equal(skill.modelInvocable, false);
       const reuse = service.recordMemorySkillReuse({ skillId: drafted.skill.id, succeeded: true, outcomeRef: 'reuse-1', taskId: 'task-2' });
       assert.equal(reuse.decision.decisionCode, 'promoted_to_established');
+      // review #16: the skill surface writes a recall receipt with the linked rule logicalId + true versionId.
+      assert.match(reuse.recallEventId ?? '', /^recall_/);
+      const skillReceipts = service.listRecallReceipts({ surface: 'skill' });
+      assert.equal(skillReceipts.length, 1);
+      assert.equal(skillReceipts[0].surface, 'skill');
+      assert.equal(skillReceipts[0].taskId, 'task-2');
+      assert.equal(skillReceipts[0].injected.length, 1);
+      assert.equal(skillReceipts[0].injected[0].logicalId, rule.logicalId);
+      assert.match(skillReceipts[0].injected[0].versionId, /^mver_/);
       skill = await service.getMemorySkill(drafted.skill.id);
       assert.equal(skill.lifecycle, 'established');
       assert.equal(skill.modelInvocable, true);

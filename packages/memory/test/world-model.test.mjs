@@ -690,7 +690,7 @@ test('pre-step recall injects the state card and calibrated open predictions ins
       assert.equal(decision.messages.length, 2, 'one bounded memory card is injected');
       const text = decision.messages[1].content[0].text;
       assert.ok(text.length <= 2400, `pre-step card length ${text.length}`);
-      assert.ok(text.includes(memory.record.id));
+      assert.ok(text.includes(memory.record.logicalId ?? memory.record.id));
       assert.ok(text.includes('<state_card'));
       assert.ok(text.includes('as-of:'));
       assert.ok(text.includes('<world_predictions'));
@@ -702,7 +702,7 @@ test('pre-step recall injects the state card and calibrated open predictions ins
       const receipt = receipts[0];
       assert.ok(receipt.injected.some((item) => item.logicalId === open.id && item.recordKind === 'prediction'), 'prediction exposure is recorded in the recall receipt');
       assert.ok(receipt.injected.some((item) => item.recordKind === 'state_card'), 'state card exposure is recorded in the recall receipt');
-      assert.ok(receipt.injected.some((item) => item.logicalId === memory.record.id));
+      assert.ok(receipt.injected.some((item) => item.logicalId === (memory.record.logicalId ?? memory.record.id)));
       assert.ok(receipt.renderedChars <= 2400);
       assert.equal(receipt.budgetChars, 2400);
 

@@ -126,8 +126,10 @@ const CARD_SCHEMA = {
     lastOutcome: LAST_OUTCOME_SCHEMA,
     tokenCost: { type: 'integer' },
     actions: { type: 'array', items: { type: 'string' } },
+    authorityClass: { type: 'string' },
+    pinned: { type: 'boolean' },
   },
-  required: ['id', 'logicalId', 'versionId', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'actionable', 'predicate', 'policyVersion', 'retentionStatus', 'flags', 'contextSummary', 'applicability', 'evidenceTier', 'governanceStatus', 'lastOutcome', 'tokenCost', 'actions'],
+  required: ['id', 'logicalId', 'versionId', 'kind', 'status', 'scope', 'excerpt', 'assertedAt', 'recordedAt', 'validFrom', 'validTo', 'sourceRef', 'evidenceId', 'sourceTrust', 'sensitivity', 'userConfirmed', 'actionable', 'predicate', 'policyVersion', 'retentionStatus', 'flags', 'contextSummary', 'applicability', 'evidenceTier', 'governanceStatus', 'lastOutcome', 'tokenCost', 'actions', 'authorityClass', 'pinned'],
 } as const;
 
 const TASK_EXPERIENCE_EVIDENCE_SCHEMA = {
@@ -290,8 +292,8 @@ function flagsOf(record: MemoryRecord): Record<string, boolean> {
 function cardValue(record: MemoryRecord): Record<string, unknown> {
   return {
     id: record.id,
-    logicalId: record.id,
-    versionId: record.id,
+    logicalId: record.logicalId ?? record.id,
+    versionId: record.versionId ?? record.id,
     kind: record.kind,
     status: record.status,
     scope: record.scope.label,
@@ -310,17 +312,40 @@ function cardValue(record: MemoryRecord): Record<string, unknown> {
     policyVersion: record.policyVersion,
     retentionStatus: record.retentionStatus,
     flags: flagsOf(record),
-    contextSummary: record.excerpt,
+    contextSummary: record.contextSummary ?? record.excerpt,
     applicability: {
       conditions: [], exceptions: [], counterexamples: [],
       ...(record.validFrom ? { validFrom: record.validFrom } : {}),
       ...(record.validTo ? { validTo: record.validTo } : {}),
     },
-    evidenceTier: record.status === 'active' && record.userConfirmed ? 'provisional' : 'candidate',
-    governanceStatus: record.flags.disputed ? 'disputed' : record.status === 'retracted' ? 'retired' : record.status === 'archived' || record.status === 'superseded' ? 'superseded' : 'active',
+    evidenceTier: record.evidenceTier ?? (record.status === 'active' && record.userConfirmed ? 'provisional' : 'candidate'),
+    governanceStatus: record.governance ?? (record.flags.disputed ? 'disputed' : record.status === 'retracted' ? 'retired' : record.status === 'archived' || record.status === 'superseded' ? 'superseded' : 'active'),
+    authorityClass: record.authorityClass ?? '',
+    pinned: record.pinned === true,
     lastOutcome: { label: 'unknown', ref: null },
     tokenCost: Math.ceil((record.excerpt ?? '').length / 4),
     actions: ['correct', 'retract', 'forget', 'pause'],
+  };
+}
+
+function contextRecordToLegacyCard(record: import('./record-contracts.ts').ContextMemoryRecord): MemoryRecord {
+  const active = record.governance === 'active' && record.validity === 'current';
+  const status = active ? (record.evidenceTier === 'candidate' ? 'candidate' : 'active') : record.governance === 'retired' ? 'retracted' : record.governance === 'superseded' ? 'superseded' : record.governance === 'rejected' ? 'rejected' : 'disputed';
+  const firstEvidence = record.evidenceRefs[0];
+  return {
+    id: record.logicalId, logicalId: record.logicalId, versionId: record.versionId,
+    kind: record.memoryType === 'preference' ? 'preference' : record.memoryType === 'constraint' ? 'constraint' : record.memoryType === 'decision' ? 'decision' : 'fact',
+    status, content: record.claim, excerpt: record.claim.slice(0, 240),
+    scope: { ...record.scope, label: record.scope.type + ':' + record.scope.id },
+    evidence: firstEvidence === undefined ? undefined : { id: firstEvidence.evidenceId, scope: record.scope, sourceKind: 'memory_record', sourceRef: firstEvidence.locator, sourceTrust: record.authorityClass, recordedAt: record.provenance.createdAt ?? '', occurredAt: '', excerpt: '', contentHash: '', sensitivity: record.sensitivity, retentionStatus: 'active' } as import('./contracts.ts').MemoryEvidenceRef,
+    sourceTrust: record.authorityClass, userConfirmed: record.pinned === true || record.authorityClass === 'user_preference' || record.authorityClass === 'user_directive',
+    validFrom: record.applicability.validFrom, validTo: record.applicability.validTo,
+    assertedAt: record.provenance.createdAt ?? '', recordedAt: record.provenance.createdAt ?? '', updatedAt: record.provenance.createdAt ?? '',
+    policyVersion: record.provenance.policyVersion ?? '', sensitivity: record.sensitivity, retentionStatus: 'active',
+    retentionPolicy: record.retentionPolicy, actionable: record.recallEligible, generatorVersion: record.provenance.generatorVersion ?? '',
+    flags: { candidate: record.evidenceTier === 'candidate', disputed: record.governance === 'disputed', stale: record.validity === 'stale', expired: record.validity === 'expired', notYetValid: false, historical: !active, userConfirmed: record.pinned === true },
+    evidenceTier: record.evidenceTier, governance: record.governance, validity: record.validity,
+    recallEligible: record.recallEligible, authorityClass: record.authorityClass, pinned: record.pinned, contextSummary: record.claim.slice(0, 240),
   };
 }
 
@@ -724,6 +749,8 @@ export function createMemoryTools(
     lastOutcome: LAST_OUTCOME_SCHEMA,
     tokenCost: { type: 'integer' },
     actions: { type: 'array', items: { type: 'string' } },
+    authorityClass: { type: 'string' },
+    pinned: { type: 'boolean' },
               evidence: {
                 type: 'object',
                 additionalProperties: false,
@@ -772,7 +799,7 @@ export function createMemoryTools(
               'userConfirmed', 'recordedAt', 'assertedAt', 'updatedAt', 'validFrom', 'validTo',
               'policyVersion', 'generatorVersion', 'policyId', 'predicate', 'sensitivity', 'retentionStatus',
               'retentionPolicy', 'actionable', 'confidence', 'entrenchment', 'salience', 'flags', 'evidence', 'revisions',
-              'contextSummary', 'applicability', 'evidenceTier', 'governanceStatus', 'lastOutcome', 'tokenCost', 'actions',
+              'contextSummary', 'applicability', 'evidenceTier', 'governanceStatus', 'lastOutcome', 'tokenCost', 'actions', 'authorityClass', 'pinned',
             ],
           },
           taskExperience: TASK_EXPERIENCE_CARD_SCHEMA,
@@ -845,6 +872,13 @@ export function createMemoryTools(
         } catch (error) {
           if (!(error instanceof MemoryError) || error.code !== 'MEMORY_SCOPE_UNAVAILABLE' || !taskExperienceId) throw error;
           scopeUnavailable = true;
+        }
+        if (record === undefined) {
+          // Bridged/versioned MemoryRecord lookup by true logicalId or versionId.
+          try {
+            const contextRecord = await service.getMemoryRecord(id, caller, { ...(raw.scope === undefined ? {} : { scope: scopeFilterFor(raw.scope, caller) }) });
+            if (contextRecord !== undefined) record = contextRecordToLegacyCard(contextRecord);
+          } catch { /* fall through to task experience / missing */ }
         }
         if (record === undefined) {
           const scopeAllowsExperience = raw.scope === undefined || raw.scope === 'task' || raw.scope === 'project';
@@ -924,7 +958,7 @@ export function createMemoryTools(
         try {
           const useBase = receiptBaseFor(caller);
           service.recordMemoryUse({
-            logicalId: record.id, versionId: record.id, useKind: 'read_expanded', reporter: 'tool',
+            logicalId: String((card as Record<string, unknown>).logicalId ?? record.id), versionId: String((card as Record<string, unknown>).versionId ?? record.id), useKind: 'read_expanded', reporter: 'tool',
             taskId: useBase.taskId, sessionId: useBase.sessionId, turn: useBase.turn,
           });
         } catch {
@@ -935,7 +969,7 @@ export function createMemoryTools(
         const receipt = service.recordRecallReceipt({
           surface: 'memory_get', ...receiptBaseFor(caller),
           injected: [{
-            logicalId: record.id, versionId: record.id, recordKind: 'commitment', rank: 1, score: null,
+            logicalId: String((card as Record<string, unknown>).logicalId ?? record.id), versionId: String((card as Record<string, unknown>).versionId ?? record.id), recordKind: 'commitment', rank: 1, score: null,
             tokens: estimateTokens(renderedText), region: 'memory_get.card', renderedChars: renderedText.length,
           }],
           renderedChars: renderedText.length, budgetChars: null,
@@ -1628,7 +1662,7 @@ export function createMemoryTools(
         const evidenceRefs = parseEvidenceRefsArgument(raw.evidenceRefs);
         const caller = checkContext(exec, scopeRuntime);
         const result = await service.memoryCorrect({
-          id, reason: raw.reason,
+          id: service.resolveBridgedRecordRef(id), reason: raw.reason,
           ...(raw.content === undefined ? {} : { content: raw.content as string }),
           ...(raw.kind === undefined ? {} : { kind: raw.kind as string }),
           ...(raw.validity === undefined ? {} : { validity: raw.validity as string }),
@@ -1666,7 +1700,7 @@ export function createMemoryTools(
         const evidenceRefs = parseEvidenceRefsArgument(raw.evidenceRefs);
         const caller = checkContext(exec, scopeRuntime);
         const result = await service.memoryRetract({
-          id, reason: raw.reason,
+          id: service.resolveBridgedRecordRef(id), reason: raw.reason,
           ...(evidenceRefs === undefined ? {} : { evidenceRefs }),
           ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
         }, caller);
@@ -1727,7 +1761,7 @@ export function createMemoryTools(
         if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty string');
         const caller = checkContext(exec, scopeRuntime);
         const result = await service.memoryForgetRequest({
-          id, reason: raw.reason,
+          id: service.resolveBridgedRecordRef(id), reason: raw.reason,
           ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
         }, caller);
         return forgetValue(result);
@@ -1764,7 +1798,7 @@ export function createMemoryTools(
         if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty string');
         const caller = checkContext(exec, scopeRuntime);
         const result = await service.memoryForget({
-          id: raw.id, reason: raw.reason,
+          id: service.resolveBridgedRecordRef(raw.id), reason: raw.reason,
           ...(raw.scope === undefined ? {} : { scope: raw.scope as MemoryScopeType }),
         }, caller);
         return forgetValue(result);

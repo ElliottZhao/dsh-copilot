@@ -56,7 +56,17 @@ interface Migration {
 }
 
 /** The single v9->v10 schema body; also used by the atomic post-migration completeness gate. */
-const V10_SCHEMA_SQL = EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL + '\n' + VIEWS_CONTROL_SCHEMA_V10_SQL + '\n' + TEAM_ACL_SCHEMA_V10_SQL + '\n' + MEDIA_REF_SCHEMA_V10_SQL + '\n' + OPS_SCHEMA_V10_SQL;
+const LEGACY_BRIDGE_SCHEMA_V10_SQL = `
+CREATE TABLE IF NOT EXISTS legacy_record_bridge (
+  commitment_id TEXT PRIMARY KEY,
+  logical_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  sensitivity TEXT NOT NULL DEFAULT 'normal',
+  retention_policy TEXT NOT NULL DEFAULT 'state'
+);
+`;
+
+const V10_SCHEMA_SQL = LEGACY_BRIDGE_SCHEMA_V10_SQL + '\n' + EVALUATION_SCHEMA_V10_SQL + '\n' + RECORDS_SCHEMA_V10_SQL + '\n' + RECALL_CREDIT_SCHEMA_V10_SQL + '\n' + DECISION_SCHEMA_V10_SQL + '\n' + REFLECTION_SCHEMA_V10_SQL + '\n' + OBSERVATIONS_PAGES_SCHEMA_V10_SQL + '\n' + PROMOTION_POLICY_SCHEMA_V10_SQL + '\n' + VERIFICATION_SCHEMA_V10_SQL + '\n' + CORRECT_FORGET_SCHEMA_V10_SQL + '\n' + ENTITIES_CONFLICTS_SCHEMA_V10_SQL + '\n' + PROCEDURAL_SKILLS_SCHEMA_V10_SQL + '\n' + WORLD_MODEL_SCHEMA_V10_SQL + '\n' + VIEWS_CONTROL_SCHEMA_V10_SQL + '\n' + TEAM_ACL_SCHEMA_V10_SQL + '\n' + MEDIA_REF_SCHEMA_V10_SQL + '\n' + OPS_SCHEMA_V10_SQL;
 
 /** Idempotently add every T17 compliance column (the same table may already exist on a retried/partial ledger). */
 function applyComplianceColumns(rawDb: SqliteDatabase): void {

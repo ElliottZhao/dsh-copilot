@@ -41,6 +41,7 @@ import { safeErrorCode } from './diagnostics.ts';
 
 const PIN_AUTHORITIES = new Set(['host_policy', 'user_directive', 'user_preference']);
 const PIN_ACTORS = new Set(['user', 'owner', 'host', 'policy_engine']);
+const SYS_POLICY_AUTHORITIES = new Set(['host_policy', 'system_policy']);
 const MAX_CLAIM_CHARS = 4_000;
 const MAX_CONTEXT_CHARS = 2_000;
 const MAX_ITEM_CHARS = 500;
@@ -459,9 +460,15 @@ function evaluateAdmission(
   } else {
     authorityClass = mapping.recordKind === 'prediction' ? 'prediction' : mapping.recordKind === 'rule' ? 'procedural_advice' : 'untrusted_observation';
   }
-  let actor = typeof sanitized.actor === 'string' ? safeLabel(sanitized.actor, '', 64) : '';
-  if (actor.length === 0) actor = pinned && !options.inheritedPinned && PIN_AUTHORITIES.has(authorityClass) ? (authorityClass === 'user_preference' ? 'user' : 'host') : 'agent';
+  // Authority is derived only from the host-resolved caller. Model/client-supplied actor strings are ignored.
+  const trustedHostAdmission = caller.isSubagent !== true && typeof caller.agentId !== 'string' && caller.userId !== 'agent' && caller.userId !== 'model';
+  const actor = trustedHostAdmission
+    ? (caller.userId === 'owner' || caller.userId === 'admin' || caller.userId === 'host'
+      ? (SYS_POLICY_AUTHORITIES.has(authorityClass) ? 'host' : 'user')
+      : caller.userId)
+    : 'agent';
   if (pinned && options.inheritedPinned !== true) {
+    if (!trustedHostAdmission) return { kind: 'failure', result: failure('MEMORY_PIN_REQUIRES_AUTHORITY', 'an agent or model cannot pin a MemoryRecord') };
     if (!PIN_AUTHORITIES.has(authorityClass)) return { kind: 'failure', result: failure('MEMORY_PIN_REQUIRES_AUTHORITY', 'pinned requires explicit user or host normative authority') };
     if (!PIN_ACTORS.has(actor)) return { kind: 'failure', result: failure('MEMORY_PIN_REQUIRES_AUTHORITY', 'an agent or model cannot pin a MemoryRecord') };
   }
@@ -484,6 +491,9 @@ function evaluateAdmission(
     }
     language = sanitized.language.trim();
   }
+  // Evidence tier and governance are policy-engine state. Admission from an untrusted (agent/subagent)
+  // caller can only ever create a candidate active record; host admission may start at provisional at
+  // most. Established tier and non-active governance require recordVerificationEvidence (policy engine).
   let evidenceTier: MemoryEvidenceTier = 'candidate';
   if (sanitized.evidenceTier !== undefined) {
     if (typeof sanitized.evidenceTier !== 'string' || !(MEMORY_EVIDENCE_TIERS as readonly string[]).includes(sanitized.evidenceTier.trim())) {
@@ -491,6 +501,10 @@ function evaluateAdmission(
     }
     evidenceTier = sanitized.evidenceTier.trim() as MemoryEvidenceTier;
   }
+  if (evidenceTier === 'established') {
+    return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'established evidence tier is written only by the policy engine') };
+  }
+  if (!trustedHostAdmission) evidenceTier = 'candidate';
   if (!mapping.classified) evidenceTier = 'candidate';
   let governance: MemoryGovernance = 'active';
   if (sanitized.governance !== undefined) {
@@ -498,6 +512,9 @@ function evaluateAdmission(
       return { kind: 'failure', result: failure('MEMORY_INVALID_INPUT', 'governance is not a known state') };
     }
     governance = sanitized.governance.trim() as MemoryGovernance;
+  }
+  if (governance !== 'active') {
+    return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'governance transitions are written only by the policy engine') };
   }
   const defaultRetention: MemoryRecordRetentionPolicy = evidenceTier === 'candidate' ? 'candidate-14d' : 'evidence-30d';
   let retentionPolicy: MemoryRecordRetentionPolicy = defaultRetention;
@@ -676,9 +693,9 @@ function finishRecordEvaluation(
   };
 }
 
-export async function admitMemoryRecord(
+export function admitMemoryRecord(
   host: MemoryServiceHost, input: MemoryRecordAdmissionInput, caller: MemoryCaller,
-): Promise<MemoryRecordAdmissionResult> {
+): MemoryRecordAdmissionResult {
   let resolvedCaller: MemoryCaller;
   try { resolvedCaller = requireCaller(caller); } catch (error) {
     return error instanceof MemoryError ? failure(error.code, error.message) : failure('MEMORY_CONTEXT_UNAVAILABLE', 'caller identity is required');
@@ -800,12 +817,14 @@ export async function reviseMemoryRecord(
   const attemptsStateTransition = (input.evidenceTier !== undefined && input.evidenceTier !== previous.evidenceTier)
     || (input.governance !== undefined && input.governance !== previous.governance)
     || (input.validity !== undefined && input.validity !== previous.validity);
-  if (attemptsStateTransition && input.actor !== 'policy_engine') {
+  if (attemptsStateTransition) {
     return failure('MEMORY_POLICY_ENGINE_ONLY', 'evidenceTier, governance and validity transitions are written only by the policy engine');
   }
   const pinnedProvided = Object.prototype.hasOwnProperty.call(input, 'pinned') && input.pinned !== undefined;
   if (previous.pinned) {
-    const requestedActor = typeof input.actor === 'string' ? input.actor.trim() : previous.provenance.actor;
+    const trustedCaller = resolvedCaller.isSubagent !== true && typeof resolvedCaller.agentId !== 'string'
+      && resolvedCaller.userId !== 'agent' && resolvedCaller.userId !== 'model';
+    const requestedActor = trustedCaller ? 'host' : 'agent';
     const changesPin = pinnedProvided && input.pinned !== previous.pinned;
     const changesAuthority = input.authorityClass !== undefined && input.authorityClass !== previous.authorityClass;
     if ((changesPin || changesAuthority) && !PIN_ACTORS.has(requestedActor)) {

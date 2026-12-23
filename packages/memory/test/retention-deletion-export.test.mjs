@@ -339,14 +339,14 @@ test('export/import roundtrip preserves schema version, evidence references and 
     assert.equal(oldRevisions.at(-1).decisionCode, 'user_correction');
     assert.ok(byId.get(multi.record.id).evidenceLinks.length >= 2, 'multiple evidence references are exported');
     assert.ok(exported.relations.some((entry) => entry.id === relation.id && entry.fromId === corrected.id && entry.toId === second.record.id));
-    assert.deepEqual(exported.summary, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0, memoryRecords: 0, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 });
+    assert.deepEqual(exported.summary, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0, memoryRecords: exported.memoryRecords.length, excludedSecretSensitivity: 0, excludedSecretLikeContent: 0 });
   });
 
   await withClockedService({}, '2026-04-01T00:00:00.000Z', async ({ service: fresh }) => {
     const imported = await fresh.importMemories(exported);
     assert.equal(imported.ok, true, JSON.stringify(imported.errors));
     assert.equal(imported.code, 'MEMORY_IMPORT_OK');
-    assert.deepEqual(imported.imported, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0 });
+    assert.deepEqual(imported.imported, { commitments: 4, evidence: exported.evidence.length, revisions: exported.revisions.length, relations: 1, taskExperiences: 0, memorySkills: 0, memoryRecords: exported.memoryRecords.length });
     assert.equal(imported.schemaVersion, 10);
     assert.equal(imported.sourceSchemaVersion, 10);
     const got = await fresh.get(corrected.id, caller, { scope: 'project', includeHistory: true });

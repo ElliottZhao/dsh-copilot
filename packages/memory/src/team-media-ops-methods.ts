@@ -61,6 +61,8 @@ declare module './service.ts' {
     getMemoryControlStateForPage(): MemoryControlState;
     listMemoryControlAuditForPage(limit?: number): readonly MemoryControlAuditEntry[];
     applyMemoryControlForPage(input: MemoryControlInput | string): Promise<MemoryControlResult>;
+    /** Maps a legacy commitment id to its bridged versioned MemoryRecord logicalId (identity when not bridged). */
+    resolveBridgedRecordRef(ref: string): string;
   }
 }
 
@@ -118,4 +120,10 @@ export function installTeamMediaOpsMethods(MemoryServiceClass: { prototype: obje
   define('getMemoryControlStateForPage', function (this: MemoryService) { return getMemoryControlStateImpl(this, OWNER_CONSOLE_CALLER); });
   define('listMemoryControlAuditForPage', function (this: MemoryService, limit?: number) { return listMemoryControlAuditImpl(this, OWNER_CONSOLE_CALLER, typeof limit === 'number' ? { limit } : {}); });
   define('applyMemoryControlForPage', function (this: MemoryService, input: MemoryControlInput | string) { return applyMemoryControlImpl(this, input, OWNER_CONSOLE_CALLER); });
+  define('resolveBridgedRecordRef', function (this: MemoryService, ref: string) {
+    try {
+      const row = getLedgerDatabase(this.requireLedger()).prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(ref) as { logical_id?: string } | undefined;
+      return typeof row?.logical_id === 'string' ? row.logical_id : ref;
+    } catch { return ref; }
+  });
 }

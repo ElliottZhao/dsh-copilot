@@ -105,7 +105,7 @@ test('Config hot updates pause and resume automatic capture and recall without r
     });
     assert.equal(resumedRecall.messages.length, 2);
     assert.equal(resumedRecall.messages[1].source.kind, 'copilot-memory');
-    assert.match(resumedRecall.messages[1].content[0].text, new RegExp(seed.record.id));
+    assert.match(resumedRecall.messages[1].content[0].text, new RegExp(seed.record.logicalId ?? seed.record.id));
 
     const completeTurn = (sessionId, turn, text) => [
       event(turn * 10, 'turn/start', { turn }),

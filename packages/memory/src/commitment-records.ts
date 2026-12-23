@@ -46,6 +46,7 @@ import {
 import { boundedText,
   hashText } from './safety.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
+import { bridgeLegacyCommitment, legacyBridgeView } from './legacy-record-bridge.ts';
 import { mediaRefFromRow } from './media-ref-service.ts';
 import {
   normalizeScopeType,
@@ -252,6 +253,7 @@ export function toRecord(host: MemoryServiceHost, ledger: MemoryLedger, row: Com
     flags,
     revisions: revisions === undefined ? undefined : revisions.map((entry) => revision(host, entry)),
     conflictAdjudications: revisions === undefined ? undefined : adjudicationsFromRevisions(host, revisions),
+    ...(legacyBridgeView(host, row) ?? {}),
   };
 }
 
@@ -393,6 +395,7 @@ export function createCommitment(host: MemoryServiceHost, input: {
     decisionCode: input.decisionCode,
     details: input.details,
   });
+  bridgeLegacyCommitment(host, row);
   return row;
 }
 

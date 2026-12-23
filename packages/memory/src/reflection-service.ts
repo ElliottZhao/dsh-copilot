@@ -120,12 +120,12 @@ function primaryScopeFor(caller: MemoryCaller, filter: readonly MemoryScope[]): 
   return { type: 'user', id: caller.userId };
 }
 
-function citationFromRecord(record: { readonly id: string; readonly kind?: unknown; readonly status?: unknown; readonly scope?: { readonly label?: unknown } | undefined; readonly excerpt?: unknown; readonly evidence?: { readonly id?: unknown } | undefined; readonly evidenceRefs?: readonly { readonly id?: unknown }[] | undefined }): ReflectionRetrieved | undefined {
+function citationFromRecord(record: { readonly id: string; readonly logicalId?: string | undefined; readonly versionId?: string | undefined; readonly kind?: unknown; readonly status?: unknown; readonly scope?: { readonly label?: unknown } | undefined; readonly excerpt?: unknown; readonly evidence?: { readonly id?: unknown } | undefined; readonly evidenceRefs?: readonly { readonly id?: unknown }[] | undefined }): ReflectionRetrieved | undefined {
   const evidenceId = nonEmpty(record.evidence?.id) ? record.evidence.id
     : record.evidenceRefs?.map((ref) => ref.id).find((id): id is string => nonEmpty(id));
   if (!nonEmpty(evidenceId)) return undefined;
   return {
-    memoryId: record.id, versionId: record.id, evidenceId,
+    memoryId: record.logicalId ?? record.id, versionId: record.versionId ?? record.id, evidenceId,
     kind: typeof record.kind === 'string' ? record.kind : 'commitment',
     status: typeof record.status === 'string' ? record.status : 'active',
     scope: typeof record.scope?.label === 'string' ? record.scope.label : 'unknown',
