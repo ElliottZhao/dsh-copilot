@@ -12,6 +12,7 @@
     "./media": { "types": "./dist/media.d.ts", "default": "./dist/media.js" },
     "./ports": { "types": "./dist/ports.d.ts", "default": "./dist/ports.js" },
     "./manifest": { "types": "./dist/manifest.d.ts", "default": "./dist/manifest.js" },
+    "./worker": { "types": "./dist/worker.d.ts", "default": "./dist/worker.js" },
     "./package.json": "./package.json"
   },
   "files": ["dist", "golden", "README.md"],
