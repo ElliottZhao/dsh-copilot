@@ -1,5 +1,7 @@
 # ADR-0012：自递归记忆改进闭环（反思、召回信用与自动晋升）
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 > **旧版文件（2026-12-22 第2轮修订）：未被修订且不冲突的条款继续有效，但优先级低于修订版评价/能力设计**。与 [规范基线](<../design/memory-design-normative-baseline.md>)、ADR-0013、修订版评价/能力设计冲突的段冲突的段已被 **Superseded**；以规范基线列出的优先级为准。
 
 - 状态：提议（审阅结论，待确认）

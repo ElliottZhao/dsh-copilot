@@ -1,5 +1,7 @@
 # ADR-0013：过程评价、召回归因、零提问与决策模型
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：提议（第 2 轮修订，待确认）
 - 日期：2026-12-22
 - 关联：[过程评价设计（修订）](../design/agent-process-evaluation-design.md)、[完整能力设计（修订）](../design/memory-complete-capability-design.md)、[规范基线](../design/memory-design-normative-baseline.md)、[V2 设计](../design/memory-self-recursive-improvement.md)、[ADR-0012](0012-self-recursive-memory-loop.md)；调研：[过程评价](../research/agent-process-evaluation.md)、[前沿记忆插件实现](../research/frontier-memory-plugins-implementation.md)、[决策模型 SystemOne](../research/decision-models-systemone.md)；第 1 轮审计：[数学](../research/design-polish-round1-eval-math.md)、[完整性](../research/design-polish-round1-capability-gaps.md)、[可行性](../research/design-polish-round1-feasibility.md)；术语见 [GLOSSARY.md](../../GLOSSARY.md)。

@@ -1,5 +1,7 @@
 # ADR-0014：默认媒体侦察——无问题也先基于真实音画采样给出概览
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：已接受（待实现与验证）
 - 日期：2026-12-23
 - 关联：[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[红队审查报告](../research/media-reconnaissance-red-team.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、[ADR-0007](0007-independent-media-evidence-layer.md)、[ADR-0008](0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](0009-media-evidence-coverage-and-tool-contract.md)、[媒体设计共识](../design/media-subplugin-consensus.md)

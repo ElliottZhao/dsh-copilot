@@ -1,5 +1,7 @@
 # ADR-0009：以媒体证据、覆盖和请求—交付分离为中心的数据与工具契约
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：已接受（待实现）
 - 日期：2026-12-22
 - 关联：Q12、Q14、Q15、Q20–Q25；术语见 [媒体领域术语表](../../packages/media/GLOSSARY.md)，设计背景见 [设计共识](../design/media-subplugin-consensus.md)。

@@ -1,5 +1,7 @@
 # ADR-0008：采用无 Python 的混合本地音频推理与硬件自适应路线
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：已接受（具体模型与量化档待阶段 0 spike 验证）
 - 日期：2026-12-22
 - 关联：Q6、Q8、Q9、Q11、Q13、Q16–Q19；环境事实与调研见 [设计共识](../design/media-subplugin-consensus.md) 与 `.agents/design-research/` 笔记。

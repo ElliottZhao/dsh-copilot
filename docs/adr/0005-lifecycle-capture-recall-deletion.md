@@ -1,5 +1,7 @@
 # ADR-0005：生命周期驱动的捕获、召回与删除
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：已接受（待实现）
 - 日期：2026-12-22
 - 关联：设计访谈 Q5、Q13–Q15、Q19、Q21–Q23、Q30–Q32；子代理细节见 ADR-0006。

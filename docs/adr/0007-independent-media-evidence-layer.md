@@ -1,5 +1,7 @@
 # ADR-0007：媒体理解是独立子插件的证据—时间线层
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：已接受（待实现）
 - 日期：2026-12-22
 - 关联：Q1–Q5、Q7、Q10、Q12、Q14、Q15、Q18–Q25；背景见 [音视频理解插件前沿研究](../research/multimodal-av-understanding-frontier.md)、[设计共识](../design/media-subplugin-consensus.md)、[术语表映射](../../GLOSSARY-MAP.md)。

@@ -1,5 +1,7 @@
 # ADR-0010：统一记忆信封（Memory Envelope）作为多源摄入契约
 
+> **2026-12-23 架构迁移修订（[ADR-0015](0015-host-agnostic-domain-seams-and-rust-core.md)）**：本 ADR 的实现形态条款以 ADR-0015 为准。领域规则已决定归 Rust 领域内核（记忆 = 宿主进程内 napi-rs 原生模块；媒体 = 插件拥有的本地 RPC worker）；文中出现的 Cordis 插件、`MemoryService`/`MediaService`、TS 编排、`node:sqlite`/`better-sqlite3`、工具接线、技能/凭据/存储接入等，均指 TypeScript 宿主适配器及其背后的宿主无关领域接口，旧 TS 领域实现整体退役。业务语义与安全护栏未改动，冲突处以 ADR-0015 为准。
+
 - 状态：已接受；第一落地范围已实现并通过验收（#31–#36，2026-12-22）。专用网页/文件/音视频采集器、媒体桥接与自动信封触发抽取/巩固仍属后续，见下文“后续”。
 - 日期：2026-12-22
 - 关联：记忆设计补充访谈 E1–E10；相关 [ADR-0003](0003-scoped-evidence-and-commitment-model.md)、[ADR-0005](0005-lifecycle-capture-recall-deletion.md)、[ADR-0006](0006-host-skills-and-subagent-experience.md)；术语见 [GLOSSARY.md](../../GLOSSARY.md)。
