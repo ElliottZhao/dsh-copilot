@@ -21,6 +21,10 @@ export interface MemoryCoreRuntimeOptions {
   readonly clock?: Clock;
   readonly ids?: Ids;
   readonly addonPath?: string;
+  readonly sqliteVecPath?: string;
+  readonly models?: NapiMemoryModuleOptions['models'];
+  readonly embedding?: NapiMemoryModuleOptions['embedding'];
+  readonly rerank?: NapiMemoryModuleOptions['rerank'];
 }
 
 export const MEMORY_CORE_SERVICE = 'copilotMemoryModule';
@@ -48,6 +52,10 @@ export async function apply(ctx: Context, config: MemoryCoreConfig = {}, runtime
     ...(runtimeOptions.clock === undefined ? {} : { clock: runtimeOptions.clock }),
     ...(runtimeOptions.ids === undefined ? {} : { ids: runtimeOptions.ids }),
     ...(runtimeOptions.addonPath === undefined ? {} : { addonPath: runtimeOptions.addonPath }),
+    ...(runtimeOptions.sqliteVecPath === undefined ? {} : { sqliteVecPath: runtimeOptions.sqliteVecPath }),
+    ...(runtimeOptions.models === undefined ? {} : { models: runtimeOptions.models }),
+    ...(runtimeOptions.embedding === undefined ? {} : { embedding: runtimeOptions.embedding }),
+    ...(runtimeOptions.rerank === undefined ? {} : { rerank: runtimeOptions.rerank }),
   };
   const module = await NapiMemoryModule.open(options);
   // Registration order matches the legacy plugin: the ledger handle is disposed last.

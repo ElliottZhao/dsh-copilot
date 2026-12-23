@@ -24,7 +24,8 @@
     "client.js",
     "locale/*.json",
     "README.md",
-    "native/*.node"
+    "native/*.node",
+    "native/sqlite-vec/*"
   ],
   "dsh": {
     "client": {
