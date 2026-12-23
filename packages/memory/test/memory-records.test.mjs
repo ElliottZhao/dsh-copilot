@@ -21,11 +21,11 @@ function manualClock(startIso) {
   };
 }
 
-async function withRecordService(config, fn, startIso = T0) {
+async function withRecordService(config, fn, startIso = T0, runtimeOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-records-'));
   const ledger = new MemoryLedger(join(dir, 'memory.sqlite'));
   const clock = manualClock(startIso);
-  const service = new MemoryService(ledger, resolveMemoryConfig(config), { clock: clock.now });
+  const service = new MemoryService(ledger, resolveMemoryConfig(config), { clock: clock.now, ...runtimeOptions });
   try {
     await fn({ service, clock, ledger, dir });
   } finally {
@@ -384,6 +384,60 @@ test('secret and PII; policies block or redact with contentless scoped audit', a
     for (const raw of [rawSecretRedact, rawApiKey, 'alice@example.com', '13800138000', 'bob@example.org']) {
       assert.ok(!exportedJson.includes(raw));
     }
+  });
+});
+
+test('system-generated phone-shaped UUID evidence ids are identifiers, not PII', async () => {
+  // host.newId('ev') yields `ev_` + crypto.randomUUID(). A UUID is hex, so its last group can hold
+  // eleven digits shaped like a mainland mobile number (here 13800138000 inside ...-13800138000a).
+  // The UUID is a system identifier, not user prose, and must never trigger the PII content policy.
+  const phoneShapedUuid = '550e8400-e29b-41d4-a716-13800138000a';
+  let next = 0;
+  const idGenerator = (prefix = 'id') => {
+    if (prefix === 'ev') return phoneShapedUuid;
+    next += 1;
+    return '00000000-0000-4000-8000-' + next.toString(16).padStart(12, '0');
+  };
+  await withRecordService({}, async ({ service }) => {
+    const evidence = await ingestEvidence(service, { sourceId: 'source-phone-shaped-evidence-id' });
+    assert.equal(evidence.evidenceId, 'ev_' + phoneShapedUuid);
+    const base = recordInput(evidence, {
+      evidenceRefs: [{ evidenceId: evidence.evidenceId, locator: evidence.ref.locator, relation: 'supports' }],
+    });
+    const admitted = await service.admitMemoryRecord(base, caller);
+    assert.equal(admitted.ok, true, JSON.stringify(admitted));
+    assert.equal(admitted.accepted, true, JSON.stringify(admitted));
+    assert.equal(admitted.record.evidenceRefs[0].evidenceId, evidence.evidenceId);
+    assert.equal(admitted.record.evidenceRefs[0].independenceKey, evidence.evidenceId, 'the defaulted key embeds the same UUID');
+    assert.equal(admitted.record.redactionState, 'none');
+    assert.equal(admitted.audit, undefined);
+    assert.equal((await service.listMemoryRecordPrivacyAudit(caller)).length, 0);
+
+    // Revision re-scans the persisted evidence refs, including their defaulted independence key.
+    const revised = await service.reviseMemoryRecord({ logicalId: admitted.record.logicalId, claim: 'Pagination uses a stable cursor token.' }, caller);
+    assert.equal(revised.ok, true, JSON.stringify(revised));
+    assert.equal(revised.record.evidenceRefs[0].evidenceId, evidence.evidenceId);
+    assert.equal(revised.record.redactionState, 'none');
+  }, T0, { idGenerator });
+});
+
+test('real mainland mobile numbers in user text stay PII and are blocked next to a UUID', async () => {
+  await withRecordService({}, async ({ service }) => {
+    const evidence = await ingestEvidence(service, { sourceId: 'source-real-mobile-block' });
+    const claims = [
+      'Call 13800138000 about the pagination rollout.',
+      'Reference 550e8400-e29b-41d4-a716-13800138000a and call +86 13912345678.',
+    ];
+    for (const claim of claims) {
+      const blocked = await service.admitMemoryRecord(recordInput(evidence, { claim }), caller);
+      assert.equal(blocked.ok, false, JSON.stringify(blocked));
+      assert.equal(blocked.accepted, false);
+      assert.equal(blocked.code, 'MEMORY_CONTENT_BLOCKED');
+      assert.equal(blocked.audit.event, 'blocked');
+      assert.equal(blocked.audit.category, 'pii');
+      assert.ok(blocked.audit.fieldPaths.includes('$.claim'), JSON.stringify(blocked.audit));
+    }
+    assert.deepEqual(await service.listMemoryRecords(caller), []);
   });
 });
 
