@@ -1050,9 +1050,10 @@ export function selectInjectableWorldPredictions(host: WorldModelHost, caller: M
     used.set(scopeKey, count + 1);
     selected.push(entry.prediction);
   }
+  const quotaScope = selected[0]?.scope ?? qualifiedRows[0]?.prediction.scope ?? primaryScopeFor(resolved);
   return {
     predictions: selected, candidates, relevant: qualifiedRows.length, qualified: qualifiedRows.length,
-    quota: getWorldInjectionQuota(host, primaryScopeFor(resolved)), excluded,
+    quota: getWorldInjectionQuota(host, quotaScope), excluded,
   };
 }
 
