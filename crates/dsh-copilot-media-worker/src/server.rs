@@ -438,7 +438,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
 }
 
 fn handle_media_req(shared: Arc<Shared>, req: Req) {
-    if matches!(req.method.as_str(), "media.open" | "media.read" | "media.inspect") && req.idempotency_key.is_none() {
+    if matches!(req.method.as_str(), "media.open" | "media.read" | "media.inspect" | "media.search.index" | "media.search.consistency" | "media.search.embedding") && req.idempotency_key.is_none() {
         shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::MediaInvalidInput, "side-effecting media methods require an idempotencyKey");
         return;
     }
@@ -532,7 +532,7 @@ fn media_finish_serialized<T: serde::Serialize>(shared: &Shared, req_id: ReqId, 
 }
 
 fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
-    use dsh_copilot_contracts::media::{MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest};
+    use dsh_copilot_contracts::media::{MediaInspectRequest, MediaIndexAdminAction, MediaIndexAdminRequest, MediaIndexAdminResult, MediaIndexKind, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSearchRequest};
     let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
         return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media method params must contain input and ctx");
     };
@@ -580,6 +580,51 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
                     }
                     media_finish_serialized(shared, req.id, &outcome.result);
                 }
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.search" => {
+            let Some(input) = media_decode_failure::<MediaSearchRequest>(shared, req, serde_json::from_value(input_value), "media search input is invalid") else { return; };
+            let query_embedding = match params.get("embedding") {
+                None => None,
+                Some(value) => match serde_json::from_value::<crate::media::search::SearchEmbeddingQuery>(value.clone()) {
+                    Ok(query) => Some(query),
+                    Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media search embedding query is invalid"),
+                },
+            };
+            match core.search_with_embedding(input, ctx, query_embedding.as_ref()) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.search.index" => {
+            let Some(input) = media_decode_failure::<MediaIndexAdminRequest>(shared, req, serde_json::from_value(input_value.clone()), "media search index input is invalid") else { return; };
+            let media_id = input.media_id.clone();
+            let index = input.index;
+            let action = input.action;
+            let result: Result<MediaIndexAdminResult, crate::media::MediaError> = match (index, action) {
+                (MediaIndexKind::Search, MediaIndexAdminAction::Status) => core.search_index_status(&input.media_id).map(|status| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: status.state, rebuilt: false, dropped: false, message: None }),
+                (MediaIndexKind::Search, MediaIndexAdminAction::Rebuild) => core.rebuild_search_index(&input.media_id).map(|status| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: status.state, rebuilt: true, dropped: false, message: None }),
+                (MediaIndexKind::Search, MediaIndexAdminAction::Drop) => core.drop_search_index(&input.media_id).map(|dropped| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: if dropped { "missing".into() } else { "ready".into() }, rebuilt: false, dropped, message: None }),
+                (MediaIndexKind::Embedding, MediaIndexAdminAction::Status) => Ok(MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: "unconfigured".into(), rebuilt: false, dropped: false, message: Some("embedding index status requires the host embedding identity".into()) }),
+                (MediaIndexKind::Embedding, MediaIndexAdminAction::Rebuild) => core.search_index_status(&input.media_id).map(|_| MediaIndexAdminResult { ok: false, media_id: media_id.clone(), index, action, state: "unconfigured".into(), rebuilt: false, dropped: false, message: Some("embedding rebuild requires a configured local embedding adapter".into()) }),
+                (MediaIndexKind::Embedding, MediaIndexAdminAction::Drop) => core.drop_embedding_index(&input.media_id).map(|dropped| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: "missing".into(), rebuilt: false, dropped, message: None }),
+            };
+            match result { Ok(value) => media_finish_serialized(shared, req.id, &value), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+        }
+        "media.search.consistency" => {
+            let Some(request) = media_decode_failure::<crate::media::search::SearchConsistencyRequest>(shared, req, serde_json::from_value(input_value), "media search consistency input is invalid") else { return; };
+            match request.action.as_str() {
+                "check" => match core.search_consistency_check() { Ok(report) => media_finish_serialized(shared, req.id, &report), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) },
+                "repair" => match core.search_consistency_repair() { Ok(report) => media_finish_serialized(shared, req.id, &report), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) },
+                _ => finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media search consistency action must be check or repair"),
+            }
+        }
+        "media.search.embedding" => {
+            let Some(input) = media_decode_failure::<crate::media::search::PutEmbeddingVectorsInput>(shared, req, serde_json::from_value(input_value), "media search embedding input is invalid") else { return; };
+            let vectors: Vec<(String, Vec<f64>)> = input.vectors.into_iter().map(|entry| (entry.evidence_id, entry.vector)).collect();
+            match core.put_embedding_vectors(&input.media_id, &input.model, &vectors) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
         }

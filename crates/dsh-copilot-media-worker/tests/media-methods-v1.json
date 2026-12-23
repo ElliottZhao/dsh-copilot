@@ -22,6 +22,26 @@
       "name": "media.inspect",
       "idempotent": false,
       "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.search",
+      "idempotent": true,
+      "requiresIdempotencyKey": false
+    },
+    {
+      "name": "media.search.index",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.search.consistency",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.search.embedding",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
     }
   ]
 }

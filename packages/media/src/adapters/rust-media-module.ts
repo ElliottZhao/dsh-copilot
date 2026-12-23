@@ -104,8 +104,8 @@ export class RustMediaModule implements MediaModule, MediaArtifactPuller {
   inspect(input: MediaInspectRequest, ctx: MediaCallCtx): Promise<MediaInspectResult> {
     return this.#call<MediaInspectResult>('media.inspect', input, ctx, { idempotency: true, jobId: ctx.requestId });
   }
-  async search(_input: MediaSearchRequest, _ctx: MediaCallCtx): Promise<MediaSearchResult> {
-    throw new DomainError('MEDIA_NOT_IMPLEMENTED', 'media search is not implemented by the open/overview/read/inspect core slice', { retryable: false });
+  search(input: MediaSearchRequest, ctx: MediaCallCtx): Promise<MediaSearchResult> {
+    return this.#call<MediaSearchResult>('media.search', input, ctx);
   }
 
   /** Pull bytes from the worker-owned spool after an inspect call made with the same host CallCtx.requestId. */

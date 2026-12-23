@@ -212,6 +212,34 @@ pub struct MediaSearchHit {
     pub speaker_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_terms: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_term_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrase_match: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexical_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_cosine: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<MediaSearchSpeakerAnnotation>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -233,6 +261,185 @@ pub struct MediaSearchResult {
     pub effective_mode: MediaSearchMode,
     pub degraded: Vec<String>,
     pub notice: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<MediaSearchLimits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested: Option<MediaSearchRequested>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<MediaSearchCoverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_statement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_unknown: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_coverage: Option<MediaSearchCoverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_coverage_statement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<MediaSearchIndexInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval: Option<MediaSearchRetrieval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_index: Option<MediaEmbeddingIndexInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchCoverageGap {
+    pub stream_id: String,
+    pub stream_index: u32,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchCoverageStream {
+    pub stream_id: String,
+    pub stream_index: u32,
+    pub stream_kind: String,
+    pub codec: String,
+    pub status: String,
+    pub covered: Vec<TimeRange>,
+    pub gaps: Vec<TimeRange>,
+    pub covered_ms: u64,
+    pub gap_ms: u64,
+    pub indexed_evidence_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchCoverage {
+    pub range: TimeRange,
+    pub modalities: Vec<String>,
+    pub status: String,
+    pub complete: bool,
+    pub covered_ms: u64,
+    pub gap_ms: u64,
+    pub gaps: Vec<MediaSearchCoverageGap>,
+    pub streams: Vec<MediaSearchCoverageStream>,
+    pub index_scope: String,
+    pub note: String,
+    pub coverage_unknown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchIndexInfo {
+    pub builder_id: String,
+    pub builder_version: String,
+    pub schema_version: u32,
+    pub tokenizer_id: String,
+    pub tokenizer_version: String,
+    pub model: Option<String>,
+    pub state: String,
+    pub rebuilt: bool,
+    pub rebuild_reason: Option<String>,
+    pub indexed_documents: u32,
+    pub built_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchWeights {
+    pub lexical: f64,
+    pub semantic: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaEmbeddingModelInfo {
+    pub id: String,
+    pub version: String,
+    pub model: String,
+    pub model_version: String,
+    pub model_sha256: Option<String>,
+    pub dimension: u32,
+    pub text_version: String,
+    pub dtype: String,
+    pub provider: String,
+    pub backend: String,
+    pub batch_size: u32,
+    pub embedding_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaEmbeddingIndexInfo {
+    pub index_id: String,
+    pub index_version: String,
+    pub schema_version: u32,
+    pub embedding_key: String,
+    pub state: String,
+    pub rebuilt: bool,
+    pub rebuild_reason: Option<String>,
+    pub expected_documents: u32,
+    pub indexed_documents: u32,
+    pub embedded_now: u32,
+    pub reused_documents: u32,
+    pub batch_size: Option<u32>,
+    pub built_at: Option<String>,
+    pub model: Option<MediaEmbeddingModelInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchRetrieval {
+    pub requested_mode: MediaSearchMode,
+    pub effective_mode: MediaSearchMode,
+    pub degraded: bool,
+    pub degraded_reasons: Vec<String>,
+    pub query_embedded: bool,
+    pub lexical_candidates: u32,
+    pub semantic_candidates: u32,
+    pub merged_candidates: u32,
+    pub weights: Option<MediaSearchWeights>,
+    pub min_cosine: Option<f64>,
+    pub embedding: Option<MediaEmbeddingModelInfo>,
+    pub embedding_index: Option<MediaEmbeddingIndexInfo>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchLimits {
+    pub items: u32,
+    pub default_items: u32,
+    pub max_items: u32,
+    pub max_chars: u32,
+    pub used_chars: u32,
+    pub excerpt_max_chars: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchRequested {
+    pub media_id: String,
+    pub query: String,
+    pub range: TimeRange,
+    pub modalities: Option<Vec<String>>,
+    pub speaker_id: Option<String>,
+    pub label: Option<String>,
+    pub limit: u32,
+    pub max_chars: u32,
+    pub mode: MediaSearchMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchSpeakerAnnotation {
+    pub status: String,
+    pub speaker_id: Option<String>,
+    pub speaker_ids: Vec<String>,
+    pub method: Option<String>,
+    pub confidence: Option<f64>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

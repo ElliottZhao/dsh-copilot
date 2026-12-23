@@ -7,6 +7,8 @@ import { NapiMemoryModule, type NapiMemoryModuleOptions } from './adapters/napi-
 
 export { NapiMemoryModule, decodeNativeMemoryError } from './adapters/napi-memory-module.ts';
 export type { NapiMemoryModuleOptions } from './adapters/napi-memory-module.ts';
+export { createSkillPublicationGate, runMemoryBackgroundPass } from './adapters/background-host.ts';
+export type { HostSkillPublicationGate, MemoryBackgroundHandler, MemoryBackgroundPassOptions, MemoryBackgroundPassResult } from './adapters/background-host.ts';
 
 export const name = 'dsh-copilot-memory-core';
 
