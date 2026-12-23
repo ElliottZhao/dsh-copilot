@@ -109,3 +109,69 @@ fn system_hardware_probe_reports_local_ram_and_degrades_without_gpu() {
     assert_eq!(snapshot.gpu_error_code.as_deref(), Some("gpu-probe-unavailable"));
     assert!(!snapshot.probed_at.is_empty());
 }
+
+fn write_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let file = std::fs::File::create(path).unwrap();
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, data) in entries {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn safe_zip_extraction_verifies_the_pinned_entry_and_rejects_unsafe_archives() {
+    use dsh_copilot_contracts::core::CancelSignal;
+    use dsh_copilot_media_worker::runtime::download::{find_verified_entry, safe_extract_zip, sha256_hex};
+    let dir = std::env::temp_dir().join(format!("dsh-runtime-zip-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let zip_path = dir.join("tool.zip");
+    let payload = b"executable-bytes-payload";
+    write_test_zip(&zip_path, &[("bin/tool.exe", payload), ("docs/readme.txt", b"hello")]);
+    let staging = dir.join("staging");
+    let cancel = CancelSignal::new();
+    let report = safe_extract_zip(&zip_path, &staging, 1024 * 1024, &cancel).expect("safe archive extracts");
+    assert_eq!(report.files, 2);
+    assert_eq!(report.bytes, payload.len() as u64 + 5);
+    let relative = find_verified_entry(&staging, "tool.exe", payload.len() as u64, &sha256_hex(payload)).expect("verified entry found");
+    assert_eq!(relative, "bin/tool.exe");
+    assert!(find_verified_entry(&staging, "tool.exe", payload.len() as u64, &sha256_hex(b"other")).is_err());
+
+    let evil = dir.join("evil.zip");
+    write_test_zip(&evil, &[("../escape.txt", b"no")]);
+    let evil_staging = dir.join("evil-staging");
+    assert!(safe_extract_zip(&evil, &evil_staging, 1024, &cancel).is_err());
+    let backslash = dir.join("backslash.zip");
+    write_test_zip(&backslash, &[("a\\b.txt", b"no")]);
+    assert!(safe_extract_zip(&backslash, &dir.join("bs-staging"), 1024, &cancel).is_err());
+
+    let root = dir.join("artifacts");
+    std::fs::create_dir_all(root.join("model")).unwrap();
+    assert!(dsh_copilot_media_worker::runtime::download::assert_owned_path(&root, &root.join("model")).is_ok());
+    assert!(dsh_copilot_media_worker::runtime::download::assert_owned_path(&root, &dir.join("elsewhere")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sha256_file_verification_and_mismatch_are_reported_as_media_errors() {
+    use dsh_copilot_contracts::core::CancelSignal;
+    use dsh_copilot_contracts::error::DomainErrorCode;
+    use dsh_copilot_media_worker::runtime::download::{sha256_file, sha256_hex, verify_sha256_file};
+    let dir = std::env::temp_dir().join(format!("dsh-runtime-hash-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("blob.bin");
+    std::fs::write(&path, b"abc").unwrap();
+    let cancel = CancelSignal::new();
+    let (hex, size) = sha256_file(&path, &cancel).unwrap();
+    assert_eq!(hex, sha256_hex(b"abc"));
+    assert_eq!(size, 3);
+    assert!(verify_sha256_file(&path, &hex, &cancel).is_ok());
+    let error = verify_sha256_file(&path, &sha256_hex(b"wrong"), &cancel).unwrap_err();
+    assert_eq!(error.code, DomainErrorCode::MediaHashMismatch);
+    let _ = std::fs::remove_dir_all(&dir);
+}
