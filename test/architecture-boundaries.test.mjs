@@ -152,3 +152,43 @@ test('every legacy MemoryService and MediaService public method maps exactly onc
   assert.ok(exists('docs/architecture/domain-contracts.md'), 'domain contract ownership doc is required');
   assert.ok(exists('docs/architecture/service-method-mapping.md'), 'human-readable mapping table is required');
 });
+
+const WORKER_SQL = /\b(?:SELECT\s+[A-Za-z0-9_*.,\x60"' -]+\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z0-9_."\x60]+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|VIEW|TRIGGER)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|VIEW)|PRAGMA\s+[A-Za-z_])/i;
+
+test('media worker process supervision lives in the separately named runtime infrastructure module with no business SQL', () => {
+  const files = walk('packages/media/src/infrastructure/media-worker').filter((file) => file.endsWith('.ts'));
+  assert.ok(files.length >= 5, 'media worker runtime infrastructure modules must be present');
+  assert.ok(files.some((file) => file.endsWith('/supervisor.ts')), 'process supervisor must be an infrastructure module');
+  assert.ok(files.some((file) => file.endsWith('/protocol.ts')), 'wire protocol codec must be an infrastructure module');
+  for (const file of files) {
+    const source = read(file);
+    const clean = stripComments(source);
+    assert.doesNotMatch(clean, WORKER_SQL, file + ' must not contain business SQL');
+    assert.doesNotMatch(clean, /\bHarnessError\b|\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\s*\(/, file + ' must stay host-port and network free');
+    assert.doesNotMatch(clean, /from\s+['"](?:\.\.\/)+[^'"]*(?:service|contracts|tools|host|index)\.ts['"]/, file + ' must not depend on legacy media domain modules');
+    for (const specifier of importSpecifiers(source)) {
+      const allowed = specifier.startsWith('./') || specifier === 'dsh-copilot-contracts' || specifier.startsWith('node:');
+      assert.ok(allowed, file + ' imports unexpected module ' + specifier);
+    }
+  }
+  // The Cordis entry only drives the supervisor lifecycle; it must not spawn directly or hold SQL.
+  const entry = stripComments(read('packages/media/src/index.ts'));
+  assert.match(entry, /new MediaWorkerSupervisor\(\)/, 'plugin instance owns a media worker supervisor');
+  assert.doesNotMatch(entry, /from\s+['"](?:node:)?child_process['"]/, 'plugin entry must not import child_process');
+});
+
+test('media worker Rust binary has no networking, no host runtime dependency, and no raw stdout/log prints', () => {
+  const cargo = read('crates/dsh-copilot-media-worker/Cargo.toml');
+  assert.doesNotMatch(cargo, /\b(?:reqwest|hyper|axum|warp|tonic|tiny_http|napi|napi-derive|tauri|cordis|dsh-error)\b/i, 'worker must stay a local stdio child, not a daemon or host addon');
+  const workerSources = walk('crates/dsh-copilot-media-worker/src').filter((file) => file.endsWith('.rs'));
+  assert.ok(workerSources.length >= 5, 'worker protocol, isolation, logging, server and entry sources are present');
+  for (const file of workerSources) {
+    const source = read(file);
+    assert.doesNotMatch(source, /\b(?:TcpListener|TcpStream|UdpSocket|std::net|UnixListener|UnixStream)\b/, file + ' must not open network listeners/sockets');
+    assert.doesNotMatch(source, /\b(?:println!|eprintln!|print!|dbg!)\s*\(/, file + ' must not bypass framing/logging via raw prints');
+  }
+  const logging = read('crates/dsh-copilot-media-worker/src/log.rs');
+  assert.match(logging, /stderr\(\)/, 'worker diagnostics must be written to stderr');
+  assert.doesNotMatch(stripComments(read('crates/dsh-copilot-media-worker/src/server.rs')), /\{:\?\}|\{error\}|\{err\}/, 'worker logs must stay static/sanitized');
+  assert.ok(exists('crates/dsh-copilot-media-worker/tests/golden-v1.json'), 'shared golden wire frames are required');
+});
