@@ -318,6 +318,20 @@ import type { ConflictAdjudicationInput, ConflictAdjudicationResult, ConflictCas
 import { getEntity, indexCommitmentEntities, indexRecordEntities, listEntities, listMemoryEntities, mergeEntities, splitEntity, upsertEntity } from './entities-service.ts';
 import { adjudicateConflict, autoAdjudicateNewRecord, getConflictCase, getConflictPolicyTable as conflictPolicyTable, listConflictCases as listConflictCaseRecords, normalizeConflictCaseListArgs } from './conflict-service.ts';
 import { createWorldExperiment, getWorldExperiment, listWorldExperiments, runWorldExperiment } from './world-experiment-service.ts';
+import {
+  activateWorldRule, createWorldRule, getInjectableWorldPredictions, getWorldCalibrationState, getWorldExperimentSignals,
+  getWorldInjectionQuota, getWorldPrediction, getWorldRule, getWorldStateCard, listMemoryMeta, listWorldCalibrationStates,
+  listWorldPredictions, listWorldRules, markWorldPredictionContaminated, processWorldPredictions,
+  rebuildMemoryMeta, rebuildWorldCalibrationStates, refuteWorldRule, registerWorldPrediction, retireWorldRule,
+  reviseWorldRule, selectInjectableWorldPredictions, settleWorldPrediction, submitWorldRule, verifyWorldRule,
+} from './world-model-service.ts';
+import type {
+  MemoryMetaEntry, MemoryMetaFilter, WorldCalibrationFilter, WorldCalibrationState, WorldExperimentSignal, WorldExperimentSignalOptions,
+  WorldInjectionQuota, WorldPrediction, WorldPredictionInput, WorldPredictionListFilter, WorldPredictionProcessOptions,
+  WorldPredictionProcessReport, WorldPredictionSelection, WorldPredictionSelectionOptions, WorldPredictionSettlement,
+  WorldRule, WorldRuleInput, WorldRuleListFilter, WorldRuleRevisionInput, WorldRuleTransitionInput,
+  WorldRuleVerificationInput, WorldStateCard, WorldStateCardOptions,
+} from './world-model-contracts.ts';
 
 const REMOTE_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods';
 export { SKILL_PROVIDER_NAME };
@@ -737,6 +751,33 @@ export class MemoryService {
   recoverPendingReflections(): void { recoverReflections(this); }
   /** @internal Startup recovery trigger for interrupted/unreflected outcomes. */
   recoverReflectionsOnStartup(): void { recoverStartupReflections(this); }
+
+  // ---- T12 world rules, preregistered predictions, calibration-gated injection and state card (#49) ----
+  createWorldRule(input: WorldRuleInput, caller: MemoryCaller): WorldRule { return createWorldRule(this, input, caller); }
+  getWorldRule(id: string, caller: MemoryCaller): WorldRule | undefined { return getWorldRule(this, id, caller); }
+  listWorldRules(caller: MemoryCaller, filter: WorldRuleListFilter = {}): readonly WorldRule[] { return listWorldRules(this, caller, filter); }
+  submitWorldRule(id: string, caller: MemoryCaller): WorldRule { return submitWorldRule(this, id, caller); }
+  verifyWorldRule(id: string, input: WorldRuleVerificationInput, caller: MemoryCaller): WorldRule { return verifyWorldRule(this, id, input, caller); }
+  activateWorldRule(id: string, caller: MemoryCaller): WorldRule { return activateWorldRule(this, id, caller); }
+  retireWorldRule(id: string, input: WorldRuleTransitionInput, caller: MemoryCaller): WorldRule { return retireWorldRule(this, id, input, caller); }
+  refuteWorldRule(id: string, input: WorldRuleTransitionInput, caller: MemoryCaller): WorldRule { return refuteWorldRule(this, id, input, caller); }
+  reviseWorldRule(id: string, input: WorldRuleRevisionInput, caller: MemoryCaller): WorldRule { return reviseWorldRule(this, id, input, caller); }
+  registerWorldPrediction(input: WorldPredictionInput, caller: MemoryCaller): WorldPrediction { return registerWorldPrediction(this, input, caller); }
+  getWorldPrediction(id: string, caller: MemoryCaller): WorldPrediction | undefined { return getWorldPrediction(this, id, caller); }
+  listWorldPredictions(caller: MemoryCaller, filter: WorldPredictionListFilter = {}): readonly WorldPrediction[] { return listWorldPredictions(this, caller, filter); }
+  settleWorldPrediction(id: string, input: WorldPredictionSettlement, caller?: MemoryCaller): WorldPrediction { return settleWorldPrediction(this, id, input, caller); }
+  markWorldPredictionContaminated(id: string, input: { readonly interventionContaminated?: boolean | undefined; readonly contaminatedReason?: string | null | undefined }, caller?: MemoryCaller): WorldPrediction { return markWorldPredictionContaminated(this, id, input, caller); }
+  processWorldPredictions(options: WorldPredictionProcessOptions = {}): WorldPredictionProcessReport { return processWorldPredictions(this, options); }
+  rebuildWorldCalibrationStates(): readonly WorldCalibrationState[] { return rebuildWorldCalibrationStates(this); }
+  listWorldCalibrationStates(filter: WorldCalibrationFilter = {}): readonly WorldCalibrationState[] { return listWorldCalibrationStates(this, filter); }
+  getWorldCalibrationState(filter: WorldCalibrationFilter): WorldCalibrationState | undefined { return getWorldCalibrationState(this, filter); }
+  getWorldStateCard(caller: MemoryCaller, options: WorldStateCardOptions = {}): WorldStateCard { return getWorldStateCard(this, caller, options); }
+  getWorldInjectionQuota(scope: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }): WorldInjectionQuota { return getWorldInjectionQuota(this, scope as MemoryScopeInput); }
+  selectInjectableWorldPredictions(caller: MemoryCaller, options: WorldPredictionSelectionOptions = {}): WorldPredictionSelection { return selectInjectableWorldPredictions(this, caller, options); }
+  getInjectableWorldPredictions(caller: MemoryCaller, options: WorldPredictionSelectionOptions = {}): readonly WorldPrediction[] { return getInjectableWorldPredictions(this, caller, options); }
+  rebuildMemoryMeta(): readonly MemoryMetaEntry[] { return rebuildMemoryMeta(this); }
+  listMemoryMeta(filter: MemoryMetaFilter = {}): readonly MemoryMetaEntry[] { return listMemoryMeta(this, filter); }
+  getWorldExperimentSignals(caller: MemoryCaller, options: WorldExperimentSignalOptions = {}): readonly WorldExperimentSignal[] { return getWorldExperimentSignals(this, caller, options); }
 
   // ---- T11 entities/aliases, typed conflict cases and world experiments (#48) ----
   listEntities(caller: MemoryCaller, options: EntityListOptions = {}): readonly MemoryEntity[] { return listEntities(this, caller, options); }
