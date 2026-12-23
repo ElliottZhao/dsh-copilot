@@ -5,8 +5,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 const golden = JSON.parse(readFileSync(new URL('../golden/v1.json', import.meta.url), 'utf8'));
 const srcDir = new URL('../src/', import.meta.url);
 const files = readdirSync(srcDir).filter((name) => name.endsWith('.ts'));
+const sources = files.map((file) => readFileSync(new URL(file, srcDir), 'utf8'));
 
-function propertyNames(source, name) {
+function interfaceDetails(source, name) {
   const marker = 'export interface ' + name;
   let start = source.indexOf(marker);
   while (start >= 0) {
@@ -18,6 +19,8 @@ function propertyNames(source, name) {
   const afterName = start + marker.length;
   const open = source.indexOf('{', afterName);
   if (open < 0) return undefined;
+  const header = source.slice(afterName, open);
+  const bases = [...header.matchAll(/\bextends\s+([A-Za-z0-9_$]+)/g)].map((match) => match[1]);
   let depth = 0;
   let close = -1;
   for (let index = open; index < source.length; index += 1) {
@@ -29,18 +32,27 @@ function propertyNames(source, name) {
   }
   if (close < 0) return undefined;
   const body = source.slice(open + 1, close);
-  return [...body.matchAll(/^  (?:readonly )?([A-Za-z_][A-Za-z0-9_]*)\??:/gm)].map((match) => match[1]);
+  const fields = [...body.matchAll(/^  (?:readonly )?([A-Za-z_][A-Za-z0-9_]*)\??:/gm)].map((match) => match[1]);
+  return { fields, bases };
+}
+
+function allPropertyNames(name, seen = new Set()) {
+  if (seen.has(name)) return undefined;
+  seen.add(name);
+  let details;
+  for (const source of sources) {
+    details = interfaceDetails(source, name);
+    if (details !== undefined) break;
+  }
+  if (details === undefined) return undefined;
+  const inherited = details.bases.flatMap((base) => allPropertyNames(base, seen) ?? []);
+  return [...new Set([...details.fields, ...inherited])];
 }
 
 test('every golden DTO sample has exactly the TypeScript interface fields (except documented runtime-only live fields)', () => {
-  const sources = files.map((file) => readFileSync(new URL(file, srcDir), 'utf8'));
   for (const [name, sample] of Object.entries(golden.samples)) {
     assert.ok(sample !== null && typeof sample === 'object' && !Array.isArray(sample), name + ' sample must be an object');
-    let fields;
-    for (const source of sources) {
-      fields = propertyNames(source, name);
-      if (fields !== undefined) break;
-    }
+    const fields = allPropertyNames(name);
     assert.ok(fields !== undefined, 'missing exported interface ' + name);
     const runtimeOnly = golden.runtimeOnlyFields?.[name] ?? [];
     const expected = fields.filter((field) => !runtimeOnly.includes(field)).sort();

@@ -1,0 +1,154 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+
+const root = new URL('../', import.meta.url);
+const read = (relative) => readFileSync(new URL(relative, root), 'utf8');
+const exists = (relative) => existsSync(new URL(relative, root));
+
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+}
+
+function importSpecifiers(source) {
+  const clean = stripComments(source);
+  const result = [];
+  for (const match of clean.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)) result.push(match[1]);
+  for (const match of clean.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) result.push(match[1]);
+  return result;
+}
+
+function walk(relativeDir) {
+  const url = new URL(relativeDir, root);
+  if (!existsSync(url)) return [];
+  const files = [];
+  for (const name of readdirSync(url)) {
+    const rel = relativeDir.replace(/\/$/, '') + '/' + name;
+    if (statSync(new URL(rel, root)).isDirectory()) files.push(...walk(rel));
+    else files.push(rel);
+  }
+  return files;
+}
+
+test('host-free contract sources import only local modules and declare no runtime host dependency', () => {
+  const files = walk('packages/contracts/src').filter((file) => file.endsWith('.ts'));
+  assert.ok(files.length >= 7, 'contract sources must be present');
+  for (const file of files) {
+    const source = read(file);
+    for (const specifier of importSpecifiers(source)) {
+      assert.match(specifier, /^\.\/[A-Za-z0-9._/-]+$/, file + ' imports non-local module ' + specifier);
+    }
+    assert.doesNotMatch(source, /\bHarnessError\b/, file + ' must not mention/import HarnessError');
+  }
+  const manifest = JSON.parse(read('packages/contracts/package.json'));
+  assert.equal(manifest.dependencies ?? undefined, undefined);
+  assert.equal(manifest.peerDependencies ?? undefined, undefined);
+  assert.equal(manifest.optionalDependencies ?? undefined, undefined);
+});
+
+test('memory and media contract surfaces do not import one another', () => {
+  const memory = read('packages/contracts/src/memory.ts');
+  const media = read('packages/contracts/src/media.ts');
+  for (const specifier of importSpecifiers(memory)) {
+    assert.doesNotMatch(specifier, /media|dsh-copilot-media/, 'memory contract crossed into media: ' + specifier);
+  }
+  for (const specifier of importSpecifiers(media)) {
+    assert.doesNotMatch(specifier, /memory|dsh-copilot-memory/, 'media contract crossed into memory: ' + specifier);
+  }
+  for (const file of ['packages/contracts/src/memory.ts', 'packages/contracts/src/media.ts']) {
+    assert.doesNotMatch(stripComments(read(file)), /\bexecute\s*\(/u, file + ' must not expose a single execute(command) interface');
+  }
+});
+
+const ADAPTER_FORBIDDEN_IMPORTS = new Set([
+  'node:child_process', 'child_process', 'node:sqlite', 'better-sqlite3', 'sqlite-vec',
+  'node:http', 'node:https', 'node:net', 'node:dgram', 'undici', 'axios',
+]);
+
+function scanAdapterSource(source) {
+  const issues = [];
+  const clean = stripComments(source);
+  for (const specifier of importSpecifiers(source)) {
+    if (ADAPTER_FORBIDDEN_IMPORTS.has(specifier)) issues.push('forbidden adapter import ' + specifier);
+  }
+  const patterns = [
+    ['business SQL', /\b(?:SELECT\s+[A-Za-z0-9_*.,`"' -]+\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z0-9_."`]+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|VIEW|TRIGGER)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|VIEW)|PRAGMA\s+[A-Za-z_])/i],
+    ['domain spawn', /\b(?:spawn|spawnSync|execFile|execFileSync|fork)\s*\(/],
+    ['network fetch', /(?<!\.)\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\s*\(/],
+  ];
+  for (const [label, pattern] of patterns) {
+    if (pattern.test(clean)) issues.push(label);
+  }
+  return issues;
+}
+
+test('adapter scanner catches SQL, spawn, and fetch but allows pure translation code', () => {
+  assert.deepEqual(scanAdapterSource('export const map = (x: number) => x + 1;'), []);
+  assert.ok(scanAdapterSource("const rows = db.prepare('SELECT id FROM memories').all();").some((issue) => issue === 'business SQL'));
+  assert.ok(scanAdapterSource("import { spawn } from 'node:child_process'; spawn('ffmpeg', []);").includes('domain spawn'));
+  assert.ok(scanAdapterSource("await fetch('https://example.com/business');").includes('network fetch'));
+});
+
+test('Cordis entries and future adapter folders contain no business SQL, spawn, or fetch', () => {
+  const adapterFiles = [
+    'src/index.ts',
+    'packages/memory/src/index.ts',
+    'packages/media/src/index.ts',
+    ...walk('src/adapters').filter((file) => file.endsWith('.ts')),
+    ...walk('packages/memory/src/adapters').filter((file) => file.endsWith('.ts')),
+    ...walk('packages/media/src/adapters').filter((file) => file.endsWith('.ts')),
+  ];
+  assert.ok(adapterFiles.length >= 3, 'host adapter entries must be scanned');
+  for (const file of adapterFiles) {
+    assert.deepEqual(scanAdapterSource(read(file)), [], file + ' contains an adapter boundary violation');
+  }
+});
+
+test('Rust contract crate depends only on serde/serde_json and has no host runtime imports', () => {
+  const cargo = read('crates/dsh-copilot-contracts/Cargo.toml');
+  const deps = cargo.split('[dependencies]')[1].split(/\n\[/)[0];
+  const crateNames = [...deps.matchAll(/^([A-Za-z0-9_-]+)\s*=/gm)].map((match) => match[1]);
+  assert.deepEqual(crateNames.sort(), ['serde', 'serde_json']);
+  for (const file of walk('crates/dsh-copilot-contracts/src').filter((name) => name.endsWith('.rs'))) {
+    const source = read(file);
+    assert.doesNotMatch(source, /\b(?:cordis|napi|tauri|dsh_error|reqwest)\b/i, file + ' references a host/runtime dependency');
+  }
+});
+
+function publicClassMethods(relativeFile, className) {
+  const lines = read(relativeFile).split(/\r?\n/);
+  const start = lines.findIndex((line) => line === 'export class ' + className + ' {');
+  assert.ok(start >= 0, 'missing class ' + className);
+  let end = start + 1;
+  while (end < lines.length && lines[end] !== '}') end += 1;
+  assert.ok(end < lines.length, 'unterminated class ' + className);
+  const methods = [];
+  for (let index = start + 1; index < end; index += 1) {
+    const line = lines[index];
+    const match = /^  (?:async )?(?:get )?([A-Za-z_$][\w$]*)\s*(?:<[^>]+>)?\(/.exec(line);
+    if (match === null) continue;
+    const trimmed = line.trim();
+    if (/^(private|protected|static|constructor|if|for|while|switch|catch)\b/.test(trimmed)) continue;
+    methods.push(match[1]);
+  }
+  return methods;
+}
+
+test('every legacy MemoryService and MediaService public method maps exactly once to a new role', () => {
+  const mapping = JSON.parse(read('docs/architecture/service-method-mapping.json'));
+  const validTargets = {
+    MemoryService: /^(?:MemoryModule\.(?:ingest|recall|remember|govern|transfer|maintain)|MemoryAdministration\.(?:status|query|review|manageSkills|manageControl|inspectAudit)|host-adapter:[a-z-]+)$/,
+    MediaService: /^(?:MediaModule\.(?:open|overview|search|read|inspect)|MediaAdministration\.(?:runtime|index|analyze|maintain|music|inspectDelivery)|host-adapter:[a-z-]+)$/,
+  };
+  for (const [service, config] of Object.entries(mapping.services)) {
+    assert.equal(config.source, service === 'MemoryService' ? 'packages/memory/src/service.ts' : 'packages/media/src/service.ts');
+    const expected = publicClassMethods(config.source, service);
+    const mapped = config.mappings.flatMap((entry) => entry.methods.map((method) => ({ method, target: entry.target })));
+    for (const entry of config.mappings) assert.match(entry.target, validTargets[service], service + ' has invalid target ' + entry.target);
+    assert.equal(mapped.length, expected.length, service + ' mapping count drifted');
+    assert.equal(new Set(mapped.map((entry) => entry.method)).size, mapped.length, service + ' has duplicate method mappings');
+    assert.deepEqual(mapped.map((entry) => entry.method).sort(), [...expected].sort(), service + ' mapping is not total');
+  }
+  assert.ok(exists('docs/architecture/domain-contracts.md'), 'domain contract ownership doc is required');
+  assert.ok(exists('docs/architecture/service-method-mapping.md'), 'human-readable mapping table is required');
+});

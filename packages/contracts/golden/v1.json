@@ -44,7 +44,8 @@
     ]
   },
   "runtimeOnlyFields": {
-    "CallCtx": ["signal"]
+    "CallCtx": ["signal"],
+    "MediaCallCtx": ["signal"]
   },
   "samples": {
     "Principal": { "id": "owner", "kind": "owner" },
@@ -467,6 +468,25 @@
     },
     "MediaTranscriptSegment": { "streamIndex": 1, "startMs": 1000, "endMs": 2500, "text": "the architecture migration", "language": "en" },
     "MediaTagObservation": { "startMs": 1000, "endMs": 2000, "label": "speech", "score": 0.8 },
-    "MediaSpeakerTurn": { "startMs": 1000, "endMs": 2500, "speakerId": "speaker-a" }
+    "MediaSpeakerTurn": { "startMs": 1000, "endMs": 2500, "speakerId": "speaker-a" },
+    "MediaCallCtx": {
+      "actor": {
+        "principal": { "id": "owner", "kind": "owner" },
+        "scopes": [
+          { "kind": "user", "id": "owner" },
+          { "kind": "project", "id": "git-0123456789abcdef" },
+          { "kind": "session", "id": "session-1" },
+          { "kind": "turn", "id": "session-1:turn:2" }
+        ],
+        "isSubagent": false, "agentId": "agent-1", "cwd": "D:/work/demo", "roles": ["operator"]
+      },
+      "purpose": "tool", "requestId": "req-2", "deadline": "2026-12-23T12:00:05.000Z",
+      "turnId": "session-1:turn:2",
+      "inputs": [{
+        "kind": "dsh_attachment", "locator": "attachment-7", "hostPath": "C:/data/attachments/attachment-7.mp4",
+        "attachmentId": "attachment-7", "displayName": "meeting.mp4", "declaredBytes": 204800
+      }],
+      "imageCapability": "supported"
+    }
   }
 }

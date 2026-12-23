@@ -20,6 +20,10 @@
 6. **ADR 适配**：ADR-0001–ADR-0014 中所有与以上决定冲突的实现形态条款（例如 TypeScript 负责编排、`node:sqlite` 主运行时、v1 不自建 N-API、媒体独立子插件仅 TS、`MediaService` 为公共接缝、迁移前不引入进程等）均以本 ADR 为准并已加迁移修订条款；业务语义、证据/覆盖/承诺/作用域/治理/边界与安全护栏等未被本 ADR 明确修改的决定继续有效。
 7. **验证**：宿主无关接口契约测试（Rust + TS 双端 DTO 等价）、媒体 worker 协议一致性/故障注入测试（背压、取消、崩溃、重启、版本不匹配）、记忆黄金对照（旧 TS 实现产出的冻结数据库与语料，迁移前后结果集合/排序/平局/迁移/错误码一致）、真实 DSH 与 Electron 夹层适配加载验收；342 条既有测试（memory 218、media 124）必须迁移为接口/协议级契约测试而非保留对旧私有实现的依赖。
 
+## 实现基线（Issue #68）
+
+宿主无关接口、DTO、端口、版本化黄金校验与架构边界的落地约定见 [domain-contracts.md](../architecture/domain-contracts.md)。旧 `MemoryService`/`MediaService` 公共方法到新用例、管理角色或宿主适配器职责的完整映射见 [service-method-mapping.md](../architecture/service-method-mapping.md)。这两份文档固定后续票的命名与归属；后续实现不得通过新增 `execute(cmd)` 总入口或把 `Reconnaissance` 暴露为第六个工具绕过它们。
+
 ## 后果
 
 - 正向：两个领域模块可被工具、pre-step、后台捕获、子代理、设置页与独立评测/CLI 共同驱动；宿主耦合不再泄漏进领域；记忆检索不再阻塞宿主事件循环；媒体重任务/原生崩溃与宿主隔离，worker 独占存储与模型运行时；Rust 内核可按上下文独立测试与演进。

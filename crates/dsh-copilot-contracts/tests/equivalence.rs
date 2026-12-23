@@ -97,6 +97,7 @@ fn rust_memory_dtos_match_golden_samples() {
 #[test]
 fn rust_media_admin_and_reconnaissance_dtos_match_golden_samples() {
     let _: MediaInputGrant = assert_sample("MediaInputGrant");
+    let _: MediaCallCtx = assert_sample("MediaCallCtx");
     let _: MediaOpenRequest = assert_sample("MediaOpenRequest");
     let _: MediaIndexingState = assert_sample("MediaIndexingState");
     let _: MediaOpenResult = assert_sample("MediaOpenResult");

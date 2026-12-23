@@ -1,0 +1,574 @@
+{
+  "schemaVersion": 1,
+  "services": {
+    "MemoryService": {
+      "source": "packages/memory/src/service.ts",
+      "mappings": [
+        {
+          "target": "MemoryModule.ingest",
+          "methods": [
+            "ingestEnvelope",
+            "ingestTurn",
+            "enqueueCaptureJob",
+            "beginCaptureJob",
+            "completeCaptureJob",
+            "failCaptureJob",
+            "listRecoverableCaptureJobs",
+            "hasExtractionRun"
+          ]
+        },
+        {
+          "target": "MemoryModule.remember",
+          "methods": [
+            "proposeCommitment",
+            "rememberCandidate",
+            "admitMemoryRecord",
+            "recordTaskExperience",
+            "hasTaskExperience"
+          ]
+        },
+        {
+          "target": "MemoryModule.recall",
+          "methods": [
+            "search",
+            "get",
+            "listRelations",
+            "getTaskExperienceForCaller",
+            "searchTaskExperiencesForCaller",
+            "getEnvelope",
+            "listEnvelopes",
+            "getEvidence",
+            "getWorldStateCard",
+            "getWorldInjectionQuota",
+            "selectInjectableWorldPredictions",
+            "getInjectableWorldPredictions",
+            "getWorldExperimentSignals",
+            "listObservations",
+            "getObservation",
+            "listPages",
+            "getPage",
+            "queryPages",
+            "exportPagesMarkdown",
+            "exportPageMarkdown",
+            "searchPagesForReflect"
+          ]
+        },
+        {
+          "target": "MemoryModule.govern",
+          "methods": [
+            "defineGoalSpec",
+            "activateGoalSpec",
+            "getGoalSpec",
+            "listGoalSpecs",
+            "evaluateTask",
+            "getTaskEvaluation",
+            "assessStrategy",
+            "listStrategyAssessments",
+            "enqueueEvalJob",
+            "getEvalJob",
+            "listEvalJobs",
+            "claimNextEvalJob",
+            "runEvalJobs",
+            "listEvaluationRuns",
+            "recordInferenceCost",
+            "listInferenceCosts",
+            "getInferenceCostSummary",
+            "judgeDecision",
+            "decide",
+            "getDecisionRun",
+            "listDecisionRuns",
+            "recordDecisionOutcome",
+            "rebuildCalibrationStates",
+            "getCalibrationState",
+            "listCalibrationStates",
+            "recordRecallReceipt",
+            "getRecallReceipt",
+            "listRecallReceipts",
+            "recordMemoryUse",
+            "listMemoryUses",
+            "recordRecallAttribution",
+            "listRecallAttributions",
+            "recordCounterfactualRun",
+            "listCounterfactualRuns",
+            "getMemoryValuePosterior",
+            "settleOutcomeCredit",
+            "listMemoryCredits",
+            "reflect",
+            "listReflectionEpisodes",
+            "getReflectionEpisode",
+            "requestReflection",
+            "triggerReflection",
+            "enqueueReflection",
+            "runReflectionJobs",
+            "onTaskOutcomeCreated",
+            "runReflectionJob",
+            "onReflectionJobUpdated",
+            "recoverPendingReflections",
+            "recoverReflectionsOnStartup",
+            "createWorldRule",
+            "getWorldRule",
+            "listWorldRules",
+            "submitWorldRule",
+            "verifyWorldRule",
+            "activateWorldRule",
+            "retireWorldRule",
+            "refuteWorldRule",
+            "reviseWorldRule",
+            "registerWorldPrediction",
+            "getWorldPrediction",
+            "listWorldPredictions",
+            "settleWorldPrediction",
+            "markWorldPredictionContaminated",
+            "processWorldPredictions",
+            "rebuildWorldCalibrationStates",
+            "listWorldCalibrationStates",
+            "getWorldCalibrationState",
+            "rebuildMemoryMeta",
+            "listMemoryMeta",
+            "listEntities",
+            "memoryListEntities",
+            "getEntity",
+            "upsertEntity",
+            "mergeEntities",
+            "splitEntity",
+            "listMemoryEntities",
+            "adjudicateConflict",
+            "listConflictCases",
+            "getConflictCase",
+            "getConflictPolicyTable",
+            "createWorldExperiment",
+            "getWorldExperiment",
+            "listWorldExperiments",
+            "runWorldExperiment",
+            "recordObservation",
+            "rebuildObservations",
+            "createPage",
+            "editPage",
+            "requestPageRefresh",
+            "listPredicatePolicies",
+            "listPredicatePolicyVersions",
+            "getPredicatePolicy",
+            "listForReview",
+            "confirm",
+            "reject",
+            "retract",
+            "archive",
+            "forget",
+            "correct",
+            "markEnvelopeStale",
+            "forgetEnvelope",
+            "relate",
+            "reviseMemoryRecord",
+            "mergeMemoryRecords",
+            "forgetMemoryRecord",
+            "memoryCorrect",
+            "memoryRetract",
+            "userCorrectMemoryRecord",
+            "userRetractMemoryRecord",
+            "hostCorrectMemoryRecord",
+            "hostRetractMemoryRecord",
+            "memoryForgetRequest",
+            "memoryForget",
+            "listMemoryForgetRequests",
+            "getMemoryForgetRequest",
+            "releaseMemoryForgetRequest",
+            "rejectMemoryForgetRequest",
+            "deleteTaskData",
+            "deleteSessionData",
+            "recordVerificationEvidence",
+            "reportAutonomyState",
+            "getAutonomyState",
+            "getZeroQuestionPolicy",
+            "requestClarificationGate",
+            "respondClarificationGate",
+            "expireClarificationGates",
+            "closeClarificationGate",
+            "getClarificationGate",
+            "listClarificationGates",
+            "clarificationGateAllowsIrreversibleAction",
+            "registerVerificationScopeRoot",
+            "listVerificationScopeRoots",
+            "registerValidationContract",
+            "getValidationContract",
+            "listValidationContracts",
+            "runVerification",
+            "listVerificationRuns",
+            "getVerificationRun",
+            "invalidateVerificationRuns",
+            "listVerificationRevalidations",
+            "linkVerificationSkillDependency",
+            "listVerificationSkillDependencies",
+            "promoteTaskExperience"
+          ]
+        },
+        {
+          "target": "MemoryModule.transfer",
+          "methods": [
+            "exportMemories",
+            "createExport",
+            "createLocalBackup",
+            "listExportCopies",
+            "getExportCopy",
+            "deleteExportCopy",
+            "importMemories",
+            "importMemoriesJson",
+            "exportMemoriesForPage",
+            "importMemoriesForPage",
+            "listExportCopiesForPage",
+            "createExportForPage",
+            "createLocalBackupForPage",
+            "deleteExportCopyForPage",
+            "getExportCopyForPage"
+          ]
+        },
+        {
+          "target": "MemoryModule.maintain",
+          "methods": [
+            "runRetention",
+            "runStorageMaintenance",
+            "rebuildRetrievalIndex",
+            "verifyRetrievalConsistency",
+            "rebuildRetrievalIndexForPage",
+            "verifyRetrievalConsistencyForPage",
+            "recomputeVectors",
+            "runRetentionForPage",
+            "migrateLegacyPolicyState",
+            "enqueueConsolidationJob",
+            "listConsolidationJobs",
+            "getConsolidationJob",
+            "claimNextConsolidationJob",
+            "runConsolidationJobs",
+            "onPredictionSettled",
+            "recoverConsolidationOnStartup",
+            "runConsolidationJob",
+            "onConsolidationJobUpdated",
+            "listConsolidationArtifacts",
+            "recordConsolidationArtifact"
+          ]
+        },
+        {
+          "target": "MemoryAdministration.status",
+          "methods": [
+            "getStatus",
+            "status",
+            "getExternalInferenceStatus",
+            "getExternalEmbeddingStatus",
+            "getExternalRerankStatus",
+            "getRetrievalStatus"
+          ]
+        },
+        {
+          "target": "MemoryAdministration.query",
+          "methods": [
+            "listMemories",
+            "listReviewQueue",
+            "getMemory",
+            "searchMemories",
+            "searchForOwnerConsole",
+            "listForOwnerConsole",
+            "listReviewQueueForOwnerConsole",
+            "getMemoryForOwnerConsole",
+            "listTaskExperiencesForReview",
+            "getLearningFeed",
+            "getMemoryDetail",
+            "getMemoryQualityOps",
+            "getQualityOps",
+            "getMemoryRecord",
+            "listMemoryRecords",
+            "getMemoryUnitView",
+            "listMemoryUnitViews",
+            "listTaskStates",
+            "listVectorMetadata",
+            "listMemoryCorrectionProposals",
+            "getMemoryCorrectionProposal",
+            "listPolicyDecisions",
+            "listPolicyEvidence",
+            "getPolicyState"
+          ]
+        },
+        {
+          "target": "MemoryAdministration.review",
+          "methods": [
+            "forgetForOwnerConsole",
+            "confirmForOwnerConsole",
+            "rejectForOwnerConsole",
+            "retractForOwnerConsole",
+            "correctForOwnerConsole",
+            "forgetMemory",
+            "confirmMemory",
+            "rejectMemory",
+            "correctMemory",
+            "retractMemory"
+          ]
+        },
+        {
+          "target": "MemoryAdministration.manageSkills",
+          "methods": [
+            "draftMemorySkillFromTaskExperience",
+            "confirmMemorySkill",
+            "updateMemorySkill",
+            "setMemorySkillModelInvocable",
+            "rejectMemorySkill",
+            "retractMemorySkill",
+            "listMemorySkills",
+            "listMemorySkillRecords",
+            "getMemorySkill",
+            "getMemorySkillAudit",
+            "draftAutomatedMemorySkill",
+            "recordMemorySkillReuse",
+            "mergeMemorySkills",
+            "listMemorySkillVersions",
+            "rollbackMemorySkill",
+            "revokeMemorySkill",
+            "listMemorySkillsForCaller",
+            "getProceduralRuleForSkill",
+            "listProceduralRules",
+            "forgetMemorySkill",
+            "listMemorySkillDeletionAudit",
+            "listSkillsForReview",
+            "draftSkillFromTaskExperience",
+            "confirmSkill",
+            "updateSkill",
+            "rejectSkill",
+            "retractSkill",
+            "setSkillModelInvocable",
+            "getSkillAudit"
+          ]
+        },
+        {
+          "target": "MemoryAdministration.manageControl",
+          "methods": [
+            "getDecisionCalibrationPolicy",
+            "setDecisionCalibrationPolicy",
+            "getMemoryControlState",
+            "listMemoryControlAudit",
+            "isMemoryControlPaused",
+            "applyMemoryControl"
+          ]
+        },
+        {
+          "target": "MemoryAdministration.inspectAudit",
+          "methods": [
+            "getAudit",
+            "listConflictAdjudications",
+            "listConflictAdjudicationsForOwnerConsole",
+            "listDeletionAudit",
+            "getDeletionAudit",
+            "listDeletionAuditForPage",
+            "listMemoryRecordPrivacyAudit",
+            "listMemoryCascadeAudits",
+            "listMemoryRecordDeletionAudits",
+            "listLegacyPolicyAudits",
+            "listVerificationAudit"
+          ]
+        },
+        {
+          "target": "host-adapter:clock-id",
+          "methods": [
+            "newId",
+            "currentTime",
+            "currentClock"
+          ]
+        },
+        {
+          "target": "host-adapter:diagnostics",
+          "methods": [
+            "addDegraded",
+            "removeDegraded",
+            "noteBackgroundScheduled",
+            "noteBackgroundStarted",
+            "noteBackgroundSettled",
+            "noteConsolidationCheck",
+            "recordExternalInference"
+          ]
+        },
+        {
+          "target": "host-adapter:session-events",
+          "methods": [
+            "recordSubagentStart",
+            "recordSubagentEnd",
+            "getSubagentRuns"
+          ]
+        },
+        {
+          "target": "host-adapter:plugin-lifecycle",
+          "methods": [
+            "config",
+            "setToolsRegistered",
+            "setSkillsProvider",
+            "setBackgroundDrain",
+            "clearRuntimeCaches",
+            "requireLedger",
+            "detachLedger",
+            "whenIdle"
+          ]
+        },
+        {
+          "target": "host-adapter:ports",
+          "methods": [
+            "setEvaluationEventReader",
+            "getEvaluationEventReader",
+            "setDecisionModelProvider",
+            "registerDecisionModel",
+            "getDecisionModelProvider",
+            "getDecisionModelStatus",
+            "setExternalEmbeddingRuntime",
+            "setExternalRerankRuntime",
+            "whenExternalEmbeddingsSettled",
+            "setRerankProvider",
+            "setBackgroundLlmRuntime",
+            "getBackgroundLlmRuntime",
+            "setHostVerificationService",
+            "getHostVerificationStatus",
+            "registerHostVerificationCommands",
+            "listHostVerificationCommands",
+            "setEmbeddingProvider"
+          ]
+        },
+        {
+          "target": "host-adapter:runtime-coordination",
+          "methods": [
+            "scheduleRetrievalSync",
+            "whenRetrievalSettled",
+            "getDeletionEpoch",
+            "fenceRetrievalSync"
+          ]
+        }
+      ]
+    },
+    "MediaService": {
+      "source": "packages/media/src/service.ts",
+      "mappings": [
+        {
+          "target": "MediaModule.open",
+          "methods": [
+            "openMedia"
+          ]
+        },
+        {
+          "target": "MediaModule.overview",
+          "methods": [
+            "getMediaOverview"
+          ]
+        },
+        {
+          "target": "MediaModule.search",
+          "methods": [
+            "searchMedia"
+          ]
+        },
+        {
+          "target": "MediaModule.read",
+          "methods": [
+            "readMedia",
+            "getEvidence"
+          ]
+        },
+        {
+          "target": "MediaModule.inspect",
+          "methods": [
+            "inspectMedia"
+          ]
+        },
+        {
+          "target": "MediaAdministration.runtime",
+          "methods": [
+            "getStatus",
+            "getRuntimeStatus",
+            "status",
+            "downloadArtifact",
+            "retryDownload",
+            "cancelDownload",
+            "selectTier",
+            "selectRuntime",
+            "removeArtifact",
+            "removeAllArtifacts",
+            "runSmokeTest"
+          ]
+        },
+        {
+          "target": "MediaAdministration.index",
+          "methods": [
+            "getEmbeddingIndexStatus",
+            "rebuildEmbeddingIndex",
+            "dropEmbeddingIndex",
+            "getSearchIndexStatus",
+            "rebuildSearchIndex",
+            "dropSearchIndex"
+          ]
+        },
+        {
+          "target": "MediaAdministration.analyze",
+          "methods": [
+            "rerunLightAnalysis",
+            "cancelDiarizationJob",
+            "resumeDiarizationJob",
+            "rerunSpeakerAnalysis",
+            "rerunDiarizationAnalysis",
+            "rerunTagAnalysis",
+            "cancelSpeechJob",
+            "resumeSpeechJob",
+            "rerunSpeechAnalysis"
+          ]
+        },
+        {
+          "target": "MediaAdministration.maintain",
+          "methods": [
+            "deleteMedia",
+            "purgeMedia",
+            "listCleanupAudit",
+            "getSourceState",
+            "refreshSourceState",
+            "refreshSourceStates",
+            "runMaintenance",
+            "getMaintenanceStatus",
+            "checkConsistency",
+            "repairConsistency",
+            "getMigrationStatus",
+            "listTasks",
+            "listRequests",
+            "listSamplingPlans"
+          ]
+        },
+        {
+          "target": "MediaAdministration.music",
+          "methods": [
+            "registerMusicWork",
+            "registerMusicRecording",
+            "linkMusicRecordingToAsset",
+            "exportMusicDomain"
+          ]
+        },
+        {
+          "target": "MediaAdministration.inspectDelivery",
+          "methods": [
+            "confirmInspectDelivery",
+            "rejectInspectDelivery"
+          ]
+        },
+        {
+          "target": "host-adapter:diagnostics",
+          "methods": [
+            "addDegraded",
+            "removeDegraded"
+          ]
+        },
+        {
+          "target": "host-adapter:plugin-lifecycle",
+          "methods": [
+            "setToolsRegistered",
+            "close",
+            "startMaintenance",
+            "stopMaintenance"
+          ]
+        },
+        {
+          "target": "host-adapter:attachment-writeback",
+          "methods": [
+            "getInspectFrameImage"
+          ]
+        }
+      ]
+    }
+  }
+}
