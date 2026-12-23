@@ -2,7 +2,7 @@
 
 - 日期：2026-12-23
 - 对象：[ADR-0014](../adr/0014-default-media-reconnaissance.md)、[默认侦察设计文档](../design/media-reconnaissance-digest.md)、[媒体领域术语表](../../packages/media/GLOSSARY.md)、相关研究/设计文档
-- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理因当前运行时无法调用所需工具而中止，未提供可用发现；以下四视角由 lead 按同一范围独立完成。
+- 方法：四个红队视角（安全/提示注入、准确性/认识论、隐私/成本/资源、系统可行性/UX）；代码核查当前 `packages/media/src`、测试与 host 适配；网络核查 primary sources。说明：本轮派发的 fresh-context 红队子代理中，2 个因当前运行时无法调用所需工具而中止，另 2 个在报告完成时仍在运行、尚未返回可用发现；以下四视角由 lead 按同一范围独立完成，后续如收到子代理补充会再合并。
 
 ## 0. 结论
 
