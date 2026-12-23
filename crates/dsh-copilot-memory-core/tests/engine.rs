@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::DomainErrorCode;
@@ -377,6 +378,44 @@ async fn legacy_v9_ledger_migrates_in_place_and_keeps_golden_results() {
     assert_eq!(missing_columns, 2);
     let memory: i64 = conn.query_row("SELECT COUNT(*) FROM commitments", [], |row| row.get(0)).unwrap();
     assert_eq!(memory, 5, "legacy commitments survive migration");
+    drop(conn);
+    std::fs::remove_dir_all(&dir).ok();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_duplicate_ingests_serialize_into_one_envelope() {
+    let dir = temp_dir("serialize");
+    let path = dir.join("memory.sqlite");
+    let engine = Arc::new(MemoryEngine::open(&path, OpenOptions { busy_timeout_ms: Some(500), readers: Some(2) }).await.unwrap());
+    let mut handles = Vec::new();
+    for index in 0..8u32 {
+        let engine = engine.clone();
+        handles.push(tokio::spawn(async move {
+            let envelope_id = format!("env_race_{index}");
+            let evidence_id = format!("ev_race_{index}");
+            engine.ingest(
+                envelope_request(),
+                ctx(&format!("race-{index}")),
+                runtime("2026-12-23T10:00:02.000Z", &[&envelope_id, &evidence_id]),
+            ).await
+        }));
+    }
+    let mut results = Vec::new();
+    for handle in handles { results.push(handle.await.unwrap().expect("concurrent duplicate ingest")); }
+    let created: Vec<_> = results.iter().filter(|result| !result.reused).collect();
+    assert_eq!(created.len(), 1, "exactly one concurrent duplicate commits");
+    let winner = created[0];
+    for result in &results {
+        assert_eq!(result.envelope_id, winner.envelope_id);
+        assert_eq!(result.evidence_ids, winner.evidence_ids);
+        assert_eq!(result.accepted_blocks, 1);
+    }
+    assert_eq!(results.iter().filter(|result| result.reused).count(), 7);
+    engine.close().await.unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let envelopes: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes", [], |row| row.get(0)).unwrap();
+    let evidence: i64 = conn.query_row("SELECT COUNT(*) FROM evidence", [], |row| row.get(0)).unwrap();
+    let blocks: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelope_blocks", [], |row| row.get(0)).unwrap();
+    assert_eq!((envelopes, evidence, blocks), (1, 1, 1), "serialization yields one idempotent envelope/evidence/block set");
     drop(conn);
     std::fs::remove_dir_all(&dir).ok();
 }

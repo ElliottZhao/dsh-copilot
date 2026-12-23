@@ -395,7 +395,10 @@ pub struct MemoryEngine {
 impl MemoryEngine {
     pub async fn open(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self, DomainErrorInfo> {
         let path = path.as_ref().to_path_buf();
-        let core = tokio::task::spawn_blocking(move || Core::open_blocking(path, options))
+        let core = tokio::task::spawn_blocking(move || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Core::open_blocking(path, options)))
+                .unwrap_or_else(|_| Err(error(DomainErrorCode::Internal, "memory core open failed")))
+        })
             .await
             .map_err(|_| error(DomainErrorCode::Internal, "memory core open failed"))??;
         Ok(Self { core })
@@ -420,7 +423,10 @@ impl MemoryEngine {
 
     pub async fn close(&self) -> Result<(), DomainErrorInfo> {
         let core = self.core.clone();
-        tokio::task::spawn_blocking(move || core.close_blocking())
+        tokio::task::spawn_blocking(move || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.close_blocking()))
+                .unwrap_or_else(|_| Err(error(DomainErrorCode::Internal, "memory core close failed")))
+        })
             .await
             .map_err(|_| error(DomainErrorCode::Internal, "memory core close failed"))?
     }

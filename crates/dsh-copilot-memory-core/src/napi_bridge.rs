@@ -8,6 +8,7 @@ use napi_derive::napi;
 use serde::de::DeserializeOwned;
 
 #[napi]
+#[allow(dead_code)]
 pub fn native_probe() -> String {
     "dsh-copilot-memory-core".to_string()
 }
