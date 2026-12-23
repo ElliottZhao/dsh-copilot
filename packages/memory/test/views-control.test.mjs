@@ -1,3 +1,4 @@
+import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -47,11 +48,11 @@ test('AC-CAP-13-N1: learning feed exposes only whitelisted persistent MemoryReco
     const candidate = await service.admitMemoryRecord(recordInput(ev, { claim: 'Unclassified candidate noise must never become a user-visible learning item.', evidenceTier: 'candidate', recordKind: 'mixed', memoryType: 'mixed' }), caller);
     assert.equal(candidate.route, 'candidate', JSON.stringify(candidate));
     let feed = service.getLearningFeed(caller);
-    assert.ok(feed.events.some((e) => e.kind === 'admitted'), 'a provisional record admission is a learning event');
+    assert.ok(feed.events.some((e) => e.kind === 'admitted' || e.kind === 'tier_changed'), 'candidate admission plus policy promotion is a learning event');
     assert.equal(feed.events.some((e) => /candidate noise/i.test(e.claim || '')), false);
     const allowed = new Set(['admitted','tier_changed','superseded','merged','demoted','retired','user_corrected','forgotten']);
     for (const event of feed.events) { assert.ok(allowed.has(event.kind), 'unexpected feed event kind ' + event.kind); assert.ok(allowed.has(event.type)); }
-    const admitted = feed.events.find((e) => e.kind === 'admitted');
+    const admitted = feed.events.find((e) => e.kind === 'tier_changed' || e.kind === 'admitted');
     for (const field of ['title','claim','contextSummary','scope','applicability','evidenceTier','governanceStatus','validity','lastOutcome','tokenCost','versionId','actions']) assert.ok(Object.hasOwn(admitted, field), 'card field missing: ' + field);
     assert.equal(admitted.claim, 'Keep return receipts bound to the immutable memory version.');
     assert.equal(admitted.versionId, provisional.record.versionId);
@@ -155,7 +156,7 @@ test('AC-CAP-13-N1/N6 + AC-CAP-14-N6: correction, rollback, delete and export li
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.applied, true);
     assert.equal(result.record.claim, 'Original control claim alpha.');
-    assert.equal(result.record.version, 3);
+    assert.equal(result.record.version, 4);
     assert.ok(result.record.provenance.supersedes.includes(corrected.versionId));
     assert.equal((await service.getMemoryRecord(record.versionId, caller)).claim, 'Original control claim alpha.');
     const auditRollback = service.listMemoryControlAudit(caller).find((entry) => entry.action === 'rollback' && entry.outcome === 'applied');

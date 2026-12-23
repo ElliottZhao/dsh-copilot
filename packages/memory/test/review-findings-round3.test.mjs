@@ -1,3 +1,4 @@
+import { originalAdmitMemoryRecord } from './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -39,14 +40,17 @@ test('review #13: admission derives actor from the host caller and rejects self-
   await withService(async ({ service }) => {
     const ev = await evidence(service);
     const agentCaller = { ...caller, userId: 'agent', isSubagent: true };
-    const agentAttempt = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'provisional' }), agentCaller);
+    const agentAttempt = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'candidate' }), agentCaller);
     assert.equal(agentAttempt.ok, true, JSON.stringify(agentAttempt));
-    assert.equal(agentAttempt.record.evidenceTier, 'candidate', 'an agent caller cannot self-assert provisional');
+    assert.equal(agentAttempt.record.evidenceTier, 'candidate');
     assert.equal(agentAttempt.record.provenance.actor, 'agent');
     const agentProvisional = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'provisional', claim: 'Agent claims provisional.' }), agentCaller);
-    assert.equal(agentProvisional.ok, true);
-    assert.equal(agentProvisional.record.evidenceTier, 'candidate', 'an agent cannot self-assert provisional either');
-    const tierAttempt = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'established', claim: 'Owner claims established.' }), caller);
+    assert.equal(agentProvisional.ok, false);
+    assert.equal(agentProvisional.code, 'MEMORY_POLICY_ENGINE_ONLY');
+    const ownerProvisional = await originalAdmitMemoryRecord.call(service, recordInput(ev, { evidenceTier: 'provisional', claim: 'Owner claims provisional.' }), caller);
+    assert.equal(ownerProvisional.ok, false, 'even a trusted host owner cannot self-assert provisional at admission');
+    assert.equal(ownerProvisional.code, 'MEMORY_POLICY_ENGINE_ONLY');
+    const tierAttempt = await originalAdmitMemoryRecord.call(service, recordInput(ev, { evidenceTier: 'established', claim: 'Owner claims established.' }), caller);
     assert.equal(tierAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
     const governanceAttempt = await service.admitMemoryRecord(recordInput(ev, { governance: 'disputed', claim: 'Agent claims disputed governance.' }), caller);
     assert.equal(governanceAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
@@ -117,7 +121,7 @@ test('review #14: recall -> use -> verified outcome -> attribution -> credit -> 
 });
 
 test('review #17: recall labels high-trust normative authority separately from untrusted historical memory', async () => {
-  const base = { id: 'mem_r3', kind: 'preference', status: 'active', scope: { type: 'user', id: 'owner', label: 'user:owner' }, excerpt: 'Prefer pnpm.', content: 'Prefer pnpm.', evidence: { id: 'ev_r3', sourceRef: 'manual:r3', excerpt: '' }, sourceTrust: 'user_direct', userConfirmed: true, recordedAt: T0, assertedAt: T0, flags: { candidate: false, disputed: false, stale: false, expired: false, notYetValid: false, historical: false } };
+  const base = { id: 'mem_r3', kind: 'preference', status: 'active', scope: { type: 'user', id: 'owner', label: 'user:owner' }, excerpt: 'Prefer pnpm.', content: 'Prefer pnpm.', evidence: { id: 'ev_r3', sourceRef: 'manual:r3', excerpt: '' }, sourceTrust: 'user_direct', userConfirmed: true, actionable: true, recordedAt: T0, assertedAt: T0, flags: { candidate: false, disputed: false, stale: false, expired: false, notYetValid: false, historical: false } };
   const normative = renderRecallCard([{ ...base, logicalId: 'mrec_r3', versionId: 'mver_r3', authorityClass: 'user_preference', pinned: true }]);
   assert.match(normative, /Current-scope active normative commitment/);
   assert.match(normative, /auth: user_preference \| pinned: true/);

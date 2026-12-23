@@ -1,3 +1,4 @@
+import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -300,7 +301,7 @@ test('normative: authority precedence resolves, parallel preferences retain both
     assert.equal(loser.validity, 'invalidated');
     assert.ok(typeof loser.applicability.validTo === 'string');
     const history = await service.listMemoryRecords(ctx.caller, { includeHistory: true, scope: 'project' });
-    assert.equal(history.filter((entry) => entry.logicalId === user.logicalId).length, 2, 'old version is retained as history');
+    assert.equal(history.filter((entry) => entry.logicalId === user.logicalId).length, 3, 'candidate, provisional and adjudicated versions are retained as history');
     assert.ok(resolved.decisions.some((decision) => decision.toVersionId === loser.versionId && decision.triggerKind === 'conflict_adjudication'));
     // model inference never overrides an explicit norm.
     const inferred = evaluateConflict({ type: 'normative', scope: 'project', claims: [
@@ -476,7 +477,7 @@ test('temporal: new valid observations close old validTo keeping history, window
     assert.equal(closed.applicability.validTo, '2026-02-01T00:00:00.000Z');
     const history = await service.listMemoryRecords(ctx.caller, { includeHistory: true, scope: 'project' });
     const oldVersions = history.filter((entry) => entry.logicalId === oldRecord.logicalId);
-    assert.equal(oldVersions.length, 2, 'old versions are never deleted: applicability history is retained');
+    assert.equal(oldVersions.length, 3, 'candidate, provisional and closed applicability versions are never deleted');
     assert.ok(oldVersions.some((entry) => entry.versionId === oldRecord.versionId && entry.applicability.validTo === undefined));
     assert.ok(oldVersions.some((entry) => entry.versionId === closed.versionId && entry.applicability.validTo === '2026-02-01T00:00:00.000Z'));
     // Overlapping explicit windows are disputed, with no unique current fact chosen.

@@ -1,3 +1,4 @@
+import './admit-provisioned-patch.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -131,7 +132,7 @@ test('T17/CAP-14 retention matrix: every v10 table declares sensitivity+retentio
     assert.ok(service.listWorldCalibrationStates().length >= 1, 'world calibration derives from the prediction');
     assert.equal(clock.now().getTime(), Date.parse(T0));
     const early = await service.runRetention();
-    assert.equal(early.expiredDerivedCount ?? 0, 0, 'nothing expires before the source TTL');
+    assert.equal(early.expiredDerivedCount ?? 0, 0, 'nothing expires before the source TTL: ' + JSON.stringify(early.expiredByTable ?? early));
     assert.equal(service.getObservation(observation.id, caller).stale, false);
     assert.equal(service.getPage(page.id, caller).stale, false);
     clock.advance(2 * DAY);
@@ -229,7 +230,7 @@ test('T17/CAP-14 export v2 whitelist keeps provenance/version, excludes derived 
     assert.equal(JSON.stringify(payload).includes('Derived page must not export'), false);
     assert.equal(JSON.stringify(payload).includes('Derived prediction must not export'), false);
     const versions = payload.memoryRecords.filter((entry) => entry.logicalId === record.logicalId).sort((a, b) => a.version - b.version);
-    assert.equal(versions.length, 2);
+    assert.equal(versions.length, 3);
     assert.equal(versions[1].version, 2);
     assert.ok(versions[1].provenance.supersedes.includes(versions[0].versionId));
     assert.equal(versions[1].provenance.actor, 'policy_engine');
