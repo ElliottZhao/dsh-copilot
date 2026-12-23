@@ -9,6 +9,8 @@ dist/
 build/
 out/
 *.tsbuildinfo
+target/
+.test-dist/
 
 # Test artifacts
 coverage/

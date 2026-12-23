@@ -1,0 +1,701 @@
+//! Host-agnostic media use cases, administration, internal reconnaissance, and wire DTOs.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::core::{ArtifactRef, CallCtx, TimeRange};
+use crate::error::DomainErrorInfo;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaSearchMode {
+    Lexical,
+    Hybrid,
+    Semantic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaInspectModality {
+    Frames,
+    Audio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaImageCapability {
+    Supported,
+    Unsupported,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaInputKind {
+    LocalPath,
+    DshAttachment,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInputGrant {
+    pub kind: MediaInputKind,
+    pub locator: String,
+    pub host_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_bytes: Option<u64>,
+}
+
+/// Host-issued media call context; grants are only from current-turn user-provided inputs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaCallCtx {
+    #[serde(flatten)]
+    pub call: CallCtx,
+    pub turn_id: String,
+    pub inputs: Vec<MediaInputGrant>,
+    pub image_capability: MediaImageCapability,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum MediaSourceRequest {
+    LocalPath { locator: String },
+    DshAttachment { attachment_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaOpenRequest {
+    pub source: MediaSourceRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaIndexingState {
+    pub state: String,
+    pub heavy_analysis: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaTaskSummary {
+    pub job_id: String,
+    pub kind: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaCoverageSummary {
+    pub audio_ms: u64,
+    pub speech_ms: u64,
+    pub tag_ms: u64,
+    pub speaker_ms: u64,
+    pub video_ms: u64,
+    pub coverage_unknown: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaOpenStatus {
+    Opened,
+    Existing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaSourceKind {
+    LocalPath,
+    DshAttachment,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaOpenResult {
+    pub media_id: String,
+    pub status: MediaOpenStatus,
+    pub content_hash: String,
+    pub size_bytes: u64,
+    pub duration_ms: u64,
+    pub deduplicated: bool,
+    pub source_kind: MediaSourceKind,
+    pub indexing: MediaIndexingState,
+    pub coverage_unknown: bool,
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaOverviewRequest {
+    pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<MediaOverviewLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaOverviewLevel {
+    Brief,
+    Standard,
+    Detailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaAnalysisPresence {
+    NotAnalyzed,
+    Available,
+    Partial,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaOverviewResult {
+    pub media_id: String,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    pub coverage: MediaCoverageSummary,
+    pub semantic_status: MediaAnalysisPresence,
+    pub structural_status: MediaAnalysisPresence,
+    pub tasks: Vec<MediaTaskSummary>,
+    pub next: Vec<String>,
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchRequest {
+    pub media_id: String,
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<MediaSearchMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchHit {
+    pub evidence_id: String,
+    pub modality: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_id: Option<String>,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaSearchStatus {
+    Ok,
+    NoHits,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaSearchResult {
+    pub media_id: String,
+    pub status: MediaSearchStatus,
+    pub hits: Vec<MediaSearchHit>,
+    pub total: u32,
+    pub returned: u32,
+    pub truncated: bool,
+    pub effective_mode: MediaSearchMode,
+    pub degraded: Vec<String>,
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReadRequest {
+    pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_chars: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReadItem {
+    pub evidence_id: String,
+    pub modality: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_id: Option<String>,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaReadStatus {
+    Ok,
+    Gap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReadResult {
+    pub media_id: String,
+    pub status: MediaReadStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    pub items: Vec<MediaReadItem>,
+    pub total: u32,
+    pub returned: u32,
+    pub truncated: bool,
+    pub next_cursor: Option<String>,
+    pub coverage: MediaCoverageSummary,
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectCrop {
+    pub x: i64,
+    pub y: i64,
+    pub width: u64,
+    pub height: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectRequest {
+    pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<Vec<MediaInspectModality>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<MediaInspectCrop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectFrame {
+    pub index: u32,
+    pub at_ms: u64,
+    pub width: u64,
+    pub height: u64,
+    pub artifact: ArtifactRef,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaInspectStatus {
+    Ok,
+    Partial,
+    Gap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaImageDelivery {
+    Images,
+    TextDegraded,
+    NotRequested,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectResult {
+    pub media_id: String,
+    pub status: MediaInspectStatus,
+    pub range: TimeRange,
+    pub frames: Vec<MediaInspectFrame>,
+    pub missing: Vec<String>,
+    pub image_delivery: MediaImageDelivery,
+    pub reused: bool,
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaRuntimeAdminAction {
+    Status,
+    Download,
+    RetryDownload,
+    CancelDownload,
+    SelectTier,
+    SelectRuntime,
+    RemoveArtifact,
+    RemoveAllArtifacts,
+    SmokeTest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaRuntimeStatus {
+    pub generated_at: String,
+    pub ready: bool,
+    pub degraded: Vec<String>,
+    pub selected_tier: String,
+    pub selected_runtime: String,
+    pub installed_artifacts: Vec<String>,
+    pub speech_available: bool,
+    pub tag_available: bool,
+    pub semantic_search_available: bool,
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaRuntimeAdminRequest {
+    pub action: MediaRuntimeAdminAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaIndexKind {
+    Search,
+    Embedding,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaIndexAdminAction {
+    Status,
+    Rebuild,
+    Drop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaIndexAdminRequest {
+    pub media_id: String,
+    pub index: MediaIndexKind,
+    pub action: MediaIndexAdminAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaIndexAdminResult {
+    pub ok: bool,
+    pub media_id: String,
+    pub index: MediaIndexKind,
+    pub action: MediaIndexAdminAction,
+    pub state: String,
+    pub rebuilt: bool,
+    pub dropped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaAnalysisAdminAction {
+    Rerun,
+    Cancel,
+    Resume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaAnalysisTarget {
+    Light,
+    Speakers,
+    Tags,
+    Speech,
+    Diarization,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaAnalysisAdminRequest {
+    pub action: MediaAnalysisAdminAction,
+    pub target: MediaAnalysisTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaAnalysisAdminResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<MediaTaskSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaMaintenanceAdminAction {
+    RunMaintenance,
+    MaintenanceStatus,
+    Purge,
+    Delete,
+    RefreshSource,
+    RefreshSources,
+    ConsistencyCheck,
+    ConsistencyRepair,
+    ListTasks,
+    ListCleanupAudit,
+    MigrationStatus,
+    SourceState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaMaintenanceAdminRequest {
+    pub action: MediaMaintenanceAdminAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaMaintenanceAdminResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<MediaTaskSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaMusicAdminAction {
+    RegisterWork,
+    RegisterRecording,
+    LinkRecording,
+    ExportDomain,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaMusicAdminRequest {
+    pub action: MediaMusicAdminAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaMusicAdminResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaInspectDeliveryAction {
+    Confirm,
+    Reject,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectDeliveryAdminRequest {
+    pub action: MediaInspectDeliveryAction,
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectDeliveryAdminResult {
+    pub ok: bool,
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::error::DomainErrorCode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconEnsureRequest {
+    pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<ReconPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReconPolicy {
+    Default,
+    Refresh,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReconEnsureStatus {
+    Ready,
+    Queued,
+    Running,
+    Noop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconEnsureResult {
+    pub media_id: String,
+    pub status: ReconEnsureStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconSnapshotRequest {
+    pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TimeRange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconSnapshot {
+    pub snapshot_id: String,
+    pub media_id: String,
+    pub captured_at: String,
+    pub ready: bool,
+    pub coverage: MediaCoverageSummary,
+    pub tasks: Vec<MediaTaskSummary>,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconCancelRequest {
+    pub media_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReconCancelStatus {
+    Idle,
+    Cancelling,
+    Cancelled,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconCancelResult {
+    pub media_id: String,
+    pub cancelled: bool,
+    pub job_ids: Vec<String>,
+    pub status: ReconCancelStatus,
+}
+
+/// Five model-facing use cases only.
+#[allow(async_fn_in_trait)]
+pub trait MediaModule {
+    async fn open(&self, input: MediaOpenRequest, ctx: MediaCallCtx) -> Result<MediaOpenResult, DomainErrorInfo>;
+    async fn overview(&self, input: MediaOverviewRequest, ctx: MediaCallCtx) -> Result<MediaOverviewResult, DomainErrorInfo>;
+    async fn search(&self, input: MediaSearchRequest, ctx: MediaCallCtx) -> Result<MediaSearchResult, DomainErrorInfo>;
+    async fn read(&self, input: MediaReadRequest, ctx: MediaCallCtx) -> Result<MediaReadResult, DomainErrorInfo>;
+    async fn inspect(&self, input: MediaInspectRequest, ctx: MediaCallCtx) -> Result<MediaInspectResult, DomainErrorInfo>;
+}
+
+/// Settings/model-management role, separate from the model-facing use cases.
+#[allow(async_fn_in_trait)]
+pub trait MediaAdministration {
+    async fn runtime(&self, input: MediaRuntimeAdminRequest, ctx: CallCtx) -> Result<MediaRuntimeStatus, DomainErrorInfo>;
+    async fn index(&self, input: MediaIndexAdminRequest, ctx: CallCtx) -> Result<MediaIndexAdminResult, DomainErrorInfo>;
+    async fn analyze(&self, input: MediaAnalysisAdminRequest, ctx: CallCtx) -> Result<MediaAnalysisAdminResult, DomainErrorInfo>;
+    async fn maintain(&self, input: MediaMaintenanceAdminRequest, ctx: CallCtx) -> Result<MediaMaintenanceAdminResult, DomainErrorInfo>;
+    async fn music(&self, input: MediaMusicAdminRequest, ctx: CallCtx) -> Result<MediaMusicAdminResult, DomainErrorInfo>;
+    async fn inspect_delivery(&self, input: MediaInspectDeliveryAdminRequest, ctx: CallCtx) -> Result<MediaInspectDeliveryAdminResult, DomainErrorInfo>;
+}
+
+/// Internal deep module; not a sixth public media tool.
+#[allow(async_fn_in_trait)]
+pub trait Reconnaissance {
+    async fn ensure(&self, input: ReconEnsureRequest, ctx: MediaCallCtx) -> Result<ReconEnsureResult, DomainErrorInfo>;
+    async fn snapshot(&self, input: ReconSnapshotRequest, ctx: MediaCallCtx) -> Result<ReconSnapshot, DomainErrorInfo>;
+    async fn cancel(&self, input: ReconCancelRequest, ctx: MediaCallCtx) -> Result<ReconCancelResult, DomainErrorInfo>;
+}

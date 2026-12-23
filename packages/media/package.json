@@ -60,6 +60,9 @@
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
   },
+  "dependencies": {
+    "dsh-copilot-contracts": "workspace:*"
+  },
   "peerDependencies": {
     "@deepseek-ai/dsh-error": "0.3.0-rc.4"
   }
