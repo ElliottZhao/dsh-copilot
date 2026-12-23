@@ -1,0 +1,3 @@
+gpu-lock-acquired wait_s=0
+{"ok":true,"task":"clap-embed-combined","device":"dml","dtype":"q8","loadMs":{"processorTokenizerMs":1112.11,"modelMs":28840.29},"rssPeakMiB":523.6,"gpuBaseline":5018,"gpuPeak":{"usedMiB":5426,"at":"2026-12-22T12:50:25.112Z","deltaOverBaselineMedianMiB":408},"errors":[]}
+gpu-lock-released rc=0

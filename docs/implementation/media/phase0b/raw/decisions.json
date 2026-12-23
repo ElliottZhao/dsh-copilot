@@ -1,0 +1,89 @@
+{
+  "selectedDefaults": {
+    "tagging": {
+      "route": "AST closed-set AudioSet-527 clip-level tagging via Transformers.js audio-classification pipeline + onnxruntime-node DirectML on the discrete GPU (explicit adapter selection)",
+      "model": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+      "repoRevision": "2fe67046c486b8b8bc90a7b469239b2dec822f72",
+      "file": "onnx/model_quantized.onnx",
+      "dtype": "q8 (quantized/int8 ONNX)",
+      "bytes": 90592065,
+      "sha256": "65116d63d3a34eae4dbb9c403e0f2dd48ef5c576aa38eb4e298e15c5c3d5f741",
+      "license": "Base model MIT/ast-finetuned-audioset-10-10-0.4593 is BSD-3-Clause; onnx-community ONNX conversion repo declares no license metadata (treat as inherited pending legal confirmation).",
+      "runtime": "@huggingface/transformers@4.3.2 resolving onnxruntime-node@1.30.0 (top-level 1.31.1 was installed but not used by the pipeline). Windows x64 DirectML EP bundled (DirectML.dll) and CPU EP.",
+      "deviceSelection": "Pin the discrete adapter explicitly. On this laptop DML deviceId:0 was the Intel UHD iGPU (no dGPU VRAM delta, ~2x slower than CPU); deviceId:1 was the NVIDIA RTX 4060 (+470MiB, ~84-109ms per 10.24s clip on Node 26). Enumerate adapters at runtime and fall back to CPU; never assume DML index 0 is the discrete GPU.",
+      "measured": {
+        "dml1Ms": "84.1-108.9 ms/clip (Node 26); 107.7-150.3 ms/clip (Electron 44)",
+        "cpuMs": "1254.5-1497.0 ms/clip (Node 26 q8); 1323.7-1739.2 ms (Electron 44)",
+        "gpuPeakDeltaMiB": 470,
+        "rssPeakMiB": 390.9,
+        "electron44": "AST q8 CPU and DML deviceId:1 both ran inside the installed Electron 44.11.5 binary (ELECTRON_RUN_AS_NODE=1, Node 24.22.3); full GUI/asar integration not tested"
+      },
+      "limitations": "Clip-level 10.24s classifier; not a sound event detector; labels on a 10.24s window only; no reliable event boundaries; mixed-clip top-1 can be a single component (Sine wave 0.320 vs Speech 0.273). Validate on real content before promises.",
+      "fallback": "Same AST q8 on CPU EP if DML/adapter/session fails; if AST model unavailable, use CLAP q8 zero-shot labels with curated prompts; otherwise emit no tag evidence and mark coverage unknown (never fabricate labels)."
+    },
+    "embedding": {
+      "route": "LAION CLAP larger_clap_music_and_speech via combined ClapModel (single onnx/model_quantized.onnx) on onnxruntime-node DirectML deviceId:1; outputs 512-d audio_embeds and 512-d text_embeds (also logits_per_audio usable for zero-shot)",
+      "model": "Xenova/larger_clap_music_and_speech",
+      "repoRevision": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+      "file": "onnx/model_quantized.onnx",
+      "dtype": "q8",
+      "bytes": 204941195,
+      "sha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+      "license": "Base model laion/larger_clap_music_and_speech is Apache-2.0; Xenova conversion repo declares no license metadata (treat as inherited pending legal confirmation).",
+      "whyCombined": "Standalone ClapAudioModelWithProjection.from_pretrained(onnx/audio_model_quantized.onnx) on DML deviceId:1 crashed the Node process natively (exit code 5, no JS error, during model load); the text tower alone worked. The combined ClapModel q8 is the same total weight size as the two separate q8 towers (204.94MB vs 204.76MB) and works on DML for audio+text embeddings. Separate towers remain a CPU fallback.",
+      "measured": {
+        "node26Dml1": "combined call (1 audio + 5 texts) steady median 347.8-757.2 ms/clip after a one-time ~3.2-3.6s first-call compile; model load from disk 28840 ms",
+        "node26Cpu": "2749.4-3185.2 ms/clip; load 24395 ms",
+        "electron44Dml1": "484.7-891.2 ms/clip; load 27610.7 ms",
+        "gpuPeakDeltaMiB": 408,
+        "rssPeakMiB": 523.6,
+        "standaloneCpuAudioEmbedMs": "1903.1-2747.6 ms/clip; RSS peak 475.4 MiB",
+        "standaloneDml1AudioTower": "process crash exit 5 (failure evidence kept)"
+      },
+      "consistency": "CPU vs DML1 cosine for same clip 0.96809-0.99996; combined vs standalone CPU 0.99252-0.99995; text CPU vs DML 0.97375-0.99673. Embeddings are NOT bitwise identical across EP/model file: cache key must include model sha256, dtype and backend, or rebuild the index when switching backend; never mix in one vector space.",
+      "usageBoundary": "Audio-to-audio cosine behaved sensibly (speech-noise -0.06, speech-tone 0.13, speech-master 0.66). Raw natural-language text-query cosine on this fixture was unreliable: \"a person speaking a sentence\" ranked tone (0.2861) and silence (0.2859) above speech (0.1341); \"white noise\" ranking flipped between CPU combined (tone > noise) and DML1 combined (noise > tone). Use zero-shot classification with curated prompt templates (5/5 correct top-1 on this fixture) for open-vocab labels; treat free-text retrieval as low-confidence candidate generation and evaluate on real content. CLAP text tower is English; translate non-English queries in the host first. No real music was in the fixture, so music tagging/retrieval accuracy is unverified.",
+      "fallback": "Same combined CLAP q8 on CPU EP; or, for audio-only embedding on CPU, separate ClapAudioModelWithProjection (audio_model_quantized.onnx). If CLAP model unavailable → no embedding search, AST labels only, mark embedding coverage unknown. Never use the standalone audio tower on DML (native crash)."
+    }
+  },
+  "optionalAudioLLM": {
+    "decision": "NO-GO for enabling an optional audio LLM in v1 (defer to a later opt-in).",
+    "testedCandidate": "ggml-org/Qwen3-ASR-0.6B-GGUF: Qwen3-ASR-0.6B-Q8_0.gguf (804,749,536 B) + mmproj-Qwen3-ASR-0.6B-Q8_0.gguf (214,392,544 B), Apache-2.0. This is a speech-only ASR model, NOT a general audio-QA/caption model; it demonstrates runtime feasibility of input_audio, not general audio LLM quality.",
+    "rationale": [
+      "v1 already targets Whisper large-v3-turbo (and Qwen3-ASR is only a possible optional multilingual ASR enhancement), so a second audio LLM adds no validated new capability.",
+      "No general audio caption/QA model (e.g. LFM3-Omni-2B) was downloaded/tested due to bandwidth/time budget; its llama.cpp support and quality remain unverified; do not claim it as available.",
+      "Runtime cost: +1.02 GB model download, ~1.5-1.8 GiB RSS peak for llama.node, GPU peak delta 667-1982 MiB depending backend, first-call latency 0.59 s (llama.node CUDA) to 10-21 s (Vulkan/CPU), on a laptop with only ~2.9-3.1 GiB free VRAM at test time. Running it alongside Whisper/tagging would require strict serialization and leaves limited headroom.",
+      "Integration complexity/risk: experimental llama.cpp audio path, cudart DLLs not bundled, llama.node base64 data bug (requires temp file path), Vulkan mmproj GPU crash (NVVM/pipeline), no Electron main-process/asar packaging verification, no real-content quality evaluation. Not justified for v1 scope."
+    ],
+    "runtimeFindings": {
+      "llamaNode_1_8_0": "Qwen3-ASR-0.6B Q8 + mmproj Q8: CPU URL file works (first 3072.9ms incl audio prompt, second 424.1ms); CUDA with official cudart works (load 691.1ms, first 594.7ms, second 288.6ms, GPU delta +1554MiB); Vulkan works only with mmproj use_gpu:false (first 10012.4ms, second 460ms, delta +667MiB); Vulkan with mmproj GPU fails (Failed to evaluate chunks; NVVM compilation failed / createComputePipeline ErrorUnknown); base64 input_audio.data fails \"File does not exist or cannot be opened\" (use url file path). Electron 44 verified for CPU & CUDA.",
+      "officialLlamaCpp_b13604": "CUDA 12.4 + cudart: llama-mtmd-cli exit 0 in 2037.7ms (audio encoding 110ms), peak delta +1796MiB; llama-server HTTP input_audio (base64) HTTP 200 in 342.2ms after 2190.9ms health-ready, content correct, peak delta +1982MiB. Vulkan CLI 21486.2ms (delta +1091MiB), server boot 11455.8ms + request 14277.1ms (delta +719MiB). All output the correct transcript; processes killed and GPU returned to 4863MiB baseline."
+    },
+    "provisionalBudgetsIfLaterEnabled": {
+      "note": "NOT enabled in v1; these are starting guardrails for a future opt-in ticket, not shipped behavior.",
+      "download": "1.02 GB for Qwen3-ASR-0.6B Q8+mmproj; require explicit confirmation, sha256 check, disk free margin >=2GB after download.",
+      "admission": "single-flight GPU mutex; require >=2560MiB free VRAM (measured peak delta 1.55-1.98GiB + safety) and >=4GiB available RAM; otherwise do not start GPU route.",
+      "perCall": "audio <=30s, max_tokens <=128, timeout <=60s GPU / <=120s CPU, concurrency 1, no automatic retry beyond 1, no recursion; idle unload/kill after 60s; kill process tree on cancel.",
+      "degrade": "if VRAM insufficient, timeout, crash or unsupported input: return existing AST/CLAP/ASR evidence with degraded reason and coverage unknown; no cloud fallback; never block default local audio pipeline.",
+      "preferredRuntimeIfLater": "official llama.cpp CUDA 12.4 sidecar (b13604 + cudart 12.4) performed best here (CLI 2.0s, server 0.34s); llama.node CUDA also works but requires cudart DLLs on PATH and has the base64/temp-file limitation."
+    }
+  },
+  "notSelected": [
+    "MUQ-JEV, MT3, MERT, MuQ and other heavy/Python or non-permissive music models: not listed as defaults and not downloaded.",
+    "CLAP standalone audio_model_quantized.onnx on DirectML: native crash (exit 5) during load; not selected for DML.",
+    "llama.node Vulkan with mmproj on GPU: fails on this machine; only mmproj-CPU hybrid works (slower first call).",
+    "llama.node input_audio.data base64: fails; use file URL.",
+    "Top-level onnxruntime-node@1.31.1 was not the runtime used (transformers.js 4.3.2 resolved 1.30.0); same 1.30.0 in Electron."
+  ],
+  "unverified": [
+    "No real music fixture: music tagging / genre / instrument quality unverified; only synthetic TTS speech + 440Hz tone + white noise + silence.",
+    "Only one 10.24s fixture; no long audio, multi-window, noisy real recordings, multilingual audio, or accuracy baseline.",
+    "Quantization comparison: only q8 ONNX tested for AST and CLAP; fp16/fp32/q4 listed by size/hash but not benchmarked. AST fp16 etc. not downloaded.",
+    "LFM3-Omni-2B and any general audio-QA model: not downloaded or tested.",
+    "Electron 44 only via ELECTRON_RUN_AS_NODE=1 standalone benchmark; DSH host main-process wiring, worker_threads, asarUnpack/extraResources, hot reload/unload not tested.",
+    "Long-running memory leak / repeated load-unload in one process not tested; process exit is the verified cleanup boundary.",
+    "DirectML adapter index is hardware/driver-specific; only Intel iGPU (deviceId 0) vs NVIDIA (deviceId 1) observed here.",
+    "CLAP text-query retrieval on this fixture is phrasing-sensitive and not reliable; no retrieval accuracy evaluation.",
+    "No legal review: ONNX conversion repos lack explicit license metadata; base model licenses recorded (AST BSD-3-Clause, CLAP Apache-2.0, Qwen3-ASR Apache-2.0)."
+  ],
+  "diskAndIsolation": "All downloads, extracted runtimes, HF/transformers caches, npm installs and temp audio were under C:/Users/ellio/.dsh/media-spike/phase0b; GPU lock C:/Users/ellio/.dsh/media-spike/gpu.lock; no Python/conda installed/used for inference; repo only holds docs/scripts/small fixture (~1MB wav + JSON evidence). After tests, large runtime archives/extracted llama.cpp binaries and the unused top-level onnxruntime-node 1.31.1 copy were removed from the spike dir to keep C: free; models/node_modules were kept."
+}

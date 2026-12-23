@@ -1,0 +1,563 @@
+{
+  "schemaVersion": 1,
+  "ticket": 20,
+  "spec": 16,
+  "kind": "dsh-copilot-media-asr-read-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-22T15:15:09.306Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/ticket-20-asr-read.mjs",
+    "route": "whisper.cpp v1.9.2 CUDA 12.4 sidecar + Whisper large-v3-turbo ggml Q5_0 (phase 0A selected route)",
+    "speechArtifactsPresent": true,
+    "modelInference": "real-local-gpu",
+    "networkAudioApis": "none"
+  },
+  "checks": {
+    "sharedGpuLockAvailableBeforeRun": {
+      "passed": true,
+      "lockPresent": false
+    },
+    "cleanProfileInitialized": {
+      "passed": true,
+      "exitStatus": 0
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "package": "dsh-copilot"
+    },
+    "validationProbePluginInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "kind": "validation-only"
+    },
+    "composedProfileHasIndependentMediaRow": {
+      "passed": true
+    },
+    "realHostBooted": {
+      "passed": true
+    },
+    "exactlyFiveMediaToolsRegistered": {
+      "passed": true,
+      "mediaToolCount": 5,
+      "toolNames": [
+        "media_inspect",
+        "media_open",
+        "media_overview",
+        "media_read",
+        "media_search"
+      ],
+      "hostModes": {
+        "media_open": "independent",
+        "media_overview": "independent",
+        "media_search": "independent",
+        "media_read": "independent",
+        "media_inspect": "independent"
+      },
+      "concurrency": {
+        "media_open": false,
+        "media_overview": false,
+        "media_search": true,
+        "media_read": false,
+        "media_inspect": true
+      }
+    },
+    "toolConcurrencyDeclarationIsHonest": {
+      "passed": true
+    },
+    "mediaServiceReadyWithSpeechFeatures": {
+      "passed": true,
+      "ready": true,
+      "schemaVersion": 2,
+      "features": {
+        "toolsRegistered": true,
+        "open": true,
+        "overview": true,
+        "search": false,
+        "read": true,
+        "inspect": false,
+        "heavyAnalysis": true,
+        "runtimeManagement": true,
+        "speech": true
+      },
+      "counts": {
+        "assets": 0,
+        "streams": 0,
+        "evidence": 0,
+        "coverage": 0,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "runtimeStatusShowsSelectedWhisperRouteAndHonestFallbacks": {
+      "passed": true,
+      "speech": {
+        "configured": true,
+        "analyzerId": "whisper-cpp-cuda-sidecar",
+        "analyzerVersion": "1",
+        "model": "whisper-large-v3-turbo-q5_0",
+        "route": "whisper-cpp-cuda-sidecar",
+        "selectedRoutes": [
+          "whisper-cpp-cuda-sidecar@1 (whisper-large-v3-turbo-q5_0)"
+        ],
+        "notShippedRoutes": [
+          "fugood-whisper-node-cuda",
+          "fugood-whisper-node-vulkan",
+          "onnx-whisper-timestamped-q4",
+          "sherpa-onnx-whisper-tiny",
+          "sherpa-onnx-cuda-diarization"
+        ]
+      },
+      "capabilities": {
+        "lightProbe": true,
+        "lightStructural": true,
+        "speechRecognition": true,
+        "semanticSearch": false,
+        "frameInspection": false,
+        "modelDownload": true,
+        "runtimeManagement": true,
+        "smokeTest": true
+      }
+    },
+    "settingsClientModuleInBootHtml": {
+      "passed": true,
+      "htmlBytes": 51786
+    },
+    "liveSessionCreated": {
+      "passed": true
+    },
+    "sessionPromptAccepted": {
+      "passed": true,
+      "accepted": true
+    },
+    "liveAgentWithCurrentUserMessage": {
+      "passed": true,
+      "live": true
+    },
+    "mediaOpenRealWhisperFixture": {
+      "passed": true,
+      "durationMs": 29860,
+      "streamKinds": [
+        "audio"
+      ],
+      "sampleRate": 16000,
+      "timeBase": "1/16000",
+      "originMs": 0,
+      "indexing": {
+        "state": "structure_only",
+        "heavyAnalysis": false
+      },
+      "analysisRuns": [
+        {
+          "id": "ffmpeg-silencedetect",
+          "status": "complete",
+          "evidenceCount": 20
+        },
+        {
+          "id": "ffmpeg-scene-detect",
+          "status": "complete",
+          "evidenceCount": 0
+        }
+      ],
+      "coverage": [
+        {
+          "status": "full",
+          "coveredMs": 29860
+        }
+      ]
+    },
+    "mediaOpenDoesNotTranscribeAndLeaksNoPath": {
+      "passed": true,
+      "hasPath": false
+    },
+    "mediaOpenLeavesNoSpeechJobOrRequest": {
+      "passed": true,
+      "counts": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 20,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "overviewWholeMediaRequiresExplicitConfirmation": {
+      "passed": true,
+      "speechAnalysisStatus": "confirmation_required",
+      "estimate": {
+        "durationMs": 29860,
+        "windows": 1,
+        "decodedBytes": 955520,
+        "estimatedWallMs": 3986,
+        "estimatedCostUsd": 0,
+        "requiresConfirmation": true,
+        "confirmationReason": "full_media_index",
+        "withinBudget": true,
+        "budget": {
+          "maxDurationMs": 600000,
+          "maxCalls": 20,
+          "maxDecodedBytes": 67108864,
+          "maxWallMs": 300000,
+          "maxCostUsd": 1,
+          "maxConcurrency": 1
+        }
+      },
+      "speechCoverage": [
+        {
+          "status": "not_analyzed",
+          "coveredMs": 0
+        }
+      ],
+      "semanticStatus": "not_analyzed",
+      "semanticSpeechCount": 0,
+      "renderMentionsConfirm": true
+    },
+    "unconfirmedOverviewLeavesNoSpeechJob": {
+      "passed": true,
+      "counts": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 20,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "narrowMediaReadRunsBoundedRealWhisperTranscription": {
+      "passed": true,
+      "status": "ok",
+      "speechAnalysisStatus": "analyzed",
+      "itemCount": 3,
+      "itemTimes": [
+        [
+          0,
+          760
+        ],
+        [
+          760,
+          3780
+        ],
+        [
+          3780,
+          5000
+        ]
+      ],
+      "textChars": 16,
+      "containsCjk": true,
+      "containsLatin": false,
+      "confidenceValues": [
+        0
+      ],
+      "provenance": {
+        "id": "whisper-cpp-cuda-sidecar",
+        "version": "1",
+        "model": "whisper-large-v3-turbo-q5_0",
+        "runId": "run_63ce63bf-a78a-4dc4-b0a4-5a4306ca177f",
+        "paramsHash": "32c063864541901c3aae971dfae0cdd23bc8d9ed1c51b89f81914b6b48b0430b"
+      },
+      "jobs": [
+        {
+          "taskId": "job_98c79e05-3fc3-4819-a4a1-deac25b7efab",
+          "status": "complete",
+          "progress": 1,
+          "diagnosticCode": null
+        }
+      ],
+      "speechCoverage": [
+        {
+          "status": "partial",
+          "coveredMs": 5000,
+          "gaps": [
+            {
+              "startMs": 5000,
+              "endMs": 29860
+            }
+          ]
+        }
+      ],
+      "deliveredParts": 3,
+      "deliveredCoverageUnknown": false,
+      "estimate": {
+        "durationMs": 5000,
+        "windows": 1,
+        "decodedBytes": 160000,
+        "estimatedWallMs": 1500,
+        "estimatedCostUsd": 0,
+        "requiresConfirmation": false,
+        "confirmationReason": null,
+        "withinBudget": true,
+        "budget": {
+          "maxDurationMs": 600000,
+          "maxCalls": 20,
+          "maxDecodedBytes": 67108864,
+          "maxWallMs": 300000,
+          "maxCostUsd": 1,
+          "maxConcurrency": 1
+        }
+      }
+    },
+    "mediaReadRenderCarriesIdsProvenanceCoverageAndNoPath": {
+      "passed": true,
+      "renderedBytes": 2088,
+      "hasAllIds": true,
+      "hasPath": false
+    },
+    "mediaReadNoTranscriptLeakInReportSource": {
+      "passed": true
+    },
+    "narrowSpeechJobPersistedAndRequestRecorded": {
+      "passed": true,
+      "countsAfterOpen": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 20,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      },
+      "countsAfterNarrow": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 23,
+        "coverage": 2,
+        "tasks": 1,
+        "requests": 1
+      }
+    },
+    "repeatedNarrowReadIsMarkedReuseWithoutNewObservation": {
+      "passed": true,
+      "reused": true,
+      "reusedFromRequestIdPresent": true,
+      "analysisStatus": "covered",
+      "itemCount": 3,
+      "countsAfterNarrow": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 23,
+        "coverage": 2,
+        "tasks": 1,
+        "requests": 1
+      },
+      "countsAfterRepeat": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 23,
+        "coverage": 2,
+        "tasks": 1,
+        "requests": 2
+      }
+    },
+    "confirmedRemainingHighCostWorkRunsInBackground": {
+      "passed": true,
+      "status": "queued",
+      "estimate": {
+        "durationMs": 24860,
+        "windows": 1,
+        "decodedBytes": 795520,
+        "estimatedWallMs": 3486,
+        "estimatedCostUsd": 0,
+        "requiresConfirmation": true,
+        "confirmationReason": "full_media_index",
+        "withinBudget": true,
+        "budget": {
+          "maxDurationMs": 600000,
+          "maxCalls": 20,
+          "maxDecodedBytes": 67108864,
+          "maxWallMs": 300000,
+          "maxCostUsd": 1,
+          "maxConcurrency": 1
+        }
+      },
+      "job": {
+        "taskId": "job_da982258-8990-4f1c-b69b-1cb0574d8b56",
+        "status": "queued",
+        "progress": 0
+      },
+      "counts": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 23,
+        "coverage": 2,
+        "tasks": 2,
+        "requests": 3
+      }
+    },
+    "backgroundTranscriptionCompletesAndCoversWholeSpeechRange": {
+      "passed": true,
+      "pollCount": 9,
+      "pollWallMs": 3335,
+      "analysisStatus": "covered",
+      "diagnosticCode": null,
+      "itemCount": 7,
+      "itemTimes": [
+        [
+          0,
+          760
+        ],
+        [
+          760,
+          3780
+        ],
+        [
+          3780,
+          5000
+        ],
+        [
+          5000,
+          8780
+        ],
+        [
+          9740,
+          13720
+        ],
+        [
+          18200,
+          25840
+        ],
+        [
+          26840,
+          29020
+        ]
+      ],
+      "textChars": 192,
+      "containsCjk": true,
+      "containsLatin": true,
+      "speechCoverage": [
+        {
+          "status": "full",
+          "coveredMs": 29860,
+          "gaps": []
+        }
+      ],
+      "runIds": 2,
+      "confidenceValues": [
+        0
+      ]
+    },
+    "evidenceGrewOnlyByRealTranscriptRowsAndNoDuplicateJobs": {
+      "passed": true,
+      "countsAfterRepeat": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 23,
+        "coverage": 2,
+        "tasks": 1,
+        "requests": 2
+      },
+      "countsAfterFull": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 27,
+        "coverage": 3,
+        "tasks": 2,
+        "requests": 12
+      },
+      "newEvidenceCount": 4
+    },
+    "overviewShowsSpeechCoverageAndExistingTranscriptEntries": {
+      "passed": true,
+      "speechAnalysisStatus": "covered",
+      "speechCoverage": [
+        {
+          "status": "full",
+          "coveredMs": 29860
+        }
+      ],
+      "semanticStatus": "available",
+      "semanticSpeechCount": 7,
+      "semanticSpeechTotal": 7,
+      "structuralItemCount": 20,
+      "renderHasAllSpeechIds": true,
+      "renderHasSpeechCoverageHeading": true
+    },
+    "realMediaReadPaginatesWithCursorAndContinuationGuidance": {
+      "passed": true,
+      "pageCount": 4,
+      "firstPageTruncated": true,
+      "firstPageGuidancePresent": true,
+      "returnedRowsAcrossPages": 7,
+      "uniqueEvidenceIds": 7,
+      "fullTranscriptCount": 7
+    },
+    "paginatedReadsAddNoEvidenceCoverageOrTasks": {
+      "passed": true,
+      "countsAfterFull": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 27,
+        "coverage": 3,
+        "tasks": 2,
+        "requests": 12
+      },
+      "countsAfterPages": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 27,
+        "coverage": 3,
+        "tasks": 2,
+        "requests": 16
+      }
+    },
+    "fullCachedReadIsMarkedReuse": {
+      "passed": true,
+      "firstReused": false,
+      "secondReused": true,
+      "secondReusedFrom": true,
+      "countsAfterCache": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 27,
+        "coverage": 3,
+        "tasks": 2,
+        "requests": 18
+      }
+    },
+    "searchAndInspectStayHonestUnimplemented": {
+      "passed": true,
+      "searchStatus": "unimplemented",
+      "searchCode": "MEDIA_NOT_IMPLEMENTED",
+      "inspectStatus": "unimplemented",
+      "inspectCode": "MEDIA_NOT_IMPLEMENTED",
+      "countsUnchanged": true
+    },
+    "gpuLockDirectoryReleasedAfterRealInference": {
+      "passed": true,
+      "lockReleased": true
+    },
+    "noWhisperSidecarProcessesRemain": {
+      "passed": true,
+      "whisperProcessesAfter": 0
+    },
+    "gpuMemoryReturnedNearBaseline": {
+      "passed": true,
+      "gpuUsedBeforeMiB": 4901,
+      "gpuUsedAfterMiB": 4901,
+      "toleranceMiB": 300
+    }
+  },
+  "failures": [],
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 6
+  },
+  "fixture": {
+    "bytes": 955564,
+    "sha256": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143",
+    "durationMs": 29860,
+    "kind": "phase0a-fixed-speech-16k-mono.wav copy (synthetic bilingual TTS sample)"
+  },
+  "cleanup": {
+    "gpuUsedBeforeMiB": 4901,
+    "gpuUsedAfterMiB": 4901,
+    "whisperProcessesBefore": 0,
+    "whisperProcessesAfter": 0,
+    "gpuLockReleased": true
+  },
+  "finishedAt": "2026-12-22T15:15:36.106Z",
+  "passed": true
+}

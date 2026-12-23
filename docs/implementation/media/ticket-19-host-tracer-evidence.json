@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 1,
+  "ticket": 19,
+  "spec": 16,
+  "kind": "dsh-copilot-media-host-tracer-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-22T14:13:58.749Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/real-dsh.mjs"
+  },
+  "checks": {
+    "cleanProfileInitialized": {
+      "passed": true,
+      "exitStatus": 0
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "package": "dsh-copilot"
+    },
+    "validationProbePluginInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "kind": "validation-only"
+    },
+    "composedProfileHasIndependentRows": {
+      "passed": true,
+      "rows": {
+        "root": true,
+        "memory": true,
+        "media": true,
+        "probe": true
+      }
+    },
+    "realHostBooted": {
+      "passed": true
+    },
+    "exactlyFiveMediaToolsRegistered": {
+      "passed": true,
+      "mediaToolCount": 5,
+      "toolNames": [
+        "media_inspect",
+        "media_open",
+        "media_overview",
+        "media_read",
+        "media_search"
+      ],
+      "hostModes": {
+        "media_open": "independent",
+        "media_overview": "independent",
+        "media_search": "independent",
+        "media_read": "independent",
+        "media_inspect": "independent"
+      },
+      "concurrency": {
+        "media_open": false,
+        "media_overview": true,
+        "media_search": true,
+        "media_read": true,
+        "media_inspect": true
+      }
+    },
+    "toolConcurrencyDeclaration": {
+      "passed": true
+    },
+    "mediaServiceReady": {
+      "passed": true,
+      "ready": true,
+      "schemaVersion": 1,
+      "degraded": [],
+      "features": {
+        "toolsRegistered": true,
+        "open": true,
+        "overview": true,
+        "search": false,
+        "read": false,
+        "inspect": false,
+        "heavyAnalysis": false,
+        "runtimeManagement": false
+      },
+      "storage": {
+        "singleFile": true,
+        "backend": "node:sqlite",
+        "journalMode": "wal"
+      }
+    },
+    "settingsRpcReadOnlyHardware": {
+      "passed": true,
+      "contractVersion": 1,
+      "schemaVersion": 1,
+      "ready": true,
+      "degraded": [],
+      "hardware": {
+        "probedAt": "2026-12-22T14:14:08.122Z",
+        "platform": "win32",
+        "arch": "x64",
+        "ram": {
+          "totalBytes": 34075090944,
+          "freeBytes": 4268732416
+        },
+        "disk": {
+          "scope": "plugin_data",
+          "totalBytes": 321106472960,
+          "freeBytes": 7687286784
+        },
+        "gpus": [
+          {
+            "index": 0,
+            "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+            "totalVramBytes": 8585740288,
+            "freeVramBytes": 3243245568,
+            "usedVramBytes": 5100273664,
+            "driverVersion": "591.74"
+          }
+        ],
+        "gpuStatus": "available",
+        "gpuBackend": "nvidia-smi",
+        "gpuErrorCode": null
+      },
+      "gpuName": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "gpuBackend": "nvidia-smi"
+    },
+    "settingsModelNotReady": {
+      "passed": true,
+      "models": {
+        "state": "not_ready",
+        "activeModel": null,
+        "installedModels": [],
+        "message": "No verified local speech or vision model is installed. Only light container probing and structural analysis are available; speech recognition, semantic search and frame inspection are not implemented in this build."
+      },
+      "capabilities": {
+        "lightProbe": true,
+        "lightStructural": true,
+        "speechRecognition": false,
+        "semanticSearch": false,
+        "frameInspection": false,
+        "modelDownload": false
+      }
+    },
+    "settingsRpcRejectsUnknownParameter": {
+      "passed": true,
+      "errorCode": "gateway/arguments-invalid"
+    },
+    "settingsClientModuleInBootHtml": {
+      "passed": true,
+      "htmlBytes": 53052,
+      "hasBootEntries": true
+    },
+    "liveSessionCreated": {
+      "passed": true
+    },
+    "sessionPromptAccepted": {
+      "passed": true,
+      "accepted": true
+    },
+    "liveAgentWithCurrentUserMessage": {
+      "passed": true,
+      "live": true,
+      "currentTurnUserMessageSeq": 8
+    },
+    "mediaOpenRealToolCall": {
+      "passed": true,
+      "isError": false,
+      "open": {
+        "ok": true,
+        "status": "opened",
+        "mediaId": "med_a77ea375-f995-4b4f-94e2-1fc85e827e5e",
+        "durationMs": 1200,
+        "contentHashPrefix": "542393abcb28",
+        "streams": [
+          {
+            "kind": "audio",
+            "codec": "pcm_s16le",
+            "sampleRate": 16000,
+            "timeBase": "1/16000",
+            "originMs": 0
+          }
+        ],
+        "analysis": {
+          "status": "complete",
+          "runs": [
+            {
+              "analyzerId": "ffmpeg-silencedetect",
+              "analyzerVersion": "1",
+              "tier": "light",
+              "status": "complete",
+              "evidenceCount": 2,
+              "errorCode": null
+            },
+            {
+              "analyzerId": "ffmpeg-scene-detect",
+              "analyzerVersion": "1",
+              "tier": "light",
+              "status": "complete",
+              "evidenceCount": 0,
+              "errorCode": null
+            }
+          ]
+        },
+        "coverage": [
+          {
+            "status": "full",
+            "coveredMs": 1200,
+            "gapMs": 0,
+            "analyzedCount": 1,
+            "sampledCount": 0
+          }
+        ]
+      }
+    },
+    "mediaOpenNoPathOrBase64Leak": {
+      "passed": true,
+      "valueHasPath": false,
+      "textHasPath": false
+    },
+    "mediaOverviewRealToolCall": {
+      "passed": true,
+      "total": 2,
+      "returned": 2,
+      "truncated": false,
+      "structuralStatus": "available",
+      "items": [
+        {
+          "evidenceId": "evd_debe1930-588b-480e-b3b0-38d9baa294fa",
+          "kind": "audio_activity",
+          "timing": "interval",
+          "interval": {
+            "startMs": 0,
+            "endMs": 500
+          },
+          "state": "sound",
+          "basis": "observed",
+          "confidence": 1,
+          "analyzerId": "ffmpeg-silencedetect",
+          "analyzerVersion": "1"
+        },
+        {
+          "evidenceId": "evd_df9cd588-dcc7-415b-bf4d-b6f9162a19e3",
+          "kind": "audio_activity",
+          "timing": "interval",
+          "interval": {
+            "startMs": 500,
+            "endMs": 1200
+          },
+          "state": "silence",
+          "basis": "observed",
+          "confidence": 1,
+          "analyzerId": "ffmpeg-silencedetect",
+          "analyzerVersion": "1"
+        }
+      ],
+      "coverage": [
+        {
+          "streamId": "str_4c609a5a-ad52-436b-b77e-5bd8d04576eb",
+          "status": "full",
+          "coveredMs": 1200,
+          "gapMs": 0,
+          "gaps": [],
+          "analyzed": [
+            {
+              "kind": "analyzed",
+              "startMs": 0,
+              "endMs": 1200,
+              "strategy": "energy_threshold:silencedetect:noise=-35dB:minSilenceMs=350",
+              "evidenceIds": [
+                "evd_debe1930-588b-480e-b3b0-38d9baa294fa",
+                "evd_df9cd588-dcc7-415b-bf4d-b6f9162a19e3"
+              ]
+            }
+          ]
+        }
+      ],
+      "unanalyzedStreams": [],
+      "semanticStatus": "not_available",
+      "limits": {
+        "items": 20,
+        "maxItems": 20,
+        "defaultItems": 8,
+        "absoluteMaxItems": 50
+      }
+    },
+    "mediaOverviewRenderCarriesEvidenceIdsAndUnknownNotice": {
+      "passed": true,
+      "evidenceCount": 2,
+      "renderedHasAllEvidenceIds": true,
+      "textBytes": 1472
+    },
+    "mediaSearchReadInspectHonestUnimplemented": {
+      "passed": true,
+      "results": [
+        {
+          "name": "media_search",
+          "isError": false,
+          "ok": false,
+          "status": "unimplemented",
+          "errorCode": "MEDIA_NOT_IMPLEMENTED",
+          "textMentionsNotImplemented": true
+        },
+        {
+          "name": "media_read",
+          "isError": false,
+          "ok": false,
+          "status": "unimplemented",
+          "errorCode": "MEDIA_NOT_IMPLEMENTED",
+          "textMentionsNotImplemented": true
+        },
+        {
+          "name": "media_inspect",
+          "isError": false,
+          "ok": false,
+          "status": "unimplemented",
+          "errorCode": "MEDIA_NOT_IMPLEMENTED",
+          "textMentionsNotImplemented": true
+        }
+      ]
+    },
+    "mediaServiceCountsAfterTools": {
+      "passed": true,
+      "counts": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 2,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "memoryLedgerUntouchedByMediaTools": {
+      "passed": true,
+      "before": {
+        "active": 0,
+        "candidate": 0,
+        "total": 0
+      },
+      "after": {
+        "active": 0,
+        "candidate": 0,
+        "total": 0
+      }
+    },
+    "mediaPluginEntryFound": {
+      "passed": true,
+      "found": true,
+      "enabled": true,
+      "readOnly": null
+    },
+    "hotReloadDisableRemovesToolsAndService": {
+      "passed": true,
+      "setPluginEnabledOk": true,
+      "result": {
+        "application": "applied",
+        "restartReason": null,
+        "outcomeKeys": [
+          "stage",
+          "target",
+          "enabled",
+          "changed",
+          "application",
+          "warnings"
+        ]
+      },
+      "mediaToolCountAfterDisable": 0,
+      "servicePresentAfterDisable": false,
+      "statusRpcOkAfterDisable": false,
+      "statusRpcErrorCode": "http-non-json"
+    },
+    "hotReloadEnableRestoresToolsAndServiceWithPersistedData": {
+      "passed": true,
+      "setPluginEnabledOk": true,
+      "result": {
+        "application": "applied",
+        "restartReason": null
+      },
+      "mediaToolCountAfterEnable": 5,
+      "servicePresentAfterEnable": true,
+      "statusRpcOkAfterEnable": true,
+      "countsAfterEnable": {
+        "assets": 1,
+        "streams": 1,
+        "evidence": 2,
+        "coverage": 1,
+        "tasks": 0,
+        "requests": 0
+      },
+      "schemaVersionAfterEnable": 1,
+      "settingsRpcHardwareStillPresent": true
+    },
+    "uninstallRemoveBundleSucceeded": {
+      "passed": true,
+      "removeExitStatus": 0,
+      "dumpExitStatus": 0,
+      "activeMediaRowAfterRemove": false,
+      "activeRootRowAfterRemove": false
+    },
+    "hostBootsAfterUninstallWithoutMediaRegistrations": {
+      "passed": true,
+      "hostBooted": true,
+      "mediaToolCountAfterUninstall": 0,
+      "servicePresentAfterUninstall": false,
+      "statusRpcOkAfterUninstall": false,
+      "statusRpcErrorCode": "http-non-json"
+    },
+    "hostStoppedCleanly": {
+      "passed": true
+    }
+  },
+  "failures": [],
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 3
+  },
+  "finishedAt": "2026-12-22T14:14:24.303Z",
+  "passed": true
+}

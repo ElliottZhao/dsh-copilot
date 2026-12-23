@@ -1,0 +1,182 @@
+{
+  "schema": "phase0b.candidates.v1",
+  "capturedAt": "2026-12-22T13:03:57.526Z",
+  "runtime": [
+    {
+      "name": "onnxruntime-node",
+      "version": "1.31.1",
+      "role": "top-level npm install (not resolved by transformers.js benchmark)",
+      "source": "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.31.1.tgz",
+      "unpackedBytes": 307626018,
+      "license": "MIT"
+    },
+    {
+      "name": "onnxruntime-node",
+      "version": "1.30.0",
+      "role": "actual resolved dependency of @huggingface/transformers@4.3.2",
+      "source": "npm dependency of transformers 4.3.2",
+      "license": "MIT",
+      "windowsX64": {
+        "onnxruntime_dll": 31736672,
+        "DirectML_dll": 18527544,
+        "dxcompiler_dll": 17986400,
+        "binding_node": 358200
+      }
+    },
+    {
+      "name": "@huggingface/transformers",
+      "version": "4.3.2",
+      "source": "https://registry.npmjs.org/@huggingface/transformers/-/transformers-4.3.2.tgz",
+      "unpackedBytes": 9990867,
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "@fugood/llama.node",
+      "version": "1.8.0",
+      "source": "https://registry.npmjs.org/@fugood/llama.node/-/llama.node-1.8.0.tgz",
+      "unpackedBytes": 26733980,
+      "license": "MIT",
+      "nativeBuild": {
+        "number": "13151",
+        "commit": "f7c9e79"
+      },
+      "variants": {
+        "default": "@fugood/node-llama-win32-x64@1.8.0",
+        "vulkan": "@fugood/node-llama-win32-x64-vulkan@1.8.0",
+        "cuda": "@fugood/node-llama-win32-x64-cuda@1.8.0"
+      }
+    },
+    {
+      "name": "llama.cpp release",
+      "tag": "b13604",
+      "publishedAt": "2026-12-22T11:45:41Z",
+      "source": "https://github.com/ggml-org/llama.cpp/releases/tag/b13604",
+      "license": "MIT (llama.cpp)",
+      "binaryVersion": "1.2.0-dev (build 13604, commit eab7ba7ff), built with Clang 22.1.8 for Windows x86_64",
+      "artifacts": [
+        {
+          "file": "llama-b13604-bin-win-cuda-12.4-x64.zip",
+          "bytes": 407689880,
+          "sha256": "0e3587891f9b253b8741bae25b2d83813d7fda4d412f90b954a412f5ee93d8de"
+        },
+        {
+          "file": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "bytes": 391443627,
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+        },
+        {
+          "file": "llama-b13604-bin-win-vulkan-x64.zip",
+          "bytes": 31132407,
+          "sha256": "9abf9b95fa803fb9f8a716b9460283511e4ac590310b72685f8b80932af94e27"
+        },
+        {
+          "file": "llama-b13604-bin-win-cpu-x64.zip",
+          "bytes": 27749871,
+          "sha256": "93bcd6979ef190fe4b42358e9bb2fdd2f46a9472ca67c5bf060ec00e883bd51c",
+          "downloaded": false
+        }
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+      "repoSha": "2fe67046c486b8b8bc90a7b469239b2dec822f72",
+      "base": "MIT/ast-finetuned-audioset-10-10-0.4593",
+      "baseSha": "f826b80d28226b62986cc218e5cec390b1096902",
+      "license": "base model BSD-3-Clause; ONNX conversion repo declares no license metadata",
+      "files": {
+        "onnx/model_quantized.onnx": {
+          "bytes": 90592065,
+          "sha256": "65116d63d3a34eae4dbb9c403e0f2dd48ef5c576aa38eb4e298e15c5c3d5f741",
+          "downloaded": true
+        },
+        "onnx/model_fp16.onnx": {
+          "bytes": 173471361,
+          "sha256": "910808cad2642170d7606326e0615c02a86fdce047767b8cd7106f11c5e9c6b9",
+          "downloaded": false
+        },
+        "onnx/model.onnx": {
+          "bytes": 346659433,
+          "sha256": "249b57721b7752442ec10dc3ace6f7dcd3ff0460d2c98a8709925ce5b72b69e0",
+          "downloaded": false
+        },
+        "onnx/model_q4.onnx": {
+          "bytes": 60015643,
+          "sha256": "0f50b4abd54d454ef092236e485f09ed85e16f49a2fe8ba81189fb5ff8a25510",
+          "downloaded": false
+        }
+      }
+    },
+    {
+      "id": "Xenova/larger_clap_music_and_speech",
+      "repoSha": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+      "base": "laion/larger_clap_music_and_speech",
+      "baseSha": "195c3a3e68faebb3e2088b9a79e79b43ddbda76b",
+      "license": "base model Apache-2.0; Xenova ONNX conversion repo declares no license metadata",
+      "files": {
+        "onnx/model_quantized.onnx": {
+          "bytes": 204941195,
+          "sha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+          "downloaded": true
+        },
+        "onnx/audio_model_quantized.onnx": {
+          "bytes": 78155433,
+          "sha256": "021dd4fb962b4ed20cc3a6730b09e0ccf9f9c49931047032118a3b64828513a6",
+          "downloaded": true
+        },
+        "onnx/text_model_quantized.onnx": {
+          "bytes": 126603262,
+          "sha256": "8f9f29c5f6adee917553d4b3a70729c731c0d18b88efca0ae67c1a1fc278f3b6",
+          "downloaded": true
+        },
+        "onnx/model_fp16.onnx": {
+          "bytes": 394703466,
+          "sha256": "d7fd63b9649d7a4c7a951044546f19edeef404bb8e62db8034189b7799d479ab",
+          "downloaded": false
+        },
+        "onnx/audio_model_fp16.onnx": {
+          "bytes": 143432227,
+          "sha256": "7445c5f85f6be805b535c216b928490549abfb92658dfbd1b12856bde0bf2842",
+          "downloaded": false
+        },
+        "onnx/text_model_fp16.onnx": {
+          "bytes": 251029088,
+          "sha256": "79da753839b7fd22afc3fa2076cb75ffb5729c24b3249042cf3ec6a4e2c924b3",
+          "downloaded": false
+        }
+      }
+    },
+    {
+      "id": "ggml-org/Qwen3-ASR-0.6B-GGUF",
+      "repoSha": "b98bf4381df3b400b929dcaff0dc83b6dafe221b",
+      "base": "Qwen/Qwen3-ASR-0.6B",
+      "license": "Apache-2.0",
+      "files": {
+        "Qwen3-ASR-0.6B-Q8_0.gguf": {
+          "bytes": 804749536,
+          "sha256": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+          "downloaded": true
+        },
+        "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf": {
+          "bytes": 214392544,
+          "sha256": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+          "downloaded": true
+        }
+      }
+    },
+    {
+      "id": "LiquidAI/LFM3-Omni-2B-GGUF",
+      "status": "not downloaded, not tested (out of scope for this spike run)",
+      "files": {
+        "LFM3-Omni-2B-Q4_K_M.gguf": {
+          "bytes": 1099630080
+        },
+        "mmproj-LFM3-Omni-2B-Q4_K_M.gguf": {
+          "bytes": 291586720
+        }
+      },
+      "license": "LFM Open License v1.0"
+    }
+  ]
+}

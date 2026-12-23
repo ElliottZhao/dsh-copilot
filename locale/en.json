@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek Harness copilot",
-    "description": "The DeepSeek Harness copilot bundle. Its thin entry exposes the independent dsh-copilot-memory plugin row, which adds a native governed memory ledger, memory tools, a memory skill provider and a Settings/Plugins review page."
+    "description": "The DeepSeek Harness copilot bundle. Its thin entry exposes the independent dsh-copilot-memory and dsh-copilot-media plugin rows: a native governed memory ledger with memory tools and review page, and local auditable media probing/overview with five media tools, optional anonymous speaker turns/alignments and speakerId transcript filtering, plus a native hardware-aware model/runtime management Settings section with explicit confirmation-gated download, verification, switching and cleanup."
   }
 }

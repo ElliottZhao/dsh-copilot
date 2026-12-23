@@ -1,0 +1,3 @@
+906823965	downloads/llama-b13604/cuda
+574138880	downloads/llama-b13604/cudart
+81216797	downloads/llama-b13604/vulkan

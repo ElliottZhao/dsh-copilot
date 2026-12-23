@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 1,
+  "sourceDocuments": [
+    "docs/implementation/media/phase0a-decision.md",
+    "docs/implementation/media/phase0b-decision.md",
+    "docs/implementation/media/phase0a-evidence.json",
+    "docs/implementation/media/phase0b-evidence.json"
+  ],
+  "artifacts": [
+    {
+      "id": "whisper-cpp-cuda12.4-v1.9.2",
+      "kind": "runtime",
+      "component": "whisper.cpp",
+      "version": "v1.9.2 (Windows x64 CUDA 12.4 prebuilt, whisper-cli.exe)",
+      "sourceUrl": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-cublas-12.4.0-bin-x64.zip",
+      "sha256": "443110ddaad70d4290ab2e77179e31cf712035bbc4fad56bb4519a90c917b39c",
+      "sizeBytes": 670611449,
+      "license": {
+        "name": "MIT",
+        "url": "https://github.com/ggml-org/whisper.cpp/blob/v1.9.2/LICENSE"
+      },
+      "verified": true,
+      "optional": false,
+      "install": {
+        "kind": "zip",
+        "entryFileName": "whisper-cli.exe",
+        "entrySha256": "92205834c7e2dfa35fac242fb438c285f70bcf942474f80f7dcf5fdac0d7a6dc",
+        "entrySizeBytes": 489984,
+        "installedBytes": 1852754425
+      },
+      "notes": "Official release archive pinned by SHA-256. The archive also contains CUDA 12.4 runtime DLLs, so no system CUDA toolkit is required. Extracted files are kept only under the plugin data directory; the archive is removed after a successful verified extraction. The extracted-size estimate is the sum of the 45 files recorded in phase0a evidence."
+    },
+    {
+      "id": "whisper-turbo-q5_0",
+      "kind": "model",
+      "component": "Whisper large-v3-turbo (ggml Q5_0)",
+      "version": "ggml-large-v3-turbo-q5_0.bin",
+      "sourceUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+      "sizeBytes": 574041195,
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/openai/whisper-large-v3-turbo",
+        "note": "Weights distributed by ggerganov/whisper.cpp; MIT recorded in phase0a decision."
+      },
+      "verified": true,
+      "optional": false,
+      "install": {
+        "kind": "file",
+        "fileName": "ggml-large-v3-turbo-q5_0.bin",
+        "installedBytes": 574041195
+      },
+      "vramObservedPeakIncrementBytes": 1012924416,
+      "vramBasis": "Phase 0A single run on RTX 4060 Laptop: observed total-GPU used delta peak 966 MiB, including desktop noise and 100 ms sampling; planning estimate only, not exclusive-process usage or an SLA.",
+      "notes": "Phase 0A default Whisper route. Verified on one synthetic 29.86 s bilingual sample; no general quality or latency guarantee."
+    },
+    {
+      "id": "whisper-turbo-q8_0",
+      "kind": "model",
+      "component": "Whisper large-v3-turbo (ggml Q8_0)",
+      "version": "ggml-large-v3-turbo-q8_0.bin",
+      "sourceUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
+      "sha256": "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+      "sizeBytes": 874188075,
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/openai/whisper-large-v3-turbo",
+        "note": "Weights distributed by ggerganov/whisper.cpp; MIT recorded in phase0a decision."
+      },
+      "verified": true,
+      "optional": false,
+      "install": {
+        "kind": "file",
+        "fileName": "ggml-large-v3-turbo-q8_0.bin",
+        "installedBytes": 874188075
+      },
+      "vramObservedPeakIncrementBytes": 1312817152,
+      "vramBasis": "Phase 0A single run on RTX 4060 Laptop: observed total-GPU used delta peak 1,252 MiB, including desktop noise and 100 ms sampling; planning estimate only, not exclusive-process usage or an SLA.",
+      "notes": "Explicit high-quality option. On the single fixed synthetic sample quality was the same as Q5_0 while using more memory and time; it is not a default and no better quality is promised."
+    },
+    {
+      "id": "diarization-segmentation-3.0",
+      "kind": "component",
+      "component": "pyannote segmentation 3.0 (sherpa ONNX)",
+      "version": "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0 @ 9403a6902bb58e3d5ae8c7e77c3422de279db2e0",
+      "sourceUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+      "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+      "sizeBytes": 5992913,
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/blob/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/LICENSE"
+      },
+      "verified": true,
+      "optional": true,
+      "install": {
+        "kind": "file",
+        "fileName": "segmentation-3.0.onnx",
+        "installedBytes": 5992913
+      },
+      "notes": "Phase 0A optional CPU diarization component; anonymous speaker turns only. Not part of a selectable tier in this build. The #23 local diarization adapter can use this verified ONNX file together with the embedding component when the operator externally supplies the unpinned sherpa-onnx-node runtime package (DSH_MEDIA_DIARIZATION_LIB_ROOT); this plugin neither bundles nor downloads that runtime package. Downloading only stores and verifies this pinned model file."
+    },
+    {
+      "id": "diarization-embedding-3dspeaker",
+      "kind": "component",
+      "component": "3D-Speaker ERes2Net base zh-cn speaker embedding (ONNX)",
+      "version": "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+      "sourceUrl": "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/main/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+      "sha256": "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498",
+      "sizeBytes": 39593762,
+      "license": {
+        "name": "Apache-2.0 (upstream ModelScope metadata); Hugging Face mirror declares no license",
+        "url": "https://modelscope.cn/api/v1/models/iic/speech_eres2net_base_sv_zh-cn_3dspeaker_16k",
+        "note": "Mirror-repository licensing is unverified and needs compliance confirmation before redistribution."
+      },
+      "verified": true,
+      "optional": true,
+      "install": {
+        "kind": "file",
+        "fileName": "3dspeaker_eres2net_base_zh-cn.onnx",
+        "installedBytes": 39593762
+      },
+      "notes": "Phase 0A optional CPU speaker-embedding component used with segmentation for anonymous diarization. Not part of a selectable tier in this build. The #23 local diarization adapter can use this verified ONNX file together with the segmentation component when the operator externally supplies the unpinned sherpa-onnx-node runtime package; this plugin neither bundles nor downloads that runtime package. Source URL is pinned by the recorded full SHA-256 rather than a repository revision. Downloading only stores and verifies this pinned model file."
+    }
+  ],
+  "runtimes": [
+    {
+      "id": "whisper-cpp-cuda12.4",
+      "title": "whisper.cpp CUDA 12.4 (phase-0 verified)",
+      "artifactId": "whisper-cpp-cuda12.4-v1.9.2",
+      "requiresGpu": true,
+      "verified": true,
+      "experimental": false,
+      "preferred": true,
+      "compatibleModelIds": [
+        "whisper-turbo-q5_0",
+        "whisper-turbo-q8_0"
+      ],
+      "runtimeArgs": [],
+      "notes": "Phase 0A verified route for whisper-cli.exe with the same release's CUDA runtime DLLs. Admission checks live free VRAM before launch and keeps a configurable safety margin."
+    },
+    {
+      "id": "whisper-cpp-cpu-unverified",
+      "title": "whisper.cpp CPU (unverified, explicit opt-in)",
+      "artifactId": "whisper-cpp-cuda12.4-v1.9.2",
+      "requiresGpu": false,
+      "verified": false,
+      "experimental": true,
+      "preferred": false,
+      "compatibleModelIds": [
+        "whisper-turbo-q5_0",
+        "whisper-turbo-q8_0"
+      ],
+      "runtimeArgs": [
+        "--no-gpu"
+      ],
+      "notes": "Uses the same pinned binary with --no-gpu. Phase 0A did not benchmark CPU inference for these models, so this is explicitly unverified, never selected by fallback, and must be chosen by the user. The minimal smoke test only checks that the executable starts; it is not a model-quality validation."
+    }
+  ],
+  "tiers": [
+    {
+      "id": "light",
+      "title": "Light — built-in structure only",
+      "summary": "No downloaded model or runtime. Keeps light container probing, structural observations and coverage available.",
+      "rationale": "Phase 0A found no smaller speech model with acceptable bilingual quality (sherpa Whisper tiny was rejected). This tier is therefore honestly model-free rather than pretending an unverified tiny model is a quality fallback. Choose Balanced for local speech transcription.",
+      "capabilities": [
+        "light-probe",
+        "structural-overview"
+      ],
+      "requires": [],
+      "modelId": null,
+      "runtimeIds": [],
+      "downloadBytes": 0,
+      "diskEstimateBytes": 0,
+      "vramEstimateBytes": 0,
+      "vramBasis": "No model is loaded in this tier.",
+      "licenseSummary": "No downloaded artifacts. Built-in plugin code only.",
+      "verified": true,
+      "recommended": false,
+      "optInQuality": false
+    },
+    {
+      "id": "balanced",
+      "title": "Balanced — default local Whisper (Q5_0)",
+      "summary": "Official whisper.cpp CUDA 12.4 runtime plus Whisper large-v3-turbo ggml Q5_0.",
+      "rationale": "Phase 0A selected this as the default: the single fixed 29.86 s bilingual sample produced correct Chinese and English turns with segment timestamps, and the observed GPU used delta (+966 MiB) was lower than Q8_0. It is only a starting point: no general quality or latency SLA is claimed, and the runtime requires enough live free VRAM after a safety margin.",
+      "capabilities": [
+        "speech-to-text",
+        "segment-timestamps",
+        "light-probe",
+        "structural-overview"
+      ],
+      "requires": [
+        "whisper-cpp-cuda12.4-v1.9.2",
+        "whisper-turbo-q5_0"
+      ],
+      "modelId": "whisper-turbo-q5_0",
+      "runtimeIds": [
+        "whisper-cpp-cuda12.4",
+        "whisper-cpp-cpu-unverified"
+      ],
+      "downloadBytes": 1244652644,
+      "diskEstimateBytes": 2426795620,
+      "vramEstimateBytes": 1012924416,
+      "vramBasis": "Observed total-GPU used delta peak (966 MiB) in one phase0A run; include the configured safety margin before admitting a GPU launch.",
+      "licenseSummary": "MIT (whisper.cpp runtime and Whisper weights).",
+      "verified": true,
+      "recommended": true,
+      "optInQuality": false
+    },
+    {
+      "id": "high-quality",
+      "title": "High quality — explicit Whisper Q8_0",
+      "summary": "The same official whisper.cpp CUDA 12.4 runtime plus the larger Whisper large-v3-turbo ggml Q8_0.",
+      "rationale": "Opt-in only. In the single phase0A run Q8_0 had the same observed transcript quality as Q5_0 but used more VRAM (+1,252 MiB vs +966 MiB) and time. It is not recommended automatically and no quality improvement is promised; choose it explicitly only when live free VRAM and disk fit.",
+      "capabilities": [
+        "speech-to-text",
+        "segment-timestamps",
+        "light-probe",
+        "structural-overview"
+      ],
+      "requires": [
+        "whisper-cpp-cuda12.4-v1.9.2",
+        "whisper-turbo-q8_0"
+      ],
+      "modelId": "whisper-turbo-q8_0",
+      "runtimeIds": [
+        "whisper-cpp-cuda12.4",
+        "whisper-cpp-cpu-unverified"
+      ],
+      "downloadBytes": 1544799524,
+      "diskEstimateBytes": 2726942500,
+      "vramEstimateBytes": 1312817152,
+      "vramBasis": "Observed total-GPU used delta peak (1,252 MiB) in one phase0A run; include the configured safety margin before admitting a GPU launch. A different fixture may require more.",
+      "licenseSummary": "MIT (whisper.cpp runtime and Whisper weights).",
+      "verified": true,
+      "recommended": false,
+      "optInQuality": true
+    }
+  ],
+  "excluded": [
+    {
+      "id": "Qwen3-ASR-0.6B / LFM3-Omni-2B",
+      "reason": "v1 NO-GO for an optional audio-LLM tier; not listed for download or startup in this build.",
+      "evidence": "phase0b-decision.md sections 1, 6 and 7.5"
+    },
+    {
+      "id": "@fugood/whisper.node CUDA",
+      "reason": "Crashed with STATUS_ILLEGAL_INSTRUCTION during init/inference on this host; not offered.",
+      "evidence": "phase0a-decision.md sections 1, 4.1 and 5.1"
+    },
+    {
+      "id": "@fugood/whisper.node Vulkan",
+      "reason": "Selected Intel iGPU by default and was much slower; not offered as a default or practical fallback.",
+      "evidence": "phase0a-decision.md sections 1, 4.1 and 5.1"
+    },
+    {
+      "id": "sherpa-onnx-node CUDA provider",
+      "reason": "The official archive lacked a Node addon and CUDA/cuDNN libraries; observed silent CPU fallback. Not claimed as GPU acceleration.",
+      "evidence": "phase0a-decision.md sections 1, 4.2 and 5.2"
+    },
+    {
+      "id": "ONNX timestamped Whisper q4",
+      "reason": "Transformers.js 4.3.2 forced English when no language was supplied and mistranscribed the bilingual fixture; only considered a last resort with explicit language. Not in tiers.",
+      "evidence": "phase0a-decision.md sections 1, 4.1 and 5.1"
+    }
+  ],
+  "notice": "Model and runtime source URLs, versions, byte sizes, SHA-256 pins, licenses and observed phase-0 estimates are captured from the committed phase0A/phase0B decisions and evidence. Only Whisper tiers and verified diarization ONNX components are listed as downloadable artifacts. Label and embedding inference are not provisioned by the model manager: they require an operator-supplied local runtime module and full model snapshot via the documented environment seams. No artifact is downloaded until the Settings client sends an explicit confirmation for a known artifact ID; the Remote API never accepts a URL or path parameter."
+}

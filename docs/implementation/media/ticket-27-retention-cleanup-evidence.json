@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "ticket": 27,
+  "spec": 16,
+  "kind": "dsh-copilot-media-retention-cleanup-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-22T17:17:30.552Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/ticket-27-retention-cleanup.mjs"
+  },
+  "realVsSimulated": {
+    "real": [
+      "clean DSH profile install and boot",
+      "real ctx.copilotMedia MediaService contract calls inside the running host",
+      "real ffprobe/ffmpeg light structural analysis on the committed fixture through media_open",
+      "real SQLite schema v6 migration on a fresh profile",
+      "real scheduler active on plugin apply",
+      "real cascade purge of opened asset rows and audit",
+      "real original file preservation"
+    ],
+    "simulatedOrSkipped": [
+      "No model inference, network or GPU download is used.",
+      "TTL expiry by clock and in-flight race fences are covered deterministically in node:test (retention.test.mjs), not in this real profile run."
+    ]
+  },
+  "checks": {
+    "cleanProfileInitialized": {
+      "passed": true,
+      "exitStatus": 0
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "package": "dsh-copilot"
+    },
+    "validationProbePluginInstalled": {
+      "passed": true,
+      "exitStatus": 0,
+      "kind": "validation-only"
+    },
+    "realHostBooted": {
+      "passed": true
+    },
+    "serviceStatusSchemaV6RetentionAndMigrationReady": {
+      "passed": true,
+      "schemaVersion": 6,
+      "migrationState": "ready",
+      "ttlMs": 2592000000,
+      "maintenanceIntervalMs": 3600000,
+      "toolsRegistered": true
+    },
+    "schedulerActiveFromPluginLifecycle": {
+      "passed": true,
+      "active": true,
+      "configured": true,
+      "ttlMs": 2592000000,
+      "ticks": 0
+    },
+    "migrationDiagnosticReadyAtV6": {
+      "passed": true,
+      "state": "ready",
+      "supportedVersion": 6,
+      "schemaVersion": 6
+    },
+    "mediaOpenThroughRealServiceContract": {
+      "passed": true,
+      "opened": true,
+      "hasMediaId": true,
+      "sourceCurrent": true,
+      "evidenceCount": 1
+    },
+    "consistencyHealthyAfterRealOpen": {
+      "passed": true,
+      "healthy": true,
+      "assetsChecked": 1,
+      "sqliteIntegrity": "ok"
+    },
+    "purgeCascadeCompletedWithBoundary": {
+      "passed": true,
+      "existed": true,
+      "status": "completed",
+      "removedEvidence": 20,
+      "removedCoverage": 1,
+      "removedAssets": 1,
+      "originalMediaTouched": false,
+      "dshAttachmentsTouched": false,
+      "sessionLogsTouched": false
+    },
+    "originalMediaAndMemorySentinelPreserved": {
+      "passed": true,
+      "originalExists": true,
+      "originalUnchanged": true,
+      "memorySentinelExists": true
+    },
+    "contentFreeCleanupAuditRemains": {
+      "passed": true,
+      "auditCount": 1,
+      "outcome": "completed",
+      "cacheRemovedFiles": 0
+    },
+    "purgeIsIdempotent": {
+      "passed": true,
+      "existed": false,
+      "alreadyDeleted": true
+    },
+    "countsZeroAfterPurge": {
+      "passed": true,
+      "counts": {
+        "assets": 0,
+        "streams": 0,
+        "evidence": 0,
+        "coverage": 0,
+        "tasks": 0,
+        "requests": 0
+      }
+    },
+    "consistencyHealthyAfterPurge": {
+      "passed": true,
+      "healthy": true,
+      "assetsChecked": 0
+    },
+    "manualMaintenanceRunCompleted": {
+      "passed": true,
+      "outcome": "completed",
+      "trigger": "manual",
+      "scannedAssets": 0
+    },
+    "purgedAssetIsGoneFromContract": {
+      "passed": true,
+      "code": "MEDIA_NOT_FOUND"
+    },
+    "hostStoppedCleanly": {
+      "passed": true
+    }
+  },
+  "failures": [],
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 3
+  },
+  "finishedAt": "2026-12-22T17:17:42.419Z",
+  "passed": true
+}

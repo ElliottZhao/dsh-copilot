@@ -1,0 +1,653 @@
+{
+  "schema": "dsh-media.ticket-25-embedding-acceptance.v1",
+  "generatedAt": "2026-12-22T16:38:41.576Z",
+  "host": {
+    "node": "v26.14.0",
+    "platform": "win32",
+    "arch": "x64",
+    "electron": null
+  },
+  "route": {
+    "model": "Xenova/larger_clap_music_and_speech",
+    "revision": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+    "file": "onnx/model_quantized.onnx",
+    "dtype": "q8",
+    "dimension": 512,
+    "provider": "onnxruntime-node",
+    "requestedDevice": "auto",
+    "explicitDmlDeviceId": 1,
+    "note": "Phase 0B selected combined ClapModel; DirectML with explicit discrete device id or local CPU fallback. No cloud API, no download."
+  },
+  "fixture": {
+    "name": "phase0b/fixture/master48k.wav",
+    "bytes": 983118,
+    "sha256": "bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a",
+    "durationMs": 10240,
+    "slices": [
+      {
+        "name": "speech",
+        "startMs": 0,
+        "endMs": 5360
+      },
+      {
+        "name": "tone",
+        "startMs": 5360,
+        "endMs": 7360
+      },
+      {
+        "name": "noise",
+        "startMs": 7360,
+        "endMs": 8600
+      },
+      {
+        "name": "silence",
+        "startMs": 8600,
+        "endMs": 10240
+      }
+    ]
+  },
+  "directAdapter": {
+    "loadMs": 19714,
+    "textEmbedding": {
+      "ms": 1993,
+      "count": 5,
+      "dimension": 512,
+      "batchSizes": [
+        4,
+        1
+      ],
+      "vectors": [
+        {
+          "norm": 1,
+          "vectorDigest": "0fc2c0bc3bdc1ff9"
+        },
+        {
+          "norm": 1,
+          "vectorDigest": "0a521f0d0ff066a1"
+        },
+        {
+          "norm": 1,
+          "vectorDigest": "b9d8e236f0c7dd19"
+        },
+        {
+          "norm": 1,
+          "vectorDigest": "93df71c94cf05c56"
+        },
+        {
+          "norm": 1,
+          "vectorDigest": "f6d45726b6beef75"
+        }
+      ]
+    },
+    "audioEmbedding": {
+      "runs": [
+        {
+          "name": "speech",
+          "startMs": 0,
+          "endMs": 5360,
+          "ms": 1670,
+          "dimension": 512,
+          "norm": 1,
+          "vectorDigest": "8639ead99810ac26"
+        },
+        {
+          "name": "tone",
+          "startMs": 5360,
+          "endMs": 7360,
+          "ms": 1948,
+          "dimension": 512,
+          "norm": 1,
+          "vectorDigest": "32132d7435d887dd"
+        },
+        {
+          "name": "noise",
+          "startMs": 7360,
+          "endMs": 8600,
+          "ms": 1721,
+          "dimension": 512,
+          "norm": 1,
+          "vectorDigest": "417e1020b224c435"
+        },
+        {
+          "name": "silence",
+          "startMs": 8600,
+          "endMs": 10240,
+          "ms": 1981,
+          "dimension": 512,
+          "norm": 1,
+          "vectorDigest": "8809247809c965f6"
+        },
+        {
+          "name": "master",
+          "startMs": 0,
+          "endMs": 10240,
+          "ms": 2241,
+          "dimension": 512,
+          "norm": 1,
+          "vectorDigest": "1d120fe1b566f374"
+        }
+      ]
+    },
+    "cosineTextToAudio": {
+      "a person speaking a sentence": {
+        "speech": 0.133774,
+        "tone": 0.270536,
+        "noise": 0.031455,
+        "silence": 0.268907,
+        "master": 0.273685
+      },
+      "a pure tone beep": {
+        "speech": 0.018827,
+        "tone": 0.523426,
+        "noise": 0.156371,
+        "silence": 0.282191,
+        "master": 0.178865
+      },
+      "white noise": {
+        "speech": 0.079543,
+        "tone": 0.290185,
+        "noise": 0.3706,
+        "silence": 0.266687,
+        "master": 0.108273
+      },
+      "silence": {
+        "speech": 0.067783,
+        "tone": 0.286959,
+        "noise": 0.22499,
+        "silence": 0.51472,
+        "master": 0.248421
+      },
+      "music": {
+        "speech": 0.038447,
+        "tone": 0.225283,
+        "noise": 0.146884,
+        "silence": 0.295659,
+        "master": 0.099147
+      }
+    },
+    "cosineAudioToAudio": {
+      "speech": {
+        "speech": 1,
+        "tone": 0.127207,
+        "noise": -0.06232,
+        "silence": 0.072889
+      },
+      "tone": {
+        "speech": 0.127207,
+        "tone": 1,
+        "noise": 0.331148,
+        "silence": 0.339197
+      },
+      "noise": {
+        "speech": -0.06232,
+        "tone": 0.331148,
+        "noise": 1,
+        "silence": 0.265572
+      },
+      "silence": {
+        "speech": 0.072889,
+        "tone": 0.339197,
+        "noise": 0.265572,
+        "silence": 1
+      }
+    },
+    "labelChecks": [
+      {
+        "query": "a person speaking a sentence",
+        "top1": "master",
+        "top1Cosine": 0.273685,
+        "expected": "speech",
+        "correct": false,
+        "ranking": [
+          {
+            "slice": "master",
+            "cosine": 0.273685
+          },
+          {
+            "slice": "tone",
+            "cosine": 0.270536
+          },
+          {
+            "slice": "silence",
+            "cosine": 0.268907
+          },
+          {
+            "slice": "speech",
+            "cosine": 0.133774
+          },
+          {
+            "slice": "noise",
+            "cosine": 0.031455
+          }
+        ]
+      },
+      {
+        "query": "a pure tone beep",
+        "top1": "tone",
+        "top1Cosine": 0.523426,
+        "expected": "tone",
+        "correct": true,
+        "ranking": [
+          {
+            "slice": "tone",
+            "cosine": 0.523426
+          },
+          {
+            "slice": "silence",
+            "cosine": 0.282191
+          },
+          {
+            "slice": "master",
+            "cosine": 0.178865
+          },
+          {
+            "slice": "noise",
+            "cosine": 0.156371
+          },
+          {
+            "slice": "speech",
+            "cosine": 0.018827
+          }
+        ]
+      },
+      {
+        "query": "white noise",
+        "top1": "noise",
+        "top1Cosine": 0.3706,
+        "expected": "noise",
+        "correct": true,
+        "ranking": [
+          {
+            "slice": "noise",
+            "cosine": 0.3706
+          },
+          {
+            "slice": "tone",
+            "cosine": 0.290185
+          },
+          {
+            "slice": "silence",
+            "cosine": 0.266687
+          },
+          {
+            "slice": "master",
+            "cosine": 0.108273
+          },
+          {
+            "slice": "speech",
+            "cosine": 0.079543
+          }
+        ]
+      },
+      {
+        "query": "silence",
+        "top1": "silence",
+        "top1Cosine": 0.51472,
+        "expected": "silence",
+        "correct": true,
+        "ranking": [
+          {
+            "slice": "silence",
+            "cosine": 0.51472
+          },
+          {
+            "slice": "tone",
+            "cosine": 0.286959
+          },
+          {
+            "slice": "master",
+            "cosine": 0.248421
+          },
+          {
+            "slice": "noise",
+            "cosine": 0.22499
+          },
+          {
+            "slice": "speech",
+            "cosine": 0.067783
+          }
+        ]
+      },
+      {
+        "query": "music",
+        "top1": "silence",
+        "top1Cosine": 0.295659,
+        "expected": null,
+        "correct": null,
+        "ranking": [
+          {
+            "slice": "silence",
+            "cosine": 0.295659
+          },
+          {
+            "slice": "tone",
+            "cosine": 0.225283
+          },
+          {
+            "slice": "noise",
+            "cosine": 0.146884
+          },
+          {
+            "slice": "master",
+            "cosine": 0.099147
+          },
+          {
+            "slice": "speech",
+            "cosine": 0.038447
+          }
+        ]
+      }
+    ],
+    "knownLabelCorrect": 3,
+    "knownLabelTotal": 4,
+    "qualityNote": "Label correctness is a tiny closed synthetic 4-category check. It is not retrieval quality; free-text ranking was unreliable in phase 0B and is the reason for thresholded hybrid ranking and lexical fallback."
+  },
+  "serviceSeam": {
+    "query": "watering plants on the balcony",
+    "mode": "hybrid",
+    "evidenceItems": 4,
+    "firstSearch": {
+      "status": "ok",
+      "returned": 1,
+      "total": 1,
+      "truncated": false,
+      "retrieval": {
+        "requestedMode": "hybrid",
+        "effectiveMode": "hybrid",
+        "degraded": false,
+        "degradedReasons": [],
+        "queryEmbedded": true,
+        "lexicalCandidates": 1,
+        "semanticCandidates": 1,
+        "mergedCandidates": 1,
+        "weights": {
+          "lexical": 0.65,
+          "semantic": 0.35
+        },
+        "minCosine": 0.3,
+        "embedding": {
+          "id": "local-clap-combined-q8",
+          "version": "1",
+          "model": "Xenova/larger_clap_music_and_speech",
+          "modelVersion": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+          "modelSha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+          "dimension": 512,
+          "textVersion": "clap-larger-music-and-speech-tokenizer-truncation-v1",
+          "dtype": "q8",
+          "provider": "onnxruntime-node",
+          "backend": "directml",
+          "batchSize": 4,
+          "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483"
+        },
+        "embeddingIndex": {
+          "indexId": "media-embedding-index",
+          "indexVersion": "1",
+          "schemaVersion": 1,
+          "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483",
+          "state": "rebuilt",
+          "rebuilt": true,
+          "rebuildReason": "missing",
+          "expectedDocuments": 4,
+          "indexedDocuments": 4,
+          "embeddedNow": 4,
+          "reusedDocuments": 0,
+          "batchSize": 4,
+          "builtAt": "2030-01-02T03:04:05.000Z",
+          "model": {
+            "id": "local-clap-combined-q8",
+            "version": "1",
+            "model": "Xenova/larger_clap_music_and_speech",
+            "modelVersion": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+            "modelSha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+            "dimension": 512,
+            "textVersion": "clap-larger-music-and-speech-tokenizer-truncation-v1",
+            "dtype": "q8",
+            "provider": "onnxruntime-node",
+            "backend": "directml",
+            "batchSize": 4,
+            "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483"
+          }
+        },
+        "note": "Local semantic similarity was combined with lexical matches using the recorded weights and threshold; no query or evidence text left the machine."
+      },
+      "embeddingIndex": {
+        "indexId": "media-embedding-index",
+        "indexVersion": "1",
+        "schemaVersion": 1,
+        "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483",
+        "state": "rebuilt",
+        "rebuilt": true,
+        "rebuildReason": "missing",
+        "expectedDocuments": 4,
+        "indexedDocuments": 4,
+        "embeddedNow": 4,
+        "reusedDocuments": 0,
+        "batchSize": 4,
+        "builtAt": "2030-01-02T03:04:05.000Z",
+        "model": {
+          "id": "local-clap-combined-q8",
+          "version": "1",
+          "model": "Xenova/larger_clap_music_and_speech",
+          "modelVersion": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+          "modelSha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+          "dimension": 512,
+          "textVersion": "clap-larger-music-and-speech-tokenizer-truncation-v1",
+          "dtype": "q8",
+          "provider": "onnxruntime-node",
+          "backend": "directml",
+          "batchSize": 4,
+          "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483"
+        }
+      },
+      "hits": [
+        {
+          "evidenceId": "evd_10",
+          "startMs": 0,
+          "endMs": 5360,
+          "score": 0.685497,
+          "lexicalScore": 0.66,
+          "semanticScore": 0.73285,
+          "semanticCosine": 0.465699,
+          "matchReason": "hybrid; lexical term match; matched 4/5 query term(s); semantic cosine 0.465699",
+          "matchedTerms": [
+            "plants",
+            "on",
+            "the",
+            "balcony"
+          ],
+          "phraseMatch": false,
+          "excerpt": "Please remember to water the plants on the balcony before the meeting starts at three o'clock."
+        }
+      ]
+    },
+    "embeddingStatus": {
+      "state": "ready",
+      "indexedDocuments": 4,
+      "model": {
+        "id": "local-clap-combined-q8",
+        "version": "1",
+        "model": "Xenova/larger_clap_music_and_speech",
+        "modelVersion": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+        "modelSha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+        "dimension": 512,
+        "textVersion": "clap-larger-music-and-speech-tokenizer-truncation-v1",
+        "dtype": "q8",
+        "provider": "onnxruntime-node",
+        "backend": "directml",
+        "batchSize": 4,
+        "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483"
+      }
+    },
+    "afterDrop": {
+      "state": "missing",
+      "indexedDocuments": 0
+    },
+    "rebuild": {
+      "status": "ok",
+      "returned": 1,
+      "embeddingIndex": {
+        "indexId": "media-embedding-index",
+        "indexVersion": "1",
+        "schemaVersion": 1,
+        "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483",
+        "state": "rebuilt",
+        "rebuilt": true,
+        "rebuildReason": "missing",
+        "expectedDocuments": 4,
+        "indexedDocuments": 4,
+        "embeddedNow": 4,
+        "reusedDocuments": 0,
+        "batchSize": 4,
+        "builtAt": "2030-01-02T03:04:05.000Z",
+        "model": {
+          "id": "local-clap-combined-q8",
+          "version": "1",
+          "model": "Xenova/larger_clap_music_and_speech",
+          "modelVersion": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+          "modelSha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+          "dimension": 512,
+          "textVersion": "clap-larger-music-and-speech-tokenizer-truncation-v1",
+          "dtype": "q8",
+          "provider": "onnxruntime-node",
+          "backend": "directml",
+          "batchSize": 4,
+          "embeddingKey": "ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483"
+        }
+      }
+    },
+    "countsBefore": {
+      "assets": 1,
+      "streams": 1,
+      "evidence": 6,
+      "coverage": 2,
+      "tasks": 1,
+      "requests": 1
+    },
+    "countsAfter": {
+      "assets": 1,
+      "streams": 1,
+      "evidence": 6,
+      "coverage": 2,
+      "tasks": 1,
+      "requests": 1
+    }
+  },
+  "checks": [
+    {
+      "id": "fixtureSha256Pinned",
+      "passed": true,
+      "detail": "bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a"
+    },
+    {
+      "id": "adapterPreparedLocally",
+      "passed": true,
+      "detail": "{\"backend\":\"directml\",\"provider\":\"onnxruntime-node\",\"dtype\":\"q8\"}"
+    },
+    {
+      "id": "adapterIdentity",
+      "passed": true,
+      "detail": "{\"id\":\"local-clap-combined-q8\",\"version\":\"1\",\"model\":\"Xenova/larger_clap_music_and_speech\",\"modelVersion\":\"e9fd5ac1dbf3280936a7fc3ec8a020453ff184db\",\"modelSha256\":\"1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191\",\"dimension\":512,\"textVersion\":\"clap-larger-music-and-speech-tokenizer-truncation-v1\",\"dtype\":\"q8\",\"provider\":\"onnxruntime-node\",\"backend\":\"directml\",\"batchSize\":4}"
+    },
+    {
+      "id": "adapterNoCloudProvider",
+      "passed": true,
+      "detail": "{\"provider\":\"onnxruntime-node\",\"backend\":\"directml\"}"
+    },
+    {
+      "id": "textEmbeddings512",
+      "passed": true,
+      "detail": "{\"count\":5,\"dimension\":512,\"batchSizes\":[4,1]}"
+    },
+    {
+      "id": "textEmbeddingsNonZero",
+      "passed": true,
+      "detail": "[1,1,1,1,1]"
+    },
+    {
+      "id": "audioEmbeddings512",
+      "passed": true,
+      "detail": "[{\"name\":\"speech\",\"dimension\":512},{\"name\":\"tone\",\"dimension\":512},{\"name\":\"noise\",\"dimension\":512},{\"name\":\"silence\",\"dimension\":512},{\"name\":\"master\",\"dimension\":512}]"
+    },
+    {
+      "id": "labelQueriesEvaluated",
+      "passed": true,
+      "detail": "{\"knownLabelCorrect\":3,\"knownLabelTotal\":4}"
+    },
+    {
+      "id": "serviceTranscriptEvidence",
+      "passed": true,
+      "detail": "{\"items\":4}"
+    },
+    {
+      "id": "serviceHybridSearchCompleted",
+      "passed": true,
+      "detail": "{\"status\":\"ok\"}"
+    },
+    {
+      "id": "serviceHybridNotDegraded",
+      "passed": true,
+      "detail": "[]"
+    },
+    {
+      "id": "serviceHybridIndexRebuilt",
+      "passed": true,
+      "detail": "{\"indexId\":\"media-embedding-index\",\"indexVersion\":\"1\",\"schemaVersion\":1,\"embeddingKey\":\"ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483\",\"state\":\"rebuilt\",\"rebuilt\":true,\"rebuildReason\":\"missing\",\"expectedDocuments\":4,\"indexedDocuments\":4,\"embeddedNow\":4,\"reusedDocuments\":0,\"batchSize\":4,\"builtAt\":\"2030-01-02T03:04:05.000Z\",\"model\":{\"id\":\"local-clap-combined-q8\",\"version\":\"1\",\"model\":\"Xenova/larger_clap_music_and_speech\",\"modelVersion\":\"e9fd5ac1dbf3280936a7fc3ec8a020453ff184db\",\"modelSha256\":\"1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191\",\"dimension\":512,\"textVersion\":\"clap-larger-music-and-speech-tokenizer-truncation-v1\",\"dtype\":\"q8\",\"provider\":\"onnxruntime-node\",\"backend\":\"directml\",\"batchSize\":4,\"embeddingKey\":\"ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483\"}}"
+    },
+    {
+      "id": "serviceHybridHasHits",
+      "passed": true,
+      "detail": "{\"returned\":1,\"total\":1}"
+    },
+    {
+      "id": "serviceSearchLeavesAuthoritativeCounts",
+      "passed": true,
+      "detail": "{\"before\":{\"assets\":1,\"streams\":1,\"evidence\":6,\"coverage\":2,\"tasks\":1,\"requests\":1},\"after\":{\"assets\":1,\"streams\":1,\"evidence\":6,\"coverage\":2,\"tasks\":1,\"requests\":1}}"
+    },
+    {
+      "id": "serviceModelInfoRecorded",
+      "passed": true,
+      "detail": "{\"id\":\"local-clap-combined-q8\",\"version\":\"1\",\"model\":\"Xenova/larger_clap_music_and_speech\",\"modelVersion\":\"e9fd5ac1dbf3280936a7fc3ec8a020453ff184db\",\"modelSha256\":\"1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191\",\"dimension\":512,\"textVersion\":\"clap-larger-music-and-speech-tokenizer-truncation-v1\",\"dtype\":\"q8\",\"provider\":\"onnxruntime-node\",\"backend\":\"directml\",\"batchSize\":4,\"embeddingKey\":\"ac548b386bdbf5ca57f989029073088d128186d84d757a6003fef95df5bda483\"}"
+    },
+    {
+      "id": "serviceStatusReady",
+      "passed": true,
+      "detail": "{\"state\":\"ready\",\"indexed\":4}"
+    },
+    {
+      "id": "serviceDropLeavesEvidence",
+      "passed": true,
+      "detail": "{\"afterDrop\":\"missing\"}"
+    },
+    {
+      "id": "serviceRebuildAfterDrop",
+      "passed": true,
+      "detail": "{\"reason\":\"missing\",\"embeddedNow\":4}"
+    },
+    {
+      "id": "serviceRebuildKeepsCounts",
+      "passed": true
+    },
+    {
+      "id": "serviceCleanup",
+      "passed": true,
+      "detail": {
+        "adapterDisposed": true,
+        "serviceClosed": true,
+        "gpuLockReleased": true
+      }
+    }
+  ],
+  "limitations": [
+    "The fixed fixture is synthetic TTS speech + a sine tone + white noise + silence. It is not human speech, music or a quality benchmark.",
+    "Raw free-text CLAP cosine similarity was unreliable on the phase 0B single fixture (speech query did not always rank the speech clip first). Semantic similarity is therefore thresholded and fused with lexical ranking by default; weak similarity never overrides lexical evidence on its own.",
+    "Evidence text embeddings use the CLAP text tower over authoritative evidence text; the audio tower is validated directly here for audio-to-audio similarity. Text-to-audio ranking quality is not claimed.",
+    "Only the fixed sample, one host and one model/backend combination are observed. Timings are single-run observations including desktop noise, not an SLA."
+  ],
+  "cleanup": {
+    "adapterDisposed": true,
+    "serviceClosed": true,
+    "gpuLockReleased": true
+  },
+  "finishedAt": "2026-12-22T16:39:15.052Z",
+  "ok": true
+}

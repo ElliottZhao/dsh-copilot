@@ -1,0 +1,744 @@
+{
+  "schemaVersion": 1,
+  "ticket": 29,
+  "spec": 16,
+  "kind": "dsh-copilot-media-v1-end-to-end-acceptance",
+  "status": "passed",
+  "startedAt": "2026-12-23T00:26:30.796Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "shellNode": "v26.14.0",
+    "profile": "clean",
+    "isolatedHome": true,
+    "generatedBy": "packages/media/eval/ticket-29-acceptance.mjs"
+  },
+  "realVsSimulated": {
+    "real": [
+      "clean DSH profile install, boot, disable/enable and uninstall of the repo bundle",
+      "real five media_* tools dispatched through ctx.tools.execute with a live Agent and a real current-turn user message",
+      "real ffprobe/ffmpeg light structural analysis on the gold fixtures through media_open",
+      "real whisper.cpp v1.9.2 CUDA 12.4 + Whisper large-v3-turbo Q5_0 bounded transcription inside the host process",
+      "real sherpa-onnx-node 2.0.4 CPU diarization and alignment on the bilingual gold fixture inside the host process",
+      "real AST AudioSet q8 window-level labels through @huggingface/transformers 4.3.2 on the lecture fixture",
+      "real local CLAP q8 semantic search over the transcript index",
+      "real ffmpeg frame extraction inside the host plus the real host model-route image gate",
+      "real HTTPS download of one pinned 6 MB optional artifact through the settings Remote, SHA-256 verified, then removed",
+      "real cascade deletion (explicit purge plus TTL maintenance trigger) with audit rows and original-file preservation"
+    ],
+    "simulatedOrSkipped": [
+      "No LLM answer generation or LLM judge is involved: tools return evidence, and this script asserts evidence and coverage, not prose quality.",
+      "The clean profile may have no configured model route; the media_inspect tool gate can therefore report unknown/text-only while the service seam is exercised with imageCapability=supported to validate real extraction.",
+      "Native Settings page clicks are covered by its deterministic React-mock suite; here the same Remote methods are called over the real host HTTP API.",
+      "TTL expiry is exercised through an explicit maintenance run with a 4 s TTL; clock-based scheduler expiry and in-flight race fences remain deterministically covered by retention.test.mjs."
+    ]
+  },
+  "analyzers": {
+    "whisper": "whisper.cpp 1.9.2 CUDA 12.4, large-v3-turbo Q5_0, threads=4, language=auto",
+    "diarization": "sherpa-onnx-node 2.0.4 CPU, pyannote segmentation 3.0 + 3dspeaker eres2net zh-cn, threshold 0.5",
+    "tags": "AST audioset 10-10-0.4593 q8, cpu, window 10240 ms",
+    "embedding": "CLAP larger_music_and_speech q8, cpu"
+  },
+  "phases": {
+    "status": {
+      "capabilities": {
+        "lightProbe": true,
+        "lightStructural": true,
+        "speechRecognition": true,
+        "semanticSearch": true,
+        "frameInspection": true,
+        "modelDownload": true,
+        "runtimeManagement": true,
+        "smokeTest": true,
+        "soundMusicLabels": true
+      },
+      "speech": {
+        "configured": true,
+        "model": "whisper-large-v3-turbo-q5_0"
+      },
+      "tag": {
+        "configured": true,
+        "route": "ast-audioset-onnx"
+      },
+      "diarization": {
+        "configured": true
+      },
+      "hardwareGpu": "NVIDIA GeForce RTX 4060 Laptop GPU"
+    },
+    "fullTranscript": {
+      "wallMs": 2063,
+      "firstStatus": "queued",
+      "status": "covered",
+      "items": 8,
+      "textChars": 239
+    },
+    "speakers": {
+      "wallMs": 1547,
+      "firstStatus": "running",
+      "finalStatus": "covered",
+      "labels": [
+        "SPEAKER_01",
+        "SPEAKER_02"
+      ],
+      "assignedItems": 8,
+      "degradedReason": null
+    },
+    "tags": {
+      "wallMs": 1572,
+      "firstStatus": "analyzed",
+      "finalStatus": "covered",
+      "labels": [
+        "Busy signal — window-level analyzer label (score 0.142007961",
+        "Sine wave — window-level analyzer label (score 0.47867882251",
+        "Speech — window-level analyzer label (score 0.17560900747776",
+        "Dial tone — window-level analyzer label (score 0.11509509384",
+        "White noise — window-level analyzer label (score 0.030411101"
+      ],
+      "plans": 1
+    },
+    "semantic": {
+      "wallMs": 5126,
+      "effectiveMode": "semantic",
+      "degraded": false,
+      "degradedReasons": [],
+      "hits": 5
+    }
+  },
+  "checks": {
+    "cleanProfileInitialized": {
+      "passed": true,
+      "detail": {
+        "exitStatus": 0
+      }
+    },
+    "rootBundleInstalled": {
+      "passed": true,
+      "detail": {
+        "exitStatus": 0,
+        "package": "dsh-copilot"
+      }
+    },
+    "validationProbePluginsInstalled": {
+      "passed": true,
+      "detail": {
+        "exitStatus19": 0,
+        "exitStatus22": 0
+      }
+    },
+    "profileComposesMediaRowWithTtlOverrideAndProbes": {
+      "passed": true,
+      "detail": {
+        "mediaRow": true,
+        "probeRows": true
+      }
+    },
+    "realHostBooted": {
+      "passed": true,
+      "detail": {
+        "profile": "clean"
+      }
+    },
+    "exactlyFiveMediaToolsRegistered": {
+      "passed": true,
+      "detail": {
+        "mediaToolCount": 5,
+        "toolNames": [
+          "media_inspect",
+          "media_open",
+          "media_overview",
+          "media_read",
+          "media_search"
+        ]
+      }
+    },
+    "serviceReadySchemaV6AllCapabilitiesConfigured": {
+      "passed": true,
+      "detail": {
+        "schemaVersion": 6,
+        "features": {
+          "toolsRegistered": true,
+          "open": true,
+          "overview": true,
+          "search": true,
+          "read": true,
+          "inspect": true,
+          "heavyAnalysis": true,
+          "runtimeManagement": true,
+          "speech": true,
+          "tags": true,
+          "speakerDiarization": true
+        },
+        "ttlMs": 4000,
+        "degraded": []
+      }
+    },
+    "settingsRemoteShowsRealHardwareAndCapabilities": {
+      "passed": true,
+      "detail": {
+        "capabilities": {
+          "lightProbe": true,
+          "lightStructural": true,
+          "speechRecognition": true,
+          "semanticSearch": true,
+          "frameInspection": true,
+          "modelDownload": true,
+          "runtimeManagement": true,
+          "smokeTest": true,
+          "soundMusicLabels": true
+        },
+        "speech": {
+          "configured": true,
+          "model": "whisper-large-v3-turbo-q5_0"
+        },
+        "tag": {
+          "configured": true,
+          "route": "ast-audioset-onnx"
+        },
+        "diarization": {
+          "configured": true
+        },
+        "hardwareGpu": "NVIDIA GeForce RTX 4060 Laptop GPU"
+      }
+    },
+    "settingsClientModuleInBootHtml": {
+      "passed": true,
+      "detail": {
+        "htmlBytes": 51786
+      }
+    },
+    "liveSessionCreated": {
+      "passed": true,
+      "detail": {}
+    },
+    "sessionPromptAccepted": {
+      "passed": true,
+      "detail": {
+        "accepted": true
+      }
+    },
+    "liveAgentWithCurrentTurnUserMessage": {
+      "passed": true,
+      "detail": {}
+    },
+    "mediaOpenMeetingIsLightAndLeaksNoPath": {
+      "passed": true,
+      "detail": {
+        "durationMs": 29860,
+        "streams": [
+          "audio:pcm_s16le"
+        ],
+        "coverage": [
+          "full"
+        ],
+        "indexing": {
+          "state": "structure_only",
+          "heavyAnalysis": false
+        }
+      }
+    },
+    "mediaOpenLeavesNoSpeechJobOrRequest": {
+      "passed": true,
+      "detail": {
+        "counts": {
+          "assets": 1,
+          "streams": 1,
+          "evidence": 20,
+          "coverage": 1,
+          "tasks": 0,
+          "requests": 0
+        }
+      }
+    },
+    "overviewBeforeAnalysisReportsStructureAndUnknownSpeech": {
+      "passed": true,
+      "detail": {
+        "structuralItems": 20,
+        "speechAnalysisStatus": "confirmation_required",
+        "speechCoveredMs": 0
+      }
+    },
+    "boundedReadRunsRealWhisperTranscription": {
+      "passed": true,
+      "detail": {
+        "items": 1,
+        "textChars": 15,
+        "containsCjk": true,
+        "coverage": {
+          "status": "partial",
+          "coveredMs": 3800,
+          "gaps": [
+            {
+              "startMs": 3800,
+              "endMs": 29860
+            }
+          ]
+        },
+        "provenance": {
+          "id": "whisper-cpp-cuda-sidecar",
+          "version": "1",
+          "model": "whisper-large-v3-turbo-q5_0",
+          "runId": "run_ebd3c6b4-6b32-40a6-a3db-cc5d7b9f66c5",
+          "paramsHash": "32c063864541901c3aae971dfae0cdd23bc8d9ed1c51b89f81914b6b48b0430b"
+        }
+      }
+    },
+    "boundedReadRenderCarriesEvidenceIdsWithoutPath": {
+      "passed": true,
+      "detail": {
+        "evidenceIds": 1
+      }
+    },
+    "uncoveredSearchRefusesHonestlyWithCoverageStatement": {
+      "passed": true,
+      "detail": {
+        "status": "no_hits",
+        "coverageUnknown": true,
+        "coverageStatement": "No hits in indexed scope. Coverage of the requested range is incomplete: uncovered ranges remain unknown; this is not evidence that nothing occurred."
+      }
+    },
+    "confirmedFullTranscriptionCoversWholeSpeechRange": {
+      "passed": true,
+      "detail": {
+        "wallMs": 2063,
+        "firstStatus": "queued",
+        "status": "covered",
+        "items": 8,
+        "textChars": 239
+      }
+    },
+    "lexicalSearchReturnsLocalizedEvidenceOverCoveredRange": {
+      "passed": true,
+      "detail": {
+        "hits": [
+          {
+            "id": "evd_4cc3223f-1144-4790-9897-82e705d93736",
+            "startMs": 25840,
+            "endMs": 29040,
+            "score": 0.92
+          }
+        ],
+        "coverageStatement": "Returned 1 of 1 matching indexed transcript item(s). Coverage of the requested range is complete for speech analysis."
+      }
+    },
+    "overviewShowsExistingTranscriptEvidenceAndCoverage": {
+      "passed": true,
+      "detail": {
+        "speechAnalysisStatus": "covered",
+        "speechCoveredMs": 29860,
+        "semanticSpeech": 8
+      }
+    },
+    "realDiarizationAssignsTwoAnonymousSpeakersInsideHost": {
+      "passed": true,
+      "detail": {
+        "wallMs": 1547,
+        "firstStatus": "running",
+        "finalStatus": "covered",
+        "labels": [
+          "SPEAKER_01",
+          "SPEAKER_02"
+        ],
+        "assignedItems": 8,
+        "degradedReason": null
+      }
+    },
+    "lexicalSearchHitsCarryAssignedAnonymousSpeakerAnnotation": {
+      "passed": true,
+      "detail": {
+        "hits": 1,
+        "deadlineSpeaker": "SPEAKER_02",
+        "annotations": [
+          {
+            "status": "assigned",
+            "speakerId": "SPEAKER_02"
+          }
+        ]
+      }
+    },
+    "speakerFilteredSearchRestrictsToThatAnonymousSpeaker": {
+      "passed": true,
+      "detail": {
+        "speakerId": "SPEAKER_02",
+        "hits": 1,
+        "hitSpeakers": [
+          "SPEAKER_02"
+        ],
+        "otherSpeaker": "SPEAKER_01",
+        "otherHits": 0
+      }
+    },
+    "overviewExposesSpeakerTurnsAndAlignmentEvidence": {
+      "passed": true,
+      "detail": {
+        "speakerAnalysisStatus": "covered",
+        "alignments": 8,
+        "speakers": 8
+      }
+    },
+    "realAstTagsProduceWindowLevelLabelsAndSampledCoverage": {
+      "passed": true,
+      "detail": {
+        "status": "covered",
+        "labels": [
+          "Busy signal — window-level analyzer label (score 0.1420079618692398; not a calib",
+          "Sine wave — window-level analyzer label (score 0.478678822517395; not a calibrat",
+          "Speech — window-level analyzer label (score 0.17560900747776031; not a calibrate",
+          "Dial tone — window-level analyzer label (score 0.1150950938463211; not a calibra",
+          "White noise — window-level analyzer label (score 0.03041110187768936; not a cali"
+        ],
+        "sampledRows": 2
+      }
+    },
+    "exactLabelFilterSearchReturnsTagEvidence": {
+      "passed": true,
+      "detail": {
+        "hits": 1,
+        "label": "sound_label"
+      }
+    },
+    "mediaOpenVideoFixtureWithStreams": {
+      "passed": true,
+      "detail": {
+        "streams": [
+          "video:h264"
+        ]
+      }
+    },
+    "semanticSearchUsesRealLocalClapVectors": {
+      "passed": true,
+      "detail": {
+        "effectiveMode": "semantic",
+        "degraded": false,
+        "degradedReasons": [],
+        "hits": [
+          {
+            "id": "evd_cab369f7-a3c0-47ab-b3f4-cce4eec152a3",
+            "semanticScore": 0.762759
+          },
+          {
+            "id": "evd_c09d6e26-ceb8-4fac-ba58-a5799bcaf372",
+            "semanticScore": 0.753678
+          },
+          {
+            "id": "evd_1f9e7737-e374-4202-b7b3-48ee27b03a50",
+            "semanticScore": 0.727607
+          },
+          {
+            "id": "evd_3904fa69-f189-4403-8e1c-b42f0d22e06b",
+            "semanticScore": 0.707263
+          },
+          {
+            "id": "evd_4cc3223f-1144-4790-9897-82e705d93736",
+            "semanticScore": 0.705612
+          }
+        ],
+        "index": {
+          "state": "ready",
+          "documents": 8
+        }
+      }
+    },
+    "mediaInspectHonorsRealHostImageRouteGate": {
+      "passed": true,
+      "detail": {
+        "route": {
+          "provider": "deepseek-official",
+          "model": "deepseek-flash"
+        },
+        "expectedCapability": "supported",
+        "imageCapability": "supported",
+        "imageDelivery": "images",
+        "frames": 2,
+        "imageBlocks": 2,
+        "contentTypes": [
+          "text",
+          "text",
+          "text",
+          "image",
+          "text",
+          "image",
+          "text"
+        ]
+      }
+    },
+    "realHostFfmpegExtractionProducesFramesWithActualPts": {
+      "passed": true,
+      "detail": {
+        "frames": [
+          {
+            "evidenceId": "evd_53460483-2f3e-445a-a0de-ff59ad51390e",
+            "pts": 0,
+            "atMs": 0,
+            "size": "160x90"
+          },
+          {
+            "evidenceId": "evd_d72644d9-e3ad-4c1e-b77d-ca7b14bf6cad",
+            "pts": 10240,
+            "atMs": 1000,
+            "size": "160x90"
+          }
+        ],
+        "planIds": [
+          "plan_ea17c911-d24f-4e55-b4a9-844ba89ee803"
+        ]
+      }
+    },
+    "repeatedInspectReusesFrameEvidence": {
+      "passed": true,
+      "detail": {
+        "reused": true,
+        "frames": 2
+      }
+    },
+    "frameSamplingPlanPersistedWithBudgetAndReason": {
+      "passed": true,
+      "detail": {
+        "plans": 2
+      }
+    },
+    "mediaPluginEntryFound": {
+      "passed": true,
+      "detail": {
+        "found": true
+      }
+    },
+    "hotReloadDisableRemovesToolsAndService": {
+      "passed": true,
+      "detail": {
+        "mediaToolCount": 0,
+        "servicePresent": false
+      }
+    },
+    "hotReloadEnableRestoresToolsAndPersistedMedia": {
+      "passed": true,
+      "detail": {
+        "counts": {
+          "assets": 3,
+          "streams": 3,
+          "evidence": 57,
+          "coverage": 12,
+          "tasks": 4,
+          "requests": 17
+        }
+      }
+    },
+    "settingsDownloadInstallsPinnedArtifactWithVerifiedSha256": {
+      "passed": true,
+      "detail": {
+        "state": "installed",
+        "actualSha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        "expectedSha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        "actualBytes": 5992913
+      }
+    },
+    "settingsTierAndRuntimeSwitchAreHostValidatedWithoutSilentDownload": {
+      "passed": true,
+      "detail": {
+        "selectedTier": "light",
+        "installed": 1
+      }
+    },
+    "settingsRejectsArbitraryTierId": {
+      "passed": true,
+      "detail": {
+        "code": "MEDIA_INVALID_INPUT"
+      }
+    },
+    "settingsCleanupRemovesOnlyPluginOwnedArtifact": {
+      "passed": true,
+      "detail": {
+        "artifactState": "not_installed",
+        "mediaFileUnchanged": true,
+        "memorySentinelExists": true
+      }
+    },
+    "explicitPurgeCascadesWithBoundaryAndAudit": {
+      "passed": true,
+      "detail": {
+        "removed": {
+          "assets": 1,
+          "sources": 1,
+          "streams": 1,
+          "evidence": 4,
+          "coverage": 5,
+          "analysisRuns": 2,
+          "samplingPlans": 2,
+          "requests": 3,
+          "tasks": 0,
+          "speechJobs": 0,
+          "diarizationJobs": 0,
+          "inspectFrames": 4,
+          "searchDocuments": 0,
+          "searchIndexMeta": 0,
+          "embeddingVectors": 0,
+          "embeddingIndexMeta": 0,
+          "musicLinks": 0
+        },
+        "boundary": {
+          "originalMediaTouched": false,
+          "dshAttachmentsTouched": false,
+          "sessionLogsTouched": false,
+          "memoryTouched": false,
+          "notice": "Cleanup removes only plugin-derived data: media evidence, coverage, sampling plans, request-delivery records, tasks, derived indexes and the plugin frame/temporary cache for the asset. It never deletes or modifies the original media file, DSH attachments, Session logs or the memory ledger."
+        }
+      }
+    },
+    "ttlMaintenancePurgesExpiredMediaAssets": {
+      "passed": true,
+      "detail": {
+        "outcome": "completed",
+        "ttlMs": 4000,
+        "expiredAssets": 2,
+        "purged": 2,
+        "failed": 0
+      }
+    },
+    "cleanupAuditIsContentFreeAndOriginalFilesSurvive": {
+      "passed": true,
+      "detail": {
+        "auditRows": 3,
+        "originalsUnchanged": true
+      }
+    },
+    "countsZeroAfterTtlCleanupAndConsistencyHealthy": {
+      "passed": true,
+      "detail": {
+        "counts": {
+          "assets": 0,
+          "streams": 0,
+          "evidence": 0,
+          "coverage": 0,
+          "tasks": 0,
+          "requests": 0
+        }
+      }
+    },
+    "uninstallRemovesBundleRows": {
+      "passed": true,
+      "detail": {
+        "removeExitStatus": 0
+      }
+    },
+    "hostBootsAfterUninstallWithoutMediaRegistrations": {
+      "passed": true,
+      "detail": {
+        "mediaToolCount": 0,
+        "servicePresent": false,
+        "statusRpcOk": false
+      }
+    },
+    "noResidualWhisperOrFfmpegProcessesAndGpuLockReleased": {
+      "passed": true,
+      "detail": {
+        "whisperBefore": 0,
+        "whisperAfter": 0,
+        "ffmpegBefore": 0,
+        "ffmpegAfter": 0,
+        "gpuLockReleased": true,
+        "hostsStopped": true
+      }
+    }
+  },
+  "failures": [],
+  "limitations": [
+    "One synthetic bilingual gold fixture plus one synthetic lecture clip and one generated 1.6 s test video; not field media.",
+    "Single machine, single run, one model/backend combination per capability; timings are observations, not an SLA.",
+    "Speaker labels are anonymous per-run clusters; no identity binding and no memory write.",
+    "Sound/music labels are window-level uncalibrated inferences; a label hit is not an exact event boundary."
+  ],
+  "cleanup": {
+    "whisperBefore": 0,
+    "whisperAfter": 0,
+    "ffmpegBefore": 0,
+    "ffmpegAfter": 0,
+    "gpuLockReleased": true,
+    "hostsStopped": true
+  },
+  "privacy": {
+    "contentFree": true,
+    "forbiddenValueCount": 11
+  },
+  "fixtures": {
+    "meeting": {
+      "sha256": "a3695580203ff4d799db68f301f7facb86fafa2b443cf23b90c6cf3d9e490143",
+      "bytes": 955564,
+      "durationMs": 29860,
+      "source": "gold meeting-bilingual-30s (phase 0A synthetic bilingual TTS)"
+    },
+    "lecture": {
+      "sha256": "bf74ceeed860a1a9a73c30ed00e19f1dff61718e12de868933ee769fe6ca3a6a",
+      "bytes": 983118,
+      "durationMs": 10240,
+      "source": "gold lecture-english-events-10s (phase 0B synthetic speech + tone + noise + silence)"
+    },
+    "video": {
+      "sha256": "9c6e9822bc53b22f655d3437e53843e02ea5fdd78911c2550c2d5c0d747a77dc",
+      "bytes": 62367,
+      "durationMs": 1600,
+      "source": "ffmpeg testsrc2 320x180@10fps 1.6 s"
+    }
+  },
+  "gpuLockAbsentBeforeRun": true,
+  "groups": [
+    {
+      "name": "G1-install",
+      "ok": true
+    },
+    {
+      "name": "G2-boot",
+      "ok": true
+    },
+    {
+      "name": "G3-session",
+      "ok": true
+    },
+    {
+      "name": "G4-open-overview",
+      "ok": true
+    },
+    {
+      "name": "G5-bounded-read",
+      "ok": true
+    },
+    {
+      "name": "G6-full-transcript",
+      "ok": true
+    },
+    {
+      "name": "G7-speakers",
+      "ok": true
+    },
+    {
+      "name": "G8-tags",
+      "ok": true
+    },
+    {
+      "name": "G9-semantic",
+      "ok": true
+    },
+    {
+      "name": "G10-inspect",
+      "ok": true
+    },
+    {
+      "name": "G11-hot-reload",
+      "ok": true
+    },
+    {
+      "name": "G12-settings",
+      "ok": true
+    },
+    {
+      "name": "G13-cleanup",
+      "ok": true
+    },
+    {
+      "name": "G14-uninstall",
+      "ok": true
+    }
+  ],
+  "finishedAt": "2026-12-23T00:27:24.406Z",
+  "passed": true,
+  "checkCount": 47,
+  "failureCount": 0
+}
