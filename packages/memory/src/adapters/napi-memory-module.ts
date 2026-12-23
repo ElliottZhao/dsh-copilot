@@ -246,6 +246,15 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   }
 
   async transfer(input: MemoryTransferRequest, ctx: CallCtx): Promise<MemoryTransferResult> {
+    if (input.action === 'import') {
+      // Old TS exports carried format/arrays at the top level; the versioned DTO wraps the same payload in data.
+      const raw = input.document as unknown as Readonly<Record<string, unknown>>;
+      if (raw.format === 'dsh-copilot-memory-export' && raw.data === undefined) {
+        const exportedAt = typeof raw.exportedAt === 'string' && raw.exportedAt.length > 0 ? raw.exportedAt : this.clock.now();
+        const wrapped = { action: 'import' as const, document: { format: 'dsh-copilot-memory-transfer', formatVersion: 1, exportedAt, includesSecrets: false, data: raw } };
+        return this.invoke<MemoryTransferResult>('transfer', wrapped, ctx, this.runtimeForTransfer(input));
+      }
+    }
     return this.invoke<MemoryTransferResult>('transfer', input, ctx, this.runtimeForTransfer(input));
   }
 

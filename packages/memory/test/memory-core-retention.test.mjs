@@ -129,6 +129,16 @@ test('napi govern lifecycle, forget cascade, export/import, copies and maintenan
   const recalled = await target.recall({ query: 'Native governance', scopes: project, includeHistory: true }, ctx('recall-imported'));
   assert.equal(recalled.total, 1);
   await target.close();
+
+  // The adapter accepts the old top-level export payload and wraps it for the versioned Rust DTO.
+  const legacyPayload = { ...afterForget.document.data, format: 'dsh-copilot-memory-export', formatVersion: 2, exportedAt: afterForget.document.exportedAt, includesSecrets: false };
+  const legacyTarget = await NapiMemoryModule.open({ databasePath: join(dir, 'legacy-target.sqlite'), clock, ids: sequentialIds() });
+  const legacyImported = await legacyTarget.transfer({ action: 'import', document: legacyPayload }, ctx('legacy-import'));
+  assert.equal(legacyImported.ok, true, JSON.stringify(legacyImported));
+  assert.equal(legacyImported.imported.commitments, 1);
+  assert.equal(legacyImported.imported.evidence, 1);
+  assert.equal((await legacyTarget.recall({ query: 'Native governance', scopes: project, includeHistory: true }, ctx('legacy-recall'))).total, 1);
+  await legacyTarget.close();
   rmSync(dir, { recursive: true, force: true });
 });
 

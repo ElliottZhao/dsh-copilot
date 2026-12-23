@@ -159,8 +159,9 @@ pub(crate) fn execute_background(conn: &mut Connection, request: MemoryBackgroun
             control.checkpoint()?;
             let _ = recover_jobs(&tx, now_dt, &now)?;
             let candidates: Vec<(String, i64, i64)> = {
+                let scan = if kinds.is_some() { 1_000 } else { limit * 3 };
                 let mut statement = tx.prepare("SELECT id, attempts, max_attempts FROM memory_background_jobs WHERE status = 'pending' AND available_at <= ?1 ORDER BY available_at ASC, created_at ASC, id ASC LIMIT ?2").map_err(|err| read_failure(&err))?;
-                let rows = statement.query_map(params![now, limit * 3], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|err| read_failure(&err))?;
+                let rows = statement.query_map(params![now, scan], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|err| read_failure(&err))?;
                 let mut out = Vec::new();
                 for entry in rows { out.push(entry.map_err(|err| read_failure(&err))?); }
                 out
