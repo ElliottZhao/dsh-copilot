@@ -159,3 +159,11 @@ privacy/cost 子代理在 `3c039bb` 加固后复审，返回 3 个 release-block
 5. **Medium：全局幂等键与 per-owner/session 缓存隔离冲突** — 第二 session 可 join/读取第一 session recon job。Fix：拆分 content-addressed raw analyzer artifacts（在有自己 grant/opt-in 后复用）与 per-principal/session/task-lineage owned recon jobs/observations（不跨 owner join）；purge/cancel 归属明确；测试相同 bytes 两 session 隔离及 opt-in 后仅 raw artifacts 复用。
 
 外部依据：[Greshake 2302.12173](https://arxiv.org/abs/2302.12173)、[Design Patterns for Securing LLM Agents 2506.08837](https://arxiv.org/abs/2506.08837)、[Instruction Hierarchy 2404.13208](https://arxiv.org/abs/2404.13208)（taint/委托）、[OWASP LLM10](https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/)。
+
+## 11. 第 3 轮自审与收尾
+
+- 第 3 轮复核新增两项 defense-in-depth，已写入 ADR §11、设计 §5.3：
+  1. **发布门**：在 host 提供 agent-lineage taint/确认、provider request-serialization 级图像许可门控、MediaService/store 级 grant 校验前，默认自动 recon 不得发布启用；只允许 explicit-user-request 或 text-only 隔离/关闭。
+  2. **taunt/taint 生命周期**：taint host-owned 单调，模型/媒体不能清除；仅 host 在用户显式重置/新 clean task 时清除并审计；`authorizationFromExec` 仅来源 provenance，durable grant capability 独立且 host-issued/revocable、两者都校验。
+- 第 3 轮复跑未发现新的高价值文档级修改；剩余问题均为实现阶段必须落实的宿主契约/代码改动与 E13 验证（见 ADR §9–§11、设计 §5.1–§5.3、本报告 §7–§10）。
+
