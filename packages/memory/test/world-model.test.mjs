@@ -376,3 +376,137 @@ test('prediction calibration invalidation: a question/model version change inval
     assert.equal(service.getInjectableWorldPredictions(caller, { query: 'contaminated widget prediction' }).some((entry) => entry.id === cleanOpen.id), false);
   });
 });
+
+test('prediction expiry, settlement from verification and task outcome, refutation and automatic settlement trigger reflection', async () => {
+  await withService(async ({ service, clock, dir }) => {
+    // (a) deadline expiry
+    const expiring = service.registerWorldPrediction(predictionInput({ taskId: 'task-1', deadline: '2026-03-01T00:00:10.000Z', statement: 'Expiry widget prediction', questionKey: 'expire_q' }), caller);
+    clock.advance(20_000);
+    const report = service.processWorldPredictions();
+    assert.ok(report.expired.some((entry) => entry.id === expiring.id));
+    const expired = service.getWorldPrediction(expiring.id, caller);
+    assert.equal(expired.status, 'expired');
+    assert.equal(expired.outcome, 'expired');
+    assert.equal(expired.observedTrue, null);
+    assert.ok(service.listReflectionEpisodes({ trigger: 'prediction_expired' }).some((episode) => episode.triggerRef.includes(expiring.id)), 'expiry triggers a prediction_expired reflection');
+
+    // (b) auto settlement from a host verification run (passed=true -> observed_true).
+    service.registerVerificationScopeRoot({ scope: { type: 'task', id: 'task-1' }, rootDir: dir });
+    service.registerHostVerificationCommands([{ commandId: 'unit-tests', kind: 'test', argv: ['pnpm', 'test'], timeoutMs: 5000, outputCap: 1000, maxConcurrency: 1 }]);
+    service.setHostVerificationService({
+      hostServiceVersion: 'fake-host-verification/1',
+      async run() { return { exitCode: 0, startedAt: T0, endedAt: T0, output: 'all checks passed', outputHash: 'out-hash-1', workspaceFingerprint: 'fp-1', commit: 'commit-1', hostServiceVersion: 'fake-host-verification/1' }; },
+    });
+    const run = await service.runVerification({ commandId: 'unit-tests', cwd: dir, timeoutMs: 5000, taskId: 'task-1' });
+    assert.equal(run.executed, true, JSON.stringify(run));
+    assert.ok(run.run !== null);
+    const verificationScope = run.run.scope;
+    assert.deepEqual(verificationScope, { type: 'task', id: 'task-1' });
+    const byVerification = service.registerWorldPrediction(predictionInput({
+      scope: 'task', taskId: 'task-1', resolver: 'verification', statement: 'The verification widget check will pass', questionKey: 'verify_q',
+      rawProbability: 0.95, calibratedProbability: 0.95,
+    }), caller);
+    const verReport = service.processWorldPredictions({ verificationRunId: run.run.id });
+    assert.ok(verReport.settled.some((entry) => entry.id === byVerification.id), JSON.stringify(verReport));
+    const settledByRun = service.getWorldPrediction(byVerification.id, caller);
+    assert.equal(settledByRun.status, 'observed_true');
+    assert.equal(settledByRun.outcome, 'observed_true');
+    assert.equal(settledByRun.observedTrue, true);
+    assert.equal(settledByRun.verificationRunId, run.run.id);
+    assert.ok(Math.abs(settledByRun.brier - 0.0025) < 1e-12);
+    assert.ok(service.listReflectionEpisodes({ trigger: 'prediction_settled' }).some((episode) => episode.triggerRef.includes(byVerification.id)), 'settlement triggers a prediction_settled reflection');
+
+    // (c) a failed outcome settles a refuting prediction and triggers prediction_refuted.
+    const failedPrediction = service.registerWorldPrediction(predictionInput({
+      scope: 'task', taskId: 'task-1', resolver: 'task_outcome', statement: 'The task outcome will succeed', questionKey: 'outcome_q',
+      rawProbability: 0.8, calibratedProbability: 0.8, deadline: '2026-03-05T00:00:00.000Z',
+    }), caller);
+    const evaluation = await service.evaluateTask('task-1', {
+      events: [
+        { seq: 0, time: Date.parse(T0), type: 'turn/start', data: { turn: 1 } },
+        { seq: 1, time: Date.parse(T0) + 100, type: 'user/message', data: { id: 'u1', role: 'user', content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } } },
+        { seq: 2, time: Date.parse(T0) + 200, type: 'turn/end', data: { turn: 1, reason: { kind: 'error' } } },
+      ],
+    });
+    assert.ok(evaluation.outcome, 'evaluateTask persisted a task outcome');
+    assert.equal(evaluation.outcome.outcomeClass, 'failed');
+    const outReport = service.processWorldPredictions({ taskOutcomeId: evaluation.outcome.id });
+    assert.ok(outReport.settled.some((entry) => entry.id === failedPrediction.id), JSON.stringify(outReport));
+    const refuted = service.getWorldPrediction(failedPrediction.id, caller);
+    assert.equal(refuted.status, 'observed_false');
+    assert.equal(refuted.outcome, 'observed_false');
+    assert.equal(refuted.observedTrue, false);
+    assert.equal(refuted.outcomeRef, evaluation.outcome.id);
+    assert.ok(Math.abs(refuted.brier - 0.64) < 1e-12);
+    assert.ok(service.listReflectionEpisodes({ trigger: 'prediction_refuted' }).some((episode) => episode.triggerRef.includes(failedPrediction.id)), 'refutation triggers a prediction_refuted reflection');
+
+    // (d) completed_unverified is not proof of success: it becomes unscorable, never neutral/true.
+    const unverifiedPrediction = service.registerWorldPrediction(predictionInput({
+      scope: 'task', taskId: 'task-1', resolver: 'task_outcome', statement: 'The unverified task outcome will succeed', questionKey: 'outcome_q2',
+      rawProbability: 0.8, calibratedProbability: 0.8, deadline: '2026-03-05T00:00:00.000Z',
+    }), caller);
+    const completed = await service.evaluateTask('task-1', {
+      events: [
+        { seq: 10, time: Date.parse(T0) + 1000, type: 'turn/start', data: { turn: 2 } },
+        { seq: 11, time: Date.parse(T0) + 1100, type: 'user/message', data: { id: 'u2', role: 'user', content: [{ type: 'text', text: 'work' }], source: { kind: 'user' } } },
+        { seq: 12, time: Date.parse(T0) + 1200, type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
+      ],
+    });
+    assert.equal(completed.outcome.outcomeClass, 'completed_unverified');
+    const unscorableReport = service.processWorldPredictions({ taskOutcomeId: completed.outcome.id });
+    assert.ok(scorableReportHas(unscorableReport, unverifiedPrediction.id));
+    const unscorable = service.getWorldPrediction(unverifiedPrediction.id, caller);
+    assert.equal(unscorable.status, 'unscorable');
+    assert.equal(unscorable.outcome, 'unscorable');
+    assert.equal(unscorable.observedTrue, null);
+    assert.equal(unscorable.brier, null, 'unknown outcome is never filled in as neutral or a Brier score');
+  });
+});
+
+function scorableReportHas(report, id) { return report.unscorable.some((entry) => entry.id === id); }
+
+test('memory_meta is a rebuildable derived view and T12 only supplies uncertainty x value signals to T11 world experiments', async () => {
+  await withService(async ({ service, clock }) => {
+    const rule = service.createWorldRule(ruleInput({ content: 'Widget cache TTL is probably one hour', confidence: null, ruleKind: 'factual' }), caller);
+    for (const [taskId, p, y] of [['task-a', 0.9, true], ['task-a', 0.9, true], ['task-b', 0.1, false], ['task-b', 0.1, false]]) {
+      registerSettled(service, { taskId, rawProbability: p, calibratedProbability: p, questionKey: 'meta_q', statement: 'Meta widget deploy prediction' }, y);
+    }
+    const open = service.registerWorldPrediction(calibrationInput({ questionKey: 'meta_q', statement: 'Meta widget deploy outcome maybe', rawProbability: 0.5, calibratedProbability: 0.5 }), caller);
+
+    const first = service.rebuildMemoryMeta();
+    assert.ok(first.some((entry) => entry.kind === 'world_rule' && entry.key === 'world_rule:factual' && entry.n === 1));
+    const bucket = first.find((entry) => entry.kind === 'world_prediction' && entry.key === 'meta_q@v1@m1');
+    assert.ok(bucket, 'prediction calibration is mirrored into memory_meta');
+    assert.equal(bucket.n, 4);
+    assert.equal(bucket.calibrated, true);
+    assert.ok(Math.abs(bucket.brier - 0.01) < 1e-12);
+    assert.equal(bucket.derived, true);
+    const again = service.rebuildMemoryMeta();
+    assert.deepEqual(again.map((entry) => ({ ...entry, updatedAt: null })), first.map((entry) => ({ ...entry, updatedAt: null })), 'rebuilding memory_meta reproduces identical derived rows');
+    assert.equal(service.listMemoryMeta({ kind: 'world_prediction' }).length, service.listMemoryMeta({ kind: 'world_prediction' }).length);
+
+    // T12 supplies signals only; it never creates a world_experiments row itself.
+    const signals = service.getWorldExperimentSignals(caller);
+    assert.ok(signals.some((signal) => signal.kind === 'world_rule' && signal.hypothesisRef === rule.logicalId));
+    assert.ok(signals.some((signal) => signal.kind === 'world_prediction' && signal.hypothesisRef === open.id));
+    const ruleSignal = signals.find((signal) => signal.kind === 'world_rule');
+    assert.ok(ruleSignal.uncertainty >= 0 && ruleSignal.uncertainty <= 1);
+    assert.ok(ruleSignal.value >= 0 && ruleSignal.value <= 1);
+    assert.equal(ruleSignal.score, ruleSignal.uncertainty * ruleSignal.value);
+    assert.deepEqual(ruleSignal.signal, { uncertainty: ruleSignal.uncertainty, value: ruleSignal.value });
+    assert.equal(ruleSignal.derived, true);
+    assert.deepEqual(service.listWorldExperiments(caller), [], 'generating a signal does not create an experiment');
+
+    // The signal is accepted by the T11 experiment creation seam (which remains the only writer).
+    service.registerHostVerificationCommands([{ commandId: 'unit-tests', kind: 'test', argv: ['pnpm', 'test'], timeoutMs: 5000, outputCap: 1000 }]);
+    const experiment = service.createWorldExperiment({
+      scope: 'project', hypothesisRefs: [ruleSignal.hypothesisRef], discriminatingTest: 'run the host unit tests against the TTL hypothesis',
+      allowedCommandId: 'unit-tests', expectedIfTrue: 'ttl is one hour', expectedIfFalse: 'ttl differs',
+      signal: ruleSignal.signal,
+    }, caller);
+    assert.equal(experiment.status, 'planned');
+    assert.deepEqual(service.listWorldExperiments(caller).map((entry) => entry.id), [experiment.id]);
+    clock.advance(1000);
+    assert.equal(service.getWorldPrediction(open.id, caller).status, 'open');
+  });
+});
