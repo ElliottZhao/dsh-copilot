@@ -2,10 +2,16 @@
 use crate::error::{self, closed, error};
 use crate::migrations;
 use crate::runtime::{CallRuntime, JobControl, OpenOptions, deadline_from_ctx};
+use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest, MemoryOutboxResult};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
-use dsh_copilot_contracts::memory::{MemoryIngestRequest, MemoryIngestResult, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult};
+use dsh_copilot_contracts::memory::{
+    MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
+    MemoryMaintainResult, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult,
+    MemoryTransferRequest, MemoryTransferResult,
+};
 use fs2::FileExt;
+use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions as FsOpenOptions};
@@ -56,11 +62,23 @@ struct CancelState {
 pub(crate) enum WriteCommand {
     Ingest { request: MemoryIngestRequest, ctx: CallCtx, runtime: CallRuntime },
     Remember { request: MemoryRememberRequest, ctx: CallCtx, runtime: CallRuntime },
+    Govern { request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime },
+    Transfer { request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime },
+    Maintain { request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime },
+    TransferStream { request: MemoryTransferStreamRequest, ctx: CallCtx, runtime: CallRuntime },
+    Background { request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime },
+    Outbox { request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime },
 }
 
 enum WriteReply {
     Ingest(MemoryIngestResult),
     Remember(MemoryRememberResult),
+    Govern(MemoryGovernResult),
+    Transfer(MemoryTransferResult),
+    Maintain(MemoryMaintainResult),
+    TransferStream(MemoryTransferStreamResult),
+    Background(MemoryBackgroundResult),
+    Outbox(MemoryOutboxResult),
 }
 
 struct WriteJob {
@@ -273,6 +291,7 @@ impl Core {
         }
         migrations::migrate(&mut conn)?;
         let version = migrations::schema_version(&conn)?;
+        crate::store::ensure_aux_schema(&conn)?;
 
         let mut reader_connections = Vec::with_capacity(readers);
         for _ in 0..readers {
@@ -339,6 +358,24 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 }
                 WriteCommand::Remember { request, ctx, runtime } => {
                     crate::remember::execute_remember(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Remember)
+                }
+                WriteCommand::Govern { request, ctx, runtime } => {
+                    crate::govern::execute_govern(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Govern)
+                }
+                WriteCommand::Transfer { request, ctx, runtime } => {
+                    crate::transfer::execute_transfer(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Transfer)
+                }
+                WriteCommand::Maintain { request, ctx, runtime } => {
+                    crate::maintenance::execute_maintain(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Maintain)
+                }
+                WriteCommand::TransferStream { request, ctx, runtime } => {
+                    crate::transfer_stream::execute_transfer_stream(&mut conn, request, &ctx, runtime, &control).map(WriteReply::TransferStream)
+                }
+                WriteCommand::Background { request, ctx, runtime } => {
+                    crate::background::execute_background(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Background)
+                }
+                WriteCommand::Outbox { request, ctx, runtime } => {
+                    crate::background::execute_outbox(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Outbox)
                 }
             }
         }));
@@ -476,6 +513,150 @@ impl MemoryEngine {
         let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
         let result = match reply? {
             WriteReply::Remember(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn govern(&self, request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryGovernResult, DomainErrorInfo> {
+        self.govern_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn govern_with_token(&self, request: MemoryGovernRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryGovernResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Govern { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Govern(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn transfer(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryTransferResult, DomainErrorInfo> {
+        self.transfer_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn transfer_with_token(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryTransferResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Transfer { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Transfer(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn maintain(&self, request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryMaintainResult, DomainErrorInfo> {
+        self.maintain_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn maintain_with_token(&self, request: MemoryMaintainRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryMaintainResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Maintain { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Maintain(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn transfer_stream_with_token(&self, request: MemoryTransferStreamRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryTransferStreamResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::TransferStream { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::TransferStream(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn background_with_token(&self, request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryBackgroundResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Background { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Background(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn outbox_with_token(&self, request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryOutboxResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.core.send_write(WriteJob {
+            command: WriteCommand::Outbox { request, ctx, runtime },
+            control: JobControl { cancel, deadline_at },
+            reply: reply_tx,
+        })?;
+        let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
+        let result = match reply? {
+            WriteReply::Outbox(value) => value,
             _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
         };
         drop(registration);

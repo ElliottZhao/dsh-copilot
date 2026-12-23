@@ -143,6 +143,7 @@ fn remember_candidate(conn: &mut Connection, input: &RememberInput, ctx: &CallCt
         params![record_id, POLICY_VERSION, GENERATOR_VERSION, now, snapshot_json, POLICY_ID],
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    crate::store::index_commitment(&tx, &record_id, &hash_text(&stored), &now)?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
 
