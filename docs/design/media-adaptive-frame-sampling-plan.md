@@ -2,7 +2,7 @@
 
 - 日期：2026-12-23
 - 状态：提议设计（尚未实现；实现前须按本文评测门槛验证）
-- 关联：[音画处理成本效率研究](../research/av-processing-cost-efficiency.md)、[媒体子插件设计共识](media-subplugin-consensus.md)、[ADR-0007](../adr/0007-independent-media-evidence-layer.md)、[ADR-0008](../adr/0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](../adr/0009-media-evidence-coverage-and-tool-contract.md)、[ticket-22-media-inspect.md](../implementation/media/ticket-22-media-inspect.md)
+- 关联：[音画处理成本效率研究](../research/av-processing-cost-efficiency.md)、[音频处理成本效率前沿](../research/audio-processing-efficiency-frontier.md)、[媒体子插件设计共识](media-subplugin-consensus.md)、[ADR-0007](../adr/0007-independent-media-evidence-layer.md)、[ADR-0008](../adr/0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](../adr/0009-media-evidence-coverage-and-tool-contract.md)、[ticket-22-media-inspect.md](../implementation/media/ticket-22-media-inspect.md)
 - 约束：保持五个 Host-only `media_*` 工具面；不新增视觉/OCR 模型；图像仍只交给当前会话 image-capable 模型；保留不可变证据、覆盖、requested/delivered 与 `coverage unknown` 语义；不引入 Python。
 
 ## 0. 结论与决策建议
