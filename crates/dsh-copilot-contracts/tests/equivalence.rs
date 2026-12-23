@@ -1,5 +1,10 @@
-use dsh_copilot_contracts::error::default_retryable;
+use dsh_copilot_contracts::core::{
+    Actor, ArtifactRef, CallCtx, Principal, ScopeRef, TimeRange,
+};
+use dsh_copilot_contracts::error::{DomainErrorInfo, default_retryable};
 use dsh_copilot_contracts::manifest::contract_manifest;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::Value;
 
 const GOLDEN: &str = include_str!(concat!(
@@ -9,6 +14,16 @@ const GOLDEN: &str = include_str!(concat!(
 
 fn golden() -> Value {
     serde_json::from_str(GOLDEN).expect("golden contract is valid JSON")
+}
+
+fn assert_sample<T: Serialize + DeserializeOwned>(name: &str) -> T {
+    let sample = golden()["samples"][name].clone();
+    assert!(!sample.is_null(), "golden sample {name} is missing");
+    let typed: T = serde_json::from_value(sample.clone())
+        .unwrap_or_else(|error| panic!("Rust DTO {name} cannot decode golden sample: {error}"));
+    let encoded = serde_json::to_value(&typed).expect("DTO serializes");
+    assert_eq!(encoded, sample, "Rust DTO fields drifted from golden for {name}");
+    typed
 }
 
 #[test]
@@ -22,6 +37,22 @@ fn rust_manifest_matches_language_neutral_golden() {
         "errorCodes": golden["errorCodes"],
     });
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn rust_core_dtos_match_golden_samples() {
+    let _: Principal = assert_sample("Principal");
+    let _: ScopeRef = assert_sample("ScopeRef");
+    let _: Actor = assert_sample("Actor");
+    let ctx: CallCtx = assert_sample("CallCtx");
+    assert!(!ctx.is_cancelled());
+    let signal = dsh_copilot_contracts::core::CancelSignal::new();
+    let clone = signal.clone();
+    signal.cancel();
+    assert!(clone.is_cancelled());
+    let _: DomainErrorInfo = assert_sample("DomainErrorInfo");
+    let _: TimeRange = assert_sample("TimeRange");
+    let _: ArtifactRef = assert_sample("ArtifactRef");
 }
 
 #[test]

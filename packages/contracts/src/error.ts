@@ -1,4 +1,6 @@
 /** Host-independent stable domain error codes and error envelope. */
+import type { JsonValue } from './json.ts';
+
 export const CORE_DOMAIN_ERROR_CODES = [
   'INVALID_INPUT',
   'UNAUTHENTICATED',
@@ -103,4 +105,40 @@ export function isDomainErrorCode(value: unknown): value is DomainErrorCode {
 
 export function isRetryableByDefault(code: DomainErrorCode): boolean {
   return (RETRYABLE_DOMAIN_ERROR_CODES as readonly string[]).includes(code);
+}
+
+/** Serializable error envelope shared with Rust. Messages are bounded and content-free. */
+export interface DomainErrorInfo {
+  readonly code: DomainErrorCode;
+  readonly message: string;
+  readonly retryable: boolean;
+  readonly details?: Readonly<Record<string, JsonValue>>;
+}
+
+/** Host-independent domain error. Host adapters map it to MemoryError/MediaError at the UI boundary. */
+export class DomainError extends Error {
+  readonly code: DomainErrorCode;
+  readonly retryable: boolean;
+  readonly details?: Readonly<Record<string, JsonValue>>;
+
+  constructor(
+    code: DomainErrorCode,
+    message: string,
+    options?: { readonly retryable?: boolean; readonly details?: Readonly<Record<string, JsonValue>>; readonly cause?: unknown },
+  ) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.name = 'DomainError';
+    this.code = code;
+    this.retryable = options?.retryable ?? isRetryableByDefault(code);
+    if (options?.details !== undefined) this.details = options.details;
+  }
+
+  toInfo(): DomainErrorInfo {
+    return {
+      code: this.code,
+      message: this.message,
+      retryable: this.retryable,
+      ...(this.details === undefined ? {} : { details: this.details }),
+    };
+  }
 }
