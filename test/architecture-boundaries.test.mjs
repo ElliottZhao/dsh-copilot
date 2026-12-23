@@ -134,14 +134,17 @@ function publicClassMethods(relativeFile, className) {
   return methods;
 }
 
-test('every legacy MemoryService and MediaService public method maps exactly once to a new role', () => {
+test('legacy MediaService is still mapped; the removed MemoryService mapping remains historical record only', () => {
   const mapping = JSON.parse(read('docs/architecture/service-method-mapping.json'));
   const validTargets = {
-    MemoryService: /^(?:MemoryModule\.(?:ingest|recall|remember|govern|transfer|maintain)|MemoryAdministration\.(?:status|query|review|manageSkills|manageControl|inspectAudit)|host-adapter:[a-z-]+)$/,
     MediaService: /^(?:MediaModule\.(?:open|overview|search|read|inspect)|MediaAdministration\.(?:runtime|index|analyze|maintain|music|inspectDelivery)|host-adapter:[a-z-]+)$/,
   };
   for (const [service, config] of Object.entries(mapping.services)) {
     assert.equal(config.source, service === 'MemoryService' ? 'packages/memory/src/service.ts' : 'packages/media/src/service.ts');
+    if (service === 'MemoryService') {
+      assert.equal(exists(config.source), false, 'legacy MemoryService must stay deleted after the #73 switch');
+      continue;
+    }
     const expected = publicClassMethods(config.source, service);
     const mapped = config.mappings.flatMap((entry) => entry.methods.map((method) => ({ method, target: entry.target })));
     for (const entry of config.mappings) assert.match(entry.target, validTargets[service], service + ' has invalid target ' + entry.target);
@@ -151,6 +154,29 @@ test('every legacy MemoryService and MediaService public method maps exactly onc
   }
   assert.ok(exists('docs/architecture/domain-contracts.md'), 'domain contract ownership doc is required');
   assert.ok(exists('docs/architecture/service-method-mapping.md'), 'human-readable mapping table is required');
+});
+
+test('legacy TypeScript memory domain sources and runtime SQLite dependencies are removed after the #73 switch', () => {
+  for (const removed of ['ledger.ts', 'retrieval.ts', 'recall.ts', 'memory-record-service.ts', 'memory-governance.ts', 'service.ts', 'tools.ts', 'lifecycle.ts', 'contracts.ts']) {
+    if (removed === 'contracts.ts') continue; // thin host contracts (error + Config) remain; no domain types live there.
+    assert.equal(exists('packages/memory/src/' + removed), false, 'legacy memory domain source must be deleted: ' + removed);
+  }
+  const manifest = JSON.parse(read('packages/memory/package.json'));
+  for (const group of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const name of ['node:sqlite', 'better-sqlite3', 'sqlite3', 'node-sqlite3-wasm']) {
+      assert.equal(manifest[group]?.[name], undefined, 'runtime/deprecated SQLite driver must not be declared: ' + name);
+    }
+  }
+  assert.equal(manifest.optionalDependencies?.['better-sqlite3'], undefined);
+  assert.equal(manifest.dependencies?.['sqlite-vec'], undefined, 'sqlite-vec is build-time staged by the Rust core only');
+  const srcFiles = walk('packages/memory/src').filter((file) => file.endsWith('.ts'));
+  for (const file of srcFiles) {
+    const clean = stripComments(read(file));
+    assert.doesNotMatch(clean, /from\s+['"](?:node:sqlite|better-sqlite3|sqlite-vec)['"]/, file + ' must not import a SQLite driver; only the Rust core opens SQLite');
+    assert.doesNotMatch(clean, /new\s+DatabaseSync\b|better-sqlite3/, file + ' must not create a TypeScript SQLite connection');
+  }
+  assert.ok(srcFiles.some((file) => file.endsWith('/adapters/napi-memory-module.ts')), 'napi MemoryModule adapter must exist');
+  assert.ok(exists('packages/memory/src/core-plugin.ts'), 'core-plugin export remains available');
 });
 
 const WORKER_SQL = /\b(?:SELECT\s+[A-Za-z0-9_*.,\x60"' -]+\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z0-9_."\x60]+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|VIEW|TRIGGER)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|VIEW)|PRAGMA\s+[A-Za-z_])/i;

@@ -240,14 +240,15 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
     let limit = match limit { Some(value) if (1..=20).contains(&value) => value as usize, Some(_) => return Err(error::invalid("limit must be an integer from 1 to 20")), None => 8 };
     let allowed_task = ctx.actor.scopes.iter().find(|entry| entry.kind == ScopeKind::Task).map(|entry| entry.id.clone());
     let allowed_project = ctx.actor.scopes.iter().find(|entry| entry.kind == ScopeKind::Project).map(|entry| entry.id.clone());
-    let allowed = |record: &TaskExperienceRecord| match scope {
+    let console = ctx.actor.roles.iter().any(|role| role == "owner-console");
+    let allowed = |record: &TaskExperienceRecord| console || match scope {
         "task" => allowed_task.as_deref().is_some_and(|task| record.task_id == task),
         "project" => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)),
         _ => allowed_task.as_deref().is_some_and(|task| record.task_id == task)
             || allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)),
     };
-    if (scope == "task" && allowed_task.is_none()) || (scope == "project" && allowed_project.is_none())
-        || (scope == "all" && allowed_task.is_none() && allowed_project.is_none()) {
+    if !console && ((scope == "task" && allowed_task.is_none()) || (scope == "project" && allowed_project.is_none())
+        || (scope == "all" && allowed_task.is_none() && allowed_project.is_none())) {
         return Ok(result(json!({ "items": [], "total": 0, "notice": TASK_EXPERIENCE_NOTICE, "label": TASK_EXPERIENCE_LABEL })));
     }
     let ids: Vec<String> = {
@@ -259,6 +260,8 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
         for entry in rows { ids.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?); }
         ids
     };
+    // The authenticated owner-console admin listing uses the wildcard query "*".
+    let wildcard = console && trimmed == "*";
     let lower_query = trimmed.to_lowercase();
     let terms = query_terms(trimmed);
     let mut scored: Vec<(i64, TaskExperienceRecord)> = Vec::new();
@@ -270,8 +273,8 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
         let record = to_record(conn, &row)?;
         if !allowed(&record) { continue; }
         let haystack = format!("{}\n{}\n{}\n{}", record.result_summary, record.validated_findings.join(" "), record.failure_modes.join(" "), record.lessons.join(" ")).to_lowercase();
-        let mut score = if haystack.contains(&lower_query) { 100 } else { 0 };
-        for term in &terms { if haystack.contains(term) { score += 2; } }
+        let mut score = if wildcard { 1 } else if haystack.contains(&lower_query) { 100 } else { 0 };
+        if !wildcard { for term in &terms { if haystack.contains(term) { score += 2; } } }
         if score <= 0 { continue; }
         scored.push((score, record));
     }

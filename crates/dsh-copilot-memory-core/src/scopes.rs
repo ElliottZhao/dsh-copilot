@@ -29,6 +29,11 @@ pub fn parse_scope_kind(value: &str) -> ScopeKind {
 }
 
 pub fn actor_authorizes(actor: &Actor, scope: &ScopeRef) -> bool {
+    // The host-admin role is minted only by the authenticated Settings/owner-console adapter; it
+    // administers every ledger scope. Model tool actors never carry this role.
+    if actor.roles.iter().any(|role| role == "owner-console") {
+        return true;
+    }
     actor.scopes.iter().any(|candidate| candidate.kind == scope.kind && candidate.id == scope.id)
 }
 
