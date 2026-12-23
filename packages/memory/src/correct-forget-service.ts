@@ -736,6 +736,10 @@ function runTaskSessionDelete(host: MemoryServiceHost, kind: 'task' | 'session',
     try { insertCascadeAudit(host, db, { auditKind: kind === 'task' ? 'task_delete' : 'session_delete', targetRef: id, scope, actor, reasonCode: 'evaluation_data_delete', outcome: 'failed', counts: {}, errorCode: code, now }); } catch { /* best effort */ }
     return { ok: false, code: 'MEMORY_CASCADE_DELETE_FAILED', reason: 'cascade delete failed: ' + code, counts: {}, errorCode: code, warnings: [code] };
   }
+  // T17: deleting decisions/predictions/samples makes derived calibration and meta stale.
+  try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* derived rebuild is fail-open */ }
+  try { (host as unknown as { rebuildWorldCalibrationStates?: () => unknown }).rebuildWorldCalibrationStates?.(); } catch { /* derived rebuild is fail-open */ }
+  try { (host as unknown as { rebuildMemoryMeta?: () => unknown }).rebuildMemoryMeta?.(); } catch { /* derived rebuild is fail-open */ }
   return { ok: true, counts, auditId };
 }
 

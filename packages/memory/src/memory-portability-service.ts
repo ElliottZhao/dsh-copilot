@@ -24,6 +24,7 @@ import { restoreSkillAutomationFromRecord as restoreSkillAutomation, restoreSkil
 import { buildExportPayload, validateImportPayload } from './portability.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import { insertImportedMemoryRecords } from './memory-record-store.ts';
+import { normalizeEntityKey } from './entities-service.ts';
 
 import {
   nowIso,
@@ -141,6 +142,11 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
     skillNames: new Set(ledger.listSkills().map((row) => row.name)),
     recordLogicalIds: new Set((db.prepare('SELECT logical_id FROM memory_records').all() as unknown as { logical_id: string }[]).map((row) => row.logical_id)),
     recordVersionIds: new Set((db.prepare('SELECT version_id FROM memory_record_versions').all() as unknown as { version_id: string }[]).map((row) => row.version_id)),
+    entityIds: ids('SELECT id FROM entities'),
+    entityAliasIds: ids('SELECT id FROM entity_aliases'),
+    memoryEntityIds: ids('SELECT id FROM memory_entities'),
+    conflictCaseIds: ids('SELECT id FROM conflict_cases'),
+    worldExperimentIds: ids('SELECT id FROM world_experiments'),
   };
   const validation = validateImportPayload(payload, existing, ledger.schemaVersion);
   if (!validation.ok) return { ok: false, code: validation.code, errors: validation.errors };
@@ -247,6 +253,7 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
     }
     restoreSkillVersionsFromExport(host, data.memorySkills.flatMap((entry) => entry.versionHistory ?? []));
     importedMemoryRecords = insertImportedMemoryRecords(db, data.memoryRecords ?? []);
+    const importedExtras = insertImportedExtras(db, data as unknown as Record<string, readonly unknown[] | undefined>);
     imported = {
       commitments: data.commitments.length,
       evidence: data.evidence.length,
@@ -254,6 +261,7 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
       relations: data.relations.length,
       taskExperiences: data.taskExperiences.length,
       memorySkills: data.memorySkills.length,
+      ...importedExtras,
     };
   });
   if (host.skillsDir !== undefined) {
@@ -282,6 +290,58 @@ export async function importMemories(host: MemoryServiceHost, payload: unknown):
     schemaVersion: ledger.schemaVersion,
     sourceSchemaVersion: validation.data.sourceSchemaVersion,
   };
+}
+
+/** T17: restore the whitelisted T11 metadata arrays with original ids so export->import is a round-trip. */
+function insertImportedExtras(db: ReturnType<typeof getLedgerDatabase>, data: Record<string, readonly unknown[] | undefined>): {
+  entities?: number; entityAliases?: number; memoryEntities?: number; conflictCases?: number; worldExperiments?: number;
+} {
+  const out: { entities?: number; entityAliases?: number; memoryEntities?: number; conflictCases?: number; worldExperiments?: number } = {};
+  const str = (value: unknown, fallback = ''): string => typeof value === 'string' ? value : fallback;
+  const num = (value: unknown, fallback = 0): number => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const nullable = (value: unknown): string | null => typeof value === 'string' ? value : null;
+  const insertEntity = db.prepare('INSERT INTO entities(id, scope_type, scope_id, task_id, canonical_name, canonical_key, entity_type, language, evidence_ids_json, mention_count, merged_into_entity_id, merged_at, sensitivity, retention_policy, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  let count = 0;
+  for (const raw of data.entities ?? []) {
+    const entry = raw as Record<string, unknown>; const scope = entry.scope as { type: string; id: string };
+    const name = str(entry.canonicalName);
+    insertEntity.run(str(entry.id), scope.type, scope.id, null, name, normalizeEntityKey(name), str(entry.entityType, 'unknown'), str(entry.language, 'und'), JSON.stringify(Array.isArray(entry.evidenceIds) ? entry.evidenceIds : []), num(entry.mentionCount, 1), nullable(entry.mergedIntoEntityId), nullable(entry.mergedAt), 'normal', str(entry.retentionPolicy, 'evidence-30d'), str(entry.createdAt), str(entry.updatedAt));
+    count += 1;
+  }
+  if (count > 0) out.entities = count;
+  const insertAlias = db.prepare('INSERT INTO entity_aliases(id, entity_id, scope_type, scope_id, alias, alias_key, language, source, evidence_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  count = 0;
+  for (const raw of data.entityAliases ?? []) {
+    const entry = raw as Record<string, unknown>; const scope = entry.scope as { type: string; id: string };
+    insertAlias.run(str(entry.id), str(entry.entityId), scope.type, scope.id, str(entry.alias), str(entry.aliasKey), str(entry.language, 'und'), str(entry.source, 'extracted'), nullable(entry.evidenceId), str(entry.createdAt));
+    count += 1;
+  }
+  if (count > 0) out.entityAliases = count;
+  const insertMemoryEntity = db.prepare('INSERT INTO memory_entities(id, scope_type, scope_id, entity_id, memory_kind, memory_id, memory_version_id, mention_text, evidence_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  count = 0;
+  for (const raw of data.memoryEntities ?? []) {
+    const entry = raw as Record<string, unknown>; const scope = entry.scope as { type: string; id: string };
+    insertMemoryEntity.run(str(entry.id), scope.type, scope.id, str(entry.entityId), str(entry.memoryKind), str(entry.memoryId), nullable(entry.memoryVersionId), nullable(entry.mentionText), nullable(entry.evidenceId), str(entry.createdAt));
+    count += 1;
+  }
+  if (count > 0) out.memoryEntities = count;
+  const insertConflict = db.prepare('INSERT INTO conflict_cases(id, scope_type, scope_id, task_id, type, claim_refs_json, evidence_refs_json, authority_classes_json, relation, outcome, policy_version, resolution_json, residual_risk, experiment_ref, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  count = 0;
+  for (const raw of data.conflictCases ?? []) {
+    const entry = raw as Record<string, unknown>; const scope = entry.scope as { type: string; id: string };
+    insertConflict.run(str(entry.id), scope.type, scope.id, nullable(entry.taskId), str(entry.type), JSON.stringify(Array.isArray(entry.claimRefs) ? entry.claimRefs : []), JSON.stringify(Array.isArray(entry.evidenceRefs) ? entry.evidenceRefs : []), JSON.stringify(Array.isArray(entry.authorityClasses) ? entry.authorityClasses : []), str(entry.relation), str(entry.outcome), str(entry.policyVersion), JSON.stringify(entry.resolution ?? {}), str(entry.residualRisk), nullable(entry.experimentRef), str(entry.createdBy, 'policy_engine'), str(entry.createdAt));
+    count += 1;
+  }
+  if (count > 0) out.conflictCases = count;
+  const insertExperiment = db.prepare('INSERT INTO world_experiments(id, scope_type, scope_id, task_id, hypothesis_refs_json, discriminating_test, allowed_command_id, expected_if_true, expected_if_false, budget_json, runs_used, tokens_used, status, verification_run_ids_json, result_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  count = 0;
+  for (const raw of data.worldExperiments ?? []) {
+    const entry = raw as Record<string, unknown>; const scope = entry.scope as { type: string; id: string };
+    insertExperiment.run(str(entry.id), scope.type, scope.id, nullable(entry.taskId), JSON.stringify(Array.isArray(entry.hypothesisRefs) ? entry.hypothesisRefs : []), str(entry.discriminatingTest), str(entry.allowedCommandId), nullable(entry.expectedIfTrue), nullable(entry.expectedIfFalse), JSON.stringify(entry.budget ?? {}), num(entry.runsUsed), nullable(entry.tokensUsed) === null && typeof entry.tokensUsed !== 'number' ? null : num(entry.tokensUsed), str(entry.status, 'planned'), JSON.stringify(Array.isArray(entry.verificationRunIds) ? entry.verificationRunIds : []), entry.result === null || entry.result === undefined ? null : JSON.stringify(entry.result), str(entry.createdAt), str(entry.updatedAt));
+    count += 1;
+  }
+  if (count > 0) out.worldExperiments = count;
+  return out;
 }
 
 export async function importMemoriesJson(host: MemoryServiceHost, json: string): Promise<MemoryImportResult> {

@@ -190,6 +190,34 @@ export function cascadeMemoryForget(
     }
   } catch { /* table absent */ }
 
+  // T12/T17: world-model rows tied to the forgotten memory/evidence are content too. Removing
+  // predictions invalidates world_calibration_state and memory_meta; the service rebuilds both.
+  let worldPredictions = 0;
+  try {
+    const wanted = new Set([logicalId, ...versions]);
+    const evidenceSet = new Set(evidenceIds);
+    const rows = readAll<{ id: string; rule_refs_json: string; hypothesis_refs_json: string; state_refs_json: string; evidence_refs_json: string; outcome_ref: string | null }>(db,
+      'SELECT id, rule_refs_json, hypothesis_refs_json, state_refs_json, evidence_refs_json, outcome_ref FROM world_predictions');
+    for (const row of rows) {
+      const refs = [...parseStringArray(row.rule_refs_json), ...parseStringArray(row.hypothesis_refs_json), ...parseStringArray(row.state_refs_json)];
+      const evidenceRefs = parseStringArray(row.evidence_refs_json);
+      const hit = refs.some((ref) => wanted.has(ref)) || evidenceRefs.some((id) => evidenceSet.has(id)) || (row.outcome_ref !== null && wanted.has(row.outcome_ref));
+      if (!hit) continue;
+      worldPredictions += changes(db.prepare('DELETE FROM world_predictions WHERE id = ?').run(row.id));
+    }
+  } catch { /* table absent */ }
+  counts.worldPredictions = worldPredictions;
+  try {
+    const evidenceSet = new Set(evidenceIds);
+    let worldRules = changes(db.prepare('DELETE FROM world_rules WHERE logical_id = ?').run(logicalId));
+    const rules = readAll<{ id: string; evidence_refs_json: string }>(db, 'SELECT id, evidence_refs_json FROM world_rules');
+    for (const rule of rules) {
+      if (!parseStringArray(rule.evidence_refs_json).some((id) => evidenceSet.has(id))) continue;
+      worldRules += changes(db.prepare('DELETE FROM world_rules WHERE id = ?').run(rule.id));
+    }
+    counts.worldRules = worldRules;
+  } catch { /* table absent */ }
+
   return counts;
 }
 
@@ -240,12 +268,22 @@ export function cascadeTaskOrSessionDelete(
   };
 
   if (target.kind === 'task') {
+    const experienceIds = deleteTaskExperienceDependents(db, 'SELECT id FROM task_experiences WHERE task_id = ?', [target.id]);
     for (const { table } of TASK_AND_SESSION_TABLES) counts[table] = deleteWhereIn(table, 'task_id', [target.id]);
     for (const { table } of TASK_ONLY_TABLES) counts[table] = deleteWhereIn(table, 'task_id', [target.id]);
+    counts.taskExperienceProvenance = experienceIds.provenance;
+    counts.memorySkillSources = experienceIds.skillSources;
+    counts.conflictCases = deleteWhereIn('conflict_cases', 'task_id', [target.id]);
+    counts.memoryCorrectionProposals = deleteWhereIn('memory_correction_proposals', 'task_id', [target.id]);
+    counts.memoryForgetRequests = deleteWhereIn('memory_forget_requests', 'task_id', [target.id]);
+    counts.clarificationGates = changes(db.prepare("DELETE FROM clarification_gates WHERE (scope_type = 'task' AND scope_id = ?) OR task_tree_id = ?").run(target.id, target.id));
     return counts;
   }
 
   const taskIds = taskIdsForSession(db, target.id);
+  const experienceIds = deleteTaskExperienceDependents(db,
+    'SELECT id FROM task_experiences WHERE task_id IN (' + placeholders(taskIds.length || 1) + ') OR child_session_id = ? OR parent_session_id = ? OR root_session_id = ?',
+    taskIds.length === 0 ? ['__no_task__', target.id, target.id, target.id] : [...taskIds, target.id, target.id, target.id]);
   for (const { table } of TASK_AND_SESSION_TABLES) {
     if (!sqliteTableExists(db, table)) { counts[table] = 0; continue; }
     const bySession = deleteWhereIn(table, 'session_id', [target.id]);
@@ -255,5 +293,26 @@ export function cascadeTaskOrSessionDelete(
   for (const { table } of TASK_ONLY_TABLES) {
     counts[table] = deleteWhereIn(table, 'task_id', taskIds);
   }
+  counts.taskExperienceProvenance = experienceIds.provenance;
+  counts.memorySkillSources = experienceIds.skillSources;
+  counts.conflictCases = deleteWhereIn('conflict_cases', 'task_id', taskIds);
+  counts.memoryCorrectionProposals = deleteWhereIn('memory_correction_proposals', 'task_id', taskIds);
+  counts.memoryForgetRequests = deleteWhereIn('memory_forget_requests', 'task_id', taskIds);
+  counts.clarificationGates = taskIds.length === 0
+    ? changes(db.prepare("DELETE FROM clarification_gates WHERE (scope_type = 'session' AND scope_id = ?) OR task_tree_id = ?").run(target.id, target.id))
+    : changes(db.prepare("DELETE FROM clarification_gates WHERE (scope_type = 'session' AND scope_id = ?) OR (scope_type = 'task' AND scope_id IN (" + placeholders(taskIds.length) + ")) OR task_tree_id = ?").run(target.id, ...taskIds, target.id));
   return counts;
+}
+
+/** Collect dependent rows before task_experiences itself is deleted by the generic table loop. */
+function deleteTaskExperienceDependents(db: SqliteDatabase, sql: string, params: readonly unknown[]): { readonly provenance: number; readonly skillSources: number } {
+  let rows: { id: string }[] = [];
+  try { rows = db.prepare(sql).all(...params) as unknown as { id: string }[]; } catch { return { provenance: 0, skillSources: 0 }; }
+  if (rows.length === 0) return { provenance: 0, skillSources: 0 };
+  const ids = rows.map((row) => row.id);
+  const marks = ids.map(() => '?').join(',');
+  let provenance = 0; let skillSources = 0;
+  try { provenance = changes(db.prepare('DELETE FROM task_experience_provenance WHERE task_experience_id IN (' + marks + ')').run(...ids)); } catch { /* optional table */ }
+  try { skillSources = changes(db.prepare('DELETE FROM memory_skill_sources WHERE task_experience_id IN (' + marks + ')').run(...ids)); } catch { /* optional table */ }
+  return { provenance, skillSources };
 }

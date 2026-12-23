@@ -199,8 +199,8 @@ function insertPrivacyAudit(
   const id = host.newId('pra');
   const createdAt = nowIso(host.clock);
   const safeActor = safeLabel(actor, 'agent', 64);
-  db.prepare('INSERT INTO memory_record_privacy_audit(id, scope_type, scope_id, actor, event, category, field_paths_json, match_count, policy_version, record_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, scope.type, scope.id, safeActor, event, category, JSON.stringify(fieldPaths), matchCount, MEMORY_RECORD_PRIVACY_POLICY_VERSION, recordRef ?? null, createdAt);
+  db.prepare('INSERT INTO memory_record_privacy_audit(id, scope_type, scope_id, actor, event, category, field_paths_json, match_count, policy_version, record_ref, target_table, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, scope.type, scope.id, safeActor, event, category, JSON.stringify(fieldPaths), matchCount, MEMORY_RECORD_PRIVACY_POLICY_VERSION, recordRef ?? null, 'memory_record_versions', createdAt);
   return deepFreeze({
     id, scope, actor: safeActor, event, category, fieldPaths: [...fieldPaths], matchCount,
     policyVersion: MEMORY_RECORD_PRIVACY_POLICY_VERSION, ...(recordRef === undefined ? {} : { recordRef }), createdAt,
@@ -1183,6 +1183,8 @@ export async function forgetMemoryRecord(
     return { ok: false, code: 'MEMORY_CASCADE_DELETE_FAILED', reason: 'cascade delete failed: ' + errorCode, logicalId: logicalId as string, deleted: false, warnings: [errorCode] };
   }
   try { (host as unknown as { rebuildCalibrationStates?: () => unknown }).rebuildCalibrationStates?.(); } catch { /* derived calibration rebuild is fail-open */ }
+  try { (host as unknown as { rebuildWorldCalibrationStates?: () => unknown }).rebuildWorldCalibrationStates?.(); } catch { /* derived world calibration rebuild is fail-open */ }
+  try { (host as unknown as { rebuildMemoryMeta?: () => unknown }).rebuildMemoryMeta?.(); } catch { /* derived meta rebuild is fail-open */ }
   try {
     const { revokeMemorySkillsForDeletedRule } = await import('./procedural-skills-service.ts');
     await revokeMemorySkillsForDeletedRule(host, logicalId as string);
@@ -1241,6 +1243,8 @@ export function purgeMemoryRecordsForEvidence(
     const header = getRecordHeader(db, logicalId);
     if (header === undefined) continue;
     db.prepare('DELETE FROM memory_record_privacy_audit WHERE record_ref = ?').run(logicalId);
+    // T17: evidence-triggered record removal uses the same full derived cascade as forgetMemoryRecord.
+    cascadeMemoryForget(db, logicalId, rows.map((row) => row.version_id), evidenceIdsForForgottenVersions(rows), now);
     purgeMemoryEntitiesForMemory(db, 'record', logicalId);
     purgeConflictCasesReferencing(db, [logicalId, ...rows.map((row) => row.version_id)], evidenceIds);
     purgeWorldExperimentsForMemory(db, logicalId, evidenceIds);

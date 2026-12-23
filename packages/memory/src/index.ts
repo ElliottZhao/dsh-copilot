@@ -78,6 +78,12 @@ export { extractEntityMentions, normalizeEntityKey } from './entities-service.ts
 export * from './procedural-skills-contracts.ts';
 export * from './correct-forget-contracts.ts';
 export * from './world-model-contracts.ts';
+export {
+  CONTENT_COMPLIANCE_POLICY_VERSION, DEFAULT_CONTENT_COMPLIANCE_POLICY, V10_COMPLIANCE_GUARD_TABLES,
+  V10_NUMERIC_AUDIT_TABLES, V10_DERIVED_VIEW_TABLES,
+} from './compliance.ts';
+export type { ContentCompliancePolicy, ComplianceViolation, PreparedComplianceWrite } from './compliance.ts';
+export { COMPLIANCE_SCHEMA_TABLES, COMPLIANCE_TABLE_RETENTION_DEFAULTS, COMPLIANCE_COLUMN_DEFINITIONS } from './compliance-schema.ts';
 export * from './views-control-contracts.ts';
 export { clarificationGateAllowsIrreversibleAction } from './clarification-gate-service.ts';
 export {

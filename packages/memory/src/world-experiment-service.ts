@@ -118,7 +118,6 @@ export function createWorldExperiment(host: WorldExperimentHost, input: WorldExp
   const hypothesisRefs: string[] = [];
   for (const ref of input.hypothesisRefs) {
     const value = boundedString(ref, 'hypothesisRefs', 512);
-    if (containsSecretLikeText(value)) throw new MemoryError('MEMORY_INVALID_INPUT', 'hypothesisRefs must not contain secrets');
     if (!hypothesisRefs.includes(value)) hypothesisRefs.push(value);
   }
   const discriminatingTest = boundedString(input.discriminatingTest, 'discriminatingTest', 2000);

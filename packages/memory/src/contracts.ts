@@ -282,6 +282,11 @@ export interface MemoryEnvelopeForgetCounts {
   readonly entityAliases?: number | undefined;
   readonly conflictCases?: number | undefined;
   readonly worldExperiments?: number | undefined;
+  /** T17 world-model and derived rows cascaded by this delete. */
+  readonly worldPredictions?: number | undefined;
+  readonly worldRules?: number | undefined;
+  readonly observationsStale?: number | undefined;
+  readonly pagesStale?: number | undefined;
 }
 
 export interface MemoryEnvelopeForgetResult {
@@ -1300,6 +1305,12 @@ export interface MemoryRetentionReport {
   readonly expiredTaskStateCount: number;
   /** Auto-managed procedural skills expired or revoked by the retention sweep. */
   readonly expiredMemorySkillCount?: number | undefined;
+  /** T17: v10 derived/evaluation rows deleted by the per-table retention/source-expiry sweep. */
+  readonly expiredDerivedCount?: number | undefined;
+  /** T17: derived observations/pages marked stale (content cleared) by the same sweep. */
+  readonly staleDerivedCount?: number | undefined;
+  readonly expiredDerivedByTable?: Readonly<Record<string, number>> | undefined;
+  readonly staleDerivedByTable?: Readonly<Record<string, number>> | undefined;
 }
 
 export const MEMORY_EXPORT_FORMAT = 'dsh-copilot-memory-export' as const;
@@ -1497,6 +1508,11 @@ export interface MemoryImportResult {
     readonly taskExperiences: number;
     readonly memorySkills: number;
     readonly memoryRecords?: number | undefined;
+    readonly entities?: number | undefined;
+    readonly entityAliases?: number | undefined;
+    readonly memoryEntities?: number | undefined;
+    readonly conflictCases?: number | undefined;
+    readonly worldExperiments?: number | undefined;
   } | undefined;
   readonly schemaVersion?: number | undefined;
   readonly sourceSchemaVersion?: number | undefined;
@@ -1531,6 +1547,9 @@ export interface MemoryDeletionCounts {
   /** T11 conflict cases removed because they referenced the deleted memory/evidence. */
   readonly conflictCases?: number | undefined;
   readonly worldExperiments?: number | undefined;
+  readonly worldPredictions?: number | undefined;
+  readonly worldRules?: number | undefined;
+  readonly observationsStale?: number | undefined;
 }
 
 export interface MemoryDeletionAuditEntry {

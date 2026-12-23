@@ -221,7 +221,6 @@ function writeObservation(host: ObservationsPagesHost, request: ObservationWrite
   if (statement.length === 0 || statement.length > MAX_STATEMENT_CHARS) {
     throw new MemoryError('MEMORY_INVALID_INPUT', 'observation statement must be a non-empty bounded string');
   }
-  if (containsSecretLikeText(statement)) throw new MemoryError('MEMORY_CONTENT_BLOCKED', 'observation statement looks like a secret');
   const rawIds = Array.isArray(request.evidenceIds) ? request.evidenceIds : [];
   if (rawIds.some((id) => typeof id !== 'string' || id.trim().length === 0 || id.length > 256)) {
     throw new MemoryError('MEMORY_INVALID_INPUT', 'observation evidence ids must be bounded non-empty strings');
@@ -272,7 +271,7 @@ function writeObservation(host: ObservationsPagesHost, request: ObservationWrite
     const finalRecord: Observation = { ...merged, ...mergedStats };
     const row = observationToRow(finalRecord);
     store.transaction(() => store.updateObservation({ ...row, statement_hash: statementHash }));
-    return finalRecord;
+    return observationRowToRecord(store.getObservationRow(existing.id) ?? row);
   }
   const record: Observation = {
     id: host.newId('obs'), scope: request.scope, taskId: request.taskId ?? null, statement,
@@ -282,7 +281,7 @@ function writeObservation(host: ObservationsPagesHost, request: ObservationWrite
     sensitivity: 'normal', retentionPolicy: 'evidence-30d', createdAt: now, updatedAt: now,
   };
   store.transaction(() => store.insertObservation({ ...observationToRow(record), statement_hash: statementHash }));
-  return record;
+  return observationRowToRecord(store.getObservationRow(record.id) ?? observationToRow(record));
 }
 function mergeQuotes(left: readonly ObservationQuoteRef[], right: readonly ObservationQuoteRef[]): ObservationQuoteRef[] {
   const seen = new Set(left.map((entry) => entry.evidenceId + '\n' + entry.quote));
@@ -486,7 +485,6 @@ export function createPage(host: ObservationsPagesHost, input: PageCreateInput, 
   const scope = input.scope === undefined ? resolveRequestedScope('user', caller) : resolveRequestedScope(input.scope, caller);
   const content = typeof input.content === 'string' ? input.content : '';
   if (content.length > host.config.pageMaxContentChars) throw new MemoryError('MEMORY_INVALID_INPUT', 'page content exceeds the configured maximum');
-  if (containsSecretLikeText(content)) throw new MemoryError('MEMORY_CONTENT_BLOCKED', 'page content looks like a secret');
   const db = getLedgerDatabase(host.requireLedger());
   const citations = normalizeCitations(input.citations, db);
   const store = new ObservationsPagesStore(host.requireLedger());
@@ -510,7 +508,7 @@ export function createPage(host: ObservationsPagesHost, input: PageCreateInput, 
       source, edited_by: generatedBy === 'user' ? caller.userId : generatedBy, note: null, created_at: now,
     });
   });
-  return pageRecordOf(store, row);
+  return pageRecordOf(store, store.getPageRow(id) ?? row);
 }
 
 export function editPage(host: ObservationsPagesHost, ref: string, input: PageEditInput, caller: MemoryCaller): MemoryPage {
@@ -518,7 +516,6 @@ export function editPage(host: ObservationsPagesHost, ref: string, input: PageEd
   if (input === null || typeof input !== 'object') throw new MemoryError('MEMORY_INVALID_INPUT', 'page edit input is required');
   if (typeof input.content !== 'string' || input.content.trim().length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'page edit content must be a non-empty string');
   if (input.content.length > host.config.pageMaxContentChars) throw new MemoryError('MEMORY_INVALID_INPUT', 'page content exceeds the configured maximum');
-  if (containsSecretLikeText(input.content)) throw new MemoryError('MEMORY_CONTENT_BLOCKED', 'page content looks like a secret');
   const store = new ObservationsPagesStore(host.requireLedger());
   const row = findPageRow(store, caller, ref);
   if (row === undefined) throw new MemoryError('MEMORY_NOT_FOUND', 'page not found');

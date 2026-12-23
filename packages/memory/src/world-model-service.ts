@@ -3,7 +3,6 @@ import { MemoryError, type MemoryCaller, type MemoryScope, type MemoryScopeFilte
 import type { MemoryLedger } from './ledger.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
 import { requireCaller, resolveRequestedScope, resolveScopeFilter, scopeKeyOfRow, visibleScopeKeys } from './scope.ts';
-import { containsSecretLikeText } from './secrets.ts';
 import { hashText } from './safety.ts';
 import type { ReflectionEpisode, ReflectionRequest, ReflectionTriggerKind } from './reflection-contracts.ts';
 import { listPages } from './observations-pages-service.ts';
@@ -68,7 +67,6 @@ function bounded(value: unknown, field: string, maxChars: number): string {
   if (typeof value !== 'string') throw new MemoryError('MEMORY_INVALID_INPUT', field + ' must be a string');
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > maxChars) throw new MemoryError('MEMORY_INVALID_INPUT', field + ' must be a non-empty bounded string');
-  if (containsSecretLikeText(trimmed)) throw new MemoryError('MEMORY_CONTENT_BLOCKED', field + ' looks like a secret');
   return trimmed;
 }
 function nullableText(value: unknown, field: string, maxChars: number): string | null {
@@ -77,7 +75,6 @@ function nullableText(value: unknown, field: string, maxChars: number): string |
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
   if (trimmed.length > maxChars) throw new MemoryError('MEMORY_INVALID_INPUT', field + ' is too long');
-  if (containsSecretLikeText(trimmed)) throw new MemoryError('MEMORY_CONTENT_BLOCKED', field + ' looks like a secret');
   return trimmed;
 }
 function stringList(value: unknown, field: string, maxItems = 64, maxChars = 512): string[] {

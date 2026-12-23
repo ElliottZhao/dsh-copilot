@@ -452,6 +452,12 @@ export class MemoryService {
     this.clock = options.clock ?? (() => new Date());
     const generator = options.idGenerator ?? (() => randomUUID());
     this.idGenerator = (prefix) => generator(prefix) ?? randomUUID();
+    // T17: every v10 write goes through the live content policy at the database boundary.
+    ledger?.setContentCompliance({
+      policy: () => this.config.contentPolicy ?? { secrets: 'block', pii: 'block' },
+      now: () => this.clock().toISOString(),
+      newId: (prefix) => this.newId(prefix),
+    });
     this.externalInferenceMonitor = new ExternalInferenceMonitor({
       getMaxConcurrency: () => this.config.externalMaxConcurrency,
       clock: this.clock,
