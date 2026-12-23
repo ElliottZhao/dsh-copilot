@@ -855,29 +855,39 @@ export function createMediaTools(service: MediaService, host: MediaToolHost): re
           const options = host.publishInspectImages === undefined && framesMayBeRequested && prepared.options.imageCapability === 'supported'
             ? { ...prepared.options, imageCapability: 'unknown' as const }
             : prepared.options;
-          let result: MediaInspectResult = await service.inspectMedia({ mediaId, ...(startMs === undefined ? {} : { startMs }), ...(endMs === undefined ? {} : { endMs }), ...(modalities === undefined ? {} : { modalities: modalities as ('frames' | 'audio')[] }), ...(raw.fps === undefined ? {} : { fps: raw.fps as number }), ...(raw.resolution === undefined ? {} : { resolution: raw.resolution as string }), ...(raw.size === undefined ? {} : { size: raw.size as string }), ...(crop === undefined ? {} : { crop }) }, options);
-          if (host.publishInspectImages !== undefined && result.frames.length > 0 && options.imageCapability === 'supported') {
-            const uploads: MediaInspectImageUpload[] = [];
-            for (const frame of result.frames) {
-              const image = await service.getInspectFrameImage(result.mediaId, frame.evidenceId, options);
-              uploads.push({
-                evidenceId: frame.evidenceId, mediaType: image.mediaType, data: image.data,
-                name: 'frame-' + String(frame.atMs) + 'ms-' + frame.evidenceId + (image.mediaType === 'image/png' ? '.png' : '.jpg'),
+          const deferDelivery = host.publishInspectImages !== undefined && framesMayBeRequested && options.imageCapability === 'supported';
+          let result: MediaInspectResult = await service.inspectMedia({ mediaId, ...(startMs === undefined ? {} : { startMs }), ...(endMs === undefined ? {} : { endMs }), ...(modalities === undefined ? {} : { modalities: modalities as ('frames' | 'audio')[] }), ...(raw.fps === undefined ? {} : { fps: raw.fps as number }), ...(raw.resolution === undefined ? {} : { resolution: raw.resolution as string }), ...(raw.size === undefined ? {} : { size: raw.size as string }), ...(crop === undefined ? {} : { crop }) }, deferDelivery ? { ...options, deferInspectDelivery: true } : options);
+          try {
+            if (host.publishInspectImages !== undefined && result.frames.length > 0 && options.imageCapability === 'supported') {
+              const uploads: MediaInspectImageUpload[] = [];
+              for (const frame of result.frames) {
+                const image = await service.getInspectFrameImage(result.mediaId, frame.evidenceId, options);
+                uploads.push({
+                  evidenceId: frame.evidenceId, mediaType: image.mediaType, data: image.data,
+                  name: 'frame-' + String(frame.atMs) + 'ms-' + frame.evidenceId + (image.mediaType === 'image/png' ? '.png' : '.jpg'),
+                });
+              }
+              const refs = await host.publishInspectImages(exec, uploads);
+              if (!Array.isArray(refs) || refs.length !== uploads.length) throw new MediaError('MEDIA_UNAVAILABLE', 'frames could not be attached as host image content blocks');
+              const byEvidence = new Map<string, MediaHostImageRef>();
+              for (let index = 0; index < uploads.length; index += 1) {
+                const upload = uploads[index];
+                const ref = refs[index];
+                if (upload !== undefined && ref !== undefined) byEvidence.set(upload.evidenceId, ref);
+              }
+              const frames = result.frames.map((frame) => {
+                const hostImage = byEvidence.get(frame.evidenceId);
+                return hostImage === undefined ? frame : { ...frame, hostImage };
               });
+              result = { ...result, frames, delivered: { ...result.delivered, frames } };
             }
-            const refs = await host.publishInspectImages(exec, uploads);
-            if (!Array.isArray(refs) || refs.length !== uploads.length) throw new MediaError('MEDIA_UNAVAILABLE', 'frames could not be attached as host image content blocks');
-            const byEvidence = new Map<string, MediaHostImageRef>();
-            for (let index = 0; index < uploads.length; index += 1) {
-              const upload = uploads[index];
-              const ref = refs[index];
-              if (upload !== undefined && ref !== undefined) byEvidence.set(upload.evidenceId, ref);
+            if (deferDelivery) await service.confirmInspectDelivery(result.requestId, result.delivered, options);
+          } catch (error) {
+            if (deferDelivery) {
+              const code = error instanceof MediaError ? error.code : 'MEDIA_UNAVAILABLE';
+              await service.rejectInspectDelivery(result.requestId, code, options).catch(() => undefined);
             }
-            const frames = result.frames.map((frame) => {
-              const hostImage = byEvidence.get(frame.evidenceId);
-              return hostImage === undefined ? frame : { ...frame, hostImage };
-            });
-            result = { ...result, frames, delivered: { ...result.delivered, frames } };
+            throw error;
           }
           return result;
         } finally { prepared.dispose(); }

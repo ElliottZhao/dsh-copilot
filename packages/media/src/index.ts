@@ -198,7 +198,13 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
       if (attachmentStore === undefined || typeof attachmentStore.saveImages !== 'function') {
         throw new MediaError('MEDIA_UNAVAILABLE', 'host image attachments are unavailable');
       }
-      const refs = await attachmentStore.saveImages(uploads.map((upload) => ({ data: upload.data, mediaType: upload.mediaType, name: upload.name })));
+      let refs: readonly MediaHostImageRef[];
+      try {
+        refs = await attachmentStore.saveImages(uploads.map((upload) => ({ data: upload.data, mediaType: upload.mediaType, name: upload.name })));
+      } catch (error) {
+        if (error instanceof MediaError) throw error;
+        throw new MediaError('MEDIA_UNAVAILABLE', 'host image attachments could not be saved');
+      }
       if (!Array.isArray(refs) || refs.length !== uploads.length) {
         throw new MediaError('MEDIA_UNAVAILABLE', 'host image attachments could not be saved');
       }

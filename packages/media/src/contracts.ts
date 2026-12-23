@@ -1292,6 +1292,8 @@ export interface MediaOperationOptions {
   readonly sessionId?: string | undefined;
   readonly turnId?: string | undefined;
   readonly requestId?: string | undefined;
+  /** Host tool only: commit the inspect request as pending until image blocks are actually attached. */
+  readonly deferInspectDelivery?: boolean | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

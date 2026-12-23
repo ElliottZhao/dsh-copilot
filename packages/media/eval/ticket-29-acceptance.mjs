@@ -25,13 +25,14 @@ const home = resolve(argValue('--home', join(homedir(), '.dsh', 'media-acceptanc
 const reportPath = resolve(argValue('--report', join(repoRoot, 'docs', 'implementation', 'media', 'ticket-29-v1-e2e-acceptance-evidence.json')));
 if (!/[\\/]media-acceptance[\\/]ticket-29-v1-acceptance$/u.test(home)) throw new Error('refusing an isolated home outside ~/.dsh/media-acceptance/ticket-29-v1-acceptance');
 
-const installRoot = process.env.DSH_INSTALL_ROOT || 'D:\\DeepSeek Harness';
+const installRoot = process.env.DSH_INSTALL_ROOT;
+if (!installRoot) throw new Error('set DSH_INSTALL_ROOT to the DeepSeek Harness installation directory');
 const dshExe = join(installRoot, 'DeepSeek Harness.exe');
 const dshCli = join(installRoot, 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
 if (!existsSync(dshExe)) throw new Error('DSH installation not found; set DSH_INSTALL_ROOT');
 
-const phase0a = process.env.DSH_MEDIA_EVAL_PHASE0A_ROOT || 'C:/Users/ellio/.dsh/media-spike/phase0a';
-const phase0b = process.env.DSH_MEDIA_EVAL_PHASE0B_ROOT || 'C:/Users/ellio/.dsh/media-spike/phase0b';
+const phase0a = process.env.DSH_MEDIA_EVAL_PHASE0A_ROOT || join(homedir(), '.dsh', 'media-spike', 'phase0a');
+const phase0b = process.env.DSH_MEDIA_EVAL_PHASE0B_ROOT || join(homedir(), '.dsh', 'media-spike', 'phase0b');
 const whisperCli = join(phase0a, 'tools', 'whisper-cpp-1.9.2-cuda12.4', 'Release', 'whisper-cli.exe');
 const whisperModel = join(phase0a, 'models', 'ggml-large-v3-turbo-q5_0.bin');
 const gpuLockDir = process.env.DSH_MEDIA_GPU_LOCK_DIR || 'C:/Users/ellio/.dsh/media-spike/gpu.lock';

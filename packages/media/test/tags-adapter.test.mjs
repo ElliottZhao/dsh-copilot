@@ -58,7 +58,7 @@ test('managed AST discovery is explicit and lazy: missing snapshot/runtime disab
     assert.equal(analyzer.params.topK, 5);
     assert.equal(analyzer.params.dmlDeviceId, null);
     const auto = createAstOnnxTagAnalyzer({ modelsDir: models, ffmpegPath: process.execPath, device: 'auto', dmlDeviceId: 1 });
-    assert.equal(auto.resource, 'auto');
+    assert.equal(auto.resource, 'gpu', 'auto/DirectML is a GPU-capable route and must pass GPU admission');
     assert.equal(auto.params.dmlDeviceId, 1);
     assert.equal(auto.params.dtype, 'q8');
     assert.throws(() => createAstOnnxTagAnalyzer({ modelsDir: join(dir, 'missing'), ffmpegPath: process.execPath }), (error) => error instanceof MediaError && error.code === 'MEDIA_UNAVAILABLE');

@@ -418,19 +418,24 @@ test('speech evidence is immutable across reopen and new analyzer versions; jobs
     assert.equal(tasks[0].status, 'complete');
   } finally { second.service.close(); }
 
-  // A new analyzer version covers an uncovered window with a new run id + params hash and never edits v1 evidence.
+  // A new analyzer identity cannot reuse old coverage: it re-analyzes the window with a new run id + params hash and never edits v1 evidence.
   const v2calls = [];
   const third = makeService({ dataDir: w.dataDir, probe, analyzers: [makeAudioAnalyzer()], speechAnalyzer: makeSpeechAnalyzer({ calls: v2calls, version: '2', model: 'm2', params: { language: 'auto', revision: '2' } }), ids });
   try {
     const before = third.service.getStatus().counts;
     const covered = await third.service.readMedia({ mediaId, startMs: 0, endMs: 600, modalities: ['speech'] });
-    assert.equal(v2calls.length, 0, 'persisted coverage avoids automatic re-modeling even after an analyzer upgrade');
-    assert.equal(covered.reused, true);
-    assert.equal(covered.items.length, 1);
-    assert.equal(covered.items[0].provenance.version, '1');
+    assert.equal(v2calls.length, 1, 'coverage is scoped to analyzer identity/model/params, so an upgraded analyzer re-analyzes rather than reusing v1 coverage');
+    assert.deepEqual(v2calls[0].window, { startMs: 0, endMs: 600 });
+    assert.ok(covered.items.some((item) => item.evidenceId === oldEvidenceId), 'v1 evidence stays readable and is never rewritten');
+    const upgraded = covered.items.find((item) => item.provenance.version === '2');
+    assert.ok(upgraded !== undefined);
+    assert.equal(upgraded.provenance.model, 'm2');
+    assert.equal(upgraded.reused, false);
+    assert.notEqual(upgraded.provenance.runId, oldRunId);
+    assert.notEqual(upgraded.provenance.paramsHash, oldParamsHash);
     const read = await third.service.readMedia({ mediaId, startMs: 600, endMs: 1200, modalities: ['speech'] });
-    assert.equal(v2calls.length, 1);
-    assert.deepEqual(v2calls[0].window, { startMs: 600, endMs: 1200 });
+    assert.equal(v2calls.length, 2);
+    assert.deepEqual(v2calls[1].window, { startMs: 600, endMs: 1200 });
     assert.equal(read.items.length, 1);
     const newItem = read.items[0];
     assert.equal(newItem.provenance.version, '2');
@@ -438,8 +443,8 @@ test('speech evidence is immutable across reopen and new analyzer versions; jobs
     assert.notEqual(newItem.provenance.runId, oldRunId);
     assert.notEqual(newItem.provenance.paramsHash, oldParamsHash);
     assert.equal(newItem.reused, false);
-    assert.equal(third.service.getStatus().counts.evidence, before.evidence + 1);
-    assert.equal((await third.service.listTasks()).length, 2);
+    assert.equal(third.service.getStatus().counts.evidence, before.evidence + 2);
+    assert.equal((await third.service.listTasks()).length, 3);
     const oldEvidence = await third.service.getEvidence(oldEvidenceId);
     assert.equal(oldEvidence.analyzer.version, '1');
     assert.equal(oldEvidence.analyzer.runId, oldRunId);
@@ -455,17 +460,18 @@ test('speech evidence is immutable across reopen and new analyzer versions; jobs
     const rerun = await third.service.rerunSpeechAnalysis(mediaId, { startMs: 0, endMs: 600 });
     assert.equal(rerun.ok, true);
     assert.equal(rerun.jobs.length, 1);
-    await waitUntil(async () => { const tasks = await third.service.listTasks(); return tasks.length === 3 && tasks.every((task) => task.status === 'complete'); });
-    assert.equal(v2calls.length, 2);
-    assert.deepEqual(v2calls[1].window, { startMs: 0, endMs: 600 });
+    await waitUntil(async () => { const tasks = await third.service.listTasks(); return tasks.length === 4 && tasks.every((task) => task.status === 'complete'); });
+    assert.equal(v2calls.length, 3);
+    assert.deepEqual(v2calls[2].window, { startMs: 0, endMs: 600 });
     const afterRerun = await third.service.readMedia({ mediaId, startMs: 0, endMs: 600, modalities: ['speech'] });
-    assert.equal(afterRerun.items.length, 2, 'old v1 evidence and the v2 rerun evidence are both retained');
+    assert.equal(afterRerun.items.length, 3, 'old v1 evidence, the automatic v2 evidence and the explicit rerun v2 evidence are all retained');
     const versions = afterRerun.items.map((item) => item.provenance.version).sort();
-    assert.deepEqual(versions, ['1', '2']);
+    assert.deepEqual(versions, ['1', '2', '2']);
     const rerunItem = afterRerun.items.find((item) => item.evidenceId !== oldEvidenceId);
     assert.ok(rerunItem !== undefined);
-    assert.equal(rerunItem.provenance.version, '2');
-    assert.notEqual(rerunItem.provenance.runId, newItem.provenance.runId, 'rerun is a new run, not an in-place rewrite');
+    const rerunItems = afterRerun.items.filter((item) => item.evidenceId !== oldEvidenceId);
+    assert.ok(rerunItems.every((item) => item.provenance.version === '2'));
+    assert.equal(new Set(rerunItems.map((item) => item.provenance.runId)).size, 2, 'explicit rerun is a new run, not an in-place rewrite');
     const oldAgain = await third.service.getEvidence(oldEvidenceId);
     assert.equal(oldAgain.analyzer.version, '1');
     assert.equal(oldAgain.payload.text, 'spoken 0-300');

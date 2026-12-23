@@ -958,10 +958,6 @@ export class MediaStore {
     }
   }
 
-  transaction<T>(operation: () => T): T {
-    return this.write(operation);
-  }
-
   private query<T>(operation: () => T): T {
     this.assertOpen();
     try { return operation(); }
@@ -1167,6 +1163,17 @@ export class MediaStore {
       this.assertLiveMedia(row.mediaId);
       this.db.prepare(`INSERT INTO media_requests(request_id, media_id, tool, status, requested_ms_json, delivered_json, coverage_unknown, error_code, created_at, requested_hash, reused)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.requestId, row.mediaId, row.tool, row.status, row.requestedJson, row.deliveredJson, row.coverageUnknown ? 1 : 0, row.errorCode, row.createdAt, row.requestedHash, row.reused ? 1 : 0);
+    });
+  }
+
+  getRequest(requestId: string): MediaRequestRow | undefined {
+    return this.query(() => this.db.prepare('SELECT * FROM media_requests WHERE request_id = ? LIMIT 1').get(requestId) as MediaRequestRow | undefined);
+  }
+
+  updateRequest(requestId: string, patch: { readonly status: string; readonly deliveredJson: string | null; readonly coverageUnknown: boolean; readonly errorCode: string | null }): void {
+    this.write(() => {
+      this.db.prepare('UPDATE media_requests SET status = ?, delivered_json = ?, coverage_unknown = ?, error_code = ? WHERE request_id = ?')
+        .run(patch.status, patch.deliveredJson, patch.coverageUnknown ? 1 : 0, patch.errorCode, requestId);
     });
   }
 

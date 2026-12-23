@@ -477,3 +477,43 @@ test('pinned manifest has three tiers, exact hashes and explicit NO-GO exclusion
   assert.equal(Array.isArray(all), true);
   assert.throws(() => mediaPlugin.parseMediaManifest({ ...manifest, artifacts: [{ ...manifest.artifacts[0], sourceUrl: 'http://insecure.invalid/a' }] }), /https URL/);
 });
+
+test('settings downloads, tier switch and removal re-resolve the live Whisper analyzer in the same process', async () => {
+  const fetch = testFetch();
+  const hardware = makeFakeHardware();
+  const mounted = await mountMedia({
+    tools: {}, attachments: {}, llm: {},
+    runtimeOptions: { manifest: makeTestManifest(), dependencies: { clock: makeClock().clock, hardware, fetch: fetch.impl } },
+  });
+  try {
+    let status = await mounted.service.status();
+    assert.equal(status.speech.configured, false);
+    for (const id of ['test-runtime', 'test-model-a']) {
+      await mounted.service.downloadArtifact(id, true);
+      await waitFor(async () => {
+        const current = await mounted.service.status();
+        return downloadOf(current, id).state === 'installed' ? current : null;
+      });
+    }
+    status = await mounted.service.status();
+    assert.equal(status.speech.configured, true, 'installed tier artifacts configure live speech without reload');
+    assert.equal(status.speech.model, 'test-model-a');
+    assert.equal(status.capabilities.speechRecognition, true);
+    await mounted.service.downloadArtifact('test-model-b', true);
+    await waitFor(async () => {
+      const current = await mounted.service.status();
+      return downloadOf(current, 'test-model-b').state === 'installed' ? current : null;
+    });
+    await mounted.service.selectTier('high-quality');
+    status = await mounted.service.status();
+    assert.equal(status.speech.configured, true);
+    assert.equal(status.speech.model, 'test-model-b', 'switching tier changes the live analyzer identity in-process');
+    await mounted.service.removeAllArtifacts();
+    status = await mounted.service.status();
+    assert.equal(status.speech.configured, false, 'removing artifacts unconfigures the live analyzer without reload');
+    assert.equal(status.capabilities.speechRecognition, false);
+  } finally {
+    await mounted.dispose();
+    cleanupDir(mounted.home);
+  }
+});
