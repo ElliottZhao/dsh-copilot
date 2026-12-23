@@ -159,7 +159,7 @@ export type MemoryGovernRequest =
       readonly reason: string;
       readonly target?: 'commitment' | 'record' | 'envelope' | 'task-data';
       readonly expectedRev?: number;
-    };
+    }
   | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
   | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all'; readonly limit?: number }
   | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput }
