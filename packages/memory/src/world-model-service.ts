@@ -960,9 +960,15 @@ export function getWorldCalibrationState(host: WorldModelHost, filter: WorldCali
 // calibration-gated prediction injection + autonomyScale quota
 // =====================================================================================
 
+const STOPWORD_TOKENS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'will', 'are', 'was', 'were', 'has', 'have', 'had',
+  'not', 'but', 'can', 'may', 'might', 'would', 'should', 'could', 'its', 'their', 'they', 'them', 'then', 'than',
+  'when', 'where', 'what', 'which', 'who', 'how', 'why', 'all', 'any', 'one', 'two', 'about', 'after', 'before',
+]);
+
 function tokenize(text: string): Set<string> {
   const tokens = text.toLowerCase().match(/[a-z0-9_]+|[\u4e00-\u9fff]{1,}/gu) ?? [];
-  return new Set(tokens.filter((token) => token.length >= 2));
+  return new Set(tokens.filter((token) => token.length >= 2 && !STOPWORD_TOKENS.has(token)));
 }
 
 interface AutonomyLite { readonly autonomyScale: number; readonly effectiveAutonomyScale: number; readonly suspended: boolean }

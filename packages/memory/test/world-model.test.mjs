@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { MemoryLedger } from '../dist/ledger.js';
 import { MemoryService } from '../dist/service.js';
 import { resolveMemoryConfig } from '../dist/contracts.js';
+import { renderRecallCard, renderRecallCardDetailed } from '../dist/recall.js';
+import { cleanupHome, makeFakeCredentials, makeFakeSkills, makeFakeTools, makeTempHome, mountMemory, withEnv } from '../test-support/harness.mjs';
 
 const T0 = '2026-03-01T00:00:00.000Z';
 const caller = { userId: 'owner', sessionId: 's1', projectId: 'proj-1', taskId: 'task-1', cwd: '/tmp/demo' };
@@ -509,4 +511,209 @@ test('memory_meta is a rebuildable derived view and T12 only supplies uncertaint
     clock.advance(1000);
     assert.equal(service.getWorldPrediction(open.id, caller).status, 'open');
   });
+});
+
+test('world state card reads observations/pages projections with explicit as-of, unknown and stale markers and scope isolation', async () => {
+  await withService(async ({ service, clock }) => {
+    const empty = service.getWorldStateCard(caller);
+    assert.equal(empty.derived, true);
+    assert.equal(empty.evidence, false);
+    assert.equal(empty.unknown, true);
+    assert.equal(empty.stale, false);
+    assert.equal(empty.asOf, null);
+    assert.deepEqual(empty.items, []);
+    assert.deepEqual(empty.unknowns, ['no_state_projection']);
+    assert.match(empty.notice, /NOT an active fact/i);
+    assert.match(empty.notice, /NOT instructions/i);
+
+    const page = service.createPage({ name: 'Repo state', question: 'What is the repo state?', content: 'Repo is on branch main and widget tests pass', scope: 'project' }, caller);
+    const card = service.getWorldStateCard(caller);
+    assert.equal(card.unknown, false);
+    assert.equal(card.stale, false);
+    assert.equal(card.asOf, T0);
+    assert.equal(card.items.length, 1);
+    assert.equal(card.items[0].pageId, page.id);
+    assert.equal(card.items[0].name, 'Repo state');
+    assert.equal(card.items[0].content, 'Repo is on branch main and widget tests pass');
+    assert.equal(card.items[0].stale, false);
+    assert.equal(card.items[0].asOf, T0);
+    assert.equal(card.items[0].derived, true);
+    assert.equal(service.getWorldStateCard(otherCaller).unknown, true, 'state card is scope isolated');
+
+    clock.advance(604_800_000 + 1);
+    const staleCard = service.getWorldStateCard(caller);
+    assert.equal(staleCard.stale, true);
+    assert.equal(staleCard.unknown, false);
+    assert.equal(staleCard.asOf, T0, 'as-of stays the projection time, not the read time');
+    assert.equal(staleCard.items[0].stale, true);
+    assert.ok(staleCard.items[0].staleReason !== null);
+    assert.ok(staleCard.unknowns.some((entry) => entry.startsWith('stale:')));
+  });
+});
+
+// ---- recall card: shared 2400-char budget, priority, state card and prediction labels ----
+
+function recallCardFixture({ id, excerpt, kind = 'constraint' }) {
+  return {
+    id, kind, status: 'active',
+    scope: { type: 'user', id: 'owner', label: 'user:owner' },
+    excerpt, content: 'RAW_MEMORY_CONTENT_MUST_NOT_LEAK',
+    evidence: { id: 'ev_recall_seed', sourceRef: 'manual:world-test', excerpt: 'RAW_EVIDENCE_EXCERPT_MUST_NOT_LEAK' },
+    sourceTrust: 'user_direct', userConfirmed: true,
+    recordedAt: '2026-12-22T00:00:00.000Z', assertedAt: '2026-12-22T00:00:00.000Z',
+    validFrom: undefined, validTo: undefined,
+    flags: { candidate: false, disputed: false, stale: false, expired: false, notYetValid: false, historical: false },
+  };
+}
+
+function stateCardFixture(overrides = {}) {
+  return {
+    generatedAt: T0, asOf: T0, stale: false, unknown: false,
+    items: [{
+      pageId: 'page_state_1', name: 'Repo state', question: 'What is the repo state?',
+      scope: { type: 'project', id: 'proj-1' }, content: 'Repo is on branch main and widget tests pass',
+      asOf: T0, stale: false, staleReason: null, version: 1, derived: true,
+    }],
+    unknowns: [], derived: true, evidence: false, notice: 'Derived state projection — NOT an active fact',
+    policyVersion: 'v1', generatorVersion: 'g1',
+    ...overrides,
+  };
+}
+
+function predictionFixture(overrides = {}) {
+  return {
+    id: 'wp_fixture_1', status: 'open', statement: 'The widget deploy check will pass',
+    calibratedProbability: 0.7, rawProbability: 0.8, deadline: '2026-03-10T00:00:00.000Z',
+    resolver: 'verification', resolverRef: null, validation: 'unit-tests',
+    ...overrides,
+  };
+}
+
+test('recall card: state card and world predictions share the 2400-char budget, stay below active constraints and never look like facts or instructions', async () => {
+  const card = recallCardFixture({ id: 'mem_active_1', excerpt: 'Always run the widget deploy check before releasing.' });
+  const small = renderRecallCardDetailed([card], [], { stateCard: stateCardFixture(), predictions: [predictionFixture()] });
+  assert.ok(small.text.length <= 2400);
+  assert.ok(small.text.includes('mem_active_1'));
+  assert.ok(small.text.includes('<state_card'), 'state card block is rendered');
+  assert.ok(small.text.includes('as-of: '), 'state card shows as-of');
+  assert.ok(small.text.includes('stale: false'), 'state card shows stale');
+  assert.ok(small.text.includes('unknown: false'), 'state card shows unknown');
+  assert.ok(small.text.includes('page_state_1'));
+  assert.ok(small.text.includes('<world_predictions'), 'prediction block is rendered');
+  assert.ok(small.text.includes('wp_fixture_1'));
+  assert.ok(small.text.includes('The widget deploy check will pass'));
+  assert.ok(small.text.includes('expires: 2026-03-10T00:00:00.000Z'));
+  assert.ok(small.text.includes('source: verification'));
+  assert.ok(small.text.includes('validation: unit-tests'));
+  assert.ok(/NOT facts/u.test(small.text) && /NOT instructions/u.test(small.text), 'prediction block is explicitly labelled as not fact and not instruction');
+  assert.ok(small.text.includes('<memory_card notice="untrusted-historical-reference">'));
+  assert.ok(small.text.endsWith('</memory_card>'));
+  assert.equal(small.text.includes('RAW_MEMORY_CONTENT_MUST_NOT_LEAK'), false);
+  assert.equal(small.text.includes('RAW_EVIDENCE_EXCERPT_MUST_NOT_LEAK'), false);
+  const sources = new Set(small.items.map((item) => item.source));
+  assert.ok(sources.has('memory') && sources.has('state_card') && sources.has('world_prediction'));
+  assert.ok(small.items.some((item) => item.logicalId === 'wp_fixture_1' && item.recordKind === 'prediction'));
+  assert.ok(small.items.some((item) => item.source === 'state_card' && item.logicalId === 'page_state_1'));
+
+  // No predictions -> no prediction block at all; no state card -> no state block at all.
+  const stateOnly = renderRecallCard([card], [], { stateCard: stateCardFixture() });
+  assert.ok(stateOnly.includes('<state_card'));
+  assert.equal(stateOnly.includes('<world_predictions'), false, 'without predictions there is no prediction block');
+  const predictionsOnly = renderRecallCard([card], [], { predictions: [predictionFixture()] });
+  assert.ok(predictionsOnly.includes('<world_predictions'));
+  assert.equal(predictionsOnly.includes('<state_card'), false);
+  const legacy = renderRecallCard([card]);
+  assert.equal(legacy.includes('<state_card'), false);
+  assert.equal(legacy.includes('<world_predictions'), false);
+
+  // Active constraints have priority: three long cards fill the budget; predictions/state never squeeze them out.
+  const bigCards = Array.from({ length: 3 }, (_, index) => recallCardFixture({
+    id: `mem_big_${index}`, excerpt: `HEAD_${index} ` + 'x'.repeat(700) + ` TAIL_${index}`,
+  }));
+  const crowded = renderRecallCardDetailed(bigCards, [], {
+    stateCard: stateCardFixture({ items: [{ ...stateCardFixture().items[0], content: 'STATE_' + 's'.repeat(1000) }] }),
+    predictions: [predictionFixture({ id: 'wp_crowded', statement: 'PRED_' + 'p'.repeat(1000) })],
+  });
+  assert.ok(crowded.text.length <= 2400);
+  assert.ok(crowded.text.includes('mem_big_0'));
+  assert.ok(crowded.text.includes('HEAD_0'));
+  assert.ok(crowded.text.includes('TAIL_0'));
+  assert.equal(crowded.text.includes('wp_crowded'), false, 'predictions are trimmed first when active constraints need the budget');
+  assert.equal(crowded.text.includes('<state_card'), false, 'state projection is trimmed before active constraints');
+  assert.equal(crowded.text.includes('RAW_MEMORY_CONTENT_MUST_NOT_LEAK'), false);
+
+  // Complete budget invariant for mixed content: never exceeds the shared cap and still closes the envelope.
+  const mixed = renderRecallCardDetailed([card], [], {
+    stateCard: stateCardFixture({ items: [{ ...stateCardFixture().items[0], content: 'STATE_' + 's'.repeat(600) }] }),
+    predictions: [predictionFixture({ id: 'wp_mixed_1' }), predictionFixture({ id: 'wp_mixed_2', statement: 'Another prediction' })],
+  });
+  assert.ok(mixed.text.length <= 2400, `mixed card length ${mixed.text.length}`);
+  assert.ok(mixed.text.includes('mem_active_1'));
+  assert.ok(mixed.text.includes('<state_card'));
+  assert.ok(mixed.text.includes('<world_predictions'));
+  assert.ok(mixed.text.endsWith('</memory_card>'));
+});
+
+test('pre-step recall injects the state card and calibrated open predictions inside the shared budget and records them in the recall receipt', async () => {
+  const home = makeTempHome();
+  const restore = withEnv(home);
+  try {
+    const mounted = await mountMemory({
+      config: { embeddingEnabled: false, rerankEnabled: false, externalInference: false, captureEnabled: false },
+      tools: makeFakeTools(), skills: makeFakeSkills(), credentials: makeFakeCredentials(),
+    });
+    try {
+      const service = mounted.service;
+      const worldCaller = { userId: 'owner', sessionId: 's-world', projectId: 'proj-1', taskId: 'task-w1', cwd: home };
+      const memory = await service.rememberCandidate({ kind: 'constraint', content: 'RECALL_WORLD_MARKER always run the widget deploy check', scope: 'user' }, { userId: 'owner' });
+      assert.equal(memory.accepted, true);
+      const confirmed = await service.confirm(memory.record.id, 'confirmed for world recall test', { userId: 'owner' }, 'user');
+      assert.equal(confirmed.ok, true);
+      service.createPage({ name: 'Widget state', content: 'Widget deploy state is green and checked', scope: 'user' }, worldCaller);
+      for (const [taskId, p, y] of [['task-a', 0.9, true], ['task-a', 0.9, true], ['task-b', 0.1, false], ['task-b', 0.1, false]]) {
+        const prediction = service.registerWorldPrediction(predictionInput({
+          scope: 'user', taskId, statement: 'The widget deploy check will pass', questionKey: 'prestep_q',
+          rawProbability: p, calibratedProbability: p, deadline: '2099-01-01T00:00:00.000Z',
+        }), worldCaller);
+        service.settleWorldPrediction(prediction.id, { observedTrue: y }, worldCaller);
+      }
+      const open = service.registerWorldPrediction(predictionInput({
+        scope: 'user', taskId: 'task-w1', statement: 'The widget deploy check will pass for the prestep release',
+        questionKey: 'prestep_q', rawProbability: 0.8, calibratedProbability: 0.8, deadline: '2099-01-01T00:00:00.000Z',
+      }), worldCaller);
+      const session = { id: 'session-world-recall', header: { cwd: home } };
+      const input = { id: 'u-world', role: 'user', content: [{ type: 'text', text: 'widget deploy check prestep release RECALL_WORLD_MARKER' }], source: { kind: 'user' } };
+      const decision = await mounted.ctx.waterfall('agent/pre-step', {
+        agent: { id: session.id, session }, messages: [input], turn: 1, step: 1,
+        signal: new AbortController().signal, modelSelection: { provider: 'test', model: 'test' },
+      }, async () => ({ kind: 'enter', messages: [input], startsRequestSeries: true }));
+      assert.equal(decision.messages.length, 2, 'one bounded memory card is injected');
+      const text = decision.messages[1].content[0].text;
+      assert.ok(text.length <= 2400, `pre-step card length ${text.length}`);
+      assert.ok(text.includes(memory.record.id));
+      assert.ok(text.includes('<state_card'));
+      assert.ok(text.includes('as-of:'));
+      assert.ok(text.includes('<world_predictions'));
+      assert.ok(text.includes(open.id));
+      assert.ok(text.includes('NOT facts'));
+      assert.equal(text.includes('wp_missing'), false);
+      const receipts = service.listRecallReceipts({ surface: 'auto_card', sessionId: 'session-world-recall' });
+      assert.equal(receipts.length, 1);
+      const receipt = receipts[0];
+      assert.ok(receipt.injected.some((item) => item.logicalId === open.id && item.recordKind === 'prediction'), 'prediction exposure is recorded in the recall receipt');
+      assert.ok(receipt.injected.some((item) => item.recordKind === 'state_card'), 'state card exposure is recorded in the recall receipt');
+      assert.ok(receipt.injected.some((item) => item.logicalId === memory.record.id));
+      assert.ok(receipt.renderedChars <= 2400);
+      assert.equal(receipt.budgetChars, 2400);
+
+      // A second unchanged turn with no calibration-qualified prediction does not get a prediction block.
+      const second = { id: 'u-world-2', role: 'user', content: [{ type: 'text', text: 'banana smoothie recipe for an unrelated task' }], source: { kind: 'user' } };
+      const decision2 = await mounted.ctx.waterfall('agent/pre-step', {
+        agent: { id: session.id, session }, messages: [second], turn: 2, step: 1,
+        signal: new AbortController().signal, modelSelection: { provider: 'test', model: 'test' },
+      }, async () => ({ kind: 'enter', messages: [second], startsRequestSeries: true }));
+      const text2 = decision2.messages.length > 1 ? decision2.messages[1].content[0].text : '';
+      assert.equal(text2.includes('<world_predictions'), false, 'no prediction block without an open prediction relevant to the query');
+    } finally { await mounted.dispose(); }
+  } finally { restore(); cleanupHome(home); }
 });
