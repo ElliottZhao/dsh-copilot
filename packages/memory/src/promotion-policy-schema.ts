@@ -60,6 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_policy_decisions_scope ON policy_decisions(scope_
 CREATE TABLE IF NOT EXISTS promotion_autonomy_state (
   scope_type TEXT NOT NULL,
   scope_id TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '*',
   autonomy_scale REAL NOT NULL DEFAULT 1,
   reliability_lcb REAL,
   harm_rate REAL,
@@ -70,7 +71,7 @@ CREATE TABLE IF NOT EXISTS promotion_autonomy_state (
   promotions_used INTEGER NOT NULL DEFAULT 0,
   policy_version TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (scope_type, scope_id)
+  PRIMARY KEY (scope_type, scope_id, source)
 );
 
 CREATE TABLE IF NOT EXISTS clarification_gates (

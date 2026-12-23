@@ -61,7 +61,7 @@ export interface PromotionEvidenceRecord {
 
 export const POLICY_DECISION_KINDS = [
   'promotion', 'demotion', 'protected', 'denied', 'weak_update', 'no_change', 'clarification_gate', 'legacy_migration',
-  'correction', 'retraction',
+  'correction', 'retraction', 'autonomy_budget',
 ] as const;
 export type PolicyDecisionKind = (typeof POLICY_DECISION_KINDS)[number];
 
@@ -74,6 +74,10 @@ export const POLICY_DECISION_CODES = Object.freeze({
   PINNED_PROTECTED: 'pinned_protected',
   AUTONOMY_QUOTA_DENIED: 'autonomy_quota_denied',
   AUTONOMY_SUSPENDED: 'autonomy_suspended',
+  AUTONOMY_SCALE_REPORTED: 'autonomy_scale_reported',
+  AUTONOMY_DOWNGRADED: 'autonomy_downgraded',
+  AUTONOMY_RECOVERED: 'autonomy_recovered',
+  AUTONOMY_HARM_PAUSED: 'autonomy_harm_rate_paused',
   WEAK_UPDATE_ONLY: 'weak_update_only',
   INFERRED_CRITERIA_NOT_HARD_GATE: 'inferred_criteria_not_hard_gate',
   LEARNING_PAUSED: 'learning_paused',
@@ -113,6 +117,8 @@ export interface PolicyDecisionFilter {
   readonly decisionCode?: string | undefined;
   readonly logicalId?: string | undefined;
   readonly memoryVersionId?: string | undefined;
+  readonly triggerKind?: string | undefined;
+  readonly scope?: MemoryScopeInput | undefined;
   readonly applied?: boolean | undefined;
   readonly limit?: number | undefined;
 }
@@ -186,16 +192,20 @@ export function computeAutonomyScale(input: AutonomyScaleFormulaInput): number {
 
 export interface AutonomyStateInput {
   readonly scope: MemoryScopeInput;
+  /** Scope-wide ('*') or a named learning source such as 'promotion' / 'prediction'. */
+  readonly source?: string | undefined;
   readonly autonomyScale: number;
   readonly reliabilityLcb?: number | undefined;
   readonly harmRate?: number | undefined;
   readonly freezeFactor?: number | undefined;
   readonly reliabilityThreshold?: number | undefined;
+  readonly harmRatePauseThreshold?: number | undefined;
   readonly windowKey?: string | undefined;
 }
 
 export interface AutonomyState {
   readonly scope: MemoryScope;
+  readonly source: string;
   readonly autonomyScale: number;
   readonly effectiveAutonomyScale: number;
   readonly reliabilityLcb: number | null;

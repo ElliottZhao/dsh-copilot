@@ -38,6 +38,7 @@ import {
   type VerificationEvidenceResult,
 } from './promotion-policy-contracts.ts';
 import { nowIso } from './service-utils.ts';
+import { AUTONOMY_BUDGET_R0_CONFIG } from './autonomy-budget.ts';
 import {
   CONFLICT_POLICY_ENGINE_WRITER,
   CONFLICT_POLICY_VERSION,
@@ -111,6 +112,7 @@ interface PolicyDecisionRow {
 interface AutonomyStateRow {
   readonly scope_type: string;
   readonly scope_id: string;
+  readonly source: string;
   readonly autonomy_scale: number;
   readonly reliability_lcb: number | null;
   readonly harm_rate: number | null;
@@ -269,6 +271,11 @@ export function listPolicyDecisions(host: PromotionPolicyHost, filter: PolicyDec
   if (filter.decisionCode !== undefined) { where.push('decision_code = ?'); args.push(filter.decisionCode); }
   if (filter.logicalId !== undefined) { where.push('logical_id = ?'); args.push(filter.logicalId); }
   if (filter.memoryVersionId !== undefined) { where.push('memory_version_id = ?'); args.push(filter.memoryVersionId); }
+  if (filter.triggerKind !== undefined) { where.push('trigger_kind = ?'); args.push(filter.triggerKind); }
+  if (filter.scope !== undefined) {
+    const scope = normalizeAutonomyScope(filter.scope);
+    where.push('scope_type = ? AND scope_id = ?'); args.push(scope.type, scope.id);
+  }
   if (filter.applied !== undefined) { where.push('applied = ?'); args.push(filter.applied ? 1 : 0); }
   const limit = typeof filter.limit === 'number' && Number.isFinite(filter.limit) && filter.limit > 0 ? Math.min(1000, Math.trunc(filter.limit)) : 200;
   const clause = where.length === 0 ? '' : ' WHERE ' + where.join(' AND ');
@@ -398,7 +405,7 @@ export function getPolicyState(host: PromotionPolicyHost, memoryVersionId: strin
 function stateFromRow(scope: MemoryScope, row: AutonomyStateRow): AutonomyState {
   const effectiveAutonomyScale = row.suspended === 1 ? 0 : row.autonomy_scale;
   return {
-    scope, autonomyScale: row.autonomy_scale, effectiveAutonomyScale,
+    scope, source: row.source ?? '*', autonomyScale: row.autonomy_scale, effectiveAutonomyScale,
     reliabilityLcb: row.reliability_lcb, harmRate: row.harm_rate, freezeFactor: row.freeze_factor,
     consecutiveLowWindows: row.consecutive_low_windows, suspended: row.suspended === 1,
     effectivePromotionQuota: Math.floor(DEFAULT_AUTONOMY_BASE_PROMOTION_QUOTA * effectiveAutonomyScale),
@@ -420,69 +427,105 @@ export function normalizeAutonomyScope(scope: MemoryScopeInput | { readonly type
   return { type, id: id.trim() };
 }
 
-function defaultAutonomyState(scope: MemoryScope, now: string): AutonomyState {
+function normalizeAutonomySource(source: unknown): string {
+  if (typeof source !== 'string') return '*';
+  const trimmed = source.trim();
+  return trimmed.length > 0 && trimmed.length <= 80 ? trimmed : '*';
+}
+
+function defaultAutonomyState(scope: MemoryScope, source: string, now: string): AutonomyState {
   return {
-    scope, autonomyScale: 1, effectiveAutonomyScale: 1, reliabilityLcb: null, harmRate: null, freezeFactor: null,
+    scope, source, autonomyScale: 1, effectiveAutonomyScale: 1, reliabilityLcb: null, harmRate: null, freezeFactor: null,
     consecutiveLowWindows: 0, suspended: false, effectivePromotionQuota: DEFAULT_AUTONOMY_BASE_PROMOTION_QUOTA,
     promotionsUsed: 0, windowKey: null, policyVersion: PROMOTION_POLICY_VERSION, updatedAt: now,
   };
 }
 
-function readAutonomyState(host: PromotionPolicyHost, scope: MemoryScope): AutonomyState {
+function readExactAutonomyRow(db: ReturnType<typeof getLedgerDatabase>, scope: MemoryScope, source: string): AutonomyStateRow | undefined {
+  return db.prepare('SELECT * FROM promotion_autonomy_state WHERE scope_type = ? AND scope_id = ? AND source = ?').get(scope.type, scope.id, source) as unknown as AutonomyStateRow | undefined;
+}
+
+function readAutonomyState(host: PromotionPolicyHost, scope: MemoryScope, source = '*'): AutonomyState {
   const db = getLedgerDatabase(host.requireLedger());
-  const row = db.prepare('SELECT * FROM promotion_autonomy_state WHERE scope_type = ? AND scope_id = ?').get(scope.type, scope.id) as unknown as AutonomyStateRow | undefined;
-  if (row === undefined) return defaultAutonomyState(scope, nowIso(host.clock));
+  const normalized = normalizeAutonomySource(source);
+  const row = readExactAutonomyRow(db, scope, normalized) ?? (normalized === '*' ? undefined : readExactAutonomyRow(db, scope, '*'));
+  if (row === undefined) return defaultAutonomyState(scope, '*', nowIso(host.clock));
   return stateFromRow(scope, row);
 }
 
-export function getAutonomyState(host: PromotionPolicyHost, scopeInput: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }): AutonomyState {
-  return readAutonomyState(host, normalizeAutonomyScope(scopeInput));
+export function getAutonomyState(host: PromotionPolicyHost, scopeInput: MemoryScopeInput | { readonly type?: unknown; readonly id?: unknown }, sourceInput?: string): AutonomyState {
+  const scope = normalizeAutonomyScope(scopeInput);
+  const db = getLedgerDatabase(host.requireLedger());
+  if (typeof sourceInput === 'string' && sourceInput.trim().length > 0) return readAutonomyState(host, scope, sourceInput);
+  const rows = db.prepare('SELECT * FROM promotion_autonomy_state WHERE scope_type = ? AND scope_id = ?').all(scope.type, scope.id) as unknown as AutonomyStateRow[];
+  if (rows.length === 0) return defaultAutonomyState(scope, '*', nowIso(host.clock));
+  const effective = (row: AutonomyStateRow): number => row.suspended === 1 ? 0 : row.autonomy_scale;
+  const chosen = [...rows].sort((left, right) => effective(left) - effective(right) || (left.source < right.source ? -1 : left.source > right.source ? 1 : 0))[0]!;
+  return stateFromRow(scope, chosen);
 }
 
-/** Record the T15-produced autonomy budget input for one scope (default 1). */
+/** Record the T15-produced autonomy budget input for one scope/source (default scale 1). */
 export function reportAutonomyState(host: PromotionPolicyHost, input: AutonomyStateInput): AutonomyState {
   if (!isRecord(input)) throw new MemoryError('MEMORY_INVALID_INPUT', 'autonomy state input must be an object');
   const scope = normalizeAutonomyScope(input.scope);
+  const source = normalizeAutonomySource(input.source);
   const scale = input.autonomyScale;
   if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < 0 || scale > 1) throw new MemoryError('MEMORY_INVALID_INPUT', 'autonomyScale must be a number in [0,1]');
   const db = getLedgerDatabase(host.requireLedger());
   const now = nowIso(host.clock);
-  const existing = db.prepare('SELECT * FROM promotion_autonomy_state WHERE scope_type = ? AND scope_id = ?').get(scope.type, scope.id) as unknown as AutonomyStateRow | undefined;
+  const existing = readExactAutonomyRow(db, scope, source);
   const threshold = typeof input.reliabilityThreshold === 'number' && Number.isFinite(input.reliabilityThreshold) ? input.reliabilityThreshold : DEFAULT_AUTONOMY_RELIABILITY_THRESHOLD;
+  const harmThreshold = typeof input.harmRatePauseThreshold === 'number' && Number.isFinite(input.harmRatePauseThreshold) ? input.harmRatePauseThreshold : AUTONOMY_BUDGET_R0_CONFIG.harmRatePauseThreshold;
+  const wasSuspended = existing?.suspended === 1;
   let consecutive = existing?.consecutive_low_windows ?? 0;
   let suspended = existing?.suspended ?? 0;
+  let harmPaused = false;
   if (typeof input.reliabilityLcb === 'number' && Number.isFinite(input.reliabilityLcb)) {
     if (input.reliabilityLcb < threshold) consecutive += 1;
     else { consecutive = 0; suspended = 0; }
     if (consecutive >= DEFAULT_AUTONOMY_CONSECUTIVE_LOW_WINDOWS_LIMIT) suspended = 1;
   }
+  const effectiveHarm = typeof input.harmRate === 'number' && Number.isFinite(input.harmRate) ? input.harmRate : existing?.harm_rate ?? null;
+  if (effectiveHarm !== null && effectiveHarm > harmThreshold) { suspended = 1; harmPaused = true; }
   const windowKey = input.windowKey ?? existing?.window_key ?? null;
   const promotionsUsed = existing !== undefined && existing.window_key === windowKey ? existing.promotions_used : 0;
   db.prepare(`INSERT INTO promotion_autonomy_state(
-    scope_type, scope_id, autonomy_scale, reliability_lcb, harm_rate, freeze_factor, consecutive_low_windows,
+    scope_type, scope_id, source, autonomy_scale, reliability_lcb, harm_rate, freeze_factor, consecutive_low_windows,
     suspended, window_key, promotions_used, policy_version, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(scope_type, scope_id) DO UPDATE SET
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(scope_type, scope_id, source) DO UPDATE SET
     autonomy_scale = excluded.autonomy_scale, reliability_lcb = excluded.reliability_lcb,
     harm_rate = excluded.harm_rate, freeze_factor = excluded.freeze_factor,
     consecutive_low_windows = excluded.consecutive_low_windows, suspended = excluded.suspended,
     window_key = excluded.window_key, promotions_used = excluded.promotions_used,
     policy_version = excluded.policy_version, updated_at = excluded.updated_at`).run(
-    scope.type, scope.id, scale,
+    scope.type, scope.id, source, scale,
     input.reliabilityLcb ?? existing?.reliability_lcb ?? null, input.harmRate ?? existing?.harm_rate ?? null,
     input.freezeFactor ?? existing?.freeze_factor ?? null, consecutive, suspended, windowKey, promotionsUsed,
     PROMOTION_POLICY_VERSION, now,
   );
-  return readAutonomyState(host, scope);
+  const decisionCode = suspended === 1
+    ? (wasSuspended ? POLICY_DECISION_CODES.AUTONOMY_SUSPENDED : (harmPaused ? POLICY_DECISION_CODES.AUTONOMY_HARM_PAUSED : POLICY_DECISION_CODES.AUTONOMY_SUSPENDED))
+    : (wasSuspended ? POLICY_DECISION_CODES.AUTONOMY_RECOVERED : (scale < 1 ? POLICY_DECISION_CODES.AUTONOMY_DOWNGRADED : POLICY_DECISION_CODES.AUTONOMY_SCALE_REPORTED));
+  const effectiveScale = suspended === 1 ? 0 : scale;
+  insertPolicyDecision(host, {
+    kind: 'autonomy_budget', decisionCode, applied: true,
+    triggerKind: 'autonomy_budget', triggerRef: JSON.stringify([source, windowKey ?? 'no-window']),
+    evidenceRefs: [], reason: suspended === 1
+      ? (harmPaused ? 'autonomy budget paused: sliding-window harm rate exceeded the pre-registered threshold' : 'autonomy budget suspended: consecutive windows below the pre-registered reliability threshold')
+      : (wasSuspended ? 'autonomy budget recovered after a window at or above the reliability threshold' : (scale < 1 ? 'autonomyScale downgraded by the pre-registered sliding-window formula' : 'autonomyScale reported for the shared policy state')),
+    autonomyScale: effectiveScale, scope,
+  });
+  return readAutonomyState(host, scope, source);
 }
 
-function bumpPromotionsUsed(host: PromotionPolicyHost, scope: MemoryScope): void {
+function bumpPromotionsUsed(host: PromotionPolicyHost, scope: MemoryScope, source = '*'): void {
   const db = getLedgerDatabase(host.requireLedger());
   const now = nowIso(host.clock);
-  db.prepare(`INSERT INTO promotion_autonomy_state(scope_type, scope_id, autonomy_scale, consecutive_low_windows, suspended, promotions_used, policy_version, updated_at)
-    VALUES (?, ?, 1, 0, 0, 1, ?, ?)
-    ON CONFLICT(scope_type, scope_id) DO UPDATE SET promotions_used = promotions_used + 1, updated_at = excluded.updated_at`)
-    .run(scope.type, scope.id, PROMOTION_POLICY_VERSION, now);
+  db.prepare(`INSERT INTO promotion_autonomy_state(scope_type, scope_id, source, autonomy_scale, consecutive_low_windows, suspended, promotions_used, policy_version, updated_at)
+    VALUES (?, ?, ?, 1, 0, 0, 1, ?, ?)
+    ON CONFLICT(scope_type, scope_id, source) DO UPDATE SET promotions_used = promotions_used + 1, updated_at = excluded.updated_at`)
+    .run(scope.type, scope.id, normalizeAutonomySource(source), PROMOTION_POLICY_VERSION, now);
 }
 
 function describeFrom(record: ContextMemoryRecord) {
@@ -644,8 +687,10 @@ export function recordVerificationEvidence(host: PromotionPolicyHost, rawInput: 
       });
       return finish(decision, before);
     }
+    let promotionAutonomy: AutonomyState | undefined;
     if (target.evidenceTier === 'established' && before.evidenceTier === 'provisional') {
-      const autonomy = readAutonomyState(host, scope);
+      const autonomy = readAutonomyState(host, scope, 'promotion');
+      promotionAutonomy = autonomy;
       if (autonomy.suspended) {
         const decision = insertPolicyDecision(host, {
           kind: 'denied', decisionCode: POLICY_DECISION_CODES.AUTONOMY_SUSPENDED, applied: false,
@@ -675,7 +720,7 @@ export function recordVerificationEvidence(host: PromotionPolicyHost, rawInput: 
     const nextRow = persistPolicyVersion(host, db, recordRow, {
       evidenceTier: target.evidenceTier, governance: target.governance, validity: target.validity,
     });
-    if (target.evidenceTier === 'established' && before.evidenceTier === 'provisional') bumpPromotionsUsed(host, scope);
+    if (target.evidenceTier === 'established' && before.evidenceTier === 'provisional') bumpPromotionsUsed(host, scope, promotionAutonomy?.source ?? '*');
     const after = recordRowToContextRecord(nextRow, now);
     const decision = insertPolicyDecision(host, {
       kind: target.kind, decisionCode: target.decisionCode, applied: true,
@@ -684,7 +729,7 @@ export function recordVerificationEvidence(host: PromotionPolicyHost, rawInput: 
       fromGovernance: before.governance, toGovernance: nextRow.governance as MemoryGovernance,
       fromValidity: before.validity, toValidity: nextRow.validity as MemoryValidity,
       triggerKind: kind, triggerRef: evidenceId, evidenceRefs: [evidenceId], reason: target.reason,
-      autonomyScale: target.evidenceTier === 'established' && before.evidenceTier === 'provisional' ? readAutonomyState(host, scope).effectiveAutonomyScale : null,
+      autonomyScale: target.evidenceTier === 'established' && before.evidenceTier === 'provisional' ? (promotionAutonomy ?? readAutonomyState(host, scope, 'promotion')).effectiveAutonomyScale : null,
       scope,
     });
     return finish(decision, after);
