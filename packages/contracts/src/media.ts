@@ -115,6 +115,20 @@ export interface MediaSearchHit {
   readonly score: number;
   readonly speakerId?: string;
   readonly label?: string;
+  readonly kind?: string;
+  readonly streamIndex?: number;
+  readonly excerptTruncated?: boolean;
+  readonly matchReason?: string;
+  readonly matchedTerms?: readonly string[];
+  readonly matchedTermCount?: number;
+  readonly phraseMatch?: boolean;
+  readonly lexicalScore?: number | null;
+  readonly semanticScore?: number | null;
+  readonly semanticCosine?: number | null;
+  readonly basis?: string;
+  readonly confidence?: number;
+  readonly createdAt?: string;
+  readonly speaker?: MediaSearchSpeakerAnnotation;
 }
 
 export interface MediaSearchResult {
@@ -127,6 +141,151 @@ export interface MediaSearchResult {
   readonly effectiveMode: MediaSearchMode;
   readonly degraded: readonly string[];
   readonly notice: string;
+  /** Optional older-contract compatible detail produced by the Rust worker core (never required for a minimal result). */
+  readonly durationMs?: number;
+  readonly range?: TimeRange;
+  readonly continuation?: string | null;
+  readonly limits?: MediaSearchLimits;
+  readonly requested?: MediaSearchRequested;
+  readonly coverage?: MediaSearchCoverage;
+  readonly coverageStatement?: string;
+  readonly coverageUnknown?: boolean;
+  readonly speakerCoverage?: MediaSearchCoverage | null;
+  readonly speakerCoverageStatement?: string | null;
+  readonly index?: MediaSearchIndexInfo;
+  readonly retrieval?: MediaSearchRetrieval;
+  readonly embeddingIndex?: MediaEmbeddingIndexInfo | null;
+}
+
+export interface MediaSearchCoverageGap {
+  readonly streamId: string;
+  readonly streamIndex: number;
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+export interface MediaSearchCoverageStream {
+  readonly streamId: string;
+  readonly streamIndex: number;
+  readonly streamKind: string;
+  readonly codec: string;
+  readonly status: 'not_analyzed' | 'partial' | 'full';
+  readonly covered: readonly TimeRange[];
+  readonly gaps: readonly TimeRange[];
+  readonly coveredMs: number;
+  readonly gapMs: number;
+  readonly indexedEvidenceCount: number;
+}
+
+export interface MediaSearchCoverage {
+  readonly range: TimeRange;
+  readonly modalities: readonly string[];
+  readonly status: 'full' | 'partial' | 'none' | 'not_applicable';
+  readonly complete: boolean;
+  readonly coveredMs: number;
+  readonly gapMs: number;
+  readonly gaps: readonly MediaSearchCoverageGap[];
+  readonly streams: readonly MediaSearchCoverageStream[];
+  readonly indexScope: string;
+  readonly note: string;
+  readonly coverageUnknown: boolean;
+}
+
+export interface MediaSearchIndexInfo {
+  readonly builderId: string;
+  readonly builderVersion: string;
+  readonly schemaVersion: number;
+  readonly tokenizerId: string;
+  readonly tokenizerVersion: string;
+  readonly model: string | null;
+  readonly state: 'ready' | 'rebuilt';
+  readonly rebuilt: boolean;
+  readonly rebuildReason: 'missing' | 'stale' | 'corrupt' | 'version_mismatch' | null;
+  readonly indexedDocuments: number;
+  readonly builtAt: string | null;
+}
+
+export interface MediaSearchWeights {
+  readonly lexical: number;
+  readonly semantic: number;
+}
+
+export interface MediaEmbeddingModelInfo {
+  readonly id: string;
+  readonly version: string;
+  readonly model: string;
+  readonly modelVersion: string;
+  readonly modelSha256: string | null;
+  readonly dimension: number;
+  readonly textVersion: string;
+  readonly dtype: string;
+  readonly provider: string;
+  readonly backend: string;
+  readonly batchSize: number;
+  readonly embeddingKey: string;
+}
+
+export interface MediaEmbeddingIndexInfo {
+  readonly indexId: string;
+  readonly indexVersion: string;
+  readonly schemaVersion: number;
+  readonly embeddingKey: string;
+  readonly state: 'ready' | 'rebuilt' | 'unavailable';
+  readonly rebuilt: boolean;
+  readonly rebuildReason: 'missing' | 'stale' | 'corrupt' | 'version_mismatch' | 'model_changed' | null;
+  readonly expectedDocuments: number;
+  readonly indexedDocuments: number;
+  readonly embeddedNow: number;
+  readonly reusedDocuments: number;
+  readonly batchSize: number | null;
+  readonly builtAt: string | null;
+  readonly model: MediaEmbeddingModelInfo | null;
+}
+
+export interface MediaSearchRetrieval {
+  readonly requestedMode: MediaSearchMode;
+  readonly effectiveMode: MediaSearchMode;
+  readonly degraded: boolean;
+  readonly degradedReasons: readonly string[];
+  readonly queryEmbedded: boolean;
+  readonly lexicalCandidates: number;
+  readonly semanticCandidates: number;
+  readonly mergedCandidates: number;
+  readonly weights: MediaSearchWeights | null;
+  readonly minCosine: number | null;
+  readonly embedding: MediaEmbeddingModelInfo | null;
+  readonly embeddingIndex: MediaEmbeddingIndexInfo | null;
+  readonly note: string;
+}
+
+export interface MediaSearchLimits {
+  readonly items: number;
+  readonly defaultItems: number;
+  readonly maxItems: number;
+  readonly maxChars: number;
+  readonly usedChars: number;
+  readonly excerptMaxChars: number;
+}
+
+export interface MediaSearchRequested {
+  readonly mediaId: string;
+  readonly query: string;
+  readonly range: TimeRange;
+  readonly modalities: readonly string[] | null;
+  readonly speakerId: string | null;
+  readonly label: string | null;
+  readonly limit: number;
+  readonly maxChars: number;
+  readonly mode: MediaSearchMode;
+}
+
+export interface MediaSearchSpeakerAnnotation {
+  readonly status: 'assigned' | 'conflict' | 'unassigned' | 'not_analyzed';
+  readonly speakerId: string | null;
+  readonly speakerIds: readonly string[];
+  readonly method: string | null;
+  readonly confidence: number | null;
+  readonly reason: string | null;
 }
 
 export interface MediaReadRequest {

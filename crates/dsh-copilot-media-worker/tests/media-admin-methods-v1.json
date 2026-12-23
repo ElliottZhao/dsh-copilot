@@ -1,0 +1,17 @@
+{
+  "protocolVersion": 1,
+  "schemaVersion": 1,
+  "mediaContractVersion": 1,
+  "methods": [
+    {
+      "name": "media.admin.runtime",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.admin.maintain",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    }
+  ]
+}

@@ -102,7 +102,7 @@ fn media_method_golden_matches_protocol_constants_and_versions() {
     for method in methods {
         let name = method["name"].as_str().unwrap();
         let requires_key = method["requiresIdempotencyKey"].as_bool().unwrap();
-        assert_eq!(requires_key, matches!(name, "media.open" | "media.read" | "media.inspect"));
+        assert_eq!(requires_key, matches!(name, "media.open" | "media.read" | "media.inspect" | "media.search.index" | "media.search.consistency" | "media.search.embedding"));
     }
 }
 
@@ -126,5 +126,61 @@ fn media_rpc_cancel_stops_inflight_ffmpeg_and_keeps_existing_evidence_readable()
     }
     let after = harness.done(req(4, "media.read", media_params(json!({"mediaId":media_id,"limit":10}), ctx(None, "rpc-cancel-read-after")), None, Some("idem-cancel-read-after"), None));
     assert!(after["returned"].as_u64().unwrap() >= before_returned, "cancel must not lose committed evidence");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn media_search_index_consistency_and_embedding_methods_work_through_the_real_worker() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-search-open")), None, Some("idem-search-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let duration_ms = opened["durationMs"].as_u64().unwrap() as i64;
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&media_id], |row| row.get(0)).unwrap();
+    for (evidence_id, start, end, text) in [("evd_search_1", 0i64, 1000i64, "Apollo mission needle"), ("evd_search_2", 1000i64, 2000i64, "needle second")] {
+        conn.execute("INSERT INTO media_evidence(evidence_id, media_id, stream_id, modality, kind, timing_kind, start_ms, end_ms, payload_json, confidence, basis, analyzer_id, analyzer_version, analyzer_model, run_id, params_hash, created_at) VALUES (?1,?2,?3,'speech','transcript','interval',?4,?5,?6,0.9,'observed','fake-speech','1','fake-model','run-1',?7,'2026-01-01T00:00:00.000Z')",
+            rusqlite::params![evidence_id, media_id, stream_id, start, end, json!({"text": text}).to_string(), "0".repeat(64)]).unwrap();
+    }
+    conn.execute("INSERT INTO media_coverage(coverage_id, media_id, stream_id, coverage_kind, modality, start_ms, end_ms, strategy, analyzer_id, analyzer_version, updated_at) VALUES ('cov-search-1',?1,?2,'analyzed','speech',0,?3,'local_speech_segments:fake:1','fake','1','2026-01-01T00:00:00.000Z')", rusqlite::params![media_id, stream_id, duration_ms]).unwrap();
+    drop(conn);
+
+    let first = harness.done(req(2, "media.search", media_params(json!({"mediaId": media_id, "query": "needle"}), ctx(None, "rpc-search-1")), None, None, None));
+    assert_eq!(first["status"], "ok");
+    assert_eq!(first["returned"], 2);
+    assert_eq!(first["hits"][0]["evidenceId"], "evd_search_1");
+    assert_eq!(first["hits"][0]["score"], 0.92);
+    assert_eq!(first["index"]["state"], "rebuilt");
+    assert_eq!(first["retrieval"]["effectiveMode"], "lexical");
+    assert_eq!(first["retrieval"]["degradedReasons"][0], "embedding_not_configured");
+    assert_eq!(first["coverage"]["complete"], true);
+    let second = harness.done(req(3, "media.search", media_params(json!({"mediaId": media_id, "query": "needle"}), ctx(None, "rpc-search-2")), None, None, None));
+    assert_eq!(second["index"]["state"], "ready");
+
+    let status = harness.done(req(4, "media.search.index", media_params(json!({"mediaId": media_id, "index": "search", "action": "status"}), ctx(None, "rpc-search-index-status")), None, Some("idem-search-index-status"), None));
+    assert_eq!(status["state"], "ready");
+    let no_key = harness.fail(req(5, "media.search.index", media_params(json!({"mediaId": media_id, "index": "search", "action": "drop"}), ctx(None, "rpc-search-index-nokey")), None, None, None));
+    assert_eq!(no_key.code, DomainErrorCode::MediaInvalidInput);
+    let dropped = harness.done(req(6, "media.search.index", media_params(json!({"mediaId": media_id, "index": "search", "action": "drop"}), ctx(None, "rpc-search-index-drop")), None, Some("idem-search-index-drop"), None));
+    assert_eq!(dropped["dropped"], true);
+    let missing = harness.done(req(7, "media.search.consistency", media_params(json!({"action": "check"}), ctx(None, "rpc-search-consistency-check")), None, Some("idem-search-consistency-check"), None));
+    assert_eq!(missing["healthy"], false);
+    let repaired = harness.done(req(8, "media.search.consistency", media_params(json!({"action": "repair"}), ctx(None, "rpc-search-consistency-repair")), None, Some("idem-search-consistency-repair"), None));
+    assert_eq!(repaired["rebuiltIndexes"][0], media_id);
+    let after = harness.done(req(9, "media.search.consistency", media_params(json!({"action": "check"}), ctx(None, "rpc-search-consistency-check-2")), None, Some("idem-search-consistency-check-2"), None));
+    assert_eq!(after["healthy"], true);
+
+    // Host-supplied embedding identity + query vector enables semantic/hybrid ranking through the protocol.
+    let mut model = json!({"id": "fake-embed", "version": "1", "model": "fake-model", "modelVersion": "v1", "modelSha256": null, "dimension": 4, "textVersion": "text-v1", "dtype": "q8", "provider": "fake", "backend": "cpu", "batchSize": 4, "embeddingKey": ""});
+    let mut identity: dsh_copilot_contracts::media::MediaEmbeddingModelInfo = serde_json::from_value(model.clone()).unwrap();
+    identity.embedding_key = dsh_copilot_media_worker::media::search::embedding::media_embedding_identity_key(&identity);
+    model = serde_json::to_value(&identity).unwrap();
+    let stored = harness.done(req(10, "media.search.embedding", media_params(json!({"mediaId": media_id, "model": model, "vectors": [{"evidenceId": "evd_search_1", "vector": [1.0, 0.0, 0.0, 0.0]}, {"evidenceId": "evd_search_2", "vector": [0.0, 1.0, 0.0, 0.0]}]}), ctx(None, "rpc-search-embedding")), None, Some("idem-search-embedding"), None));
+    assert_eq!(stored["indexedDocuments"], 2);
+    let semantic = harness.done(req(11, "media.search", json!({"input": {"mediaId": media_id, "query": "zzz", "mode": "semantic"}, "ctx": ctx(None, "rpc-search-semantic"), "embedding": {"model": model, "queryVector": [0.0, 1.0, 0.0, 0.0]}}), None, None, None));
+    assert_eq!(semantic["retrieval"]["effectiveMode"], "semantic");
+    assert_eq!(semantic["returned"], 1);
+    assert_eq!(semantic["hits"][0]["evidenceId"], "evd_search_2");
+    assert_eq!(semantic["hits"][0]["semanticCosine"], 1.0);
     harness.close(); let _ = fs::remove_dir_all(&dir);
 }

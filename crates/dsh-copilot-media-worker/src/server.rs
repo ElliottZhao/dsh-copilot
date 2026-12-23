@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::log;
 use crate::media::{MediaCore, MediaCoreConfig, MediaError};
 use crate::protocol::*;
+use crate::runtime::RuntimeService;
 
 const MAX_EVENTS_PER_JOB: u64 = 10_000;
 const MAX_EVENT_PAD_BYTES: u64 = 64 * 1024;
@@ -76,6 +77,7 @@ struct Shared {
     shutdown_tx: Sender<()>,
     started: Instant,
     media: Result<Arc<MediaCore>, MediaError>,
+    runtime: Arc<RuntimeService>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -289,6 +291,10 @@ fn wait_for_event_credit(shared: &Shared, req_id: ReqId, job_id: &str, cost: u64
 }
 
 fn handle_req(shared: Arc<Shared>, req: Req) {
+    shared.runtime.tick_idle();
+    if req.method.starts_with("media.admin.") {
+        return handle_media_admin_req(shared, req);
+    }
     if req.method.starts_with("media.") {
         return handle_media_req(shared, req);
     }
@@ -432,7 +438,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
 }
 
 fn handle_media_req(shared: Arc<Shared>, req: Req) {
-    if matches!(req.method.as_str(), "media.open" | "media.read" | "media.inspect") && req.idempotency_key.is_none() {
+    if matches!(req.method.as_str(), "media.open" | "media.read" | "media.inspect" | "media.search.index" | "media.search.consistency" | "media.search.embedding") && req.idempotency_key.is_none() {
         shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::MediaInvalidInput, "side-effecting media methods require an idempotencyKey");
         return;
     }
@@ -455,6 +461,65 @@ fn handle_media_req(shared: Arc<Shared>, req: Req) {
     std::thread::spawn(move || run_media_req(&shared, &req, &cancel_signal));
 }
 
+
+fn handle_media_admin_req(shared: Arc<Shared>, req: Req) {
+    if req.idempotency_key.is_none() {
+        shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::MediaInvalidInput, "side-effecting media admin methods require an idempotencyKey");
+        return;
+    }
+    let cancel_signal = CancelSignal::new();
+    {
+        let mut state = shared.state.lock().expect("state lock");
+        if state.requests.contains_key(&req.id) {
+            drop(state);
+            shared.send_fail(Some(req.id), None, DomainErrorCode::InvalidInput, "duplicate request id");
+            return;
+        }
+        let deadline = match deadline_from(req.deadline_ms) {
+            Ok(deadline) => deadline,
+            Err((code, message)) => { drop(state); shared.send_fail(Some(req.id), req.job_id.clone(), code, message); return; }
+        };
+        state.requests.insert(req.id, RequestState { job_id: req.job_id.clone(), cancel_signal: cancel_signal.clone(), cancel_requested: false, deadline, terminal: false });
+    }
+    std::thread::spawn(move || run_media_admin_req(&shared, &req, &cancel_signal));
+}
+
+fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
+    let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media admin method params must contain input and ctx");
+    };
+    let (Some(input_value), Some(ctx_value)) = (params.get("input").cloned(), params.get("ctx").cloned()) else {
+        return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media admin method params must contain input and ctx");
+    };
+    let mut ctx: dsh_copilot_contracts::core::CallCtx = match serde_json::from_value(ctx_value) {
+        Ok(ctx) => ctx,
+        Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media admin call context is invalid"),
+    };
+    ctx.signal = Some(cancel_signal.clone());
+    if let Some(deadline_ms) = req.deadline_ms {
+        let deadline = chrono::Utc::now() + chrono::Duration::milliseconds(deadline_ms.min(i64::MAX as u64) as i64);
+        ctx.deadline = Some(deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
+    match req.method.as_str() {
+        "media.admin.runtime" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaRuntimeAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin runtime input is invalid") else { return; };
+            match shared.runtime.runtime_admin(input, &ctx) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.admin.maintain" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaMaintenanceAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin maintain input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.maintenance(&input) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        _ => finish_request_failure(shared, req.id, DomainErrorCode::Unsupported, "unknown media admin worker method"),
+    }
+}
+
 fn media_decode_failure<T>(shared: &Shared, req: &Req, value: serde_json::Result<T>, message: &'static str) -> Option<T> {
     match value { Ok(value) => Some(value), Err(_) => { finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, message); None } }
 }
@@ -467,7 +532,7 @@ fn media_finish_serialized<T: serde::Serialize>(shared: &Shared, req_id: ReqId, 
 }
 
 fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
-    use dsh_copilot_contracts::media::{MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest};
+    use dsh_copilot_contracts::media::{MediaInspectRequest, MediaIndexAdminAction, MediaIndexAdminRequest, MediaIndexAdminResult, MediaIndexKind, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSearchRequest};
     let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
         return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media method params must contain input and ctx");
     };
@@ -515,6 +580,51 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
                     }
                     media_finish_serialized(shared, req.id, &outcome.result);
                 }
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.search" => {
+            let Some(input) = media_decode_failure::<MediaSearchRequest>(shared, req, serde_json::from_value(input_value), "media search input is invalid") else { return; };
+            let query_embedding = match params.get("embedding") {
+                None => None,
+                Some(value) => match serde_json::from_value::<crate::media::search::SearchEmbeddingQuery>(value.clone()) {
+                    Ok(query) => Some(query),
+                    Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media search embedding query is invalid"),
+                },
+            };
+            match core.search_with_embedding(input, ctx, query_embedding.as_ref()) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.search.index" => {
+            let Some(input) = media_decode_failure::<MediaIndexAdminRequest>(shared, req, serde_json::from_value(input_value.clone()), "media search index input is invalid") else { return; };
+            let media_id = input.media_id.clone();
+            let index = input.index;
+            let action = input.action;
+            let result: Result<MediaIndexAdminResult, crate::media::MediaError> = match (index, action) {
+                (MediaIndexKind::Search, MediaIndexAdminAction::Status) => core.search_index_status(&input.media_id).map(|status| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: status.state, rebuilt: false, dropped: false, message: None }),
+                (MediaIndexKind::Search, MediaIndexAdminAction::Rebuild) => core.rebuild_search_index(&input.media_id).map(|status| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: status.state, rebuilt: true, dropped: false, message: None }),
+                (MediaIndexKind::Search, MediaIndexAdminAction::Drop) => core.drop_search_index(&input.media_id).map(|dropped| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: if dropped { "missing".into() } else { "ready".into() }, rebuilt: false, dropped, message: None }),
+                (MediaIndexKind::Embedding, MediaIndexAdminAction::Status) => Ok(MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: "unconfigured".into(), rebuilt: false, dropped: false, message: Some("embedding index status requires the host embedding identity".into()) }),
+                (MediaIndexKind::Embedding, MediaIndexAdminAction::Rebuild) => core.search_index_status(&input.media_id).map(|_| MediaIndexAdminResult { ok: false, media_id: media_id.clone(), index, action, state: "unconfigured".into(), rebuilt: false, dropped: false, message: Some("embedding rebuild requires a configured local embedding adapter".into()) }),
+                (MediaIndexKind::Embedding, MediaIndexAdminAction::Drop) => core.drop_embedding_index(&input.media_id).map(|dropped| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: "missing".into(), rebuilt: false, dropped, message: None }),
+            };
+            match result { Ok(value) => media_finish_serialized(shared, req.id, &value), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+        }
+        "media.search.consistency" => {
+            let Some(request) = media_decode_failure::<crate::media::search::SearchConsistencyRequest>(shared, req, serde_json::from_value(input_value), "media search consistency input is invalid") else { return; };
+            match request.action.as_str() {
+                "check" => match core.search_consistency_check() { Ok(report) => media_finish_serialized(shared, req.id, &report), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) },
+                "repair" => match core.search_consistency_repair() { Ok(report) => media_finish_serialized(shared, req.id, &report), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) },
+                _ => finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media search consistency action must be check or repair"),
+            }
+        }
+        "media.search.embedding" => {
+            let Some(input) = media_decode_failure::<crate::media::search::PutEmbeddingVectorsInput>(shared, req, serde_json::from_value(input_value), "media search embedding input is invalid") else { return; };
+            let vectors: Vec<(String, Vec<f64>)> = input.vectors.into_iter().map(|entry| (entry.evidence_id, entry.vector)).collect();
+            match core.put_embedding_vectors(&input.media_id, &input.model, &vectors) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
         }
@@ -979,7 +1089,9 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         Some(path) => MediaCore::open_with_config(MediaCoreConfig::new(path)).map(Arc::new),
         None => Err(MediaError::new(DomainErrorCode::MediaStoreUnavailable, "media store is unavailable")),
     };
+    let runtime = RuntimeService::from_env(options.media_db.as_deref());
     let shared = Arc::new(Shared {
+        runtime,
         max_frame_bytes: options.max_frame_bytes,
         test_hooks: options.test_hooks,
         state: Mutex::new(State::default()),
@@ -1092,6 +1204,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
 
     shared.cv.notify_all();
     let _ = shared.shutdown_tx.send(());
+    shared.runtime.dispose();
     let _ = writer.join();
     exit_code
 }

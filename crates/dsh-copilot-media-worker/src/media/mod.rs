@@ -1,7 +1,9 @@
 //! Rust-owned media domain core: SQLite storage, migrations, probing, evidence/coverage, sampling, reading and inspection.
 
 mod error;
+mod maintenance;
 mod migrations;
+pub mod search;
 mod sidecar;
 mod types;
 
@@ -674,7 +676,7 @@ impl MediaCore {
         let exists: i64 = tx.query_row("SELECT count(*) FROM media_assets WHERE media_id=?1", [media_id], |row| row.get(0)).map_err(|_| MediaError::write_failed())?;
         if exists == 0 { return Ok(false); }
         let count = |table: &str| -> i64 { tx.query_row(&format!("SELECT count(*) FROM {table} WHERE media_id=?1"), [media_id], |row| row.get(0)).unwrap_or(0) };
-        let removed = json!({ "assets": 1, "sources": count("media_sources"), "streams": count("media_streams"), "evidence": count("media_evidence"), "coverage": count("media_coverage"), "samplingPlans": count("sampling_plans"), "requests": count("media_requests"), "inspectFrames": count("media_inspect_frames"), "analysisRuns": count("media_analysis_runs") });
+        let removed = json!({ "assets": 1, "sources": count("media_sources"), "streams": count("media_streams"), "evidence": count("media_evidence"), "coverage": count("media_coverage"), "samplingPlans": count("sampling_plans"), "requests": count("media_requests"), "inspectFrames": count("media_inspect_frames"), "analysisRuns": count("media_analysis_runs"), "reconJobs": count("media_recon_jobs"), "reconSnapshots": count("media_recon_snapshots") });
         let now = self.now(); let audit_id = self.next_id("cln");
         tx.execute("DELETE FROM media_assets WHERE media_id=?1", [media_id]).map_err(|_| MediaError::write_failed())?;
         tx.execute("INSERT INTO media_tombstones(media_id,generation,audit_id,deleted_at) VALUES (?1,1,?2,?3) ON CONFLICT(media_id) DO UPDATE SET generation=media_tombstones.generation+1, audit_id=excluded.audit_id, deleted_at=excluded.deleted_at", params![media_id, audit_id, now]).map_err(|_| MediaError::write_failed())?;
@@ -797,4 +799,3 @@ fn read_image_dimensions(data: &[u8]) -> Option<(u64, u64)> {
 
 struct CachedFrame { artifact_id: String, evidence_id: String, at_ms: u64, media_type: String, width: u64, height: u64, byte_length: u64, sha256: String, file_name: String, plan_id: String }
 struct PendingFrame { artifact_id: String, evidence_id: String, file_name: String, at_ms: u64, width: u64, height: u64, bytes: Vec<u8>, sha256: String }
-

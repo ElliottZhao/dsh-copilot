@@ -91,6 +91,7 @@ pub(super) struct EvidenceRow {
     pub end_ms: Option<i64>,
     pub payload_json: String,
 }
+#[derive(Clone)]
 pub(super) struct CoverageRow {
     pub stream_id: String,
     pub modality: String,
