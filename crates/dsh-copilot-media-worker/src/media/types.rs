@@ -96,6 +96,7 @@ pub(super) struct CoverageRow {
     pub modality: String,
     pub start_ms: i64,
     pub end_ms: i64,
+    pub strategy: String,
 }
 
 pub enum EvidenceTiming { Point { at_ms: u64 }, Interval { start_ms: u64, end_ms: u64 } }

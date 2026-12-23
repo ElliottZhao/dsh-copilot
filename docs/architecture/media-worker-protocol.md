@@ -2,7 +2,7 @@
 
 - 状态：已实现（协议骨架 + #75 媒体核心切片：资产/证据/覆盖/采样/read/inspect；旧 `MediaService` 仍保留，等 #78 切换删除）
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)；契约基线：[domain-contracts.md](domain-contracts.md)
-- 范围：插件拥有的 Rust 媒体 worker 二进制、stdio 长度前缀 CBOR RPC、握手、请求/事件/信用/取消/产物、TS 宿主监督者与生命周期；#75 起含 Rust 独占媒体 SQLite（v6 原地升级到 v7）、结构探针/轻量音频活动分析、证据/覆盖、采样与 `media.open/overview/read/inspect`。检索与 defaults reconnaissance 仍由后续票实现。
+- 范围：插件拥有的 Rust 媒体 worker 二进制、stdio 长度前缀 CBOR RPC、握手、请求/事件/信用/取消/产物、TS 宿主监督者与生命周期；#75 起含 Rust 独占媒体 SQLite（v6 原地升级到 v7）、结构探针/轻量音频活动与镜头切换分析、证据/覆盖、采样与 `media.open/overview/read/inspect`。检索与 defaults reconnaissance 仍由后续票实现。
 
 ## 1. 模块与边界
 

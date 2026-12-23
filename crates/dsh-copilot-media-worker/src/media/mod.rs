@@ -214,12 +214,28 @@ impl MediaCore {
                     for interval in activity.intervals {
                         let evidence_id = self.next_id("evd");
                         ids.push(evidence_id.clone());
-                        evidence.push(NewEvidence { evidence_id, media_id: media_id.clone(), stream_id: stream.stream_id.clone(), modality: "audio_event".into(), kind: "audio_activity".into(), timing_kind: "interval".into(), at_ms: None, at_pts: None, at_frame_index: None, start_ms: Some(interval.start_ms), end_ms: Some(interval.end_ms), tolerance_ms: None, payload: json!({"state": interval.state, "detector": "energy_threshold", "noiseThresholdDb": -35, "minSilenceMs": 350, "text": interval.state}), confidence: 1.0, basis: "observed".into(), analyzer_id: "ffmpeg-silencedetect".into(), analyzer_version: "1".into(), analyzer_model: None, run_id: run_id.clone(), params_hash: params_hash.clone(), created_at: now.clone() });
+                        evidence.push(NewEvidence { evidence_id, media_id: media_id.clone(), stream_id: stream.stream_id.clone(), modality: "audio_event".into(), kind: "audio_activity".into(), timing_kind: "interval".into(), at_ms: None, at_pts: None, at_frame_index: None, start_ms: Some(interval.start_ms), end_ms: Some(interval.end_ms), tolerance_ms: None, payload: json!({"state": interval.state, "detector": "energy_threshold", "noiseThresholdDb": -35, "minSilenceMs": 350}), confidence: 1.0, basis: "observed".into(), analyzer_id: "ffmpeg-silencedetect".into(), analyzer_version: "1".into(), analyzer_model: None, run_id: run_id.clone(), params_hash: params_hash.clone(), created_at: now.clone() });
                     }
                     coverages.push(NewCoverage { coverage_id: self.next_id("cov"), media_id: media_id.clone(), stream_id: stream.stream_id.clone(), coverage_kind: "analyzed".into(), modality: "audio_event".into(), start_ms: 0, end_ms: probed.duration_ms as i64, strategy: "energy_threshold:silencedetect:noise=-35dB:minSilenceMs=350".into(), analyzer_id: "ffmpeg-silencedetect".into(), analyzer_version: "1".into(), evidence_ids: ids, updated_at: now.clone() });
                 }
                 Err(error) if matches!(error.code, DomainErrorCode::MediaCancelled | DomainErrorCode::MediaTimeout) => return Err(error),
                 Err(_) => { /* an optional structural analyzer is unavailable: coverage stays unknown */ }
+            }
+        }
+        for stream in streams.iter().filter(|stream| stream.kind == "video") {
+            match self.sidecar.shot_cuts(&source.path, stream.stream_index, probed.duration_ms, &ctx) {
+                Ok(cuts) => {
+                    let params_hash = hash_text(&format!("ffmpeg-scene-detect:1:{}", stream.stream_index));
+                    let mut ids = Vec::new();
+                    for at_ms in cuts {
+                        let evidence_id = self.next_id("evd");
+                        ids.push(evidence_id.clone());
+                        evidence.push(NewEvidence { evidence_id, media_id: media_id.clone(), stream_id: stream.stream_id.clone(), modality: "visual".into(), kind: "shot_cut".into(), timing_kind: "point".into(), at_ms: Some(at_ms), at_pts: None, at_frame_index: None, start_ms: None, end_ms: None, tolerance_ms: None, payload: json!({"detector":"scene_change","threshold":0.3,"ptsTimeMs":at_ms}), confidence: 1.0, basis: "observed".into(), analyzer_id: "ffmpeg-scene-detect".into(), analyzer_version: "1".into(), analyzer_model: None, run_id: run_id.clone(), params_hash: params_hash.clone(), created_at: now.clone() });
+                    }
+                    coverages.push(NewCoverage { coverage_id: self.next_id("cov"), media_id: media_id.clone(), stream_id: stream.stream_id.clone(), coverage_kind: "analyzed".into(), modality: "visual".into(), start_ms: 0, end_ms: probed.duration_ms as i64, strategy: "scene_change:gt(scene,0.3)".into(), analyzer_id: "ffmpeg-scene-detect".into(), analyzer_version: "1".into(), evidence_ids: ids, updated_at: now.clone() });
+                }
+                Err(error) if matches!(error.code, DomainErrorCode::MediaCancelled | DomainErrorCode::MediaTimeout) => return Err(error),
+                Err(_) => { /* optional shot analyzer is unavailable: video coverage stays unknown */ }
             }
         }
         let insert_result: Result<()> = (|| {
@@ -406,8 +422,8 @@ impl MediaCore {
     }
 
     fn coverage_rows(&self, conn: &Connection, media_id: &str) -> Result<Vec<CoverageRow>> {
-        let mut stmt = conn.prepare("SELECT stream_id, modality, start_ms, end_ms FROM media_coverage WHERE media_id=?1").map_err(|_| MediaError::storage())?;
-        let rows = stmt.query_map([media_id], |row| Ok(CoverageRow { stream_id: row.get(0)?, modality: row.get(1)?, start_ms: row.get(2)?, end_ms: row.get(3)? })).map_err(|_| MediaError::storage())?;
+        let mut stmt = conn.prepare("SELECT stream_id, modality, start_ms, end_ms, strategy FROM media_coverage WHERE media_id=?1").map_err(|_| MediaError::storage())?;
+        let rows = stmt.query_map([media_id], |row| Ok(CoverageRow { stream_id: row.get(0)?, modality: row.get(1)?, start_ms: row.get(2)?, end_ms: row.get(3)?, strategy: row.get(4)? })).map_err(|_| MediaError::storage())?;
         Ok(rows.filter_map(std::result::Result::ok).collect())
     }
 
@@ -427,7 +443,8 @@ impl MediaCore {
             match kinds.get(row.stream_id.as_str()).copied() { Some("audio") => audio.push((start, end)), Some("video") => video.push((start, end)), _ => {} }
             match row.modality.as_str() {
                 "speech" => speech.push((start, end)),
-                "audio_event" | "music" => tag.push((start, end)),
+                "music" => tag.push((start, end)),
+                "audio_event" if row.strategy.starts_with("tag_window_sampled:") || row.strategy.starts_with("sound_label") => tag.push((start, end)),
                 "speaker" | "alignment" => speaker.push((start, end)),
                 _ => {}
             }
@@ -472,7 +489,7 @@ impl MediaCore {
             let start_ms = if row.timing_kind == "interval" { row.start_ms.unwrap_or(0) } else { row.at_ms.unwrap_or(0) };
             let end_ms = if row.timing_kind == "interval" { row.end_ms.unwrap_or(start_ms) } else { start_ms };
             let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or_else(|_| json!({}));
-            let full_text: String = read_text(&payload).chars().take(8000).collect();
+            let full_text: String = read_text(&row.kind, &payload).chars().take(8000).collect();
             candidates.push(ReadCandidate { key: ReadKey { start_ms, end_ms, evidence_id: row.evidence_id.clone() }, evidence: row, payload, text: full_text });
         }
         candidates.sort_by(|left, right| compare_read_key(&left.key, &right.key));
@@ -684,9 +701,22 @@ fn decode_read_cursor(cursor: &str) -> Option<DecodedCursor> {
     if value.get("v")?.as_u64()? != 1 { return None; }
     Some(DecodedCursor { query_hash: value.get("q")?.as_str()?.to_string(), key: ReadKey { start_ms: value.get("s")?.as_i64()?, end_ms: value.get("e")?.as_i64()?, evidence_id: value.get("id")?.as_str()?.to_string() }, offset: value.get("o")?.as_u64()? as usize })
 }
-fn read_text(payload: &Value) -> String {
-    for key in ["text", "transcript", "summary", "label", "state"] { if let Some(text) = payload.get(key).and_then(Value::as_str) { return text.to_string(); } }
-    String::new()
+fn read_text(kind: &str, payload: &Value) -> String {
+    if kind == "sound_label" || kind == "music_label" {
+        let label = payload.get("rawLabel").and_then(Value::as_str).or_else(|| payload.get("label").and_then(Value::as_str)).unwrap_or(kind);
+        return format!("{label} — window-level analyzer label (not a calibrated probability; not a precise event boundary)");
+    }
+    if kind == "audio_activity" {
+        if let Some(text) = payload.get("text").and_then(Value::as_str) { return text.to_string(); }
+        return match payload.get("state").and_then(Value::as_str) {
+            Some("silence") => "silence interval (energy threshold)".into(),
+            Some("sound") => "sound activity interval (energy threshold)".into(),
+            _ => "audio activity interval".into(),
+        };
+    }
+    if kind == "shot_cut" { return "shot cut (scene change point)".into(); }
+    for key in ["text", "transcript", "summary", "label"] { if let Some(text) = payload.get(key).and_then(Value::as_str) { return text.to_string(); } }
+    kind.to_string()
 }
 fn read_modality_allowed(modality: &str, allowed: &BTreeSet<String>) -> bool {
     allowed.contains("av") || allowed.contains(modality) || (modality == "speech" && allowed.contains("transcript"))
@@ -731,7 +761,20 @@ fn parse_resolution(value: &str) -> Option<(u64, u64)> { let (w, h) = value.spli
 fn parse_size_height(value: &str) -> Option<u64> { let digits = value.strip_suffix('p')?; let height = digits.parse::<u64>().ok()?; if height == 0 || height > 16384 { None } else { Some(height) } }
 fn hash_text(value: &str) -> String { sha256_hex(value.as_bytes()) }
 fn sha256_hex(bytes: &[u8]) -> String { let digest = Sha256::digest(bytes); let mut output = String::with_capacity(64); for byte in digest { use std::fmt::Write as _; let _ = write!(output, "{byte:02x}"); } output }
-fn code_str(code: DomainErrorCode) -> &'static str { match serde_json::to_value(code).ok().and_then(|value| value.as_str().map(str::to_string)) { Some(text) => Box::leak(text.into_boxed_str()), None => "MEDIA_INTERNAL_ERROR" } }
+fn code_str(code: DomainErrorCode) -> &'static str {
+    match code {
+        DomainErrorCode::MediaInvalidInput => "MEDIA_INVALID_INPUT", DomainErrorCode::MediaNotFound => "MEDIA_NOT_FOUND",
+        DomainErrorCode::MediaSourceUnauthorized => "MEDIA_SOURCE_UNAUTHORIZED", DomainErrorCode::MediaSourceUnsafePath => "MEDIA_SOURCE_UNSAFE_PATH",
+        DomainErrorCode::MediaSourceNotFile => "MEDIA_SOURCE_NOT_FILE", DomainErrorCode::MediaSourceTooLarge => "MEDIA_SOURCE_TOO_LARGE",
+        DomainErrorCode::MediaSourceEmpty => "MEDIA_SOURCE_EMPTY", DomainErrorCode::MediaUnsupportedFormat => "MEDIA_UNSUPPORTED_FORMAT",
+        DomainErrorCode::MediaProbeFailed => "MEDIA_PROBE_FAILED", DomainErrorCode::MediaAnalysisFailed => "MEDIA_ANALYSIS_FAILED",
+        DomainErrorCode::MediaStoreUnavailable => "MEDIA_STORE_UNAVAILABLE", DomainErrorCode::MediaMigrationFailed => "MEDIA_MIGRATION_FAILED",
+        DomainErrorCode::MediaWriteFailed => "MEDIA_WRITE_FAILED", DomainErrorCode::MediaCancelled => "MEDIA_CANCELLED",
+        DomainErrorCode::MediaTimeout => "MEDIA_TIMEOUT", DomainErrorCode::MediaBudgetExceeded => "MEDIA_BUDGET_EXCEEDED",
+        DomainErrorCode::MediaExtractFailed => "MEDIA_EXTRACT_FAILED", DomainErrorCode::MediaUnavailable => "MEDIA_UNAVAILABLE",
+        _ => "MEDIA_INTERNAL_ERROR",
+    }
+}
 fn read_image_dimensions(data: &[u8]) -> Option<(u64, u64)> {
     if data.len() >= 24 && data.starts_with(&[0x89, b'P', b'N', b'G']) { let width = u32::from_be_bytes(data[16..20].try_into().ok()?); let height = u32::from_be_bytes(data[20..24].try_into().ok()?); return (width > 0 && height > 0).then_some((width as u64, height as u64)); }
     if data.len() < 4 || data[0] != 0xff || data[1] != 0xd8 { return None; }

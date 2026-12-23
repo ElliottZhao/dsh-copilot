@@ -105,3 +105,26 @@ fn media_method_golden_matches_protocol_constants_and_versions() {
         assert_eq!(requires_key, matches!(name, "media.open" | "media.read" | "media.inspect"));
     }
 }
+
+
+#[test]
+fn media_rpc_cancel_stops_inflight_ffmpeg_and_keeps_existing_evidence_readable() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("large.mkv"); fs::copy(fixture("large-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-cancel-open")), None, Some("idem-cancel-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap();
+    let before = harness.done(req(2, "media.read", media_params(json!({"mediaId":media_id,"limit":10}), ctx(None, "rpc-cancel-read-before")), None, Some("idem-cancel-read-before"), None));
+    let before_returned = before["returned"].as_u64().unwrap();
+    assert!(before_returned >= 1);
+    harness.send(&WireMessage::Req(req(3, "media.inspect", media_params(json!({"mediaId":media_id,"range":{"startMs":0,"endMs":2000},"fps":12,"resolution":"1280x720"}), ctx(Some(&source), "rpc-cancel-inspect")), Some("job-cancel-inspect"), Some("idem-cancel-inspect"), None)));
+    harness.send(&WireMessage::Cancel(Cancel { id: Some(3), job_id: Some("job-cancel-inspect".into()), reason: Some("test".into()) }));
+    let terminal = loop { match harness.message() { WireMessage::Event(_) => continue, m @ (WireMessage::Done(_) | WireMessage::Fail(_)) => break m, other => panic!("unexpected frame: {other:?}") } };
+    match terminal {
+        WireMessage::Fail(fail) => assert!(matches!(fail.error.code, DomainErrorCode::Cancelled | DomainErrorCode::MediaCancelled), "unexpected cancellation code: {:?}", fail.error.code),
+        WireMessage::Done(_) => panic!("inspection completed before the cancellation was observed; test fixture is too fast to be deterministic"),
+        _ => unreachable!(),
+    }
+    let after = harness.done(req(4, "media.read", media_params(json!({"mediaId":media_id,"limit":10}), ctx(None, "rpc-cancel-read-after")), None, Some("idem-cancel-read-after"), None));
+    assert!(after["returned"].as_u64().unwrap() >= before_returned, "cancel must not lose committed evidence");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}

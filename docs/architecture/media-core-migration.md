@@ -35,10 +35,10 @@ TS 覆盖：同一真实 worker 二进制经 `MediaWorkerSupervisor` + `RustMedi
 
 ## 尚未完成的 #75/#76/#55 面
 
-- `MediaModule.search` 尚未迁移（适配器明确抛 `MEDIA_NOT_IMPLEMENTED`，没有假结果）。
-- inspect 仅交付 frames；audio 模态明确记录 `audio_not_configured`，speech/tags/speaker/embedding 领域未迁入。
+- `MediaModule.search` 尚未迁移（适配器明确抛 `MEDIA_NOT_IMPLEMENTED`，没有假结果）；检索索引/embedding/retrieval 属 #76。
+- inspect 仅交付 frames；audio 模态明确记录 `audio_not_configured`，speech/tags/speaker/embedding 领域未迁入。结构分析已覆盖音频活动与镜头切换。
 - `Reconnaissance` 仅预留 schema 表与采样策略列，未实现 `ensure/snapshot/cancel`（Spec #55）。
-- 旧 TS 与 Rust 的对照目前是：同一真实语料 + 旧 v6 schema/旧证据行升级 + 共享 DTO/错误契约；尚未冻结完整旧 TS 写路径生成的数据库语料集，也未覆盖旧 TS 全部分析器/排序平局细节（例如实际 PTS 帧映射；当前 inspect 使用 range+fps 的规范目标时间）。需要在切换前补冻结数据库黄金样本与逐字段 diff。
-- 取消测试在领域层覆盖预取消/截止与 worker RPC 超时；worker 正在调用 ffmpeg 时的跨线程取消由 `CancelSignal` 轮询实现，但尚无确定性的长视频取消回归；`media_requests` 对幂等键重放的业务去重仅靠内容/请求哈希与缓存复用，未做跨重启的完整幂等账本。
+- 已有冻结黄金：`packages/media/test/golden/media-core-v1.json` 固定旧 TS 在 `large-2s.mkv` 上的 open/overview/read/inspect 归一化结果，`media-core-golden.test.mjs` 同时运行旧 `MediaService` 与真实 Rust worker 并对齐 coverage/排序/文本/帧时间，权限错误码也对照；另有旧 v6 schema/证据行原地升级测试。尚未冻结完整旧 TS 写路径生成的数据库语料集与所有分析器（speech/tags/speaker/embedding/search）的逐字段 diff；inspect 时间目前使用 range+fps 的规范目标时间，未复刻旧 TS 的真实 PTS 选择与 VFR 映射，切换前需补冻结数据库和 PTS 对照。
+- 取消测试覆盖领域层预取消/截止、worker RPC 超时、真实 worker 中长视频 (`large-2s.mkv`) inspect 在 ffmpeg 抽帧期间被 cancel 终止（已重复运行 3 次），并验证已提交证据仍可读；`media_requests` 对幂等键重放的业务去重仅靠内容/请求哈希与缓存复用，未做跨重启的完整幂等账本。
 - 源文件完整性仅在访问时比较 size/mtime；未实现旧 TS 的全部维护/一致性修复、清理缓存与 frame 目录回收。
 - 旧 TS 实现本票不删除；#78 切换时删除旧领域实现并让工具层改接 `RustMediaModule`（含附件 `saveImages` 与渲染）。

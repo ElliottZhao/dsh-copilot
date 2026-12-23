@@ -70,6 +70,24 @@ impl Sidecar {
         run_sidecar(executable, &args, ctx, Duration::from_secs(90), 4 * 1024 * 1024)?;
         Ok(())
     }
+
+    pub fn shot_cuts(&self, path: &Path, stream_index: u32, duration_ms: i64, ctx: &MediaCallCtx) -> MediaResult<Vec<i64>> {
+        let executable = self.ffmpeg.as_deref().ok_or_else(|| MediaError::new(DomainErrorCode::MediaUnavailable, "ffmpeg is not available"))?;
+        let args: Vec<std::ffi::OsString> = vec!["-hide_banner".into(), "-nostats".into(), "-nostdin".into(), "-v".into(), "info".into(), "-i".into(), path.as_os_str().to_owned(), "-map".into(), format!("0:{stream_index}").into(), "-an".into(), "-vf".into(), "select='gt(scene,0.3)',showinfo".into(), "-f".into(), "null".into(), "-".into()];
+        let output = run_sidecar(executable, &args, ctx, Duration::from_secs(120), 16 * 1024 * 1024)?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut cuts: Vec<i64> = Vec::new();
+        for line in stderr.lines() {
+            if !line.contains("Parsed_showinfo") { continue; }
+            let Some(index) = line.find("pts_time:") else { continue; };
+            let Some(seconds) = line[index + "pts_time:".len()..].trim_start().split_whitespace().next().and_then(|value| value.parse::<f64>().ok()) else { continue; };
+            if !seconds.is_finite() { continue; }
+            let ms = (seconds * 1000.0).round() as i64;
+            if ms >= 0 && ms < duration_ms { cuts.push(ms); }
+        }
+        cuts.sort(); cuts.dedup();
+        Ok(cuts)
+    }
 }
 
 fn find_executable(name: &str) -> Option<PathBuf> {
