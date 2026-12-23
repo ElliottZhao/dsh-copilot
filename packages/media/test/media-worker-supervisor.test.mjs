@@ -448,3 +448,19 @@ test('worker stdout contains only frames and stderr is sanitized (no token, path
     try { child.kill('SIGKILL'); } catch { /* already exited */ }
   }
 });
+
+test('per-request deadlineGraceMs overrides the supervisor default and pull waits are bounded', async () => {
+  const worker = fakeWorker('silent', { deadlineGraceMs: 5000 });
+  try {
+    const started = Date.now();
+    await assert.rejects(() => withTimeout(worker.request('ping', {}, { deadlineMs: 40, deadlineGraceMs: 30 }), 1500),
+      (error) => error.code === 'DEADLINE_EXCEEDED');
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed >= 40 && elapsed < 1000, 'the per-request grace (30ms) replaces the 5000ms supervisor default: ' + elapsed);
+    const pullStarted = Date.now();
+    await assert.rejects(() => withTimeout(worker.pullArtifact(
+      { artifactId: 'artifact-x', mediaType: 'application/octet-stream', bytes: 4, sha256: '0'.repeat(64) },
+      { jobId: 'job-silent', hostTimeoutMs: 40 }), 1500), (error) => error.code === 'DEADLINE_EXCEEDED');
+    assert.ok(Date.now() - pullStarted < 1000, 'a silent worker cannot hang an artifact pull');
+  } finally { await worker.close(); }
+});

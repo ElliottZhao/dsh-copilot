@@ -690,7 +690,8 @@ export class MediaWorkerSupervisor implements MediaWorker {
 
   private armPendingTimers(pending: Pending): void {
     const options = pending.options;
-    const timeout = options.hostTimeoutMs ?? (options.deadlineMs === undefined ? undefined : options.deadlineMs + this.deadlineGraceMs);
+    const graceMs = options.deadlineGraceMs ?? this.deadlineGraceMs;
+    const timeout = options.hostTimeoutMs ?? (options.deadlineMs === undefined ? undefined : options.deadlineMs + graceMs);
     if (timeout !== undefined) {
       pending.timer = setTimeout(() => {
         if (pending.settled) return;
@@ -741,6 +742,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
       throw new DomainError('INVALID_INPUT', 'side-effecting media worker methods require an idempotencyKey');
     }
     if (options.deadlineMs !== undefined && !isNonNegativeSafeInt(options.deadlineMs)) throw new DomainError('INVALID_INPUT', 'deadlineMs must be a non-negative integer');
+    if (options.deadlineGraceMs !== undefined && !isNonNegativeSafeInt(options.deadlineGraceMs)) throw new DomainError('INVALID_INPUT', 'deadlineGraceMs must be a non-negative integer');
     if (options.hostTimeoutMs !== undefined && !isNonNegativeSafeInt(options.hostTimeoutMs)) throw new DomainError('INVALID_INPUT', 'hostTimeoutMs must be a non-negative integer');
     if (options.eventWindow !== undefined && (!isNonNegativeSafeInt(options.eventWindow) || options.eventWindow > MAX_EVENT_WINDOW)) throw new DomainError('INVALID_INPUT', 'eventWindow is out of range');
     if (options.byteWindow !== undefined && !isNonNegativeSafeInt(options.byteWindow)) throw new DomainError('INVALID_INPUT', 'byteWindow is out of range');
@@ -816,15 +818,30 @@ export class MediaWorkerSupervisor implements MediaWorker {
     if (!isNonNegativeSafeInt(ref.bytes) || ref.bytes > this.maxArtifactBytes) throw new DomainError('INVALID_INPUT', 'artifact size is out of range');
     if (typeof ref.sha256 !== 'string' || !/^[0-9a-fA-F]{64}$/.test(ref.sha256)) throw new DomainError('INVALID_INPUT', 'artifact hash is invalid');
     if (options.signal?.aborted) throw new DomainError('CANCELLED', 'media worker artifact pull was cancelled');
+    if (options.deadlineMs !== undefined && !isNonNegativeSafeInt(options.deadlineMs)) throw new DomainError('INVALID_INPUT', 'deadlineMs must be a non-negative integer');
+    if (options.hostTimeoutMs !== undefined && !isNonNegativeSafeInt(options.hostTimeoutMs)) throw new DomainError('INVALID_INPUT', 'hostTimeoutMs must be a non-negative integer');
+    if (options.deadlineGraceMs !== undefined && !isNonNegativeSafeInt(options.deadlineGraceMs)) throw new DomainError('INVALID_INPUT', 'deadlineGraceMs must be a non-negative integer');
     let maxBytes = Math.floor(options.maxBytes ?? MEDIA_WORKER_DEFAULT_PULL_MAX_BYTES);
     if (!isPositiveSafeInt(maxBytes)) throw new DomainError('INVALID_INPUT', 'artifact pull maxBytes must be positive');
     maxBytes = Math.min(maxBytes, MAX_PULL_CHUNK_BYTES);
     await this.start();
     const chunks: Uint8Array[] = [];
     let offset = 0;
+    // One budget covers the whole multi-chunk pull, not every blob independently.
+    const graceMs = options.deadlineGraceMs ?? this.deadlineGraceMs;
+    const totalHostTimeoutMs = options.hostTimeoutMs ?? (options.deadlineMs === undefined ? undefined : options.deadlineMs + graceMs);
+    const pullStartedAt = Date.now();
     try {
       while (true) {
         if (options.signal?.aborted) throw new DomainError('CANCELLED', 'media worker artifact pull was cancelled');
+        const elapsed = Date.now() - pullStartedAt;
+        if (totalHostTimeoutMs !== undefined && elapsed >= totalHostTimeoutMs) throw new DomainError('DEADLINE_EXCEEDED', 'media worker artifact pull exceeded its deadline');
+        const chunkOptions: MediaWorkerPullOptions = {
+          ...options,
+          deadlineGraceMs: graceMs,
+          ...(totalHostTimeoutMs === undefined ? {} : { hostTimeoutMs: Math.max(0, totalHostTimeoutMs - elapsed) }),
+          ...(options.deadlineMs === undefined ? {} : { deadlineMs: Math.max(0, options.deadlineMs - elapsed) }),
+        };
         if (this.stateValue !== 'ready' || this.child === null) throw new DomainError('WORKER_CRASHED', 'media worker exited during an artifact pull');
         if (ref.bytes > 0) {
           try {
@@ -841,7 +858,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
           const pending: PendingPull = {
             kind: 'pull', id, generation: this.generation, settled: false,
             jobId: options.jobId, artifactId: ref.artifactId, offset, maxBytes,
-            expectedTotalBytes: ref.bytes, options,
+            expectedTotalBytes: ref.bytes, options: chunkOptions,
             resolve: resolvePromise, reject: rejectPromise,
           };
           this.pending.set(id, pending);

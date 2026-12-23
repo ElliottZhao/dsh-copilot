@@ -254,7 +254,9 @@ fn runtime_supervisor_timeout_and_cancel_terminate_the_child_and_idle_ttl_unload
     assert_eq!(supervisor.snapshot().state, "running");
     supervisor.release(lease);
     assert!(!supervisor.tick_idle(), "not yet due");
-    std::thread::sleep(Duration::from_millis(120));
+    std::thread::sleep(Duration::from_millis(10));
+    assert!(!supervisor.tick_idle(), "still inside the configured 40ms idle TTL, not reclaimed just because a millisecond passed");
+    std::thread::sleep(Duration::from_millis(80));
     assert!(supervisor.tick_idle(), "idle TTL expiry unloads the child");
     assert_eq!(supervisor.snapshot().state, "idle");
     assert!(supervisor.snapshot().pid.is_none());
@@ -478,5 +480,68 @@ fn runtime_service_smoke_test_runs_the_installed_runtime_and_records_last_smoke(
     probe.set(Some(hw_with_free_mib(3072)));
     service.runtime_admin(admin_request(MediaRuntimeAdminAction::SmokeTest), &ctx).expect("smoke passes again");
     assert_eq!(service.smoke_state().status, "passed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn runtime_service_revalidates_installed_entries_after_restart_and_before_smoke() {
+    use dsh_copilot_media_worker::runtime::{RuntimeService, RuntimeServiceOptions, RuntimeTuning};
+    use dsh_copilot_contracts::media::MediaRuntimeAdminAction;
+    use dsh_copilot_contracts::error::DomainErrorCode;
+    let dir = std::env::temp_dir().join(format!("dsh-runtime-service-revalidate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); std::fs::create_dir_all(&dir).unwrap();
+    let runtime_bytes = b"runtime-content".to_vec(); let model_bytes = b"model-content".to_vec();
+    let install = json!({"kind": "file", "fileName": "test-runtime.bin", "installedBytes": runtime_bytes.len()});
+    let manifest = service_manifest(&runtime_bytes, &model_bytes, install);
+    let options = || RuntimeServiceOptions {
+        tuning: RuntimeTuning::default(),
+        fetcher: std::sync::Arc::new(FakeFetcher::new(&[
+            ("https://example.invalid/test-runtime", runtime_bytes.as_slice()),
+            ("https://example.invalid/test-model", model_bytes.as_slice()),
+        ])),
+        probe: std::sync::Arc::new(FakeProbe::new(Some(hw_with_free_mib(3072)))),
+    };
+    let ctx = admin_ctx();
+    let service = RuntimeService::new(&dir, Some(manifest.clone()), options());
+    for artifact in ["test-runtime", "test-model"] {
+        let mut request = admin_request(MediaRuntimeAdminAction::Download); request.artifact_id = Some(artifact.into()); request.confirmed = Some(true);
+        service.runtime_admin(request, &ctx).unwrap();
+    }
+    let installed = dir.join("artifacts/runtime/test-runtime/test-runtime.bin");
+    // An untampered restart keeps the artifact verified ...
+    let reopened = RuntimeService::new(&dir, Some(manifest.clone()), options());
+    assert!(reopened.status().installed_artifacts.contains(&"test-runtime".to_string()));
+    // ... but the persisted entry path must still name the manifest's pinned entry file.
+    let other = dir.join("artifacts/runtime/test-runtime/other.bin");
+    std::fs::copy(&installed, &other).unwrap();
+    let state_path = dir.join("model-state.json");
+    let original_state = std::fs::read_to_string(&state_path).unwrap();
+    let mut state: Value = serde_json::from_str(&original_state).unwrap();
+    state["installed"]["test-runtime"]["entryRelativePath"] = json!("other.bin");
+    std::fs::write(&state_path, state.to_string()).unwrap();
+    let rebound = RuntimeService::new(&dir, Some(manifest.clone()), options());
+    assert!(!rebound.status().installed_artifacts.contains(&"test-runtime".to_string()), "a persisted path to a different same-size file is refused");
+    std::fs::write(&state_path, &original_state).unwrap();
+    std::fs::remove_file(&other).unwrap();
+    // A same-size tampered executable is detected by SHA-256 after restart, not only by its length.
+    let tampered = vec![b'X'; runtime_bytes.len()];
+    assert_ne!(tampered, runtime_bytes);
+    std::fs::write(&installed, &tampered).unwrap();
+    let damaged = RuntimeService::new(&dir, Some(manifest.clone()), options());
+    let status = damaged.status();
+    assert!(!status.installed_artifacts.contains(&"test-runtime".to_string()));
+    assert!(status.degraded.contains(&"MEDIA_HASH_MISMATCH".to_string()));
+    assert_eq!(damaged.smoke_state().status, "never");
+    // Restoring the pinned bytes makes the install valid again; tampering after startup is caught before a launch.
+    std::fs::write(&installed, &runtime_bytes).unwrap();
+    let service = RuntimeService::new(&dir, Some(manifest.clone()), options());
+    assert!(service.status().installed_artifacts.contains(&"test-runtime".to_string()));
+    service.select_tier("balanced").unwrap();
+    std::fs::write(&installed, &tampered).unwrap();
+    let failed = service.runtime_admin(admin_request(MediaRuntimeAdminAction::SmokeTest), &ctx).unwrap_err();
+    assert_eq!(failed.code, DomainErrorCode::MediaHashMismatch);
+    assert_eq!(service.smoke_state().status, "failed");
+    assert_eq!(service.smoke_state().diagnostic_code.as_deref(), Some("MEDIA_HASH_MISMATCH"));
+    assert!(service.status().degraded.contains(&"MEDIA_HASH_MISMATCH".to_string()));
     let _ = std::fs::remove_dir_all(&dir);
 }

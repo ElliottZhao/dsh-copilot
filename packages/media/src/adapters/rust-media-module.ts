@@ -8,6 +8,7 @@ import type {
 import type { MediaWorker } from 'dsh-copilot-contracts/worker';
 
 const DEFAULT_DEADLINE_GRACE_MS = 250;
+const DEFAULT_PULL_TIMEOUT_MS = 120_000;
 
 function wireValue(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue;
@@ -65,7 +66,7 @@ export interface MediaArtifactPuller {
   pullInspectArtifact(ref: ArtifactRef, ctx: MediaCallCtx): Promise<Uint8Array>;
 }
 
-/** Five-use-case MediaModule adapter. `search` is deliberately an explicit not-implemented rejection in this slice. */
+/** Five-use-case MediaModule adapter: every operation, including `search` and artifact pulls, is forwarded to the Rust worker. */
 export class RustMediaModule implements MediaModule, MediaArtifactPuller {
   readonly #worker: MediaWorker;
   constructor(worker: MediaWorker) { this.#worker = worker; }
@@ -111,9 +112,13 @@ export class RustMediaModule implements MediaModule, MediaArtifactPuller {
   /** Pull bytes from the worker-owned spool after an inspect call made with the same host CallCtx.requestId. */
   async pullInspectArtifact(ref: ArtifactRef, ctx: MediaCallCtx): Promise<Uint8Array> {
     this.#validateContext(ctx);
+    const deadlineMs = remainingDeadlineMs(ctx.deadline);
     try {
       return await this.#worker.pullArtifact(ref, {
         jobId: ctx.requestId, ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+        ...(deadlineMs === undefined
+          ? { hostTimeoutMs: DEFAULT_PULL_TIMEOUT_MS }
+          : { deadlineMs, deadlineGraceMs: DEFAULT_DEADLINE_GRACE_MS }),
       });
     } catch (error) {
       throw remapWorkerFailure(error);

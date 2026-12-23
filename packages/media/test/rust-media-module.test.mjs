@@ -83,3 +83,18 @@ test('media method golden matches worker method policy and wire protocol version
     assert.equal(policy.requiresIdempotencyKey, entry.requiresIdempotencyKey, entry.name + ' key policy');
   }
 });
+
+test('pullInspectArtifact carries the caller deadline or a bounded default host timeout', async () => {
+  const calls = [];
+  const worker = { async pullArtifact(ref, options) { calls.push({ ref, options }); return new Uint8Array(2); } };
+  const module = new RustMediaModule(worker);
+  const ref = { artifactId: 'frm_1', mediaType: 'image/jpeg', bytes: 2, sha256: '0'.repeat(64) };
+  await module.pullInspectArtifact(ref, callCtx([], 'pull-deadline', { deadline: new Date(Date.now() + 5000).toISOString() }));
+  assert.equal(calls[0].options.jobId, 'pull-deadline');
+  assert.equal(calls[0].options.deadlineGraceMs, 250);
+  assert.ok(calls[0].options.deadlineMs > 0 && calls[0].options.deadlineMs <= 5000);
+  assert.equal(calls[0].options.hostTimeoutMs, undefined);
+  await module.pullInspectArtifact(ref, callCtx([], 'pull-default'));
+  assert.equal(calls[1].options.deadlineMs, undefined);
+  assert.equal(calls[1].options.hostTimeoutMs, 120_000);
+});

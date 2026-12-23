@@ -43,6 +43,13 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+// Exact, closed stop-reason vocabulary for successful local subagent runs. Substring matching used to
+// classify `incomplete`, `unsuccessful` and `not_complete` as success.
+const SUCCESS_STOP_REASONS: ReadonlySet<string> = new Set(['complete', 'completed', 'success', 'succeeded', 'end_turn', 'end-turn']);
+function outcomeForStopReason(stopReason: string): TaskExperienceInput['outcome'] {
+  return SUCCESS_STOP_REASONS.has(stopReason.trim().toLowerCase()) ? 'success' : 'negative_candidate';
+}
+
 function hasToolCallBlock(content: unknown): boolean {
   return Array.isArray(content) && content.some((block) =>
     block !== null && typeof block === 'object' && (block as { type?: unknown }).type === 'tool-call');
@@ -252,7 +259,7 @@ export function attachMemoryLifecycle(
     const parsed = /^(.*):turn:(\d+)$/u.exec(run.taskId);
     const rootSessionId = parsed?.[1] ?? run.parentSessionId;
     const rootTurn = parsed === null ? 0 : Number(parsed[2]);
-    const outcome: TaskExperienceInput['outcome'] = /complete|success|end_turn/iu.test(stopReason) ? 'success' : 'negative_candidate';
+    const outcome: TaskExperienceInput['outcome'] = outcomeForStopReason(stopReason);
     const input: TaskExperienceInput = {
       lineage: {
         taskId: run.taskId, rootSessionId, rootTurn, parentSessionId: run.parentSessionId,

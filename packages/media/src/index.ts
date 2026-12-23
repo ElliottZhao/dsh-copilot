@@ -11,6 +11,7 @@ import {
   type MediaHostImageRef,
 } from './contracts.ts';
 import { MediaService } from './service.ts';
+import type { OutboundPolicy } from 'dsh-copilot-contracts/ports';
 import { createMediaTools, type MediaInspectImageUpload, type MediaToolExecContext, type MediaToolHost, type ToolDefinitionLike } from './tools.ts';
 import { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext } from './host.ts';
 import { RustMediaModule } from './adapters/rust-media-module.ts';
@@ -60,6 +61,8 @@ export { RustMediaAdministration, createRustMediaAdministration } from './adapte
 export interface MediaRuntimeOptions {
   readonly dataDir?: string;
   readonly workerEnvironment?: Readonly<Record<string, string>>;
+  /** Host/operator outbound image policy (consent/license). When absent, frame images are never uploaded. */
+  readonly outboundPolicy?: OutboundPolicy;
 }
 
 function expandHome(path: string): string {
@@ -136,6 +139,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     createContext: (exec, options) => createMediaCallContext(ctx, exec, options),
     resolveImageCapability,
     toolTimeoutMs: () => resolvedConfig.toolTimeoutMs,
+    ...(runtimeOptions.outboundPolicy === undefined ? {} : { outboundPolicy: runtimeOptions.outboundPolicy }),
     publishInspectImages: async (_exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]> => {
       const attachmentStore = host.get('attachments') as {
         saveImages?(inputs: readonly { readonly data: Uint8Array; readonly mediaType: 'image/jpeg' | 'image/png'; readonly name?: string }[]): Promise<readonly MediaHostImageRef[]>;

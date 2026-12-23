@@ -16,6 +16,7 @@ import {
   type MediaTurnAuthorization,
 } from './contracts.ts';
 import type { MediaCallCtx, MediaInspectResult, MediaModule } from 'dsh-copilot-contracts/media';
+import type { OutboundPolicy } from 'dsh-copilot-contracts/ports';
 import { DomainError } from 'dsh-copilot-contracts';
 import { resolve as resolvePath } from 'node:path';
 
@@ -44,6 +45,8 @@ export interface MediaToolHost {
   toolTimeoutMs(): number;
   /** Durably commit delivered frame images to the host attachment store and return their host image refs. */
   publishInspectImages?(exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]>;
+  /** Host/operator outbound policy (image consent/license). Absent or denying means frames stay local text. */
+  readonly outboundPolicy?: OutboundPolicy;
 }
 
 /** Domain module used by the tools plus the out-of-band artifact pull port for frames. */
@@ -465,8 +468,7 @@ export function createMediaTools(module: MediaToolModule, host: MediaToolHost): 
         const prepared = await prepareOperation(exec, host.toolTimeoutMs());
         try {
           const ctx = await context(exec, prepared);
-          const overviewRange = startMs === undefined && endMs === undefined ? undefined
-            : (startMs !== undefined && endMs !== undefined ? { startMs, endMs } : { startMs: startMs ?? 0, endMs: (await module.overview({ mediaId }, ctx)).durationMs });
+          const overviewRange = await resolveRange(module, ctx, mediaId, startMs, endMs);
           const result = await module.overview({
             mediaId,
             ...(overviewRange === undefined ? {} : { range: overviewRange }),
@@ -652,7 +654,20 @@ export function createMediaTools(module: MediaToolModule, host: MediaToolHost): 
           }, ctx);
           let imageDelivery: MediaInspectResult['imageDelivery'] = result.imageDelivery;
           let frames: Array<MediaInspectResult['frames'][number] & { readonly hostImage?: MediaHostImageRef }> = [...result.frames];
-          if (result.frames.length > 0 && prepared.imageCapability === 'supported') {
+          // Derived frame bytes leave the worker only for inline model display, and only when the host/operator
+          // outbound policy explicitly allows this image. No policy, an error or a denial keeps the text-only result.
+          let uploadAllowed = false;
+          if (result.frames.length > 0 && prepared.imageCapability === 'supported' && host.outboundPolicy !== undefined) {
+            try {
+              const decision = await host.outboundPolicy.check({
+                kind: 'image', principalId: ctx.actor.principal.id, purpose: 'display_inline',
+                sourceKind: 'derived_artifact', mediaId,
+                ...(result.frames[0]?.artifact.mediaType === undefined ? {} : { mediaType: result.frames[0].artifact.mediaType }),
+              }, ctx);
+              uploadAllowed = decision.allowed === true;
+            } catch { uploadAllowed = false; }
+          }
+          if (result.frames.length > 0 && prepared.imageCapability === 'supported' && uploadAllowed) {
             const uploads: MediaInspectImageUpload[] = [];
             for (const frame of result.frames) {
               const data = await module.pullInspectArtifact!(frame.artifact, ctx);

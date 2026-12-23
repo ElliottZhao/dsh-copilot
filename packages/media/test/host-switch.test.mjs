@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import { MediaError, MediaService, createRustMediaAdministration, createRustMediaModule } from '../dist/index.js';
+import { MediaError, MediaService, authorizationFromExec, createRustMediaAdministration, createRustMediaModule } from '../dist/index.js';
 import { copyFixture, makeExec, makeFakeAttachments, makeFakeLlm, makeFakeTools, makeTempDir, mountMedia, cleanupDir } from '../test-support/harness.mjs';
 
 function assertToolOutputConforms(tool, value) {
@@ -22,7 +22,9 @@ test('apply registers exactly five worker-backed tools; open/overview/read/searc
   const tools = makeFakeTools();
   const attachments = makeFakeAttachments({ 'att-1': source });
   const llm = makeFakeLlm({ 'fake-vision': ['text', 'image'], 'fake-text': ['text'] });
-  const mounted = await mountMedia({ tools, attachments, llm });
+  const outboundChecks = [];
+  const allowImages = { async check(request) { outboundChecks.push(request); return { allowed: true }; } };
+  const mounted = await mountMedia({ tools, attachments, llm, runtimeOptions: { outboundPolicy: allowImages } });
   try {
     assert.deepEqual([...tools.tools.keys()].sort(), ['media_inspect', 'media_open', 'media_overview', 'media_read', 'media_search']);
     assert.equal(tools.getAll().every((tool) => tool.host === 'independent' && tool.isConcurrencySafe({}) === false), true);
@@ -83,6 +85,13 @@ test('apply registers exactly five worker-backed tools; open/overview/read/searc
     assert.equal(typeof overview.coverage.coverageUnknown, 'boolean');
     assertToolOutputConforms(overviewTool, overview);
     assert.ok(textOf(overviewTool.output.render({}, overview)).includes(opened.mediaId));
+    // A single-sided range must keep the caller's bound; endMs alone resolves against the real duration.
+    const endOnly = await overviewTool.execute({ mediaId: opened.mediaId, endMs: 500 }, exec);
+    assert.equal(endOnly.ok, true, JSON.stringify(endOnly));
+    assert.deepEqual(endOnly.range, { startMs: 0, endMs: 500 });
+    const startOnly = await overviewTool.execute({ mediaId: opened.mediaId, startMs: 1200 }, exec);
+    assert.equal(startOnly.ok, true, JSON.stringify(startOnly));
+    assert.deepEqual(startOnly.range, { startMs: 1200, endMs: overview.durationMs });
 
     const readTool = tools.get('media_read');
     const read = await readTool.execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1500 }, exec);
@@ -119,6 +128,12 @@ test('apply registers exactly five worker-backed tools; open/overview/read/searc
     assert.equal(inspected.imageDelivery, 'images');
     assert.ok(attachments.calls.length >= inspected.frames.length);
     assert.equal(attachments.calls.every((call) => call.bytes > 0), true);
+    assert.equal(outboundChecks.length, 1, 'the host/operator OutboundPolicy is consulted once per inspect upload batch');
+    assert.equal(outboundChecks[0].kind, 'image');
+    assert.equal(outboundChecks[0].purpose, 'display_inline');
+    assert.equal(outboundChecks[0].sourceKind, 'derived_artifact');
+    assert.equal(outboundChecks[0].principalId, 'session-1');
+    assert.equal(outboundChecks[0].mediaId, opened.mediaId);
     assertToolOutputConforms(inspectTool, inspected);
     const imageBlocks = inspectTool.output.render({}, inspected).filter((block) => block.type === 'image');
     assert.equal(imageBlocks.length, inspected.frames.length);
@@ -195,4 +210,67 @@ test('host adapters expose only translation roles over the shared worker port', 
   const adminExports = createRustMediaAdministration;
   assert.equal(typeof moduleExports, 'function');
   assert.equal(typeof adminExports, 'function');
+});
+
+test('frame image upload requires an allowing OutboundPolicy decision; no policy or a denial stays text-only', async () => {
+  const workspace = makeTempDir('dsh-media-outbound-workspace-');
+  const source = copyFixture(workspace, 'tiny-2s.mkv', 'sample.mkv');
+  const execFor = () => makeExec({ cwd: workspace, text: 'Inspect "' + source + '"', model: 'fake-vision' });
+  const run = async (decision) => {
+    const tools = makeFakeTools();
+    const attachments = makeFakeAttachments({});
+    const llm = makeFakeLlm({ 'fake-vision': ['text', 'image'] });
+    const checks = [];
+    const outboundPolicy = decision === undefined ? undefined : { async check(request) { checks.push(request); return decision; } };
+    const mounted = await mountMedia({ tools, attachments, llm, ...(outboundPolicy === undefined ? {} : { runtimeOptions: { outboundPolicy } }) });
+    try {
+      const opened = await tools.get('media_open').execute({ path: source }, execFor());
+      assert.equal(opened.ok, true, JSON.stringify(opened));
+      const inspected = await tools.get('media_inspect').execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000, fps: 1, resolution: '80x60' }, execFor());
+      assert.equal(inspected.ok, true, JSON.stringify(inspected));
+      return { checked: checks, inspected, attachmentCalls: attachments.calls.length };
+    } finally {
+      await mounted.dispose();
+      rmSync(join(mounted.home, 'data', 'dsh-copilot-media'), { recursive: true, force: true });
+      cleanupDir(mounted.home);
+    }
+  };
+  try {
+    const noPolicy = await run(undefined);
+    assert.equal(noPolicy.checked.length, 0);
+    assert.ok(noPolicy.inspected.frames.length > 0, 'the worker still reports local frame references');
+    assert.equal(noPolicy.inspected.imageDelivery, 'text_degraded');
+    assert.equal(noPolicy.inspected.frames.every((frame) => frame.hostImage === undefined), true);
+    assert.equal(noPolicy.attachmentCalls, 0, 'without an outbound policy no frame bytes are uploaded');
+    const denied = await run({ allowed: false, code: 'MEDIA_CONFIRMATION_REQUIRED', reason: 'image consent is required' });
+    assert.equal(denied.checked.length, 1);
+    assert.equal(denied.inspected.imageDelivery, 'text_degraded');
+    assert.equal(denied.inspected.frames.every((frame) => frame.hostImage === undefined), true);
+    assert.equal(denied.attachmentCalls, 0, 'a denied outbound decision never reaches saveImages');
+    const allowed = await run({ allowed: true });
+    assert.equal(allowed.checked.length, 1);
+    assert.equal(allowed.inspected.imageDelivery, 'images');
+    assert.ok(allowed.attachmentCalls > 0);
+  } finally { cleanupDir(workspace); }
+});
+
+test('current-turn media authorization fails closed without turn/start and ignores messages without a direct user source', async () => {
+  const workspace = makeTempDir('dsh-media-auth-');
+  const source = copyFixture(workspace, 'tiny-2s.mkv', 'sample.mkv');
+  const ctx = { get() { return undefined; } };
+  try {
+    const noTurn = await authorizationFromExec(ctx, makeExec({ cwd: workspace, events: [
+      { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Please read "' + source + '"' }] } },
+    ] }));
+    assert.deepEqual(noTurn.localPaths, [], 'a session without turn/start grants nothing');
+    assert.deepEqual(noTurn.attachments, []);
+    assert.match(noTurn.turnId, /:turn:last$/);
+    const mixed = await authorizationFromExec(ctx, makeExec({ cwd: workspace, events: [
+      { seq: 1, type: 'turn/start', data: { turn: 1 } },
+      { seq: 2, type: 'user/message', data: { role: 'user', source: { kind: 'assistant' }, content: [{ type: 'text', text: source }] } },
+      { seq: 3, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: source }] } },
+      { seq: 4, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '"' + source + '"' }] } },
+    ] }));
+    assert.deepEqual(mixed.localPaths, [source], 'only the direct user-source message in the current turn grants a path');
+  } finally { cleanupDir(workspace); }
 });
