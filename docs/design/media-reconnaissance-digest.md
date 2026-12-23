@@ -3,7 +3,7 @@
 - 日期：2026-12-23
 - 状态：需求已确认（2026-12-23 访谈）；设计待实现与验证
 - 背景：用户要求把视频交给插件后，即使没有具体问题，也应基于**真实看过的画面/听过的音频**给出大致内容与值得关注的重点；不得用文件名、元数据、发布页面/描述当内容依据。
-- 关联：[媒体子插件设计共识](media-subplugin-consensus.md)、[ADR-0007](../adr/0007-independent-media-evidence-layer.md)、[ADR-0008](../adr/0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](../adr/0009-media-evidence-coverage-and-tool-contract.md)、[ticket-19-host-tracer.md](../implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../implementation/media/ticket-20-asr-read.md)、[ticket-22-media-inspect.md](../implementation/media/ticket-22-media-inspect.md)、[ticket-29-eval-acceptance.md](../implementation/media/ticket-29-eval-acceptance.md)、[media-adaptive-frame-sampling-plan.md](media-adaptive-frame-sampling-plan.md)
+- 关联：[ADR-0014 默认媒体侦察](../adr/0014-default-media-reconnaissance.md)、[媒体子插件设计共识](media-subplugin-consensus.md)、[ADR-0007](../adr/0007-independent-media-evidence-layer.md)、[ADR-0008](../adr/0008-no-python-hybrid-local-audio-runtime.md)、[ADR-0009](../adr/0009-media-evidence-coverage-and-tool-contract.md)、[ticket-19-host-tracer.md](../implementation/media/ticket-19-host-tracer.md)、[ticket-20-asr-read.md](../implementation/media/ticket-20-asr-read.md)、[ticket-22-media-inspect.md](../implementation/media/ticket-22-media-inspect.md)、[ticket-29-eval-acceptance.md](../implementation/media/ticket-29-eval-acceptance.md)、[media-adaptive-frame-sampling-plan.md](media-adaptive-frame-sampling-plan.md)
 
 ## 0. 决策摘要
 
