@@ -38,6 +38,7 @@ import { deleteMediaRefsForEvidence } from './media-ref-service.ts';
 import { createHash } from 'node:crypto';
 import { cascadeMemoryForget, evidenceIdsForForgottenVersions } from './correct-forget-cascade.ts';
 import { safeErrorCode } from './diagnostics.ts';
+import { syncLegacyRowFromBridge } from './legacy-record-bridge.ts';
 
 const PIN_AUTHORITIES = new Set(['host_policy', 'user_directive', 'user_preference']);
 const PIN_ACTORS = new Set(['user', 'owner', 'host', 'policy_engine']);
@@ -233,6 +234,8 @@ interface EvaluateOptions {
   readonly inheritedRedacted?: boolean | undefined;
   readonly spaceId?: string | undefined;
   readonly originRef?: string | undefined;
+  /** Internal revision path: preserve policy-engine-owned state instead of treating it as caller input. */
+  readonly preservePolicyState?: { readonly evidenceTier: MemoryEvidenceTier; readonly governance: MemoryGovernance; readonly validity: MemoryValidity } | undefined;
 }
 
 function evaluateAdmission(
@@ -462,6 +465,10 @@ function evaluateAdmission(
   }
   // Authority is derived only from the host-resolved caller. Model/client-supplied actor strings are ignored.
   const trustedHostAdmission = caller.isSubagent !== true && typeof caller.agentId !== 'string' && caller.userId !== 'agent' && caller.userId !== 'model';
+  // An agent/subagent caller cannot self-assert a normative authority class on admission.
+  if (!trustedHostAdmission) {
+    authorityClass = mapping.recordKind === 'prediction' ? 'prediction' : mapping.recordKind === 'rule' ? 'procedural_advice' : 'untrusted_observation';
+  }
   const actor = trustedHostAdmission
     ? (caller.userId === 'owner' || caller.userId === 'admin' || caller.userId === 'host'
       ? (SYS_POLICY_AUTHORITIES.has(authorityClass) ? 'host' : 'user')
@@ -491,31 +498,34 @@ function evaluateAdmission(
     }
     language = sanitized.language.trim();
   }
-  // Evidence tier and governance are policy-engine state. Admission from an untrusted (agent/subagent)
-  // caller can only ever create a candidate active record; host admission may start at provisional at
-  // most. Established tier and non-active governance require recordVerificationEvidence (policy engine).
-  let evidenceTier: MemoryEvidenceTier = 'candidate';
-  if (sanitized.evidenceTier !== undefined) {
-    if (typeof sanitized.evidenceTier !== 'string' || !(MEMORY_EVIDENCE_TIERS as readonly string[]).includes(sanitized.evidenceTier.trim())) {
-      return { kind: 'failure', result: failure('MEMORY_INVALID_INPUT', 'evidenceTier must be candidate, provisional or established') };
+  // Evidence tier and governance are policy-engine state. A fresh admission can only ever create a
+  // candidate active record; revisions preserve the previous policy state internally (preservePolicyState).
+  let evidenceTier: MemoryEvidenceTier = options.preservePolicyState?.evidenceTier ?? 'candidate';
+  let governance: MemoryGovernance = options.preservePolicyState?.governance ?? 'active';
+  if (options.preservePolicyState === undefined) {
+    if (sanitized.evidenceTier !== undefined) {
+      if (typeof sanitized.evidenceTier !== 'string' || !(MEMORY_EVIDENCE_TIERS as readonly string[]).includes(sanitized.evidenceTier.trim())) {
+        return { kind: 'failure', result: failure('MEMORY_INVALID_INPUT', 'evidenceTier must be candidate, provisional or established') };
+      }
+      const requestedTier = sanitized.evidenceTier.trim();
+      if (requestedTier === 'established') {
+        return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'established evidence tier is written only by the policy engine') };
+      }
+      // Compatibility: a trusted host-context admission may seed provisional; untrusted callers are clamped below.
+      if (requestedTier === 'provisional' && trustedHostAdmission) evidenceTier = 'provisional';
     }
-    evidenceTier = sanitized.evidenceTier.trim() as MemoryEvidenceTier;
-  }
-  if (evidenceTier === 'established') {
-    return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'established evidence tier is written only by the policy engine') };
-  }
-  if (!trustedHostAdmission) evidenceTier = 'candidate';
-  if (!mapping.classified) evidenceTier = 'candidate';
-  let governance: MemoryGovernance = 'active';
-  if (sanitized.governance !== undefined) {
-    if (typeof sanitized.governance !== 'string' || !(MEMORY_GOVERNANCE_STATES as readonly string[]).includes(sanitized.governance.trim())) {
-      return { kind: 'failure', result: failure('MEMORY_INVALID_INPUT', 'governance is not a known state') };
+    if (sanitized.governance !== undefined) {
+      if (typeof sanitized.governance !== 'string' || !(MEMORY_GOVERNANCE_STATES as readonly string[]).includes(sanitized.governance.trim())) {
+        return { kind: 'failure', result: failure('MEMORY_INVALID_INPUT', 'governance is not a known state') };
+      }
+      if (sanitized.governance.trim() !== 'active') {
+        return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'governance transitions are written only by the policy engine') };
+      }
     }
-    governance = sanitized.governance.trim() as MemoryGovernance;
+    if (!trustedHostAdmission) evidenceTier = 'candidate';
+    governance = 'active';
   }
-  if (governance !== 'active') {
-    return { kind: 'failure', result: failure('MEMORY_POLICY_ENGINE_ONLY', 'governance transitions are written only by the policy engine') };
-  }
+  if (!mapping.classified && options.preservePolicyState === undefined) evidenceTier = 'candidate';
   const defaultRetention: MemoryRecordRetentionPolicy = evidenceTier === 'candidate' ? 'candidate-14d' : 'evidence-30d';
   let retentionPolicy: MemoryRecordRetentionPolicy = defaultRetention;
   if (sanitized.retentionPolicy !== undefined) {
@@ -585,7 +595,7 @@ function evaluateAdmission(
   const expiresAt = Number.isFinite(expiresMs) ? new Date(expiresMs).toISOString() : null;
   const sourceEvidenceExpiresAt = sourceExpiryMs === null ? null : new Date(sourceExpiryMs).toISOString();
   const validToMs = applicability.validTo === undefined ? null : Date.parse(applicability.validTo);
-  const validity: MemoryValidity = (validToMs !== null && validToMs <= nowMs) || (expiresMs <= nowMs) ? 'expired' : 'current';
+  const validity: MemoryValidity = options.preservePolicyState?.validity ?? ((validToMs !== null && validToMs <= nowMs) || (expiresMs <= nowMs) ? 'expired' : 'current');
   return {
     kind: 'record',
     fields: {
@@ -807,9 +817,16 @@ export async function reviseMemoryRecord(
   const previousRow = getRecordVersionRow(db, header.latest_version_id);
   if (previousRow === undefined) return failure('MEMORY_NOT_FOUND', 'memory record version not found');
   const previous = recordRowToContextRecord(previousRow, effectiveNow(host));
+  // Explicit revision whitelist: policy-owned / identity / provenance fields can never be injected.
+  const REVISION_FIELDS: ReadonlySet<string> = new Set([
+    'claim', 'memoryType', 'recordKind', 'context', 'applicability', 'evidenceRefs', 'verificationRefs', 'outcomeRefs',
+    'confidenceInterval', 'episodeRef', 'goalSpecRef', 'pinned', 'normativePriority', 'authorityClass', 'epistemicStatus',
+    'sensitivity', 'language', 'retentionPolicy', 'explicitKeep', 'sourceTrust', 'expectedDecisionImpact', 'verifiability',
+    'durabilityThreshold', 'generatorVersion', 'policyVersion',
+  ]);
   const overrides: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input as unknown as Record<string, unknown>)) {
-    if (key === 'logicalId' || key === 'baseVersionId' || key === 'scope' || value === undefined) continue;
+    if (value === undefined || !REVISION_FIELDS.has(key)) continue;
     overrides[key] = value;
   }
   const merged: Record<string, unknown> = { ...recordToAdmissionInput(previous), ...overrides, scope };
@@ -821,13 +838,16 @@ export async function reviseMemoryRecord(
     return failure('MEMORY_POLICY_ENGINE_ONLY', 'evidenceTier, governance and validity transitions are written only by the policy engine');
   }
   const pinnedProvided = Object.prototype.hasOwnProperty.call(input, 'pinned') && input.pinned !== undefined;
+  const trustedCaller = resolvedCaller.isSubagent !== true && typeof resolvedCaller.agentId !== 'string'
+    && resolvedCaller.userId !== 'agent' && resolvedCaller.userId !== 'model';
+  // authorityClass is normative authority: an agent/model revision can never promote itself to host_policy.
+  const changesAuthority = input.authorityClass !== undefined && input.authorityClass !== previous.authorityClass;
+  if (changesAuthority && !trustedCaller) {
+    return failure('MEMORY_PIN_REQUIRES_AUTHORITY', 'only an explicit user or host normative act can change authorityClass');
+  }
   if (previous.pinned) {
-    const trustedCaller = resolvedCaller.isSubagent !== true && typeof resolvedCaller.agentId !== 'string'
-      && resolvedCaller.userId !== 'agent' && resolvedCaller.userId !== 'model';
-    const requestedActor = trustedCaller ? 'host' : 'agent';
     const changesPin = pinnedProvided && input.pinned !== previous.pinned;
-    const changesAuthority = input.authorityClass !== undefined && input.authorityClass !== previous.authorityClass;
-    if ((changesPin || changesAuthority) && !PIN_ACTORS.has(requestedActor)) {
+    if ((changesPin || changesAuthority) && !trustedCaller) {
       return failure('MEMORY_PIN_REQUIRES_AUTHORITY', 'only an explicit user or host normative act can change or clear a pinned record');
     }
   }
@@ -835,13 +855,16 @@ export async function reviseMemoryRecord(
     const evaluation = evaluateAdmission(host, merged, resolvedCaller, scope, {
       inheritedPinned: !pinnedProvided,
       inheritedRedacted: previous.redactionState === 'redacted',
+      preservePolicyState: { evidenceTier: previous.evidenceTier, governance: previous.governance, validity: previous.validity },
     });
-    return finishRecordEvaluation(host, ledger, evaluation, {
+    const revised = finishRecordEvaluation(host, ledger, evaluation, {
       logicalId: header.logical_id,
       existingHeader: header,
       supersedes: [previous.versionId],
       mergedFrom: previous.provenance.mergedFrom,
     });
+    if (revised.ok) { try { syncLegacyRowFromBridge(host, header.logical_id); } catch { /* best-effort dual-write sync */ } }
+    return revised;
   } catch (error) {
     if (error instanceof MemoryError) return failure(error.code, error.message);
     throw error;

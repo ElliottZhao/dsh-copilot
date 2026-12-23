@@ -547,7 +547,11 @@ export function createRecallInjector(deps: RecallInjectorDeps): RecallInjector {
       // disputes and non-current validity windows are review material, never recalled as fact.
       // Task experiences (ticket 12) are a separately labelled historical layer, not commitments.
       const recallLimit = service.config.recallLimit;
-      const cards = result.items.filter((card) => card.actionable && card.status === 'active' && card.recallEligible !== false).slice(0, recallLimit);
+      const cards = result.items.filter((card) => {
+        if (!card.actionable || card.status !== 'active') return false;
+        if (card.logicalId !== undefined && card.logicalId !== card.id) return card.recallEligible === true;
+        return card.recallEligible !== false;
+      }).slice(0, recallLimit);
       const taskExperiences = experiences.items.slice(0, recallLimit);
       // T12 world layers share the same 2400-char card budget: derived state projections and
       // calibration-gated open predictions. Both are optional, fail-open and never active facts.

@@ -43,7 +43,10 @@ test('review #13: admission derives actor from the host caller and rejects self-
     assert.equal(agentAttempt.ok, true, JSON.stringify(agentAttempt));
     assert.equal(agentAttempt.record.evidenceTier, 'candidate', 'an agent caller cannot self-assert provisional');
     assert.equal(agentAttempt.record.provenance.actor, 'agent');
-    const tierAttempt = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'established', claim: 'Agent claims established.' }), caller);
+    const agentProvisional = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'provisional', claim: 'Agent claims provisional.' }), agentCaller);
+    assert.equal(agentProvisional.ok, true);
+    assert.equal(agentProvisional.record.evidenceTier, 'candidate', 'an agent cannot self-assert provisional either');
+    const tierAttempt = await service.admitMemoryRecord(recordInput(ev, { evidenceTier: 'established', claim: 'Owner claims established.' }), caller);
     assert.equal(tierAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');
     const governanceAttempt = await service.admitMemoryRecord(recordInput(ev, { governance: 'disputed', claim: 'Agent claims disputed governance.' }), caller);
     assert.equal(governanceAttempt.code, 'MEMORY_POLICY_ENGINE_ONLY');

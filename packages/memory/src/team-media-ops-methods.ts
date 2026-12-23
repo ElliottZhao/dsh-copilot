@@ -1,4 +1,5 @@
 /** Installs T16 P1 team-sharing, MediaRef and ops public methods without growing the at-cap service facade. */
+import { MemoryError } from './contracts.ts';
 import type { MemoryCaller, MemoryEvidenceRef, MemoryRecordDeletionResult } from './contracts.ts';
 import type { ContextMemoryRecord } from './record-contracts.ts';
 import type { MemoryService } from './service.ts';
@@ -23,6 +24,7 @@ import {
 import { forgetMemoryRecord } from './memory-record-service.ts';
 import { evidenceRef } from './commitment-records.ts';
 import { getLedgerDatabase } from './ledger-database.ts';
+import { ensureLegacyBridgeForRef } from './legacy-record-bridge.ts';
 import { applyMemoryControl as applyMemoryControlImpl, getMemoryControlState as getMemoryControlStateImpl, listMemoryControlAudit as listMemoryControlAuditImpl, getMemoryQualityOpsForOwnerConsole, OWNER_CONSOLE_CALLER } from './memory-control-service.ts';
 import type { MemoryControlAuditEntry, MemoryControlInput, MemoryControlResult, MemoryControlState, MemoryQualityOps } from './views-control-contracts.ts';
 
@@ -63,7 +65,17 @@ declare module './service.ts' {
     applyMemoryControlForPage(input: MemoryControlInput | string): Promise<MemoryControlResult>;
     /** Maps a legacy commitment id to its bridged versioned MemoryRecord logicalId (identity when not bridged). */
     resolveBridgedRecordRef(ref: string): string;
+    /** Host-only: install the verifier that authenticates owner-console Remote invocations. */
+    setOwnerConsoleAuthority(verifier: (() => boolean) | undefined): void;
   }
+}
+
+const ownerConsoleAuthorities = new WeakMap<object, () => boolean>();
+function requireHostOwnerConsole(service: object): void {
+  const verifier = ownerConsoleAuthorities.get(service);
+  let allowed = false;
+  try { allowed = typeof verifier === 'function' && verifier() === true; } catch { allowed = false; }
+  if (!allowed) throw new MemoryError('MEMORY_CONTEXT_UNAVAILABLE', 'owner-console authority requires a host-authenticated owner invocation');
 }
 
 export function installTeamMediaOpsMethods(MemoryServiceClass: { prototype: object }): void {
@@ -116,14 +128,10 @@ export function installTeamMediaOpsMethods(MemoryServiceClass: { prototype: obje
   define('deliverMemoryWebhooks', function (this: MemoryService, options: { readonly limit?: number | undefined } = {}) { return deliverMemoryWebhooks(this, options); });
   define('listMemoryWebhookDeliveries', function (this: MemoryService, filter: MemoryWebhookDeliveryFilter = {}) { return listMemoryWebhookDeliveries(this, filter); });
   define('emitMemoryWebhookEvent', function (this: MemoryService, type: string, data: Readonly<Record<string, unknown>> = {}) { return emitMemoryWebhookEvent(this, type, data); });
-  define('getQualityOpsForPage', function (this: MemoryService) { return getMemoryQualityOpsForOwnerConsole(this); });
-  define('getMemoryControlStateForPage', function (this: MemoryService) { return getMemoryControlStateImpl(this, OWNER_CONSOLE_CALLER); });
-  define('listMemoryControlAuditForPage', function (this: MemoryService, limit?: number) { return listMemoryControlAuditImpl(this, OWNER_CONSOLE_CALLER, typeof limit === 'number' ? { limit } : {}); });
-  define('applyMemoryControlForPage', function (this: MemoryService, input: MemoryControlInput | string) { return applyMemoryControlImpl(this, input, OWNER_CONSOLE_CALLER); });
-  define('resolveBridgedRecordRef', function (this: MemoryService, ref: string) {
-    try {
-      const row = getLedgerDatabase(this.requireLedger()).prepare('SELECT logical_id FROM legacy_record_bridge WHERE commitment_id = ?').get(ref) as { logical_id?: string } | undefined;
-      return typeof row?.logical_id === 'string' ? row.logical_id : ref;
-    } catch { return ref; }
-  });
+  define('setOwnerConsoleAuthority', function (this: MemoryService, verifier: (() => boolean) | undefined) { if (verifier === undefined) ownerConsoleAuthorities.delete(this); else ownerConsoleAuthorities.set(this, verifier); });
+  define('getQualityOpsForPage', function (this: MemoryService) { requireHostOwnerConsole(this); return getMemoryQualityOpsForOwnerConsole(this); });
+  define('getMemoryControlStateForPage', function (this: MemoryService) { requireHostOwnerConsole(this); return getMemoryControlStateImpl(this, OWNER_CONSOLE_CALLER); });
+  define('listMemoryControlAuditForPage', function (this: MemoryService, limit?: number) { requireHostOwnerConsole(this); return listMemoryControlAuditImpl(this, OWNER_CONSOLE_CALLER, typeof limit === 'number' ? { limit } : {}); });
+  define('applyMemoryControlForPage', function (this: MemoryService, input: MemoryControlInput | string) { requireHostOwnerConsole(this); return applyMemoryControlImpl(this, input, OWNER_CONSOLE_CALLER); });
+  define('resolveBridgedRecordRef', function (this: MemoryService, ref: string) { return ensureLegacyBridgeForRef(this, ref); });
 }

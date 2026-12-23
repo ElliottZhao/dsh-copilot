@@ -269,6 +269,15 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     ...(runtimeOptions.clock === undefined ? {} : { clock: runtimeOptions.clock }),
     ...(runtimeOptions.idGenerator === undefined ? {} : { idGenerator: runtimeOptions.idGenerator }),
   });
+  // Host authentication for owner-console Remote methods: owner peers (and trusted in-process host
+  // calls with no Remote invocation) are allowed; every non-owner principal is rejected.
+  service.setOwnerConsoleAuthority(() => {
+    let invocation: { peer?: { principal?: { kind?: string } } } | undefined;
+    try { invocation = (ctx as unknown as { invocation?: { peer?: { principal?: { kind?: string } } } }).invocation; } catch { return true; }
+    if (invocation === undefined) return true;
+    const kind = invocation.peer?.principal?.kind;
+    return kind === undefined || kind === 'owner';
+  });
   if (ledger === undefined) {
     service.addDegraded('ledger-unavailable');
     if (ledgerFailureCode === 'MEMORY_MIGRATION_FAILED') service.addDegraded('ledger-migration-failed');
