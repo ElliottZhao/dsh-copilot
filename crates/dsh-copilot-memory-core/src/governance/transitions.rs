@@ -38,7 +38,7 @@ fn sensitivity_text(value: &str) -> &'static str {
 }
 
 fn success(record: MemoryRecord, rev: u32, audit: Option<Vec<Value>>) -> MemoryGovernResult {
-    MemoryGovernResult { ok: true, record: Some(record), records: None, deleted: None, code: None, reason: None, rev: Some(rev), audit }
+    MemoryGovernResult { ok: true, record: Some(record), records: None, deleted: None, code: None, reason: None, rev: Some(rev), audit, data: None }
 }
 
 fn check_expected_rev(conn: &Connection, id: &str, expected: Option<u32>) -> Result<u32, DomainErrorInfo> {
@@ -101,7 +101,7 @@ fn review(conn: &Connection, scopes: Option<&[ScopeRef]>, statuses: Option<&[Mem
     for row in matched.into_iter().take(limit) {
         records.push(record_with_rev(conn, &row, now_dt)?);
     }
-    Ok(MemoryGovernResult { ok: true, record: None, records: Some(records), deleted: None, code: None, reason: None, rev: None, audit: None })
+    Ok(MemoryGovernResult { ok: true, record: None, records: Some(records), deleted: None, code: None, reason: None, rev: None, audit: None, data: None })
 }
 
 fn get(conn: &Connection, id: &str, ctx: &CallCtx, runtime: &CallRuntime) -> Result<MemoryGovernResult, DomainErrorInfo> {
@@ -601,7 +601,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forget", "counts": counts})]) })
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forget", "counts": counts})]), data: None })
 }
 
 fn forget_envelope(conn: &mut Connection, id: &str, reason: &str, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
@@ -650,7 +650,7 @@ fn forget_envelope(conn: &mut Connection, id: &str, reason: &str, ctx: &CallCtx,
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forgetEnvelope", "counts": counts})]) })
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forgetEnvelope", "counts": counts})]), data: None })
 }
 
 pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
@@ -669,6 +669,9 @@ pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest
             MemoryForgetTarget::Record => Err(error(DomainErrorCode::Unsupported, "memory record forgetting is not available in this slice")),
             MemoryForgetTarget::TaskData => Err(error(DomainErrorCode::Unsupported, "task data forgetting is not available in this slice")),
         },
+        MemoryGovernRequest::RecordTaskExperience { input } => crate::governance::tasks::record_task_experience(conn, &input, ctx, &runtime, control),
+        MemoryGovernRequest::SearchTaskExperiences { query, scope, limit } => crate::governance::tasks::search_task_experiences(conn, &query, scope.as_deref(), limit, ctx, control),
+        MemoryGovernRequest::PromoteTaskExperience { input } => crate::governance::tasks::promote_task_experience(conn, &input, ctx, runtime, control),
     }
 }
 

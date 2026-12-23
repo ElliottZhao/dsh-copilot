@@ -3,6 +3,7 @@
 pub(crate) mod conflicts;
 pub(crate) mod policy;
 pub(crate) mod store;
+pub(crate) mod tasks;
 pub(crate) mod transitions;
 pub(crate) mod write;
 

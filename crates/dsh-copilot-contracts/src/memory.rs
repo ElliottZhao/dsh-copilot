@@ -262,6 +262,9 @@ pub enum MemoryGovernRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_rev: Option<u32>,
     },
+    RecordTaskExperience { input: TaskExperienceInput },
+    SearchTaskExperiences { query: String, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    PromoteTaskExperience { input: TaskExperiencePromotionInput },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -291,6 +294,132 @@ pub struct MemoryGovernResult {
     pub rev: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceLineage {
+    pub task_id: String,
+    pub root_session_id: String,
+    pub root_turn: i64,
+    pub parent_session_id: String,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    pub depth: u32,
+    pub ancestor_run_ids: Vec<String>,
+    pub activation_index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceEvidenceRef {
+    pub session_id: String,
+    pub seq: i64,
+    pub event_type: String,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub excerpt: String,
+    pub time: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceInput {
+    pub lineage: TaskExperienceLineage,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    pub stop_reason: String,
+    pub outcome: String,
+    pub result_summary: String,
+    pub validated_findings: Vec<String>,
+    pub failure_modes: Vec<String>,
+    pub lessons: Vec<String>,
+    pub evidence_refs: Vec<TaskExperienceEvidenceRef>,
+    pub started_at: String,
+    pub ended_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_run_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceRecord {
+    pub id: String,
+    pub record_type: String,
+    pub layer: String,
+    pub label: String,
+    pub status: String,
+    pub outcome: String,
+    pub task_scope: ScopeRef,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub lineage: TaskExperienceLineage,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    pub stop_reason: String,
+    pub result_summary: String,
+    pub validated_findings: Vec<String>,
+    pub failure_modes: Vec<String>,
+    pub lessons: Vec<String>,
+    pub evidence_refs: Vec<TaskExperienceEvidenceRef>,
+    pub candidate: bool,
+    pub historical: bool,
+    pub trusted: bool,
+    pub source_kind: String,
+    pub outcome_class: String,
+    pub verification_run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    pub active: bool,
+    pub recorded_at: String,
+    pub started_at: String,
+    pub ended_at: String,
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_commitment_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion_method: Option<String>,
+    pub promotion: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceRule { pub id: String, pub verified: bool }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperiencePromotionInput {
+    pub id: String,
+    pub kind: MemoryKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_confirmed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<TaskExperienceRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

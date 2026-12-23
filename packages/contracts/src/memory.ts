@@ -160,6 +160,9 @@ export type MemoryGovernRequest =
       readonly target?: 'commitment' | 'record' | 'envelope' | 'task-data';
       readonly expectedRev?: number;
     };
+  | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
+  | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all'; readonly limit?: number }
+  | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput };
 
 export interface MemoryGovernResult {
   readonly ok: boolean;
@@ -170,6 +173,102 @@ export interface MemoryGovernResult {
   readonly reason?: string;
   readonly rev?: number;
   readonly audit?: readonly JsonValue[];
+  readonly data?: JsonValue;
+}
+
+export interface TaskExperienceLineage {
+  readonly taskId: string;
+  readonly rootSessionId: string;
+  readonly rootTurn: number;
+  readonly parentSessionId: string;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly depth: number;
+  readonly ancestorRunIds: readonly string[];
+  readonly activationIndex: number;
+}
+
+export interface TaskExperienceEvidenceRef {
+  readonly sessionId: string;
+  readonly seq: number;
+  readonly eventType: string;
+  readonly sourceKind: string;
+  readonly sourceRef: string;
+  readonly excerpt: string;
+  readonly time: number;
+  readonly messageId?: string;
+}
+
+export interface TaskExperienceInput {
+  readonly lineage: TaskExperienceLineage;
+  readonly taskId: string;
+  readonly projectId?: string;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly stopReason: string;
+  readonly outcome: 'success' | 'negative_candidate';
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly recordedAt?: string;
+  readonly sourceKind?: 'main_agent' | 'local_subagent' | 'external_agent' | 'untrusted';
+  readonly intent?: string;
+  readonly outcomeClass?: 'verified_success' | 'completed_unverified' | 'failed' | 'cancelled' | 'corrected' | 'timeout';
+  readonly verificationRunIds?: readonly string[];
+}
+
+export interface TaskExperienceRecord {
+  readonly id: string;
+  readonly recordType: 'task_experience';
+  readonly layer: 'history_candidate';
+  readonly label: string;
+  readonly status: 'candidate' | 'promoted' | 'rejected';
+  readonly outcome: 'success' | 'negative_candidate';
+  readonly taskScope: ScopeRef;
+  readonly taskId: string;
+  readonly projectId?: string;
+  readonly lineage: TaskExperienceLineage;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly stopReason: string;
+  readonly resultSummary: string;
+  readonly validatedFindings: readonly string[];
+  readonly failureModes: readonly string[];
+  readonly lessons: readonly string[];
+  readonly evidenceRefs: readonly TaskExperienceEvidenceRef[];
+  readonly candidate: boolean;
+  readonly historical: boolean;
+  readonly trusted: boolean;
+  readonly sourceKind: 'main_agent' | 'local_subagent' | 'external_agent' | 'untrusted';
+  readonly outcomeClass: string;
+  readonly verificationRunIds: readonly string[];
+  readonly intent?: string;
+  readonly active: false;
+  readonly recordedAt: string;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly updatedAt: string;
+  readonly promotedCommitmentId?: string;
+  readonly promotedAt?: string;
+  readonly promotionMethod?: string;
+  readonly promotion: { readonly state: 'not_promoted' | 'promoted'; readonly requires: readonly ['rule', 'user_confirmation'] };
+}
+
+export interface TaskExperienceRule { readonly id: string; readonly verified: boolean }
+export interface TaskExperiencePromotionInput {
+  readonly id: string;
+  readonly kind: MemoryKind;
+  readonly content?: string;
+  readonly scope?: 'project' | 'task';
+  readonly userConfirmed?: boolean;
+  readonly rule?: TaskExperienceRule;
 }
 
 export interface MemoryTransferDocument {

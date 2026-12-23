@@ -624,3 +624,36 @@ pub(crate) fn insert_superseding_record(conn: &Connection, input: &NewSupersedin
         details: input.details,
     })
 }
+
+pub(crate) struct PromotedTaskInput<'a> {
+    pub id: &'a str,
+    pub kind: MemoryKind,
+    pub scope: &'a ScopeRef,
+    pub content: &'a str,
+    pub excerpt: &'a str,
+    pub evidence_id: &'a str,
+    pub source_trust: &'a str,
+    pub reason: &'a str,
+    pub now: &'a str,
+    pub user_confirmed: bool,
+    pub task_experience_id: &'a str,
+    pub details: &'a Value,
+}
+
+/// Promoted task experience creates a separate active commitment; the history row itself never activates.
+pub(crate) fn insert_promoted_task_commitment(conn: &Connection, input: &PromotedTaskInput<'_>) -> Result<u32, DomainErrorInfo> {
+    let derivation = json!({
+        "origin": "task_experience", "generatorVersion": GENERATOR_VERSION,
+        "premiseIds": [input.task_experience_id], "inference": false,
+    }).to_string();
+    insert_commitment(conn, &NewCommitment {
+        id: input.id, kind: input.kind, scope: input.scope, content: input.content, excerpt: input.excerpt,
+        evidence_id: input.evidence_id, source_trust: input.source_trust, status: "active", reason: input.reason,
+        now: input.now, asserted_at: input.now, user_confirmed: input.user_confirmed, predicate: None,
+        policy_id: GOVERNANCE_POLICY_ID, policy_version: POLICY_VERSION, sensitivity: MemorySensitivity::Normal,
+        retention_policy: Some("indefinite"), derivation_json: &derivation, confidence: None, entrenchment: None,
+        salience: None, valid_from: Some(input.now), valid_to: None, supersedes_id: None, extra_evidence: &[],
+        actor: if input.user_confirmed { "user" } else { "rule" }, decision_code: Some("task_experience_promoted"),
+        details: input.details,
+    })
+}

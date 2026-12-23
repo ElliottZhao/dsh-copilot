@@ -209,7 +209,8 @@
       "code": "MEMORY_NOT_FOUND",
       "reason": "confirmed",
       "rev": 2,
-      "audit": []
+      "audit": [],
+      "data": {}
     },
     "MemoryTransferDocument": {
       "format": "dsh-copilot-memory-transfer",
