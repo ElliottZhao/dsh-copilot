@@ -1,5 +1,7 @@
 # 工单 #19 实现说明：dsh-copilot-media 宿主接入 tracer bullet
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现并通过干净 DSH profile 真实 Host 验收（2026-12-22，DSH 0.3.0-rc.4 / Electron 44 / Node 24.22.3；shell Node 26.14.0）
 - 对应：GitHub #19；父规格 #16（dsh-copilot-media v1）
 - 工作分支：`ticket-19-host-tracer`（worktree：`.agents/worktrees/media-integration-v1/.agents/worktrees/ticket-19-host-tracer`）

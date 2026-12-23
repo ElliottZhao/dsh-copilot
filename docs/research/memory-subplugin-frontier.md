@@ -1,5 +1,7 @@
 # 记忆子插件前沿研究：本体论、AGM、世界模型与价值模型
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 > 面向 `dsh-copilot` 插件包的记忆子插件设计 ｜ 调研日期：2026-12-22 ｜ 目标运行时：DeepSeek Harness 0.3.0-rc.4（本机 desktop profile）
 
 ## 0. 执行摘要

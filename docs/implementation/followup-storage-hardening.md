@@ -1,5 +1,7 @@
 # Follow-up：存储、WAL、物理删除、规模压力与 SQLite 运行时加固
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 分支/工作树：`followup-storage-hardening` / `.agents/worktrees/followup-storage-hardening`。
 - 起点：`feat/dsh-copilot-memory-v1` @ `04af78b`；实现提交 `6b80404`、文档提交 `e07694b`；收尾先合并 `ce3bf3a`（merge `c0b456b`），随后再次合并已推进的最新 tip `aa6f1fb`（merge `529777e`）。
 - 范围：工单 #15 §7 第 3–6 项（规模、并发、WAL/物理擦除、Windows `sqlite-vec` DLL 锁、`better-sqlite3` 后备再评估）。不改 schema（仍为 v8），不改默认 `recallBudgetMs`/`deepSearchBudgetMs`，不推送、不合并集成分支、不关闭 issue。

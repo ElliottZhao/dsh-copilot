@@ -1,5 +1,7 @@
 # Code review v1 — review-fix record
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 Review inputs (outside the repo): C:\Users\ellio\.dsh\media-spec-review\review-standards.md (Standards axis: 4 hard, 10 judgement calls) and review-spec.md (Spec axis: 1 blocking, 5 major, 1 minor).
 
 ## Fixed in this pass

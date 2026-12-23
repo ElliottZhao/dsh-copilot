@@ -1,5 +1,7 @@
 # 工单 #6 实现说明：捕获生命周期
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现（2026-12-22）；基于集成分支 `feat/dsh-copilot-memory-v1` 的 #2/#3 代码。
 - 对应工单：GitHub #6；规格 #1。
 - 分支：`ticket/6-capture-lifecycle`；工作树：`dsh-copilot-worktrees/ticket-6`。

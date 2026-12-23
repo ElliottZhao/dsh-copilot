@@ -1,5 +1,7 @@
 # 媒体领域核心迁入 Rust worker（Issue #75，已由 #78 切换）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：已切换。旧 TypeScript 领域实现与旧测试已删除；五工具、生命周期、设置远程方法、来源授权与图像/附件端口全部经 `RustMediaModule`/`RustMediaAdministration` 和 worker RPC。没有双实现、双写或生产回退开关。
 - 位置：`crates/dsh-copilot-media-worker/src/media/`、`packages/media/src/adapters/rust-media-module.ts`、`packages/media/src/tools.ts`、`packages/media/src/index.ts`。
 - 依据：ADR-0015、Issue #75、#78、`docs/architecture/media-worker-protocol.md`。

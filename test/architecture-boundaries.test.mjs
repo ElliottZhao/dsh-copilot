@@ -224,3 +224,49 @@ test('media worker Rust binary is a local stdio child: pinned-download HTTPS cli
   assert.doesNotMatch(stripComments(read('crates/dsh-copilot-media-worker/src/server.rs')), /\{:\?\}|\{error\}|\{err\}/, 'worker logs must stay static/sanitized');
   assert.ok(exists('crates/dsh-copilot-media-worker/tests/golden-v1.json'), 'shared golden wire frames are required');
 });
+
+test('packaging keeps the napi addon, pinned sqlite-vec and Rust worker publishable', () => {
+  const memory = JSON.parse(read('packages/memory/package.json'));
+  assert.ok(memory.files.includes('native/*.node'), 'native addon must be in package files');
+  assert.ok(memory.files.includes('native/sqlite-vec/*'), 'pinned sqlite-vec extension must be in package files');
+  assert.equal(exists('packages/memory/native/.gitignore'), false, 'a nested native/.gitignore makes npm/pnpm packlist drop explicitly listed native files');
+  const rootIgnore = read('.gitignore');
+  assert.match(rootIgnore, /^\/packages\/memory\/native\/\*\.node$/mu, 'built addon must be ignored at repo level only');
+  assert.match(rootIgnore, /^\/packages\/memory\/native\/sqlite-vec\/$/mu, 'staged sqlite-vec must be ignored at repo level only');
+  assert.match(rootIgnore, /^\/packages\/media\/bin\/$/mu, 'staged worker must stay ignored by git but listed in the media package');
+  const media = JSON.parse(read('packages/media/package.json'));
+  assert.ok(media.files.includes('bin'), 'worker binary directory must be in package files');
+  const root = JSON.parse(read('package.json'));
+  assert.match(root.scripts['verify:package'] ?? '', /verify-package-contents\.mjs$/, 'root exposes a real tarball content check');
+});
+
+test('final legacy audit: no deleted TS domain, SQLite runtime driver, throwaway prototype or production fallback switch remains', () => {
+  const removedMedia = ['store.ts', 'sqlite.ts', 'search.ts', 'speakers.ts', 'speech.ts', 'tags.ts', 'embedding.ts', 'analyzers.ts', 'probe.ts', 'inspect.ts', 'models.ts', 'runtime.ts', 'manifest.ts', 'hardware.ts', 'downloader.ts'];
+  for (const removed of removedMedia) assert.equal(exists('packages/media/src/' + removed), false, 'legacy media domain source must stay deleted: ' + removed);
+  assert.equal(exists('packages/memory/prototype'), false, 'the throwaway node:sqlite prototype must be removed with the final storage cutover');
+  const driverImport = /(?:from\s+|require\(\s*|import\(\s*)['"](?:node:sqlite|better-sqlite3|sqlite3|node-sqlite3-wasm)['"]/;
+  const runtimeDirs = ['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src', 'packages/memory/scripts', 'packages/media/scripts'];
+  for (const dir of runtimeDirs) {
+    for (const file of walk(dir).filter((name) => /\.(?:ts|mjs|js|cjs)$/.test(name))) {
+      const clean = stripComments(read(file));
+      assert.doesNotMatch(clean, driverImport, file + ' must not import a JavaScript SQLite driver; only Rust opens SQLite');
+    }
+  }
+  const manifests = ['package.json', 'packages/contracts/package.json', 'packages/memory/package.json', 'packages/media/package.json'];
+  for (const file of manifests) {
+    const manifest = JSON.parse(read(file));
+    for (const group of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+      for (const name of ['better-sqlite3', 'sqlite3', 'node-sqlite3-wasm', 'node:sqlite']) {
+        assert.equal(manifest[group]?.[name], undefined, file + ' must not declare JavaScript SQLite driver ' + name);
+      }
+    }
+  }
+  const lock = read('pnpm-lock.yaml');
+  for (const banned of ['better-sqlite3', 'node-sqlite3-wasm']) assert.equal(lock.includes(banned), false, 'lockfile must not contain removed SQLite runtime driver ' + banned);
+  const fallbackEnv = /process\.env\.[A-Z0-9_]*(?:LEGACY|FALLBACK|ROLLBACK|USE_TS|OLD_IMPL)[A-Z0-9_]*/;
+  for (const dir of ['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src']) {
+    for (const file of walk(dir).filter((name) => name.endsWith('.ts'))) {
+      assert.doesNotMatch(stripComments(read(file)), fallbackEnv, file + ' must not contain a production legacy/fallback switch');
+    }
+  }
+});

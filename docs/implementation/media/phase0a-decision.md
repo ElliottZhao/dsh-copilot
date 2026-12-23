@@ -1,5 +1,7 @@
 # 阶段 0A 决策记录：语音与说话人本地运行时真机验证
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 关联：GitHub issue #17、spec #16
 - 日期：2026-12-22（Asia/Shanghai）
 - 状态：spike 完成；仅记录实测与决策，不交付产品 UI、不修改用户全局设置、不安装 Python/conda

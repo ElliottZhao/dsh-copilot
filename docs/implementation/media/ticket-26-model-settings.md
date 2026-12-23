@@ -1,5 +1,7 @@
 # 工单 #26：模型配置页与硬件自适应模型管理
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现；离线契约/宿主/客户端测试通过；干净 DSH profile 真实下载/取消/清理验收 17/17 通过。
 - 对应：GitHub #26（父规格 #16 dsh-copilot-media）
 - 分支：`ticket-26-model-settings`；工作树：`.agents/worktrees/media-integration-v1/.agents/worktrees/ticket-26-model-settings`。

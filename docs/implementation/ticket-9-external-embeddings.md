@@ -1,5 +1,7 @@
 # 工单 #9 实现说明：外部向量与凭据（SiliconFlow embedding、凭据设置与本地回退）
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现；离线契约/集成测试、类型检查与构建通过（2026-12-22）。
 - 对应工单：GitHub #9；规格 #1。
 - 分支/工作树：`ticket/9-external-embeddings` / `dsh-copilot-worktrees/ticket-9`。实现期间合并集成分支 tip `47c5a39`（#12）、`ccdcdd5`（#5/#12）、`b4b2bae`（#12 竞态修复）；合并无冲突。

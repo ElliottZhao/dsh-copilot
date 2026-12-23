@@ -1,5 +1,7 @@
 # Spec 保真性审查：`.spec-current.md` 对设计规范
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22
 - 审查对象：`.spec-current.md`（忽略末尾 145–146 行 shell prompt；仍保留正文 106 行 `NaN`）。
 - 规范优先级按 ADR-0013 L15：ADR-0013 → 规范基线 → 评价设计（修订版）→ 完整能力设计（修订版）→ ADR-0012/V2 未冲突部分 → ADR-0011/目标设计未冲突部分；`GLOSSARY.md` 作术语校验。

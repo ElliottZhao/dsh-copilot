@@ -1,5 +1,7 @@
 # 工单 #11 实现说明：保留、删除与导出（遗忘可信，证据有期）
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现；单测/类型检查/构建与真实 DSH 页面实测通过（2026-12-22）。
 - 对应工单：GitHub #11；规格 #1。
 - 分支/工作树：`ticket/11-retention-deletion-export` / `dsh-copilot-worktrees/ticket-11`（基线 `ccdcdd5`；收尾合并集成分支 tip `b4b2bae`（#12 竞态修复）后又合并 `c8a24cf`（#9 外部向量与凭据），冲突已解决并回归；未改动集成分支）。

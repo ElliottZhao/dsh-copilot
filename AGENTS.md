@@ -11,3 +11,7 @@ Canonical roles map to same-named labels: `needs-triage`, `needs-info`, `ready-f
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Architecture after Spec #67
+
+Domain logic lives only in Rust: memory is the in-process napi-rs crate `crates/dsh-copilot-memory-core`, media is the plugin-owned stdio worker `crates/dsh-copilot-media-worker`. TypeScript under `packages/*/src` and `src/` is the thin host adapter; never add business SQL, domain spawns, network fetches or a production legacy/fallback switch there. ADR-0015 is the architecture baseline; `docs/architecture/*.md` describes the current seams; `docs/implementation/`, `docs/design/` and `docs/research/` are **historical pre-migration material** unless a file says otherwise. Current acceptance evidence is in `docs/acceptance/`.

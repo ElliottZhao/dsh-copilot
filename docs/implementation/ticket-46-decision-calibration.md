@@ -1,5 +1,7 @@
 # T09 / ticket #46 — 可插拔 Decision Model 适配器、DecisionRun 与校准
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 父 spec：#37（自递归记忆改进）；能力合同：CAP-11（Decision model 层）
 - 实现分支：`t37-t09-decision-calibration`
 - schema：保持单一 v9→v10 迁移（`CURRENT_SCHEMA_VERSION = 10`）。`decision_runs`、`calibration_state` 的 DDL 位于 `src/decision-schema.ts` 并追加到 `ledger.ts` 的既有 version 10 SQL；未新增 v11，也未改动 T02/T03 的表与公共记录类型。

@@ -1,5 +1,7 @@
 # 工单 #36：Memory Envelope 端到端验收与文档收尾
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22
 - 仓库分支：`ticket-36-acceptance-closeout`（基于 `spec-30-memory-envelope` 的 `bac191b`，包含 #31–#35；提交前已合入 integration 最新 tip `8ba3702`，其仅新增后续 ADR/设计/研究文档）
 - 范围：Spec #30 / ADR-0010 第一落地范围的验收、文档收尾；不新增模型工具、UI、Config 字段或外部推理/网络调用。

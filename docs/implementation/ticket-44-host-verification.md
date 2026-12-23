@@ -1,5 +1,7 @@
 # 工单 #44（T07）— HostVerificationService 与逐规则验证生命周期
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 父 spec：#37《dsh-copilot-memory — 自递归记忆改进：过程评价、召回归因与零审批晋升》
 - 分支：`t37-t07-host-verification`（基于集成分支 `spec-37-self-recursive-memory`，base 757136f）
 - 日期：2026-12-23

@@ -10,7 +10,7 @@
 
 记忆需要同时保存证据/承诺/修订、全文、向量和图关系；宿主的 `storageDomain` 只有 JSON 后端，没有多记录事务、二级索引或跨进程锁。单独的图数据库或向量库会增加安装体积、原生依赖、事务/删除不一致与部署复杂度。
 
-已核实：DSH 0.3.0-rc.4 的本机 Electron 运行时为 Node 24.22.3，`node:sqlite` 可导入，FTS5 与递归 CTE 实测可用，`allowExtension` 入口存在；`sqlite-vec@0.1.9` 的 Windows 平台包仅约 0.29 MB（pre-v1）。候选对比表明目前没有已验证的成熟单库能同时覆盖原生图/Cypher、向量、全文、Windows 与离线；SQLite 单文件是当前最小风险、最贴近“减少分发部署复杂度”的方案。**Q33 原型已实际加载 `vec0.dll` 并通过同库多模验证，详见下文“原型验证结果”与 `packages/memory/prototype/sqlite-multimodal/`。**
+已核实：DSH 0.3.0-rc.4 的本机 Electron 运行时为 Node 24.22.3，`node:sqlite` 可导入，FTS5 与递归 CTE 实测可用，`allowExtension` 入口存在；`sqlite-vec@0.1.9` 的 Windows 平台包仅约 0.29 MB（pre-v1）。候选对比表明目前没有已验证的成熟单库能同时覆盖原生图/Cypher、向量、全文、Windows 与离线；SQLite 单文件是当前最小风险、最贴近“减少分发部署复杂度”的方案。**Q33 原型已实际加载 `vec0.dll` 并通过同库多模验证，详见下文“原型验证结果”；该一次性原型脚本已在 #79 最终清理时删除，不再保留在仓库（不是生产代码）。**
 
 ## 决定
 
@@ -29,7 +29,7 @@
 
 ## 原型验证结果（2026-12-22，Q33 门槛通过）
 
-一次性原型：`packages/memory/prototype/sqlite-multimodal/PROTOTYPE-sqlite-multimodal.mjs`（完整说明与运行方式见同目录 `PROTOTYPE-README.md`；明确不是生产代码）。实际运行 7 项检查全部通过：
+一次性原型（`packages/memory/prototype/sqlite-multimodal/`，明确不是生产代码；已于 #79 最终清理时连同其 node:sqlite 脚本一起删除，以下为当时的验证记录）。实际运行 7 项检查全部通过：
 
 - **DSH Electron 44.11.5 / Node 24.22.3，SQLite 3.54.1，sqlite-vec 0.1.9**：通过；Windows x64 `vec0.dll`（289,280 B）实际加载成功。
 - **官方 Node 22.18.0，SQLite 3.50.2，sqlite-vec 0.1.9**：通过（`node:sqlite` 提示 ExperimentalWarning，不影响本次验证）。
