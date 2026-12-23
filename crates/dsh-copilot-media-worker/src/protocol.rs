@@ -32,6 +32,8 @@ pub const SUPPORTED_CAPABILITIES: [&str; 7] =
 pub const REQUIRED_CAPABILITIES: [&str; 2] = ["status", "ping"];
 /// Method names defined by the versioned media worker method manifest (#75 slice).
 pub const MEDIA_METHODS: [&str; 4] = ["media.open", "media.overview", "media.read", "media.inspect"];
+/// Administration methods (settings/model management) defined by the #77 slice.
+pub const MEDIA_ADMIN_METHODS: [&str; 2] = ["media.admin.runtime", "media.admin.maintain"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

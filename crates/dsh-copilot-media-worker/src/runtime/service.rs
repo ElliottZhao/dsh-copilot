@@ -15,8 +15,8 @@ use dsh_copilot_contracts::media::{
 use serde::{Deserialize, Serialize};
 
 use crate::media::MediaError;
-use super::download::{find_verified_entry, remove_owned_path, safe_extract_zip, sha256_file, Fetcher};
-use super::hardware::{max_free_vram, HardwareProbe, HardwareSnapshot};
+use super::download::{find_verified_entry, remove_owned_path, safe_extract_zip, sha256_file, Fetcher, HttpFetcher};
+use super::hardware::{max_free_vram, HardwareProbe, HardwareSnapshot, SystemHardwareProbe};
 use super::manifest::{ArtifactKind, ArtifactSpec, ModelManifest, TierSpec};
 use super::supervisor::{RuntimeLaunchSpec, RuntimeSupervisor};
 
@@ -150,6 +150,19 @@ impl RuntimeService {
             in_flight: Mutex::new(None),
             disposed: AtomicBool::new(false),
         })
+    }
+
+    /// Build the worker runtime service from the worker environment (no path or manifest is accepted from a client).
+    pub fn from_env(media_db: Option<&Path>) -> Arc<Self> {
+        let data_dir = media_db.and_then(|path| path.parent()).map(|path| path.to_path_buf()).unwrap_or_else(std::env::temp_dir);
+        let options = RuntimeServiceOptions { tuning: RuntimeTuning::default(), fetcher: Arc::new(HttpFetcher), probe: Arc::new(SystemHardwareProbe::default()) };
+        match std::env::var_os("DSH_MEDIA_MODEL_MANIFEST") {
+            Some(path) if !path.is_empty() => match ModelManifest::parse_file(Path::new(&path)) {
+                Ok(manifest) => Self::new(&data_dir, Some(manifest), options),
+                Err(_) => Self::with_manifest_problem(&data_dir, "model-manifest-invalid", options),
+            },
+            _ => Self::with_manifest_problem(&data_dir, "model-manifest-unavailable", options),
+        }
     }
 
     pub fn with_manifest_problem(data_dir: &Path, problem: &str, options: RuntimeServiceOptions) -> Arc<Self> {
@@ -497,6 +510,9 @@ impl RuntimeService {
             Ok(())
         }
     }
+
+    /// Reclaim any idle runtime child whose TTL expired (called by the worker request loop).
+    pub fn tick_idle(&self) -> bool { self.supervisor.tick_idle() }
 
     pub fn dispose(&self) {
         self.disposed.store(true, Ordering::Release);
