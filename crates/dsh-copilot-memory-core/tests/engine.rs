@@ -273,3 +273,110 @@ async fn corrupt_newer_or_incomplete_ledgers_fail_closed_without_leaking_paths()
     assert_eq!(incomplete.code, DomainErrorCode::MemoryMigrationFailed);
     std::fs::remove_dir_all(&dir).ok();
 }
+fn fixtures_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packages").join("memory").join("test-support").join("fixtures")
+}
+
+fn copy_fixture(dir: &PathBuf, name: &str) -> PathBuf {
+    let target = dir.join("memory.sqlite");
+    std::fs::copy(fixtures_dir().join(name), &target).unwrap();
+    target
+}
+
+async fn assert_golden_cases(engine: &MemoryEngine, golden: &serde_json::Value) {
+    let actor: Actor = serde_json::from_value(golden["actor"].clone()).unwrap();
+    let clock = golden["clock"].as_str().unwrap();
+    for case in golden["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let request: MemoryRecallRequest = serde_json::from_value(case["request"].clone()).unwrap();
+        let expected: dsh_copilot_contracts::memory::MemoryRecallResult = serde_json::from_value(case["expected"].clone()).unwrap();
+        let actual = engine.recall(
+            request,
+            CallCtx { actor: actor.clone(), purpose: CallPurpose::Tool, request_id: format!("golden-{name}"), deadline: None, signal: None },
+            CallRuntime { now: Some(clock.to_string()), ids: None },
+        ).await.unwrap_or_else(|error| panic!("golden case {name} failed: {error:?}"));
+        assert_eq!(actual, expected, "legacy TS parity failed for {name}");
+    }
+}
+
+fn legacy_envelope_request(golden: &serde_json::Value) -> MemoryIngestRequest {
+    let legacy = &golden["legacyEnvelope"];
+    MemoryIngestRequest::Envelope { envelope: MemoryEnvelopeInput {
+        source_kind: legacy["sourceKind"].as_str().unwrap().to_string(),
+        source_id: legacy["sourceId"].as_str().unwrap().to_string(),
+        source_locator: legacy["sourceLocator"].as_str().unwrap().to_string(),
+        source_hash: None,
+        recorded_at: legacy["recordedAt"].as_str().map(str::to_string),
+        occurred_at: legacy["occurredAt"].as_str().map(str::to_string),
+        sensitivity: None,
+        scope: Some(serde_json::from_value(legacy["scope"].clone()).unwrap()),
+        blocks: vec![serde_json::from_value(legacy["block"].clone()).unwrap()],
+    } }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_v10_ledger_recall_matches_frozen_old_ts_results() {
+    let dir = temp_dir("golden-v10");
+    let path = copy_fixture(&dir, "legacy-v10.sqlite");
+    let golden: serde_json::Value = serde_json::from_str(include_str!("../../../packages/memory/test-support/fixtures/legacy-recall.expected.json")).unwrap();
+    let engine = MemoryEngine::open(&path, OpenOptions { busy_timeout_ms: Some(500), readers: Some(2) }).await.expect("legacy v10 ledger opens without re-migration");
+    assert_eq!(engine.schema_version(), 10);
+    assert_golden_cases(&engine, &golden).await;
+
+    // The frozen legacy session_log envelope must be reused by canonical source hash, not duplicated.
+    let reused = engine.ingest(
+        legacy_envelope_request(&golden),
+        ctx("replay-legacy-envelope"),
+        CallRuntime { now: Some("2026-12-23T11:00:00.000Z".to_string()), ids: None },
+    ).await.expect("legacy envelope replay");
+    assert!(reused.reused);
+    assert_eq!(reused.envelope_id.as_deref(), Some("env_fixture_old"));
+    assert_eq!(reused.evidence_ids, vec!["ev_fixture_env".to_string()]);
+    assert_eq!(reused.accepted_blocks, 1);
+    engine.close().await.unwrap();
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let envelopes: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes WHERE id = 'env_fixture_old'", [], |row| row.get(0)).unwrap();
+    assert_eq!(envelopes, 1);
+    let evidence: i64 = conn.query_row("SELECT COUNT(*) FROM evidence WHERE id = 'ev_fixture_env'", [], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 1);
+    drop(conn);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_v9_ledger_migrates_in_place_and_keeps_golden_results() {
+    let dir = temp_dir("golden-v9");
+    let path = copy_fixture(&dir, "legacy-v9.sqlite");
+    let golden: serde_json::Value = serde_json::from_str(include_str!("../../../packages/memory/test-support/fixtures/legacy-recall.expected.json")).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 9, "fixture starts at legacy schema version 9");
+    }
+    let engine = MemoryEngine::open(&path, OpenOptions { busy_timeout_ms: Some(500), readers: Some(2) }).await.expect("v9 ledger migrates in place");
+    assert_eq!(engine.schema_version(), 10);
+    assert_golden_cases(&engine, &golden).await;
+    let reused = engine.ingest(
+        legacy_envelope_request(&golden),
+        ctx("replay-legacy-envelope"),
+        CallRuntime { now: Some("2026-12-23T11:00:00.000Z".to_string()), ids: None },
+    ).await.unwrap();
+    assert!(reused.reused);
+    assert_eq!(reused.envelope_id.as_deref(), Some("env_fixture_old"));
+    engine.close().await.unwrap();
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, 10);
+    let meta: String = conn.query_row("SELECT value FROM schema_meta WHERE key = 'schema_version'", [], |row| row.get(0)).unwrap();
+    assert_eq!(meta, "10");
+    let tables: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'", [], |row| row.get(0)).unwrap();
+    assert!(tables >= 84, "all legacy and v10 tables exist after migration (found {tables})");
+    let missing_columns: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('memory_record_versions') WHERE name IN ('space_id', 'origin_ref')", [], |row| row.get(0)).unwrap();
+    assert_eq!(missing_columns, 2);
+    let memory: i64 = conn.query_row("SELECT COUNT(*) FROM commitments", [], |row| row.get(0)).unwrap();
+    assert_eq!(memory, 5, "legacy commitments survive migration");
+    drop(conn);
+    std::fs::remove_dir_all(&dir).ok();
+}
