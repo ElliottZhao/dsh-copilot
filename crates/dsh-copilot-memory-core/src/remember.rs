@@ -143,6 +143,11 @@ fn remember_candidate(conn: &mut Connection, input: &RememberInput, ctx: &CallCt
         params![record_id, POLICY_VERSION, GENERATOR_VERSION, now, snapshot_json, POLICY_ID],
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    // Keep derived indexes in the same transaction as the authoritative commitment write.
+    crate::retrieval::fts::index_commitment(&tx, &record_id, &stored, &excerpt)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory retrieval index write failed"))?;
+    crate::retrieval::graph::sync_graph_if_needed(&tx)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory retrieval index write failed"))?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
 

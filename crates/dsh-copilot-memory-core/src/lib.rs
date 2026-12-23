@@ -6,6 +6,7 @@ pub mod migrations;
 mod napi_bridge;
 mod recall;
 mod remember;
+pub mod retrieval;
 pub mod runtime;
 pub mod safety;
 pub mod scopes;
