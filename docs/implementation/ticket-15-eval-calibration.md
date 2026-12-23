@@ -1,5 +1,7 @@
 # 工单 #15 实现说明：评测与预算标定（证明真实任务净收益）
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：离线评测/基准、真实 DSH 两臂任务评测与真实 SiliconFlow 多轮合成探针均已完成（2026-12-22 复核）；真实任务样本的净收益结论与预算保留决定见 §5.3/§4.4，限制见 §7。**2026-12-22 follow-up（`followup-eval-expansion`，工作树 `.agents/worktrees/followup-eval-expansion`）把真实 DSH 证据扩展为 4 个任务 × 3 trial × 2 臂，加入内容无关的 recall 注入观测、两个带资源约束的新任务与参考解自校验，并扩大真实 SiliconFlow 样本；§10 是最新口径与诚实限制。§5.3/§4.4 的早期单次/9 样本结论仅作历史记录，不再作为通用净收益表述依据。** **随后集成 tip `fe3c324` 合入 recall/get 修复并完成 post-fix 重跑（24-run 真实 DSH、120 样本/操作真实网络基准），再依次合并 `04af78b`（consolidation hardening）、`ce3bf3a`（host hardening）、`aa6f1fb`（宿主补遗：`83aef2a fix(memory): reject sparse import arrays and verify package-copy identity`）与 `b94bdb9`（storage hardening：`6b80404 fix(memory): harden storage erasure and SQLite lifecycle` 及后续证据文档）；再之后最终集成 tip `1bb0435`（`followup-final-fixes`：`58aa4a0 fix(memory): fence hard deletes against in-flight derivations`）上已重跑完整 24-run 真实 DSH 与 120 样本/操作真实网络基准，并完成最终构建 typecheck/build/test（176/176）、fixture 校验、offline eval、真实 smoke 与真实宿主 memory_get probe（§11.11）；canonical reports/build-map 全部映射到 `1bb0435`。§11 是最终口径，§10/§11.2–§11.10 及更早数字保留为对应构建的历史证据。**
 - 对应工单：GitHub #15；父规格 #1；依赖 #14（已合并 `8c8f56c`）。
 - 分支/工作树：`ticket/15-eval-calibration` / `D:/workspace/项目/dsh-copilot-worktrees/ticket-15`。开始前确认工作树 HEAD = 集成分支 tip `8c8f56c`（是 ticket 分支祖先）。

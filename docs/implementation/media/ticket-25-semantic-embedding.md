@@ -1,5 +1,7 @@
 # 工单 #25 实现说明：本地语义检索（embedding 索引、重建与模型切换）
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现；合并当前集成 tip（含 #22 `media_inspect`、#23 匿名说话人/对齐）后离线契约/宿主测试 87/87 通过；真实本地 CLAP q8 适配器固定样本验收 20/20 检查通过（只做真实适配器/单样本验收，不是质量基准）。
 - 对应：GitHub #25；父规格 #16（dsh-copilot-media v1）
 - 分支：`ticket-25-semantic-embedding`

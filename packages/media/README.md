@@ -2,6 +2,8 @@
 
 DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-copilot-media`）。Issue #78 后，全部媒体领域规则、SQLite schema/迁移、检索索引、ffprobe/ffmpeg sidecar 调用、模型/运行时状态都在插件拥有的 **Rust worker 子进程**（`crates/dsh-copilot-media-worker`）中；这里只保留薄 TypeScript 宿主适配器。
 
+> **#79 最终验收（2026-12-24）**：win32-x64 release worker 在 Node 26.14.0 与 DSH Electron 44.11.5 / Node 24.22.3 下真实握手并完成 status/ping；真实 DSH 0.3.0-rc.5 clean profile 中模型依次调用了 `media_open/overview/search/read/inspect`（均 ok；search 无命中并诚实降级 `embedding_not_configured`；inspect 交付帧并回写宿主附件），`ctx.copilotMedia.status()` 返回 `degraded: []`。完整证据、逐条达成/未达成与性能基线见 [Spec #67 最终验收报告](../../docs/acceptance/spec-67-final-acceptance.md)。
+
 ## 当前结构
 
 | 路径 | 作用 |
@@ -38,9 +40,11 @@ pnpm typecheck
 pnpm test
 pnpm test:cargo
 node --test test/architecture-boundaries.test.mjs
+pnpm verify:package          # 实际打包并断言 bin/<platform>-<arch>/dsh-copilot-media-worker[.exe] 在 tarball 内
+pnpm bench:acceptance        # 真实 worker 的 open/overview/read/search/inspect 耗时基线
 ```
 
-本次只报告实际运行结果；没有声称真实 DSH clean profile 验收已执行。
+本节命令在本机 win32-x64 已实际运行；跨平台、代码签名与真实 DSH 设置页 UI 尚未验证（见验收报告）。
 
 ## 已知能力缺口（诚实边界）
 
@@ -48,4 +52,4 @@ node --test test/architecture-boundaries.test.mjs
 - **管理角色子集**：`MediaAdministration.index/analyze/music/inspectDelivery` 仍是明确的 `MEDIA_NOT_IMPLEMENTED`。maintenance 支持 run-maintenance/status/delete/purge/source refresh/quick consistency/migration-status/list-tasks/cleanup-audit，但尚未迁入旧 TS 的完整 consistency 修复、framecache 回收与全部 retention 细节；运行时下载为同步 RPC、无进度事件。
 - **工具输出兼容性**：工具仍返回固定信封（`contractVersion/ok/tool/status/error/notice/coverageUnknown`）和领域 DTO 数据，但旧 TS 的若干富展示字段尚未在 Rust 投影中恢复：`media_open` 的 streams/container/probe/analysis 目录、`media_overview` 的 structural items/streams/semantic 列表、`media_read` 的完整 provenance/speaker annotation 字段、`media_inspect` 的 requested/delivered/planIds/audio 详情。当前 evidence id/时间/覆盖 unknown 可从 `media_read` 与 inspect artifact 元数据获得。这是相对旧工具富输出的契约缺口，未用假数据填充。
 - **Settings 状态投影**：worker 为既有原生页面提供 pinned manifest/硬件/档位/运行时/下载的派生展示 `detail`；该投影只读、无路径/凭据。下载进度、失败重试状态机等完整旧 UI 行为未全部等价迁移。
-- **未做真实 DSH clean-profile 验收**；旧的 TS 黄金对照与手动 eval 脚本依赖已删除的实现，一并移除。
+- **真实 DSH clean-profile**：最小全链路已由 #79 实测（见上方与报告）；真实设置页 UI、真实模型下载网络 E2E、跨平台与代码签名仍未验证。旧的 TS 黄金对照与手动 eval 脚本依赖已删除的实现，一并移除。

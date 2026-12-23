@@ -1,5 +1,7 @@
 # 自我递归记忆目标设计审计
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22
 - 类型：fresh-context、对抗性、只针对目标设计的架构审计；只新增本文件，不改代码、ADR 或其他设计文档。
 - 审计对象：[目标设计](../design/memory-world-value-model-target.md)、[ADR-0011](../adr/0011-explicit-world-and-value-models.md)、[设计共识](../design/memory-subplugin-consensus.md)、[memory README](../../packages/memory/README.md)，以及任务指定的现状源码。

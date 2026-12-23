@@ -1,5 +1,7 @@
 # 媒体宿主适配器切换（Issue #78）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：已切换并删除旧 TS 媒体领域实现与旧测试。没有双写、没有生产回退开关、没有第六个工具。
 - 生产路径：`apply(ctx, config, runtimeOptions)` → 每个插件实例一个 `MediaWorkerSupervisor` → `RustMediaModule`（五用例 + artifact pull）/`RustMediaAdministration`（Settings runtime/maintain）→ 插件拥有的 Rust worker 子进程 → 独占 `media.sqlite` 与 sidecar。
 

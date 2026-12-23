@@ -1,5 +1,7 @@
 # 媒体 worker 协议与运行时骨架（Issue #74）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：已实现并切换（#75 媒体核心、#76 检索/派生索引、#77 运行时/维护、#78 五工具/设置/授权/图像端口全部走 worker；旧 TS 媒体领域实现与旧测试已删除）
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)；契约基线：[domain-contracts.md](domain-contracts.md)
 - 范围：插件拥有的 Rust 媒体 worker 二进制、stdio 长度前缀 CBOR RPC、握手、请求/事件/信用/取消/产物、TS 宿主监督者与生命周期；#75 起含 Rust 独占媒体 SQLite（v6 原地升级到 v7）、结构探针/轻量音频活动与镜头切换分析、证据/覆盖、采样与 `media.open/overview/read/inspect`。检索与 defaults reconnaissance 仍由后续票实现。

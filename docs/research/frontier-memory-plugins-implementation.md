@@ -1,5 +1,7 @@
 # 前沿记忆插件/系统「真实实现」调研：能力清单与 dsh-copilot-memory 差距
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 > 日期：2026-12-22 ｜ 面向 `dsh-copilot-memory` ｜ 方法：拉取官方 GitHub 仓库 README（raw.githubusercontent.com，默认分支）并逐项提取；检查本机安装的 Hindsight coding-agent 0.9.1 源文件；对照本仓库 `packages/memory/README.md` 的当前实现。
 
 ## 0. 证据口径（先读这一段）

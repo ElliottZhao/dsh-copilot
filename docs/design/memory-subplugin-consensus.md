@@ -1,5 +1,7 @@
 # dsh-copilot-memory 设计共识与共享理解
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22
 - 状态：访谈前沿已清空；设计决策已锁定（含 2026-12-22 记忆信封补充），尚未进入实现。
 - 后续目标（2026-12-22 grill）：[世界模型与价值模型目标设计](memory-world-value-model-target.md)、[ADR-0011](../adr/0011-explicit-world-and-value-models.md)；与本文件冲突处以后者为准。自递归审阅见 [V2 设计](memory-self-recursive-improvement.md) / [ADR-0012](../adr/0012-self-recursive-memory-loop.md)。
@@ -42,7 +44,7 @@
 - 该 SQLite 文件是插件唯一权威长期记忆存储（取代早先 `ctx.storageDomain` 承载账本的方案）；位置在 `DSH_HOME` 下由 `dsh-home-paths` 规范定位的插件数据目录；宿主 Session log 仍是会话事实权威；`storageDomain` 不承载记忆事实。
 - 运行时以 `node:sqlite` 为主（本机 DSH Electron/Node 24.22.3 可用，`allowExtension` 入口与 FTS5/递归 CTE 已实测；包要求 Node >=22.18.0）；`sqlite-vec@0.1.9` 约 0.29 MB（Windows）。2026-12-22 原复核曾撤回未实现的后备承诺；`followup-storage-hardening` 重新安装并实测 `better-sqlite3@13.2.0` 后，以 `optionalDependencies` + 窄适配器恢复为“`node:sqlite` 模块无法加载时自动后备”，打开/迁移错误不切换；两者都缺失时仍明确 `ledger-unavailable` 降级并拒绝写入（ADR-0002 决定 2）。单写者/WAL，限制查询深度/k；切换 embedding 模型需全量重建并标记旧向量过期。每条连接启用 `secure_delete=ON` + 512 页 WAL 自动 checkpoint；硬删除/保留期清除后有界 checkpoint，显式维护可 VACUUM；仅保证插件活动文件字节，不含 OS 快照/备份/介质层。
 - **原型门槛（Q33）**：在 DSH 实际运行时及 Node 22.18/26 验证 `node:sqlite` + `sqlite-vec` 加载 Windows `vec0.dll`，并在同一库完成 WAL/事务、FTS5、`vec0` 写入/KNN、递归 CTE、删除/回滚。通过后固化；`better-sqlite3` 后备由后续存储加固重新验证并作为可选后端（见 ADR-0002 决定 2）；若 `sqlite-vec` 在 Windows 无法加载或性能不可接受，则退回“SQLite 负责证据/承诺/FTS/图边 + 可重建本地向量索引”的降级路径，并重新评估 LadybugDB 等方案。
-- **原型结果（2026-12-22，已通过）**：一次性原型在 DSH Electron 44.11.5 / Node 24.22.3、官方 Node 22.18.0、系统 Node 26.14.0 三个运行时均 7/7 检查通过；实际加载 Windows `vec0.dll`，同一文件的 WAL、关系+FTS5+vec0 写入/回滚、级联删除、close+reopen、递归 CTE（含路径守卫）均按预期工作。发现 `node:sqlite` 对 `vec0` rowid 参数必须使用 `BigInt`。原型与说明见 [PROTOTYPE-README.md](../../packages/memory/prototype/sqlite-multimodal/PROTOTYPE-README.md)；真实 1024 维 BGE 与中文分词由后续工单覆盖，2000 条/1024 维规模、三进程协作写、Windows DLL 加载/关闭/升级锁与删除残留由 [存储加固记录](../implementation/followup-storage-hardening.md) 覆盖；多 Host 正式并发模型/IPC、数万级 soak、版本间热升级仍未验证。
+- **原型结果（2026-12-22，已通过）**：一次性原型在 DSH Electron 44.11.5 / Node 24.22.3、官方 Node 22.18.0、系统 Node 26.14.0 三个运行时均 7/7 检查通过；实际加载 Windows `vec0.dll`，同一文件的 WAL、关系+FTS5+vec0 写入/回滚、级联删除、close+reopen、递归 CTE（含路径守卫）均按预期工作。发现 `node:sqlite` 对 `vec0` rowid 参数必须使用 `BigInt`。原型脚本与说明已在 #79 最终清理时删除（一次性 throwaway，不再保留在仓库）；真实 1024 维 BGE 与中文分词由后续工单覆盖，2000 条/1024 维规模、三进程协作写、Windows DLL 加载/关闭/升级锁与删除残留由 [存储加固记录](../implementation/followup-storage-hardening.md) 覆盖；多 Host 正式并发模型/IPC、数万级 soak、版本间热升级仍未验证。
 - 当前最小风险结论有证据边界：没有已验证成熟、全离线、Windows 原生的单一多模库；LanceDB、LadybugDB、DuckDB、SurrealDB、CozoDB 的取舍与未核实项见前沿报告与 ADR-0002。
 
 ### 2.4 生命周期、召回、捕获、保留与删除（Q13–Q15、Q21–Q23）
@@ -106,7 +108,7 @@ agent/pre-step（主/子代理首步）──► 有界召回 ◄── 混合�
 
 ## 6. 下一步
 
-Q33 的 SQLite 单库多模原型已于 2026-12-22 通过机械验证（见 [原型说明](../../packages/memory/prototype/sqlite-multimodal/PROTOTYPE-README.md) 与已更新的 [ADR-0002](../adr/0002-sqlite-single-file-memory-store.md)）。下一步先做 **DSH Plugin Manager 干净安装/工具可见性/技能 provider/凭据设置页** 的最小原生骨架验证，然后按 P0 实现“证据账本 + 承诺候选/审阅 + 混合检索 + 删除闭环 + 原生设置页”的最小记忆闭环；真实 1024 维 BGE、中文分词、并发/锁与 Q23 预算标定在对应 P1/P0 原型中验证。
+Q33 的 SQLite 单库多模原型已于 2026-12-22 通过机械验证（原型脚本已在 #79 删除；结论见 [ADR-0002](../adr/0002-sqlite-single-file-memory-store.md)）。下一步先做 **DSH Plugin Manager 干净安装/工具可见性/技能 provider/凭据设置页** 的最小原生骨架验证，然后按 P0 实现“证据账本 + 承诺候选/审阅 + 混合检索 + 删除闭环 + 原生设置页”的最小记忆闭环；真实 1024 维 BGE、中文分词、并发/锁与 Q23 预算标定在对应 P1/P0 原型中验证。
 
 实现时需同时纳入统一记忆信封输入契约（[ADR-0010](../adr/0010-unified-memory-envelope.md)）：先落地 Memory Envelope schema/校验、Session Log 适配器与显式 ingest 入口，其他来源采集器分阶段接入；本设计补充尚未实现，也未下载任何模型或运行推理。
 

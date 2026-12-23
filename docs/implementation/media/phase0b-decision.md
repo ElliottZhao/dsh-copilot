@@ -1,5 +1,7 @@
 # 阶段 0B 决策记录：本地声音/音乐标签、embedding 与可选音频 LLM 运行时验证
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：真机 spike 完成并记录（2026-12-22）；这是验证性决策记录，**不是已交付产品能力**。
 - 对应：GitHub #18（父规格 #16 阶段 0）；分支 `ticket-18-phase0b-labels-llm`，工作树 `.agents/worktrees/ticket-18-phase0b-labels-llm`。
 - 原始证据：本目录 [`phase0b-evidence.json`](./phase0b-evidence.json)（摘要）与 [`phase0b/raw/`](./phase0b/raw/)（逐次运行原始 JSON，含每秒 GPU/RSS 采样、标签分数、embedding 向量与全部步骤计时）。

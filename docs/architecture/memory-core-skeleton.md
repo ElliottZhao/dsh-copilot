@@ -1,5 +1,7 @@
 # 记忆内核骨架：napi-rs `MemoryCore`（Issue #69）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：已实现并完成 #73 宿主切换（默认 Cordis 插件走 napi-rs MemoryModule；旧 TypeScript 领域实现已删除）。未迁入 Rust 的领域能力与真实 DSH 验收缺口见 [memory-host-switch.md](memory-host-switch.md)。
 - 日期：2026-12-23
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)、[#68 契约基线](domain-contracts.md)

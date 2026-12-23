@@ -1,5 +1,7 @@
 # 工单 #24：本地声音/音乐标签与标签检索
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现并通过公共契约/宿主工具接缝的确定性测试与阶段 0B 固定样本真机验收（2026-12-23；DSH 0.3.0-rc.4 / Node 26.14.0；真实 AST AudioSet q8 经 `@huggingface/transformers@4.3.2` 解析 `onnxruntime-node@1.30.0`）。
 - 对应：GitHub #24；父规格 #16（dsh-copilot-media v1）。
 - 工作分支：`ticket-24-sound-music-labels`（worktree：`.agents/worktrees/media-integration-v1/.agents/worktrees/ticket-24-sound-music-labels`）。

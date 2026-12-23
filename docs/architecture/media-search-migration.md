@@ -1,5 +1,7 @@
 # 媒体检索与派生索引迁入 Rust worker（Issue #76，已由 #78 切换）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：已切换并删除旧 TS `search.ts`/`MediaService.searchMedia` 与旧测试。生产 `media_search` 只经 `RustMediaModule.search` → `media.search` RPC。
 - 位置：`crates/dsh-copilot-media-worker/src/media/search/`、`tests/media_search.rs`、`packages/media/src/tools.ts`、`packages/media/test/host-switch.test.mjs`。
 

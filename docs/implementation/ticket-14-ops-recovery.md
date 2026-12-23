@@ -1,5 +1,7 @@
 # 工单 #14 实现说明：运维与恢复（暂停开关、运行状态、索引重建与故障降级）
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现并完成真实 DSH 页面验证（2026-12-22，DSH 0.3.0-rc.4）。
 - 对应工单：GitHub #14；规格 #1；依赖 #9、#10、#11、#13；ADR-0001/0002。
 - 分支：`ticket/14-ops-recovery`；工作树：`D:/workspace/项目/dsh-copilot-worktrees/ticket-14`。

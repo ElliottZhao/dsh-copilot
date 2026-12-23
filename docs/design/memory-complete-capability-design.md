@@ -1,5 +1,7 @@
 # 完整记忆能力设计（第 2 轮修订）：从可用体验到前沿合同
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：设计，第 2 轮修订（2026-12-22）
 - 关联：[规范基线](memory-design-normative-baseline.md)、[过程评价设计（修订）](agent-process-evaluation-design.md)、[V2 设计](memory-self-recursive-improvement.md)、[ADR-0013](../adr/0013-process-evaluation-zero-question.md)
 - 调研：[前沿记忆插件真实实现](../research/frontier-memory-plugins-implementation.md)、[决策模型 SystemOne](../research/decision-models-systemone.md)、[一手自递归记忆](../research/self-recursive-memory-sources.md)

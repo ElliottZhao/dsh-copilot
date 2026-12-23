@@ -1,5 +1,7 @@
 # 第一轮设计审计：过程评价的数学、归因与评测口径
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22；角色：评测方法与数学校对（polish-r1-math）
 - 范围：只审定义、公式、推理、度量和实验纪律；只新增本文件，不改设计文档、不写实现。
 - 受审：[agent-process-evaluation-design.md](../design/agent-process-evaluation-design.md)（下称“评价设计”）、[memory-self-recursive-improvement.md](../design/memory-self-recursive-improvement.md)（“V2”）、[agent-process-evaluation.md](agent-process-evaluation.md)（“过程调研”）；旁证 ADR-0013、decision-models-systemone.md、GLOSSARY.md。

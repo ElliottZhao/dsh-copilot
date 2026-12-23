@@ -1,74 +1,85 @@
 # DeepSeek Harness 副驾驶（dsh-copilot）
 
-**DeepSeek Harness 副驾驶** 是一个 DeepSeek Harness 插件，将我在日常工作中使用的全部辅助插件汇集在一起。
+**DeepSeek Harness 副驾驶** 是一个 DeepSeek Harness 插件集合。Spec #67 架构迁移完成后，仓库只有 **Rust 领域内核 + 薄 TypeScript 宿主适配器**：记忆领域是进程内 napi-rs 原生模块，媒体领域是插件拥有的本地 stdio RPC worker。旧 TypeScript 领域实现、旧测试与 SQLite 运行时依赖已在 #73/#78 切换时删除；没有双实现、双写或生产回退开关。
 
-> 根入口保持薄 facade；独立的 `dsh-copilot-memory` 与 `dsh-copilot-media` 子插件通过根 bundle 的依赖声明与 Cordis patch 暴露。
+> 最终验收报告（逐条验收项、实测证据与未完成项）：[docs/acceptance/spec-67-final-acceptance.md](docs/acceptance/spec-67-final-acceptance.md)。当前架构基线：[ADR-0015](docs/adr/0015-host-agnostic-domain-seams-and-rust-core.md)。
+
+## 当前架构
+
+| 上下文 | 唯一领域实现 | 宿主适配器（薄） | 存储 |
+| --- | --- | --- | --- |
+| 记忆 | [`crates/dsh-copilot-memory-core`](crates/dsh-copilot-memory-core/)：napi-rs `MemoryCore`，独占 SQLite/FTS5/vec0/图 CTE | [`packages/memory/src/`](packages/memory/src/)：Cordis 生命周期、工具 schema/render、身份/Scope 派生、设置 remote、`MemoryModels` 端口 | `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（schema v10） |
+| 媒体 | [`crates/dsh-copilot-media-worker`](crates/dsh-copilot-media-worker/)：本地 CBOR RPC worker，独占媒体 SQLite/Schema v7、ffprobe/ffmpeg、检索/维护/运行时 | [`packages/media/src/`](packages/media/src/)：五工具 schema/render、当前 turn 授权、图像能力/附件回写、设置 remote、进程监督 | `$DSH_HOME/data/dsh-copilot-media/media.sqlite`（schema v7） |
+| 共享契约 | [`crates/dsh-copilot-contracts`](crates/dsh-copilot-contracts/)：与 TS 对齐的 DTO/错误码/端口 | [`packages/contracts/`](packages/contracts/)：纯类型、常量、端口；无运行时依赖 | 无 |
+
+宿主适配器禁止写业务 SQL、spawn 领域进程、fetch 业务数据或实现领域状态机；唯一的基础设施例外是 [`packages/media/src/infrastructure/media-worker/`](packages/media/src/infrastructure/media-worker/) 的 worker 监督/协议代码。边界由 [`test/architecture-boundaries.test.mjs`](test/architecture-boundaries.test.mjs) 与 CI 强制。
 
 ## 仓库结构
 
 | 路径 | 用途 |
 | --- | --- |
-| [`AGENTS.md`](AGENTS.md) | 给 agent 的约定：issue tracker、triage 标签、领域文档。 |
-| [`docs/agents/`](docs/agents/) | Matt Pocock 工程技能读取的仓库级配置。 |
-| [`.agents/skills/`](.agents/skills/) | 已安装的 agent 技能。 |
-| [`package.json`](package.json) | pnpm 包清单，也是 Cordis bundle 清单。 |
-| [`src/`](src/) | 根 bundle 的薄 facade 入口（不承载记忆实现）。 |
-| [`packages/memory/`](packages/memory/) | 独立的 `dsh-copilot-memory` 子包（Host 插件、浏览器页、测试与文档）。 |
-| [`packages/media/`](packages/media/) | 独立的 `dsh-copilot-media` 子包（媒体资产/证据/覆盖、按需本地转写与全文检索、匿名说话人轮次/独立对齐与按说话人过滤、五个媒体工具、硬件自适应模型管理与原生 Settings 配置页、测试与文档）。 |
-| [`cordis.patch.yml`](cordis.patch.yml) | Cordis bundle 的 patch，插入 `dsh-copilot` 插件行。 |
-| [`locale/`](locale/) | 插件管理器显示的标题与描述（en / zh）。 |
-| [`icon.svg`](icon.svg) | 插件图标。 |
-| [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | pnpm workspace 配置，纳管 `packages/*`。 |
+| [`packages/contracts/`](packages/contracts/) | 宿主无关、版本化的领域契约（TS），与 Rust contract crate 共用黄金样本。 |
+| [`packages/memory/`](packages/memory/) | `dsh-copilot-memory` 子插件、napi-rs addon 暂存与冒烟脚本；见 [`packages/memory/README.md`](packages/memory/README.md)。 |
+| [`packages/media/`](packages/media/) | `dsh-copilot-media` 子插件、Rust worker 二进制暂存与冒烟脚本；见 [`packages/media/README.md`](packages/media/README.md)。 |
+| [`crates/`](crates/) | 三个 Rust crate：contracts、memory-core（napi-rs）、media-worker（独立二进制）。 |
+| [`src/`](src/) | 根 bundle 的薄 facade 入口（不承载领域实现）。 |
+| [`test/`](test/) | 架构边界与最终清理审计测试。 |
+| [`scripts/acceptance/`](scripts/acceptance/) | 可重复的性能基线与打包内容校验脚本。 |
+| [`docs/architecture/`](docs/architecture/) | 迁移后的接口、协议与宿主切换说明。 |
+| [`docs/acceptance/`](docs/acceptance/) | #79 最终验收报告与性能基线 JSON。 |
+| [`docs/implementation/`](docs/implementation/)、[`docs/design/`](docs/design/)、[`docs/research/`](docs/research/) | **历史资料（迁移前）**：记录旧 TS 架构下的工单、评审与设计输入，文件/命令/测试数量已不代表当前实现。 |
+| [`cordis.patch.yml`](cordis.patch.yml) | Cordis bundle patch：注册根 `dsh-copilot` 以及子插件 `dsh-copilot-memory`、`dsh-copilot-media`。 |
+| [`locale/`](locale/)、[`icon.svg`](icon.svg) | 插件管理器元数据与图标。 |
 
-## 事项跟踪
+## 环境与工具链
 
-Issue 与 spec 统一记录在 GitHub Issues 中，agent 遵循的约定见 [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)。
+- 声明支持 Node `>=22.18.0`，DSH `^0.3.0-rc.4`；本机验收使用 Node `26.14.0` 与 DSH Electron `44.11.5` 内置 Node `24.22.3`（`ELECTRON_RUN_AS_NODE=1`）。DSH `0.3.0-rc.5` clean profile 实测见验收报告。
+- 工具链：pnpm 12、Rust stable（cargo/rustc）、Windows 上需要 MSVC；媒体 sidecar 需要 PATH 中的 `ffmpeg`/`ffprobe`（或通过 `DSH_MEDIA_FFMPEG`/`DSH_MEDIA_FFPROBE` 指定）。
+- 本机未单独运行 Node 22.18.0，也未在 Linux/macOS 运行；CI 已配置 `windows-latest` 全量、三平台构建冒烟与 Node 22.18/24/26 加载矩阵（尚未实际执行，见验收报告）。
 
-Triage 角色与同名标签一一对应：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`，详见 [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)。
-
-## 领域文档
-
-本仓库采用单上下文（single-context）布局：领域术语存放在根目录的 `GLOSSARY.md`，架构决策存放在 `docs/adr/`。两者都会在首批术语或决策确定时按需创建，消费规则见 [`docs/agents/domain.md`](docs/agents/domain.md)。
-
-## 插件入口
-
-根目录的 [`package.json`](package.json) 是这个仓库的 Cordis bundle 清单：`dsh.bundle.patch` 指向 [`cordis.patch.yml`](cordis.patch.yml)，其中的 `insert` 行以 `id` 和 `name` 均为 `dsh-copilot` 的插件注册本包。
-
-- 运行时入口：`exports["."]` → `dist/index.js`（先运行 `pnpm build`）；源码入口是 [`src/index.ts`](src/index.ts)，目前 `apply()` 为空实现，只保证插件可以加载。
-- 显示信息：[`locale/en.json`](locale/en.json) 与 [`locale/zh.json`](locale/zh.json) 提供 `meta.title` / `meta.description`，图标为 [`icon.svg`](icon.svg)。
-- 兼容版本：`engines.dsh` 为 `^0.3.0-rc.4`，对应创建时本机运行的 DSH `0.3.0-rc.4`。
-- 根 bundle 通过 `cordis.patch.yml` 暴露独立 `dsh-copilot-memory` 与 `dsh-copilot-media` 插件行（依赖声明于根 `package.json`）。先在仓库根运行 `pnpm install && pnpm build`，再在 DSH 的 **Plugins** 页面用 **Add plugin** 选择本目录安装。
-- 独立记忆包实现说明、宿主接缝与实测记录见 [`docs/implementation/ticket-2-host-integration.md`](docs/implementation/ticket-2-host-integration.md)。
-- 媒体子插件（五个工具、模型管理、本地转写/检索与保留评测）见 [`packages/media/README.md`](packages/media/README.md)；决策与证据索引见 [`docs/implementation/media/ticket-29-eval-acceptance.md`](docs/implementation/media/ticket-29-eval-acceptance.md)。
-
-## 开发
-
-使用 pnpm workspace 管理仓库，工具链是 TypeScript + Node.js 原生 TypeScript 支持（Node.js >= 22.18，pnpm 12）。
+## 开发与验证
 
 ```sh
-pnpm install     # 安装依赖
-pnpm dev         # 监听并运行 src/index.ts
-pnpm typecheck   # 用 tsc 做类型检查（根 + memory + media）
-pnpm build       # 编译根 src/，并构建 packages/memory 与 packages/media
-pnpm test        # 运行 packages/memory 与 packages/media 的 node:test 契约/集成测试
-node packages/media/eval/real-dsh.mjs --report docs/implementation/media/ticket-19-host-tracer-evidence.json # 媒体真实 DSH 干净 profile 验收 #19（手动）
-node packages/media/eval/ticket-26-dsh.mjs --report docs/implementation/media/ticket-26-model-settings-evidence.json # 模型配置真实下载/取消/清理验收（手动，访问网络）
-node packages/media/eval/ticket-27-retention-cleanup.mjs --report docs/implementation/media/ticket-27-retention-cleanup-evidence.json # 保留/级联清理真实验收（手动，无模型/网络）
-node packages/media/eval/ticket-20-asr-read.mjs --report docs/implementation/media/ticket-20-asr-read-evidence.json # #20 真实 Whisper 转写/读取验收（手动；需阶段 0A artifacts）
-node packages/media/eval/ticket-23-speakers-alignment.mjs --speech real --report docs/implementation/media/ticket-23-speakers-alignment-evidence.json # #23 真实 sherpa 分离器 + Whisper 固定样本验收（手动；需阶段 0A artifacts）
-node packages/media/eval/ticket-25-embedding.mjs --report docs/implementation/media/ticket-25-semantic-embedding-evidence.json # #25 真实本地 CLAP q8 适配器固定样本验收（手动；需既有本地 cache/modules）
-node packages/media/eval/ticket-22-media-inspect.mjs --report docs/implementation/media/ticket-22-media-inspect-evidence.json # #22 真实宿主图像路由门控与真实 ffmpeg 抽帧验收（手动）
-pnpm eval:memory # 运行固定离线记忆评测夹具（不访问网络/真实模型）
-pnpm bench:memory # 运行多轮自动召回/主动深查离线基准（不访问真实网络）
-pnpm bench:memory:storage # 大账本存储/重建/导出导入/冷重开基准（默认 2000 条、1024 维、6000 关系）
-pnpm eval:memory:real # 真实 DSH 两臂对比 harness：默认 preflight；--run 需隔离真实凭据
-pnpm start       # 运行编译后的 dist/index.js（需先 build）
+pnpm install --frozen-lockfile
+pnpm build          # 根/子包 tsc + Rust release addon + 固定 sqlite-vec + release media worker
+pnpm typecheck
+pnpm test           # contracts + architecture + memory + media（真实 addon/worker）
+pnpm test:cargo     # contracts + memory-core + media-worker
+node packages/memory/scripts/smoke-native.mjs        # Node 加载真实 addon：open/ingest/remember/recall
+node packages/media/scripts/smoke-media-worker.mjs    # 真实 worker：握手/status/ping
+pnpm verify:package  # 实际打包并断言 addon、sqlite-vec、worker 二进制在 tarball 内
+pnpm bench:acceptance # 迁移后 recall/ingest/media open/read 性能基线
 ```
 
-- 评测与预算标定（工单 #15）：固定离线夹具、多轮离线基准（默认保留可配置 800ms/3000ms fail-open 预算）。`eval/real-dsh.mjs` / `eval/benchmark-real.mjs` 在没有隔离凭据时默认 preflight/blocked、不伪造结果；follow-up 已在隔离真实 DSH/Magpie 上用单模型完成 4 个固定任务 × 3 trials × 2 arms 的 24-run 对比（memory 12/12、baseline 0/12、recall 注入 12/12）和 120 样本/操作的合成网络延迟基准（全部成功）；这些是构建 `fe3c324` 的样本内结果（最终 `b94bdb9` 仅补 2-run smoke + memory_get probe），`generalNetBenefitEstablished=false`，不能外推为最终修订或通用净收益承诺。数据、限制与后续修订映射见 [docs/implementation/ticket-15-eval-calibration.md](docs/implementation/ticket-15-eval-calibration.md) 及 [docs/implementation/ticket-15-eval-build-map.json](docs/implementation/ticket-15-eval-build-map.json)。
+DSH Electron Node 24 下运行同一脚本（路径按本机安装调整）：
 
-- 存储加固与规模证据（`followup-storage-hardening`）：`secure_delete=ON` + 512 页 WAL 自动 checkpoint、硬删除/保留期后的有界 checkpoint（250 ms 忙等待）、显式 `runStorageMaintenance({compact:true})` VACUUM、真实多进程/锁竞争测试、Windows `vec0.dll` 加载/升级锁探针、可选 `better-sqlite3` 运行时后备，以及 2000 承诺/1024 维向量/6000 关系的规模报告；设计、数字与限制见 [docs/implementation/followup-storage-hardening.md](docs/implementation/followup-storage-hardening.md)。
+```sh
+ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/memory/scripts/smoke-native.mjs
+ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/media/scripts/smoke-media-worker.mjs
+```
 
-- 入口源码在 [`src/index.ts`](src/index.ts)，目前是空实现的 Cordis 插件入口；`pnpm build` 后安装或运行。
-- 独立插件包放在 `packages/<name>/`，pnpm 会自动纳入 workspace；记忆子包为 `packages/memory`（包名 `dsh-copilot-memory`）。
-- [`tsconfig.json`](tsconfig.json) 开启了 `strict` 和 `erasableSyntaxOnly`：源码不使用 enum、namespace 等需要额外转换的语法，因此 Node 可以直接运行，`tsc` 也可以编译。
+- 构建时若内存紧张：`CARGO_BUILD_JOBS=2`；napi release 构建栈不够时：`RUST_MIN_STACK=33554432`。
+- 性能基线结果：[`docs/acceptance/perf-baseline-win32-x64-node26.json`](docs/acceptance/perf-baseline-win32-x64-node26.json)、[`docs/acceptance/perf-baseline-win32-x64-electron-node24.json`](docs/acceptance/perf-baseline-win32-x64-electron-node24.json)。迁移前没有保存同机基线数据，因此不做前后比值承诺。
+
+## 插件安装（DSH）
+
+根 [`package.json`](package.json) 是 Cordis bundle 清单，`dsh.bundle.patch` 指向 [`cordis.patch.yml`](cordis.patch.yml)。根 bundle 通过 patch 暴露独立的 `dsh-copilot-memory` 与 `dsh-copilot-media` 插件行（依赖声明于根 `package.json` 与子包清单）。`pnpm build` 后，在 DSH **Plugins** 页面用 **Add plugin** 选择本目录安装；或在隔离 profile 中安装四个 `pnpm pack` 产物（tarball 内 `workspace:` 已被改写为 `0.0.0`）。
+
+发布包内容：
+
+- `dsh-copilot-memory`：`native/dsh_copilot_memory_core.node` + `native/sqlite-vec/vec0.{dll,so,dylib}` + `dist/`。
+- `dsh-copilot-media`：`bin/<platform>-<arch>/dsh-copilot-media-worker[.exe]` + `dist/`。
+- 当前**没有代码签名配置**（无证书/无签名流水线），详见验收报告。
+
+## 当前诚实边界
+
+完整清单与证据见 [验收报告](docs/acceptance/spec-67-final-acceptance.md) 及 [`docs/architecture/memory-host-switch.md`](docs/architecture/memory-host-switch.md)、[`docs/architecture/media-host-switch.md`](docs/architecture/media-host-switch.md)：
+
+- 旧记忆能力（反思、世界模型、observations/pages、实体冲突、评测决策、推广政策、团队 ACL、MediaRef、ops/控制面等）已删除但未迁入 Rust；相关工具显式 `MEMORY_UNSUPPORTED`。默认 `MemoryModels` 抽取/embedding/rerank 编排未接宿主。
+- 媒体 whisper.cpp/sherpa-onnx/ONNX 推理适配器缺失：`media_inspect` audio 返回 `audio_not_configured`，speech/tags/speakers/embedding 不可用；`MediaAdministration.index/analyze/music/inspectDelivery` 为 `MEDIA_NOT_IMPLEMENTED`。
+- 测试数量远低于旧 TS 实现（旧 memory 218 / media 124 条未逐条等价迁移）；冻结旧账本黄金对照保留，但大部分旧行为没有等价接缝测试。
+- 真实 DSH clean profile 的最小链路已实测通过（见报告），但真实设置页 UI、热重载/崩溃恢复/取消的真实宿主级故障注入与旧黄金输出逐字段对比仍未做。
+
+## 事项跟踪与领域文档
+
+Issue 与 spec 统一记录在 GitHub Issues，约定见 [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)。Triage 角色见 [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)。领域术语在 [`GLOSSARY.md`](GLOSSARY.md)，架构决策在 [`docs/adr/`](docs/adr/)（[ADR-0015](docs/adr/0015-host-agnostic-domain-seams-and-rust-core.md) 为迁移后的架构基线）。

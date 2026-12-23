@@ -1,5 +1,7 @@
 # 工单 #10 实现说明：深查重排、宿主 LLM 预算与外部推理降级
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现；离线契约/集成测试、类型检查与构建通过（2026-12-22）。
 - 对应工单：GitHub #10；规格 #1。
 - 分支/工作树：`ticket/10-rerank-llm-budget` / `dsh-copilot-worktrees/ticket-10`。实现开始时先合入当时集成分支 tip `9af3392`（#11/#9）；收尾前按 lead 通知合并最新集成分支 tip `21b0c5b`（含 #13 记忆技能），仅 `src/service.ts` 构造器冲突（同时保留 `externalInferenceMonitor` 初始化与 #13 `skillsDir` 初始化），无其它冲突；合并后全量回归通过。

@@ -1,5 +1,7 @@
 # 工单 #22 实现说明：media_inspect（帧采样、裁剪、图像能力门控与请求—交付）
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 状态：已实现；合并 #21 集成 tip 后自动测试 75/75 通过；真实 DSH 干净 profile 验收 31/31 通过（2026-12-22，DSH 0.3.0-rc.4 / Electron 44 / Node 24.22.3；shell Node v26.14.0；ffmpeg/ffprobe 9.0.1）
 - 对应：GitHub #22；父规格 #16（dsh-copilot-media v1）；阻塞 #20。
 - 工作分支：`ticket-22-media-inspect`（worktree `.agents/worktrees/media-integration-v1/.agents/worktrees/ticket-22-media-inspect`）

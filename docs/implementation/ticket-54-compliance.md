@@ -1,5 +1,7 @@
 # 工单 #54（T17）— CAP-14 隐私、保留、导出 v2/导入与 v9→v10 整库迁移
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 父 spec：#37《dsh-copilot-memory — 自递归记忆改进》
 - 分支：`t37-t17-compliance`（基于集成分支 tip 7e49a3e；已合并 T14 tip f9932e2）
 - 状态：CAP-14 实现并通过全量测试；未 push，未关闭 issue。

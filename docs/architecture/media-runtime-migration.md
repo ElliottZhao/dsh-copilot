@@ -1,5 +1,7 @@
 # 媒体运行时与模型管理迁入 worker（Issue #77，已由 #78 切换）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：已切换。旧 TS `models.ts`/`runtime.ts`/`manifest.ts`/`hardware.ts`/`downloader.ts` 与旧测试已删除；Settings remote-methods 在 `packages/media/src/service.ts` 的薄 facade 中只做参数校验/翻译，领域动作全部经 `RustMediaAdministration.runtime/maintain`。
 - 位置：`crates/dsh-copilot-media-worker/src/runtime/`、`src/media/maintenance.rs`、`packages/media/src/adapters/rust-media-administration.ts`。
 

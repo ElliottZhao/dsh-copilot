@@ -1,5 +1,7 @@
 # 设计打磨第 2 轮验证：C1–C10 / P0-1..P0-7 / F1–F13 逐项核对
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22
 - 角色：第 2 轮独立验证（polish-r2-verify），只读审阅；本文件是本轮唯一新增文件，未修改任何设计文档、ADR、代码或第 1 轮审计。
 - 审阅对象（当前工作树）：[规范基线](../design/memory-design-normative-baseline.md)、[ADR-0013](../adr/0013-process-evaluation-zero-question.md)、[评价设计（修订）](../design/agent-process-evaluation-design.md)、[完整能力设计（修订）](../design/memory-complete-capability-design.md)、[V2 设计](../design/memory-self-recursive-improvement.md)、[ADR-0012](../adr/0012-self-recursive-memory-loop.md)、[ADR-0011](../adr/0011-explicit-world-and-value-models.md)、[目标设计](../design/memory-world-value-model-target.md)、[GLOSSARY](../../GLOSSARY.md)。

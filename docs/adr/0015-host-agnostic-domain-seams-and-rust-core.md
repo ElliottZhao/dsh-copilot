@@ -24,6 +24,12 @@
 
 宿主无关接口、DTO、端口、版本化黄金校验与架构边界的落地约定见 [domain-contracts.md](../architecture/domain-contracts.md)。旧 `MemoryService`/`MediaService` 公共方法到新用例、管理角色或宿主适配器职责的完整映射见 [service-method-mapping.md](../architecture/service-method-mapping.md)。这两份文档固定后续票的命名与归属；后续实现不得通过新增 `execute(cmd)` 总入口或把 `Reconnaissance` 暴露为第六个工具绕过它们。
 
+## 最终验收状态（Issue #79，2026-12-24）
+
+- 旧 TypeScript 领域实现、旧测试与一次性 `node:sqlite` 原型已删除；`test/architecture-boundaries.test.mjs` 与 CI 继续强制边界、依赖与无生产回退开关；实际 tarball 校验由 `pnpm verify:package` 执行。
+- win32-x64 实测：Node 26.14.0 与 DSH Electron 44.11.5 / Node 24.22.3 加载真实 napi addon（open/ingest/remember/recall）并驱动真实 Rust worker（status/ping）；真实 DSH 0.3.0-rc.5 clean profile 中完成记忆捕获 + pre-step 召回注入、五个媒体工具与 `copilotMedia.status()` 最小链路。
+- **未达成/未验证**：旧 342 条测试没有逐条等价迁移；旧记忆/媒体能力子集仍未迁入 Rust（见 `memory-host-switch.md`、`media-host-switch.md`）；macOS/Linux/Node 22.18 没有在本机运行，CI 矩阵仅配置未执行；没有任何代码签名；真实设置页 UI、热重载/崩溃恢复/取消的真实宿主级故障注入未验收。逐条证据与未达成项见 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md)。
+
 ## 后果
 
 - 正向：两个领域模块可被工具、pre-step、后台捕获、子代理、设置页与独立评测/CLI 共同驱动；宿主耦合不再泄漏进领域；记忆检索不再阻塞宿主事件循环；媒体重任务/原生崩溃与宿主隔离，worker 独占存储与模型运行时；Rust 内核可按上下文独立测试与演进。

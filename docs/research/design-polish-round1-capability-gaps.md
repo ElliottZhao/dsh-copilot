@@ -1,5 +1,7 @@
 # 设计打磨 Round 1：完整能力、零提问与过程评价的对抗审阅
 
+> **历史资料（迁移前 TS 架构）**：本文记录 #67 Rust 迁移之前的实现、工单、评审或设计输入；其中引用的 TypeScript 领域模块、脚本、测试数量与命令大多已在 #73/#78 删除或失效，不代表当前实现。当前架构见 ADR-0015（docs/adr/）与架构说明（docs/architecture/）；当前验收见 docs/acceptance/spec-67-final-acceptance.md。
+
 - 日期：2026-12-22
 - 角色：独立对抗式完整性审阅（adversarial completeness reviewer）
 - 审阅范围：本轮指定的设计、ADR、研究文档与术语表；本文件只新增审计记录，**不修改**任何设计文档、ADR 或代码。

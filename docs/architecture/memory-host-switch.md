@@ -1,5 +1,7 @@
 # 记忆宿主适配器切换（Issue #73）
 
+> **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
+
 - 状态：生产默认路径已切换到 napi-rs `MemoryModule`/`MemoryAdministration`；旧 TypeScript 领域实现与 SQLite 运行时依赖已删除。**部分既有领域能力未迁入 Rust，按诚实降级处理，见 §4。**
 - 日期：2026-12-24
 - 分支：`t73-memory-host-switch`（从 `integration/spec-67-rust-core` `56f9ce9` 切出）
