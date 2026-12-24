@@ -13,7 +13,7 @@ use dsh_copilot_contracts::memory_derived::MemoryDerivedRequest;
 use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, RecallReceiptContext};
 use dsh_copilot_contracts::memory_promotion::MemoryPromotionRequest;
 use dsh_copilot_contracts::memory_decision::{DecisionModelRequest, DecisionModelResult, MemoryDecisionModel, MemoryDecisionRequest};
-use dsh_copilot_contracts::memory_evaluation::MemoryEvaluationRequest;
+use dsh_copilot_contracts::memory_evaluation::{EvaluatorModelRequest, EvaluatorModelResult, MemoryEvaluationRequest};
 use dsh_copilot_contracts::memory_verification::{HostVerificationRunRequest, HostVerificationRunResult, MemoryVerificationRequest, VerificationRunInput};
 use dsh_copilot_contracts::memory_world::MemoryWorldRequest;
 use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
@@ -145,6 +145,19 @@ impl MemoryModels for NapiModels {
             error(
                 DomainErrorCode::HostPortFailed,
                 "memory model returned an invalid synthesis result",
+            )
+        })
+    }
+    async fn evaluate_criteria(
+        &self,
+        request: EvaluatorModelRequest,
+        _ctx: CallCtx,
+    ) -> Result<EvaluatorModelResult, DomainErrorInfo> {
+        let json = self.invoke("evaluate-criteria", &request).await?;
+        serde_json::from_str(&json).map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model returned an invalid evaluator result",
             )
         })
     }
@@ -500,6 +513,16 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let result = self.inner.evaluation_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn evaluation_with_models(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryEvaluationRequest = parse(&request_json, "invalid memory evaluation request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self.inner.evaluation_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
         encode_result(&result)
     }
 

@@ -856,6 +856,35 @@ fn list_evaluation_runs(conn: &Connection, filter: &EvaluationRunFilter, ctx: &C
     Ok(out)
 }
 
+/// Build the explicit evaluator-model request for one evaluate-task call: the active goal spec
+/// for the task (or the requested goal) supplies the criteria, and the caller's already observed
+/// criterion readings are carried along. No goal means there is nothing for a model to assess.
+pub(crate) fn prepare_evaluator_model_request(
+    conn: &Connection,
+    task_id: &str,
+    goal_spec_id: Option<&str>,
+    observations: Vec<CriterionObservation>,
+    ctx: &CallCtx,
+) -> Result<Option<EvaluatorModelRequest>, DomainErrorInfo> {
+    authorize_task_write(conn, ctx, task_id)?;
+    let goal = match goal_spec_id.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(id) => Some(load_goal_checked(conn, id, ctx)?),
+        None => active_goal_for_task(conn, task_id)?,
+    };
+    let Some(goal) = goal else { return Ok(None); };
+    if goal.task_id != task_id {
+        return Err(invalid("goal spec does not belong to this task"));
+    }
+    Ok(Some(EvaluatorModelRequest {
+        task_id: task_id.to_string(),
+        goal_spec_id: Some(goal.id.clone()),
+        goal_spec_version: Some(goal.version),
+        criteria: goal.criteria.clone(),
+        observations,
+        statement: Some(goal.statement.clone()),
+    }))
+}
+
 pub(crate) fn is_read_only(request: &MemoryEvaluationRequest) -> bool {
     matches!(
         request,

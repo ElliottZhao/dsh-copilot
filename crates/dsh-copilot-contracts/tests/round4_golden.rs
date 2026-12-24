@@ -366,6 +366,8 @@ fn rust_round4_every_golden_sample_round_trips_through_its_contract_type() {
         "MemoryEvaluationRequest.list-step-assessments" => dsh_copilot_contracts::memory_evaluation::MemoryEvaluationRequest,
         "StepAssessmentInput" => dsh_copilot_contracts::memory_evaluation::StepAssessmentInput,
         "StepAssessment" => dsh_copilot_contracts::memory_evaluation::StepAssessment,
+        "EvaluatorModelRequest" => dsh_copilot_contracts::memory_evaluation::EvaluatorModelRequest,
+        "EvaluatorModelResult" => dsh_copilot_contracts::memory_evaluation::EvaluatorModelResult,
         "MemoryEvaluationResult" => dsh_copilot_contracts::memory_evaluation::MemoryEvaluationResult,
         "HostVerificationCommandTemplate" => dsh_copilot_contracts::memory_verification::HostVerificationCommandTemplate,
         "HostVerificationRunRequest" => dsh_copilot_contracts::memory_verification::HostVerificationRunRequest,
@@ -687,6 +689,9 @@ fn rust_round4_every_golden_sample_round_trips_through_its_contract_type() {
         "MemoryTransferEntry" => dsh_copilot_contracts::portability::MemoryTransferEntry,
         "MemoryTransferStreamResult" => dsh_copilot_contracts::portability::MemoryTransferStreamResult,
         "MemoryScope" => dsh_copilot_contracts::memory::MemoryScope,
+        "MemoryBackgroundJobTombstone" => dsh_copilot_contracts::memory::MemoryBackgroundJobTombstone,
+        "MemoryBackgroundTombstoneReport" => dsh_copilot_contracts::memory::MemoryBackgroundTombstoneReport,
+        "MemoryMaintainResult.background-tombstones" => dsh_copilot_contracts::memory::MemoryMaintainResult,
     );
     asserted.sort();
     let contract = golden();
@@ -805,7 +810,7 @@ fn rust_round4_every_golden_enum_variant_matches_the_rust_contract() {
         "MemorySensitivity" => [dsh_copilot_contracts::memory::MemorySensitivity::Normal, dsh_copilot_contracts::memory::MemorySensitivity::Private, dsh_copilot_contracts::memory::MemorySensitivity::Secret],
         "TaskRunOrigin" => [dsh_copilot_contracts::memory::TaskRunOrigin::MainAgent, dsh_copilot_contracts::memory::TaskRunOrigin::LocalSubagent, dsh_copilot_contracts::memory::TaskRunOrigin::ExternalAgent],
         "TaskRunPhase" => [dsh_copilot_contracts::memory::TaskRunPhase::Started, dsh_copilot_contracts::memory::TaskRunPhase::Ended],
-        "MemoryMaintainAction" => [dsh_copilot_contracts::memory::MemoryMaintainAction::Retention, dsh_copilot_contracts::memory::MemoryMaintainAction::RebuildIndex, dsh_copilot_contracts::memory::MemoryMaintainAction::VerifyIndex, dsh_copilot_contracts::memory::MemoryMaintainAction::Storage, dsh_copilot_contracts::memory::MemoryMaintainAction::Status, dsh_copilot_contracts::memory::MemoryMaintainAction::BackgroundRetention],
+        "MemoryMaintainAction" => [dsh_copilot_contracts::memory::MemoryMaintainAction::Retention, dsh_copilot_contracts::memory::MemoryMaintainAction::RebuildIndex, dsh_copilot_contracts::memory::MemoryMaintainAction::VerifyIndex, dsh_copilot_contracts::memory::MemoryMaintainAction::Storage, dsh_copilot_contracts::memory::MemoryMaintainAction::Status, dsh_copilot_contracts::memory::MemoryMaintainAction::BackgroundRetention, dsh_copilot_contracts::memory::MemoryMaintainAction::BackgroundTombstones],
         "MemorySkillAdminAction" => [dsh_copilot_contracts::memory::MemorySkillAdminAction::List, dsh_copilot_contracts::memory::MemorySkillAdminAction::Get, dsh_copilot_contracts::memory::MemorySkillAdminAction::Draft, dsh_copilot_contracts::memory::MemorySkillAdminAction::Confirm, dsh_copilot_contracts::memory::MemorySkillAdminAction::Update, dsh_copilot_contracts::memory::MemorySkillAdminAction::Reject, dsh_copilot_contracts::memory::MemorySkillAdminAction::Retract, dsh_copilot_contracts::memory::MemorySkillAdminAction::Revoke, dsh_copilot_contracts::memory::MemorySkillAdminAction::Rollback, dsh_copilot_contracts::memory::MemorySkillAdminAction::SetModelInvocable, dsh_copilot_contracts::memory::MemorySkillAdminAction::Audit, dsh_copilot_contracts::memory::MemorySkillAdminAction::Forget],
         "MemorySpaceType" => [dsh_copilot_contracts::memory::MemorySpaceType::Personal, dsh_copilot_contracts::memory::MemorySpaceType::Project, dsh_copilot_contracts::memory::MemorySpaceType::Team],
         "MemorySpacePrincipalType" => [dsh_copilot_contracts::memory::MemorySpacePrincipalType::User, dsh_copilot_contracts::memory::MemorySpacePrincipalType::Agent, dsh_copilot_contracts::memory::MemorySpacePrincipalType::Role],

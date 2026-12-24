@@ -20,7 +20,7 @@ import type {
   MemoryWorldModule, MemoryWorldRequest, MemoryWorldResult,
 } from 'dsh-copilot-contracts/memory';
 import type {
-  MemoryEvaluationModule, MemoryEvaluationRequest, MemoryEvaluationResult,
+  EvaluatorModelRequest, MemoryEvaluationModule, MemoryEvaluationRequest, MemoryEvaluationResult,
 } from 'dsh-copilot-contracts/memory-evaluation';
 import type {
   MemoryPromotionModule, MemoryPromotionRequest, MemoryPromotionResult,
@@ -68,6 +68,7 @@ interface NativeMemoryCore {
   derived(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   world(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   evaluation(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  evaluationWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   verification(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   promotion(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   verificationRun(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, commands: (requestJson: string) => Promise<string>): Promise<string>;
@@ -168,7 +169,7 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'promotion' | 'derived' | 'world' | 'consolidateBackground' | 'reflectBackground' | 'evaluation' | 'verification';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'promotion' | 'derived' | 'world' | 'consolidateBackground' | 'reflectBackground' | 'evaluation' | 'evaluationWithModels' | 'verification';
 
 export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryDecisionModule, MemoryCreditModule, MemoryPromotionModule, MemoryWorldModule, MemoryEvaluationModule, MemoryVerificationModule {
   private readonly native: NativeMemoryCore;
@@ -254,6 +255,10 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     }
     if (parsed.operation === 'extract' && parsed.request !== undefined && parsed.request !== null) {
       return JSON.stringify(await models.extractCandidates(parsed.request as unknown as MemoryExtractionRequest, ctx));
+    }
+    if (parsed.operation === 'evaluate-criteria' && parsed.request !== undefined && parsed.request !== null) {
+      if (typeof models.evaluateCriteria !== 'function') throw new Error('memory evaluator model port is unavailable');
+      return JSON.stringify(await models.evaluateCriteria(parsed.request as EvaluatorModelRequest, ctx));
     }
     if (parsed.operation === 'synthesize' && parsed.request !== undefined && parsed.request !== null) {
       if (typeof models.synthesize !== 'function') throw new Error('memory synthesis port is unavailable');
@@ -421,7 +426,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       let resultJson: string;
       if (withModels) {
         const nativeName = method === 'recall' || method === 'maintain' || method === 'consolidateBackground' || method === 'reflectBackground' ? method + 'WithModels' : method;
-        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture' | 'decisionWithModels' | 'consolidateBackgroundWithModels' | 'reflectBackgroundWithModels'];
+        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture' | 'decisionWithModels' | 'consolidateBackgroundWithModels' | 'reflectBackgroundWithModels' | 'evaluationWithModels'];
         resultJson = receiptJson === undefined
           ? await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx))
           : await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx), receiptJson);
@@ -737,6 +742,10 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
   }
 
   evaluation(input: MemoryEvaluationRequest, ctx: CallCtx): Promise<MemoryEvaluationResult> {
+    const withEvaluator = input.action === 'evaluate-task' && typeof this.models?.evaluateCriteria === 'function';
+    if (withEvaluator) {
+      return this.invoke<MemoryEvaluationResult>('evaluationWithModels', input, ctx, this.runtimeForEvaluation(input), true);
+    }
     return this.invoke<MemoryEvaluationResult>('evaluation', input, ctx, this.runtimeForEvaluation(input));
   }
 

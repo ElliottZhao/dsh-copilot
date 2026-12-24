@@ -788,11 +788,21 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & M
         }
         const ctx = makeContext(runtime, exec);
         const scope = requestedScope === undefined ? undefined : narrowScopes(ctx.actor, requestedScope)[0];
-        return await module.listObservations({
+        const listed = await module.listObservations({
           ...(scope === undefined ? {} : { scope }),
           ...(includeStale === undefined ? {} : { includeStale }),
           ...(limit === undefined ? {} : { limit }),
         }, ctx);
+        const firstObservation = listed.observations[0];
+        if (firstObservation === undefined) return { ...listed, recallEventId: null };
+        const receipt = await module.credit({ action: 'record-receipt', input: {
+          surface: 'observation', scope: firstObservation.scope,
+          injected: listed.observations.map((observation, index) => ({
+            logicalId: observation.id, versionId: observation.id, recordKind: 'observation', rank: index + 1,
+            renderedChars: observation.statement.length,
+          })),
+        } }, ctx);
+        return { ...listed, recallEventId: receipt.receipt?.recallEventId ?? null };
       } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
     },
   };
@@ -828,7 +838,13 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & M
         validateScopeArgument(raw);
         if (typeof raw.id !== 'string' || raw.id.trim().length === 0 || raw.id.length > 200) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
         const ctx = makeContext(runtime, exec);
-        return await module.getObservation({ id: raw.id }, ctx);
+        const got = await module.getObservation({ id: raw.id }, ctx);
+        if (got.observation === null) return got;
+        const receipt = await module.credit({ action: 'record-receipt', input: {
+          surface: 'observation', scope: got.observation.scope,
+          injected: [{ logicalId: got.observation.id, versionId: got.observation.id, recordKind: 'observation', rank: 1, renderedChars: got.observation.statement.length }],
+        } }, ctx);
+        return { ...got, recallEventId: receipt.receipt?.recallEventId ?? null };
       } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
     },
   };
@@ -876,7 +892,7 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & M
         const markdown = optionalBoolean(raw.markdown, 'markdown');
         const ctx = makeContext(runtime, exec);
         const scope = requestedScope === undefined ? undefined : narrowScopes(ctx.actor, requestedScope)[0];
-        return await module.queryPages({
+        const pages = await module.queryPages({
           ...(raw.name === undefined ? {} : { name: raw.name as string }),
           ...(raw.query === undefined ? {} : { query: raw.query as string }),
           ...(scope === undefined ? {} : { scope }),
@@ -884,6 +900,16 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & M
           ...(raw.limit === undefined ? {} : { limit: raw.limit as number }),
           ...(markdown === undefined ? {} : { markdown }),
         }, ctx);
+        const firstPage = pages.pages[0];
+        if (firstPage === undefined) return { ...pages, recallEventId: null };
+        const receipt = await module.credit({ action: 'record-receipt', input: {
+          surface: 'page', scope: firstPage.scope,
+          injected: pages.pages.map((page, index) => ({
+            logicalId: page.id, versionId: page.id + '@v' + page.version, recordKind: 'page', rank: index + 1,
+            renderedChars: page.content.length,
+          })),
+        } }, ctx);
+        return { ...pages, recallEventId: receipt.receipt?.recallEventId ?? null };
       } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
     },
   };

@@ -189,7 +189,7 @@ test('observations and pages are backed by the Rust derived core through real to
     assert.equal(listed.total, 1);
     assert.equal(listed.observations[0].id, observation.id);
     assert.equal(listed.derived && !listed.active && !listed.evidence, true);
-    assert.equal(listed.recallEventId, null);
+    assert.match(listed.recallEventId, /^recall_/, 'observation listing records a real Rust recall receipt');
     const listRendered = listTool.output.render({}, listed)[0].text;
     assert.match(listRendered, /derived, rebuildable summaries/i);
     assert.match(listRendered, /support 2/);

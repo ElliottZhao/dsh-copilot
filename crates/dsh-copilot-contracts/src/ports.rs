@@ -521,6 +521,21 @@ pub trait MemoryModels {
             details: None,
         })
     }
+    /// Optional structured evaluator: return criterion observations for a goal's criteria. The
+    /// default keeps local evaluations honest; hosts opt in explicitly with a model port.
+    async fn evaluate_criteria(
+        &self,
+        request: crate::memory_evaluation::EvaluatorModelRequest,
+        ctx: CallCtx,
+    ) -> Result<crate::memory_evaluation::EvaluatorModelResult, DomainErrorInfo> {
+        let _ = (request, ctx);
+        Err(DomainErrorInfo {
+            code: DomainErrorCode::Unsupported,
+            message: "evaluation model is not supported by this model port".to_string(),
+            retryable: false,
+            details: None,
+        })
+    }
 }
 
 #[allow(async_fn_in_trait)]

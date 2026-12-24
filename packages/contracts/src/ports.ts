@@ -4,6 +4,7 @@ import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
 import type { MediaInputGrant } from './media.ts';
 import type { MemoryKind } from './memory.ts';
+import type { EvaluatorModelRequest, EvaluatorModelResult } from './memory-evaluation.ts';
 
 export const HOST_INFER_OPERATIONS = ['complete', 'embed', 'rerank', 'classify'] as const;
 export type HostInferOperation = (typeof HOST_INFER_OPERATIONS)[number];
@@ -188,6 +189,8 @@ export interface MemoryModels {
   rerank(request: RerankRequest, ctx: CallCtx): Promise<RerankResult>;
   /** Optional bounded synthesis for background consolidation/reflection. */
   synthesize?(request: MemorySynthesisRequest, ctx: CallCtx): Promise<MemorySynthesisResult>;
+  /** Optional structured evaluator: judge goal criteria into criterion observations. */
+  evaluateCriteria?(request: EvaluatorModelRequest, ctx: CallCtx): Promise<EvaluatorModelResult>;
 }
 
 export interface OutboundCheckRequest {

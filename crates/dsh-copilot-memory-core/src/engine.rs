@@ -186,6 +186,7 @@ pub(crate) enum ReadCommand {
     Promotion { request: MemoryPromotionRequest, ctx: CallCtx, runtime: CallRuntime },
     Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
     Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
+    EvaluationModelPrepare { task_id: String, goal_spec_id: Option<String>, observations: Vec<dsh_copilot_contracts::memory_evaluation::CriterionObservation>, ctx: CallCtx },
 }
 
 pub(crate) enum ReadReply {
@@ -201,6 +202,7 @@ pub(crate) enum ReadReply {
     Promotion(MemoryPromotionResult),
     Evaluation(MemoryEvaluationResult),
     Verification(MemoryVerificationResult),
+    EvaluatorModel(Option<dsh_copilot_contracts::memory_evaluation::EvaluatorModelRequest>),
 }
 
 struct ReadJob {
@@ -748,6 +750,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                     ReadCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Promotion),
                     ReadCommand::Evaluation { request, ctx, runtime } => crate::evaluation::execute_evaluation_read(&conn, request, &ctx, runtime).map(ReadReply::Evaluation),
                     ReadCommand::Verification { request, ctx, runtime } => crate::verification::execute_verification_read(&conn, request, &ctx, runtime).map(ReadReply::Verification),
+                    ReadCommand::EvaluationModelPrepare { task_id, goal_spec_id, observations, ctx } => crate::evaluation::prepare_evaluator_model_request(&conn, &task_id, goal_spec_id.as_deref(), observations, &ctx).map(ReadReply::EvaluatorModel),
                 }
             },
         ));
@@ -1210,6 +1213,41 @@ impl MemoryEngine {
         drop(registration);
         drop(guard);
         Ok(result)
+    }
+
+    /// Evaluate one task with the explicit host MemoryModels evaluator: when a goal exists for the
+    /// task, Rust builds the criteria request, awaits the host model outside the writer, injects
+    /// the returned CriterionObservations and then runs the same Rust-owned evaluation pipeline.
+    /// The model never writes to the ledger and cannot bypass hard gates.
+    pub async fn evaluation_with_models<M: MemoryModels + Send + Sync>(
+        &self, mut request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>, models: &M,
+    ) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        if let MemoryEvaluationRequest::EvaluateTask { input } = &request {
+            let deadline_at = deadline_from_ctx(&ctx)?;
+            let guard = self.core.begin()?;
+            let registration = self.core.register_cancel(token);
+            let cancel = self.core.cancel_flag(token);
+            let control = JobControl { cancel, deadline_at };
+            let prepared = match self.submit_read(ReadCommand::EvaluationModelPrepare {
+                task_id: input.task_id.clone(), goal_spec_id: input.goal_spec_id.clone(),
+                observations: input.observations.clone(), ctx: ctx.clone(),
+            }, control.clone()).await? {
+                ReadReply::EvaluatorModel(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            };
+            drop(registration);
+            drop(guard);
+            if let Some(model_request) = prepared {
+                let evaluated = models.evaluate_criteria(model_request, ctx.clone()).await?;
+                if !evaluated.observations.is_empty() {
+                    if let MemoryEvaluationRequest::EvaluateTask { input: input_mut } = &mut request {
+                        input_mut.observations = evaluated.observations;
+                    }
+                }
+            }
+        }
+        self.evaluation_with_token(request, ctx, runtime, token).await
     }
 
     /// Judge a closed decision question through the explicit host MemoryDecisionModel port. Rust
