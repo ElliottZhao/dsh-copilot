@@ -6,7 +6,7 @@
 - 导出方式：`git show e67fd9c:<file>` 读取 `packages/memory/test/*.test.mjs` 与 `packages/media/test/*.test.mjs`，抽取每个顶层 `test('...'` / `it('...'` 标题（含 describe 内 test），共 **546 条**（memory **422** + media **124**）。
 - **计数更正**：ADR-0015 / 旧报告的 “342 条（memory 218、media 124）” 是过时数字（来自更早的树）；e67fd9c 实际导出为 memory **422**（63 个测试文件，422 个唯一标题）+ media **124**（23 个文件）= **546**。同一仓库较早的 `docs/architecture/memory-core-skeleton.md` 记录 “memory 428（含新 6 个 native 测试）” = 旧 422，与本次导出吻合。本矩阵覆盖全部 546 条，不使用 218/342。
 - 处置定义：**MIGRATED** = 归并到下列具名新测试（Rust 域 / napi 往返 / worker RPC / TS 适配器接缝）；**NA** = 旧测试针对已删除 TS 内部实现 / 旧离线评估工具 / 旧 UI 等，明确写出理由（不是“以后再做”）。
-- **结果：546 / 546 有处置；MIGRATED 455；NA 91；GAP 0。**
+- **结果：546 / 546 有处置；MIGRATED 461；NA 85；GAP 0。**
 - 说明：旧“单条”测试可能映射到多条新测试（表中列出命中的新测试名）。旧测试文件已删除；映射到的 TS/Rust 新测试名由本次导出目录校验存在（无 MISSING 引用）。
 - 旧媒体 golden/富输出逐字段对比：见 [spec-67-media-legacy-golden.json](./spec-67-media-legacy-golden.json)（12 个旧 gold 资产 sha256 与 e67fd9c 相同；14 个共享 DTO 的 old/new 字段 added/removed/changed 全量列出；5 个工具旧/新 renderer 在同一 golden payload 上输出差异已冻结）。
 
@@ -15,8 +15,8 @@
 | 域 | 旧条数 | MIGRATED | NA | GAP |
 | --- | --- | --- | --- | --- |
 | memory | 422 | 352 | 70 | 0 |
-| media | 124 | 103 | 21 | 0 |
-| **合计** | **546** | **455** | **91** | **0** |
+| media | 124 | 109 | 15 | 0 |
+| **合计** | **546** | **461** | **85** | **0** |
 
 ## 2. 逐条矩阵
 
@@ -194,17 +194,17 @@
 
 | # | 旧测试标题 | 处置 | 等价新测试（文件::测试名） / NA 理由 |
 | --- | --- | --- | --- |
-| 96 | host seam: apply registers exactly five tools whose read/overview/search output shows anonymous speaker turns, transcript annotations, conflicts/unassigned and speaker filters without any memory write | NA | NA — 旧 TS diarization 服务已删除；在 adf8ce9 契约树 speakers/diarization 仍为 MEDIA_NOT_IMPLEMENTED。W3 r4-w3-media 负责通过 host.infer 接通并新增 speakers/diarization seam 测试；该分支合入后其新测试即本项等价测试（本分支合并前不伪造引用） |
+| 96 | host seam: apply registers exactly five tools whose read/overview/search output shows anonymous speaker turns, transcript annotations, conflicts/unassigned and speaker filters without any memory write | MIGRATED — W3 host.infer complete 的 diarization/speaker 真实 worker 路径（Round 4） | `packages/media/test/host-infer.test.mjs::real worker with an explicit HostInfer port runs anonymous speaker diarization via complete`<br>`crates/dsh-copilot-media-worker/tests/media_rpc.rs::host_infer_complete_capability_drives_diarization_through_the_real_worker`<br>`crates/dsh-copilot-media-worker/tests/media_round4.rs::diarization_executes_through_host_complete_writes_turns_alignment_coverage_run_and_task` |
 
 ### `packages/media/test/speakers.test.mjs` (5)
 
 | # | 旧测试标题 | 处置 | 等价新测试（文件::测试名） / NA 理由 |
 | --- | --- | --- | --- |
-| 97 | service seam: diarization produces immutable anonymous speaker turns and independent overlap alignments; conflicts, low confidence and no overlap stay explicit | NA | NA — 旧 speaker turns/alignment/diarization 服务随 TS 实现删除；adf8ce9 树该能力仍 MEDIA_NOT_IMPLEMENTED，由 W3 r4-w3-media 实现并补 seam 测试；此处不得用 fake/旧实现冒充通过 |
-| 98 | service seam: media_search filters boundedly by anonymous speaker label/modality, preserves ranking, excludes conflicts/unassigned, and never mutates evidence | NA | NA — 旧 speaker turns/alignment/diarization 服务随 TS 实现删除；adf8ce9 树该能力仍 MEDIA_NOT_IMPLEMENTED，由 W3 r4-w3-media 实现并补 seam 测试；此处不得用 fake/旧实现冒充通过 |
-| 99 | service seam: repeated reads and same-version reruns are idempotent; a new diarizer version appends new turns and alignments while old evidence stays auditable | NA | NA — 旧 speaker turns/alignment/diarization 服务随 TS 实现删除；adf8ce9 树该能力仍 MEDIA_NOT_IMPLEMENTED，由 W3 r4-w3-media 实现并补 seam 测试；此处不得用 fake/旧实现冒充通过 |
-| 100 | service seam: diarization failure and empty/low-audio results degrade speaker attribution only; transcripts and lexical search stay usable | NA | NA — 旧 speaker turns/alignment/diarization 服务随 TS 实现删除；adf8ce9 树该能力仍 MEDIA_NOT_IMPLEMENTED，由 W3 r4-w3-media 实现并补 seam 测试；此处不得用 fake/旧实现冒充通过 |
-| 101 | service seam: a running diarization job is cancellable, records a stable status and adds no partial evidence | NA | NA — 旧 speaker turns/alignment/diarization 服务随 TS 实现删除；adf8ce9 树该能力仍 MEDIA_NOT_IMPLEMENTED，由 W3 r4-w3-media 实现并补 seam 测试；此处不得用 fake/旧实现冒充通过 |
+| 97 | service seam: diarization produces immutable anonymous speaker turns and independent overlap alignments; conflicts, low confidence and no overlap stay explicit | MIGRATED — W3 host.infer complete 的 diarization/speaker 真实 worker 路径（Round 4） | `crates/dsh-copilot-media-worker/tests/media_round4.rs::diarization_executes_through_host_complete_writes_turns_alignment_coverage_run_and_task` |
+| 98 | service seam: media_search filters boundedly by anonymous speaker label/modality, preserves ranking, excludes conflicts/unassigned, and never mutates evidence | MIGRATED — W3 host.infer complete 的 diarization/speaker 真实 worker 路径（Round 4） | `crates/dsh-copilot-media-worker/tests/media_search.rs::speaker_label_and_modality_filters_apply_before_ranking_and_report_their_own_coverage` |
+| 99 | service seam: repeated reads and same-version reruns are idempotent; a new diarizer version appends new turns and alignments while old evidence stays auditable | MIGRATED — W3 host.infer complete 的 diarization/speaker 真实 worker 路径（Round 4） | `crates/dsh-copilot-media-worker/tests/media_round4.rs::diarization_executes_through_host_complete_writes_turns_alignment_coverage_run_and_task`<br>`crates/dsh-copilot-media-worker/tests/media_rpc.rs::host_infer_complete_capability_drives_diarization_through_the_real_worker` |
+| 100 | service seam: diarization failure and empty/low-audio results degrade speaker attribution only; transcripts and lexical search stay usable | MIGRATED — W3 host.infer complete 的 diarization/speaker 真实 worker 路径（Round 4） | `crates/dsh-copilot-media-worker/tests/media_round4.rs::diarization_rejects_invalid_host_output_and_host_failures_without_fake_evidence` |
+| 101 | service seam: a running diarization job is cancellable, records a stable status and adds no partial evidence | MIGRATED — W3 host.infer complete 的 diarization/speaker 真实 worker 路径（Round 4） | `crates/dsh-copilot-media-worker/tests/media_round4.rs::diarization_progress_cancel_and_resume_share_the_tag_lifecycle` |
 
 ### `packages/media/test/speech-adapter.test.mjs` (4)
 

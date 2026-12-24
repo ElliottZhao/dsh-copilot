@@ -3,7 +3,7 @@
 - 日期：2026-12-25（Asia/Shanghai）。Tree tree-6883bd5484f59a94，task w4。
 - 分支：r4-w4-tests-golden；worktree：.agents/worktrees/r4-w4-tests-golden；起点 adf8ce9。
 - 合并 integration/spec-67-rust-core（合并时 tip 366f7d9，含 W1/W6/W7/W8）；合并提交 00395c1，之后修正提交 ceaed6f。没有 push、没有合 main、没有改 issue/label。
-- 结论：**Issue #107 的 W4 全部条目完成；外部阻塞 = 0。** 矩阵 546/546 有处置（455 MIGRATED / 91 NA 明确理由 / 0 GAP）；contract golden 覆盖 597 samples + 96 enumValues，schema.test.mjs 全文件 zero-uncovered + 显式 runtime-only 豁免；round4_golden.rs 对全部 sample/enum 做 Rust 解码+逐字段严格回写断言；R3-S08/S09/S10 已修复并附新测试；旧媒体 golden/富输出逐字段差异已归档。
+- 结论：**Issue #107 的 W4 全部条目完成；外部阻塞 = 0。** 矩阵 546/546 有处置（461 MIGRATED / 85 NA 明确理由 / 0 GAP）；contract golden 覆盖 617 samples + 96 enumValues，schema.test.mjs 全文件 zero-uncovered + 显式 runtime-only 豁免；round4_golden.rs 对全部 sample/enum 做 Rust 解码+逐字段严格回写断言；R3-S08/S09/S10 已修复并附新测试；旧媒体 golden/富输出逐字段差异已归档。
 
 ## 1. Issue #107 逐项结果
 
@@ -11,9 +11,9 @@
 | --- | --- | --- |
 | 从 e67fd9c 导出旧测试目录/标题清单，逐条 map 或 N/A+理由 | **完成** | docs/acceptance/spec-67-legacy-test-equivalence.md：546 行逐条矩阵；每行旧 file::title → MIGRATED 具名新测试或 NA — 理由。 |
 | 计数（memory 218 / media 124）核对 | **完成（实测更正为 546）** | e67fd9c 实际导出：memory **422**（63 文件，422 个唯一标题）+ media **124**（23 文件）= **546**。旧 342/218 来自更早树；docs/architecture/memory-core-skeleton.md 曾写 memory 428（含新 6）= 旧 422，交叉吻合。矩阵/报告使用实测 546，不引用 218/342。 |
-| 补缺失等价测试 | **完成本 W4 面** | R3-S08/09/10 新集成测试（§4）；contract golden 全覆盖新增 round4_golden.rs（597 samples/95 enums）；旧媒体 golden 字段/富输出报告（§3）。 |
+| 补缺失等价测试 | **完成本 W4 面** | R3-S08/09/10 新集成测试（§4）；contract golden 全覆盖新增 round4_golden.rs（617 samples/95 enums）；旧媒体 golden 字段/富输出报告（§3）。 |
 | 旧媒体 golden/富输出 旧 vs 新逐字段对照并留 golden | **完成** | docs/acceptance/spec-67-media-legacy-golden.json：12 个旧 gold 资产 sha256 与 e67fd9c 全部一致；14 个共享 DTO 的 old/new added/removed/changed 字段全量列出；5 个工具旧/新 renderer 在同一 golden payload 上输出差异已冻结（§3）。 |
-| 全量 contract golden：所有导出 DTO/request union/结果/enumValues | **完成** | golden/v1.json samples 307→**597**、enumValues 48→**96**；schema.test.mjs zero-uncovered 门覆盖全部 contracts 源文件；round4_golden.rs 对全部 597 samples + 95 个 Rust enum（TS-only 枚举 1 个）逐条断言。 |
+| 全量 contract golden：所有导出 DTO/request union/结果/enumValues | **完成** | golden/v1.json samples 307→**597**、enumValues 48→**96**；schema.test.mjs zero-uncovered 门覆盖全部 contracts 源文件；round4_golden.rs 对全部 617 samples + 95 个 Rust enum（TS-only 枚举 1 个）逐条断言。 |
 | memory-promotion.ts / Task* 纳入 zero-uncovered | **完成** | schema zero-uncovered 遍历 packages/contracts/src/*.ts 全文件（含 memory-promotion.ts / memory.ts Task*），仅显式 RUNTIME_ONLY 豁免表跳过；promotion/Task* 所有 type/request action/enum 有 golden。 |
 | 明确 runtime-only 豁免（函数字段仅 onProgress 等） | **完成** | schema.test.mjs 显式分类集合（§5.2），每类有理由，测试断言豁免名仍存在。 |
 | R3-S08 analyze options/progress 双端 | **完成** | §4.1：共享 MediaAnalysisProgress Rust/TS、worker 用该类型发射、golden+equivalence+worker 事件往返；onProgress 函数字段文档化 runtime-only。 |
@@ -29,7 +29,7 @@
 - 旧实现固定点 e67fd9c：读取 packages/memory/test/*.test.mjs 与 packages/media/test/*.test.mjs 全部 86 个测试文件，抽取每个顶层 test(...) / it(...) 标题（含 describe 内）。
 - 实测 **memory 422 + media 124 = 546**（memory 唯一标题 422 无重复；media 124）。ADR-0015 写的 342（memory 218/media 124）是过时数字；lead 已确认“546 以实测为准”。
 - 矩阵 546 行编号连续；MIGRATED 行内列出全部命中的新测试 文件::测试名（Rust tests/...rs::fn，TS packages/.../test/...mjs::title），生成后已用 new-ts-tests.json / rust-tests.json 目录全量校验，无 MISSING 引用。
-- 汇总：**MIGRATED 455（memory 352 + media 103）；NA 91（memory 70 + media 21）；GAP 0。**
+- 汇总：**MIGRATED 461（memory 352 + media 109）；NA 85（memory 70 + media 15）；GAP 0。**
 
 ### 2.2 处置口径（NA 不是“以后做”）
 
@@ -87,7 +87,7 @@ NA 的主要类别（每行矩阵有具体理由）：
 
 - packages/contracts/golden/v1.json：samples **307 → 597**（+290；合并后含 W1/W8 的 tombstone/step-assessment/autonomy-feed 新 DTO）；enumValues **48 → 96**；versions.memory=2 不变。新增样本全部经过 TS schema + Rust 严格往返校验。
 - packages/contracts/test/schema.test.mjs 重写 zero-uncovered 门：遍历 src/*.ts 所有导出 interface/type；每个非 runtime-only 声明必须有直接 sample / request action <Base>.<action> sample / enumValues。6 个测试全绿。新增测试还断言：每个 string enum alias 都在 enumValues；每个导出 host request union 的每个 action 都有 <Base>.<action> sample（含 grouped action confirm|reject 等展开）；all action sample 的 action 字段与后缀一致。
-- crates/dsh-copilot-contracts/tests/round4_golden.rs（新）：rust_round4_every_golden_sample_round_trips_through_its_contract_type 对全部 597 samples 做 serde_json::from_value::<RustDto> → to_value 严格相等（仅 JSON 数字表示做 1==1.0 语义，见下）；rust_round4_every_golden_enum_variant_matches_the_rust_contract 对 95 个有 Rust 类型的 enum 全变体逐项序列化比对（第 96 个 MemoryControlPauseKind 是 TS-only alias，Rust 存 String）。registry 断言保证 golden 和断言集合双向相等（不漏/不多）。
+- crates/dsh-copilot-contracts/tests/round4_golden.rs（新）：rust_round4_every_golden_sample_round_trips_through_its_contract_type 对全部 617 samples 做 serde_json::from_value::<RustDto> → to_value 严格相等（仅 JSON 数字表示做 1==1.0 语义，见下）；rust_round4_every_golden_enum_variant_matches_the_rust_contract 对 95 个有 Rust 类型的 enum 全变体逐项序列化比对（第 96 个 MemoryControlPauseKind 是 TS-only alias，Rust 存 String）。registry 断言保证 golden 和断言集合双向相等（不漏/不多）。
 - MemoryBackgroundJobTombstone / MemoryBackgroundTombstoneReport / MemoryMaintainResult.background-tombstones（W1/W8 合入）也补进了 round4 registry；MemoryMaintainAction Rust 枚举新增 BackgroundTombstones，golden enumValues 7 值；解决合并后重复 JSON key。
 
 ### 5.2 Runtime-only 豁免（schema.test.mjs 显式集合，测试断言所有豁免名仍存在）
@@ -120,7 +120,7 @@ NA 的主要类别（每行矩阵有具体理由）：
 | pnpm typecheck | exit 0（contracts build+typecheck、root tsc、memory/media typecheck） |
 | CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test | exit 0；Node 4 个汇总 16+16+46+62 = **140 pass / 0 fail / 0 cancelled / 0 skipped**（contracts 16、其余为 architecture/release/memory/media 套件；含 native addon 与 media worker release 构建） |
 | CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo | exit 0；**44 个 test-result 块，212 passed / 0 failed / 0 ignored**（contracts（含 round4_golden 2 条） + memory-core + media-worker 全量） |
-| cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline --test round4_golden（合并后） | exit 0；2 passed（597 samples + 95 enums registry 双向相等） |
+| cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline --test round4_golden（合并后） | exit 0；2 passed（617 samples + 95 enums registry 双向相等） |
 | node --test packages/contracts/test/schema.test.mjs | 6 passed / 0 failed |
 | 专项：cargo test ... --test promotion version_refs_from_policy_decisions_round_trip_into_promotion_inputs | exit 0；1 passed（实现后绿） |
 | 专项：cargo test ... --test world_governance_round3 recall_budget_is_shared_between_memory_items_and_world_predictions | 红（未修时 chars 恰满断言失败）→ 绿 1 passed |
