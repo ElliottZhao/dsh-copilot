@@ -14,6 +14,7 @@ pub mod model_orchestration;
 pub mod migrations;
 mod napi_bridge;
 pub mod policy;
+pub mod promotion;
 mod recall;
 pub mod retrieval;
 pub mod retention;

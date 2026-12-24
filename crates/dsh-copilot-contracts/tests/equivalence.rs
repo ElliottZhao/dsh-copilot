@@ -217,4 +217,9 @@ fn rust_round2_domain_dtos_match_golden_samples() {
     let _: VerificationScopeRoot = assert_sample("VerificationScopeRoot");
     let _: VerificationAuditEntry = assert_sample("VerificationAuditEntry");
     let _: VerificationSkillDependencyInput = assert_sample("VerificationSkillDependencyInput");
+    use dsh_copilot_contracts::memory_promotion::{AutonomyState, PolicyDecision, PolicyState, PromotionEvidenceRecord};
+    let _: PolicyState = assert_sample("PolicyState");
+    let _: AutonomyState = assert_sample("AutonomyState");
+    let _: PolicyDecision = assert_sample("PolicyDecision");
+    let _: PromotionEvidenceRecord = assert_sample("PromotionEvidenceRecord");
 }

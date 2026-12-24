@@ -9,6 +9,7 @@ pub mod memory;
 pub mod memory_credit;
 pub mod memory_decision;
 pub mod memory_derived;
+pub mod memory_promotion;
 pub mod memory_evaluation;
 pub mod memory_verification;
 pub mod memory_world;

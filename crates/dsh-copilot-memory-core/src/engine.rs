@@ -24,6 +24,7 @@ use dsh_copilot_contracts::memory::{
 };
 use dsh_copilot_contracts::memory_world::{MemoryWorldRequest, MemoryWorldResult};
 use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, MemoryCreditResult, RecallReceiptContext};
+use dsh_copilot_contracts::memory_promotion::{MemoryPromotionRequest, MemoryPromotionResult};
 use dsh_copilot_contracts::memory_decision::{MemoryDecisionModel, MemoryDecisionRequest, MemoryDecisionResult};
 use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
 use dsh_copilot_contracts::ports::{EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, RerankRequest};
@@ -97,6 +98,7 @@ pub(crate) enum WriteCommand {
         runtime: CallRuntime,
     },
     Credit { request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime },
+    Promotion { request: MemoryPromotionRequest, ctx: CallCtx, runtime: CallRuntime },
     RecallReceipt {
         context: RecallReceiptContext,
         items: Vec<MemoryRecord>,
@@ -135,6 +137,7 @@ pub(crate) enum WriteReply {
     Policy(MemoryPolicyResult),
     Decision(MemoryDecisionResult),
     Credit(MemoryCreditResult),
+    Promotion(MemoryPromotionResult),
     Receipt(String),
     Derived(MemoryDerivedResult),
     World(MemoryWorldResult),
@@ -177,6 +180,7 @@ pub(crate) enum ReadCommand {
     Decision { request: MemoryDecisionRequest, ctx: CallCtx, runtime: CallRuntime },
     DecisionPrepare { input: dsh_copilot_contracts::memory_decision::DecisionInput, ctx: CallCtx },
     Credit { request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime },
+    Promotion { request: MemoryPromotionRequest, ctx: CallCtx, runtime: CallRuntime },
     Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
     Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
 }
@@ -190,6 +194,7 @@ pub(crate) enum ReadReply {
     Decision(MemoryDecisionResult),
     DecisionPrepared(crate::decision::PreparedDecision),
     Credit(MemoryCreditResult),
+    Promotion(MemoryPromotionResult),
     Evaluation(MemoryEvaluationResult),
     Verification(MemoryVerificationResult),
 }
@@ -609,6 +614,7 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::Decision { request, ctx, runtime } => crate::decision::execute_decision(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Decision),
                 WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime } => crate::decision::execute_judge_with_model_result(&mut conn, prepared, model_outcome, &ctx, runtime, &control).map(WriteReply::Decision),
                 WriteCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Credit),
+                WriteCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Promotion),
                 WriteCommand::RecallReceipt { context, items, query, rendered_chars, budget_chars, ctx, runtime } => {
                     let receipt = crate::credit::record_recall_receipt_from_items(&conn, &context, &items, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
                     Ok(WriteReply::Receipt(receipt.recall_event_id))
@@ -734,6 +740,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                     ReadCommand::Decision { request, ctx, runtime } => crate::decision::execute_decision_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Decision),
                     ReadCommand::DecisionPrepare { input, ctx } => crate::decision::prepare_decision_input(&conn, &input, &ctx).map(ReadReply::DecisionPrepared),
                     ReadCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Credit),
+                    ReadCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Promotion),
                     ReadCommand::Evaluation { request, ctx, runtime } => crate::evaluation::execute_evaluation_read(&conn, request, &ctx, runtime).map(ReadReply::Evaluation),
                     ReadCommand::Verification { request, ctx, runtime } => crate::verification::execute_verification_read(&conn, request, &ctx, runtime).map(ReadReply::Verification),
                 }
@@ -1298,6 +1305,35 @@ impl MemoryEngine {
         } else {
             match self.submit_write(WriteCommand::Credit { request, ctx, runtime }, control).await? {
                 WriteReply::Credit(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    /// Promotion policy, autonomy budget and clarification-gate domain: evidence ladder,
+    /// policy-decision audit, frozen autonomy state and optional clarification lifecycle.
+    pub async fn promotion(&self, request: MemoryPromotionRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryPromotionResult, DomainErrorInfo> {
+        self.promotion_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn promotion_with_token(&self, request: MemoryPromotionRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryPromotionResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let control = JobControl { cancel, deadline_at };
+        let result = if crate::promotion::is_read_only(&request) {
+            match self.submit_read(ReadCommand::Promotion { request, ctx, runtime }, control).await? {
+                ReadReply::Promotion(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            match self.submit_write(WriteCommand::Promotion { request, ctx, runtime }, control).await? {
+                WriteReply::Promotion(value) => value,
                 _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
             }
         };

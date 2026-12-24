@@ -10,7 +10,8 @@
     "MemoryDecisionModule": ["decision"],
     "MemoryCreditModule": ["credit"],
     "MemoryEvaluationModule": ["evaluation"],
-    "MemoryVerificationModule": ["verification", "verificationRun"]
+    "MemoryVerificationModule": ["verification", "verificationRun"],
+    "MemoryPromotionModule": ["promotion"]
   },
   "errorCodes": {
     "core": [
@@ -60,6 +61,10 @@
     "VerificationScopeRoot": {"scope":{"kind":"project","id":"git-0123456789abcdef"},"rootDir":"D:/workspace/project","createdAt":"2026-12-23T10:00:03.000Z"},
     "VerificationAuditEntry": {"id":"vaud-1","kind":"verification_run_recorded","contractId":"vcon-1","runId":"vrun-1","logicalId":"mem-1","skillId":null,"detail":"verification run outcome verified_success","createdAt":"2026-12-23T10:00:03.000Z"},
     "VerificationSkillDependencyInput": {"memoryVersionId":"mem-1@r1","skillId":"skill-1"},
+    "PolicyState": {"memoryVersionId":"mem-1@r1","logicalId":"mem-1","evidenceTier":"provisional","governance":"active","validity":"current","recallEligible":true,"pinned":false,"independentVerificationPaths":2,"independentEvidenceKeys":3,"reuseSuccesses":1,"negativeEvidenceCount":0},
+    "AutonomyState": {"scope":{"kind":"project","id":"git-0123456789abcdef"},"source":"promotion","autonomyScale":0.5,"effectiveAutonomyScale":0.5,"reliabilityLcb":0.75,"harmRate":0.01,"freezeFactor":1.0,"consecutiveLowWindows":0,"suspended":false,"effectivePromotionQuota":2,"promotionsUsed":1,"windowKey":"w-1","policyVersion":"memory-promotion-policy/v1","updatedAt":"2026-12-24T01:00:00.000Z"},
+    "PolicyDecision": {"id":"pdec-1","kind":"promotion","decisionCode":"promoted_to_provisional","applied":true,"policyVersion":"memory-promotion-policy/v1","decidedBy":"policy_engine","logicalId":"mem-1","memoryVersionId":"mem-1","fromVersionId":"mem-1@r1","toVersionId":"mem-1@r2","fromEvidenceTier":"candidate","toEvidenceTier":"provisional","fromGovernance":"active","toGovernance":"active","fromValidity":"current","toValidity":"current","triggerKind":"verification_pass","triggerRef":"pev-1","evidenceRefs":["pev-1"],"reason":"single hard verification pass reaches provisional at most","pinnedProtected":false,"autonomyScale":null,"scope":{"kind":"project","id":"git-0123456789abcdef"},"createdAt":"2026-12-24T01:00:03.000Z"},
+    "PromotionEvidenceRecord": {"id":"pev-1","memoryVersionId":"mem-1","logicalId":"mem-1","kind":"verification_pass","independenceKey":"indep-1","coveragePath":"path-a","hardVerified":true,"soft":false,"judgeOnly":false,"inferredCriteria":false,"sourceRef":"verification:1","outcomeRef":"outcome:1","taskId":"task-1","note":null,"scope":{"kind":"project","id":"git-0123456789abcdef"},"createdAt":"2026-12-24T01:00:03.000Z"},
     "MemoryBackgroundRunRequest": { "jobId": "job_consolidate_env_1", "workerId": "worker-1", "leaseToken": "lease-token-1" },
     "MemoryConsolidationInputRef": { "id": "mem-1", "updatedAt": "2026-12-23T10:00:03.000Z" },
     "MemorySynthesisRequest": {
