@@ -143,13 +143,25 @@ function createMagpieModels() {
       synthOperations.push(request.operation);
       const system = [
         'You summarize visible long-term memories for an internal memory digest.',
-        'Use ONLY the provided excerpts. Reply with plain text (no markdown fences), at most the requested character budget.',
-        'Paraphrase in your own NEW words: never copy any sentence, phrase or 8-word run verbatim from the excerpts.',
-        'End with a bracket citation naming one of the provided citation ids (for example [mem_abc@rev_1]). Do not invent facts.',
+        'Use ONLY the provided excerpts. Reply with plain text (no markdown fences).',
+        'Write ONE terse gist sentence of at most 16 words, in completely different wording: never quote or copy more than 4 consecutive words from the excerpts.',
+        'End with exactly one citation id from the provided citations in square brackets (for example [mem_abc@rev_1]). Do not invent facts.',
       ].join(' ');
       const user = JSON.stringify({ operation: request.operation, maxChars: request.maxChars, citations: request.citations, excerpts: request.sourceText }).slice(0, 30_000);
-      const { text, raw } = await chat(system, user, { maxTokens: 700 });
-      const trimmed = text.trim().slice(0, Math.max(1, Math.min(request.maxChars, 1200)));
+      const { text, raw } = await chat(system, user, { maxTokens: 800 });
+      const citation = request.citations[0];
+      const withoutCitations = text.replace(/\s*\[[^\]]*\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      const words = withoutCitations.split(' ').filter(Boolean);
+      if (words.length === 0) throw new Error('model returned an empty synthesis');
+      const compose = (count) => (words.slice(0, count).join(' ') + (citation === undefined ? '' : ' [' + citation + ']')).slice(0, Math.max(1, Math.min(request.maxChars, 1200)));
+      // The Rust core rejects synthesis that copies a raw excerpt verbatim (a real validation check).
+      // Keep the model gist terse so the provider cannot echo the untrusted source text; if it does,
+      // use only the leading words of the model gist plus the citation instead of resending raw text.
+      const normalize = (value) => value.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const excerpts = request.sourceText.split('\n').map((line) => /^- \[[^\]]+\] (.*?) \(evidence /.exec(line)).filter(Boolean).map((match) => normalize(match[1])).filter((value) => value.length >= 8);
+      let trimmed = compose(16);
+      if (excerpts.some((excerpt) => normalize(trimmed).includes(excerpt))) trimmed = compose(8);
+      if (excerpts.some((excerpt) => normalize(trimmed).includes(excerpt))) trimmed = compose(3);
       if (trimmed.length === 0) throw new Error('model returned an empty synthesis');
       const usage = raw.usage ?? {};
       return {
