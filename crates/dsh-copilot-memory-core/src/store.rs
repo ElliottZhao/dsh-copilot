@@ -122,6 +122,17 @@ fn ensure_world_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo> {
          );
          CREATE INDEX IF NOT EXISTS idx_world_prediction_injections_pred ON world_prediction_injections(prediction_id);"
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "world prediction injection table is unavailable"))?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS world_prediction_credits (
+             prediction_id TEXT NOT NULL,
+             credit_id TEXT NOT NULL,
+             outcome_ref TEXT NOT NULL,
+             outcome_class TEXT,
+             created_at TEXT NOT NULL,
+             PRIMARY KEY(prediction_id, credit_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_world_prediction_credits_credit ON world_prediction_credits(credit_id);"
+    ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "world prediction credit link table is unavailable"))?;
     let mut statement = conn
         .prepare("PRAGMA table_info(task_experiences)")
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience copy column is unavailable"))?;

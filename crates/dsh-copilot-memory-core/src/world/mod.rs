@@ -10,6 +10,7 @@ mod entities;
 mod predictions;
 mod rules;
 pub(crate) use conflicts::{prepare_experiment_run, record_experiment_run, PreparedExperimentRun};
+pub(crate) use conflicts::auto_adjudicate_new_record;
 
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;

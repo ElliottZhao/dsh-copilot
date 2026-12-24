@@ -566,7 +566,7 @@ fn load_claim_records(
     let mut out: HashMap<String, CommitmentRowData> = HashMap::new();
     for claim in claims.iter_mut() {
         let reference = claim.r#ref.clone();
-        let Some(row) = load_commitment(conn, &reference)? else { continue; };
+        let Some((_logical, row)) = resolve_claim_ref(conn, &reference)? else { continue; };
         let row_scope = scope_from_row(&row.scope_type, &row.scope_id);
         if !actor_can_read(conn, &env.ctx.actor, &row_scope) {
             // Hidden records are indistinguishable from unknown refs: no enrichment, no transition, no leak.
@@ -578,6 +578,7 @@ fn load_claim_records(
         if claim.valid_from.is_none() { claim.valid_from = row.valid_from.clone(); }
         if claim.valid_to.is_none() { claim.valid_to = row.valid_to.clone(); }
         if claim.asserted_at.is_none() { claim.asserted_at = Some(row.asserted_at.clone()); }
+        if claim.authority_class.as_deref().is_none_or(|value| value.trim().is_empty()) { claim.authority_class = Some(authority_from_row(&row)); }
         out.insert(reference, row);
     }
     Ok(out)
@@ -815,6 +816,159 @@ pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, inp
     };
     Ok(ConflictAdjudicationResult { conflict_case, adjudication: evaluation, decisions, experiment })
 }
+
+// ---------------------------------------------------------------------------
+// Claim ref aliases, stored authority and automatic temporal reconciliation
+// ---------------------------------------------------------------------------
+
+/// Resolve a conflict claim ref against the commitment store. Exact logical ids always resolve;
+/// the immutable revision snapshot reference `<logicalId>@r<revision>` is accepted as an alias
+/// only when that revision row exists. Unknown or foreign snapshot ids never resolve.
+fn resolve_claim_ref(conn: &Connection, reference: &str) -> Result<Option<(String, CommitmentRowData)>, DomainErrorInfo> {
+    if let Some(row) = load_commitment(conn, reference)? { return Ok(Some((reference.to_string(), row))); }
+    if let Some((logical, revision)) = reference.rsplit_once("@r") {
+        if !logical.is_empty() && !revision.is_empty() && revision.chars().all(|ch| ch.is_ascii_digit()) {
+            let revision: i64 = revision.parse().unwrap_or(-1);
+            if revision > 0 {
+                let exists: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM commitment_revisions WHERE commitment_id = ?1 AND revision = ?2",
+                    params![logical, revision], |row| row.get(0),
+                ).map_err(db_failure)?;
+                if exists > 0 {
+                    if let Some(row) = load_commitment(conn, logical)? { return Ok(Some((logical.to_string(), row))); }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Stored authority class for a commitment when a conflict claim omits it. Derived only from the
+/// record's own source trust and user confirmation; never invented per request.
+fn authority_from_row(row: &CommitmentRowData) -> String {
+    let trust = row.source_trust.to_lowercase();
+    if trust.contains("preference") { return "user_preference".to_string(); }
+    if trust.contains("user") || row.user_confirmed != 0 { return "user_directive".to_string(); }
+    if trust.contains("host") { return "host_policy".to_string(); }
+    if trust.contains("project") { return "project_rule".to_string(); }
+    if trust.contains("procedural") { return "procedural_advice".to_string(); }
+    if trust.contains("tool") || trust.contains("observation") || trust.contains("verified") { return "user_world_statement".to_string(); }
+    "model_inference".to_string()
+}
+
+/// Deterministic local-only claim key/value probe (ported legacy `claimKeyForContent`).
+fn claim_key_for_content(content: &str) -> Option<(String, String)> {
+    let folded: String = content.nfkc().collect::<String>().to_lowercase();
+    let collapsed = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim().trim_end_matches(['。', '.', '!', '！', '?', '？', ';', '；', ',', '，']);
+    if trimmed.is_empty() { return None; }
+    for delimiter in [":", "=", "→", "->"] {
+        if let Some(index) = trimmed.find(delimiter) {
+            if index >= 2 {
+                let key = trimmed[..index].trim().to_string();
+                let value = trimmed[index + delimiter.len()..].trim().to_string();
+                if key.chars().count() >= 2 && !value.is_empty() { return Some((key, value)); }
+            }
+        }
+    }
+    for copula in [" is ", " are ", " should be ", " must be ", "是", "为"] {
+        if let Some(index) = trimmed.find(copula) {
+            if index >= 2 {
+                let key = trimmed[..index].trim().to_string();
+                let value = trimmed[index + copula.len()..].trim().to_string();
+                if key.chars().count() >= 2 && !value.is_empty() { return Some((key, value)); }
+            }
+        }
+    }
+    for marker in ["使用", "采用", " 用 "] {
+        if let Some(index) = trimmed.find(marker) {
+            let key = trimmed[..index].trim().to_string();
+            let value = trimmed[index + marker.len()..].trim().to_string();
+            if key.chars().count() >= 2 && key.chars().count() <= 80 && !value.is_empty() { return Some((key, value)); }
+        }
+    }
+    Some((trimmed.to_string(), trimmed.to_string()))
+}
+
+fn evidence_tier_allows_auto(conn: &Connection, commitment_id: &str) -> Result<bool, DomainErrorInfo> {
+    let tier: Option<String> = conn.query_row(
+        "SELECT evidence_tier FROM promotion_policy_state WHERE commitment_id = ?1",
+        [commitment_id], |row| row.get(0),
+    ).optional().map_err(db_failure)?;
+    // A never-laddered active commitment derives to `provisional` (derive_state).
+    let tier = tier.unwrap_or_else(|| "provisional".to_string());
+    Ok(matches!(tier.as_str(), "provisional" | "established"))
+}
+
+/// Automatic temporal invalidation for newly admitted factual records: a new active fact with
+/// the same claim key/value shape closes older active facts with a different value in the same
+/// scope. The pure temporal table decides; the policy engine writes (governance writeback, case
+/// row, revision audit, policy decision). Fail-open per candidate: one rejected reconciliation
+/// never blocks admission and never leaves partial writes (savepoint rollback).
+pub(crate) fn auto_adjudicate_new_record(conn: &mut Connection, record_id: &str, ctx: &CallCtx, runtime: &CallRuntime, admitted_at: &str) -> Result<(), DomainErrorInfo> {
+    let _ = runtime;
+    let now = admitted_at.to_string();
+    let mut tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
+    let Some(new_row) = load_commitment(&tx, record_id)? else { return Ok(()); };
+    let scope = scope_from_row(&new_row.scope_type, &new_row.scope_id);
+    if !is_visible(&tx, ctx, &scope) { return Ok(()); }
+    if new_row.status != "active" || new_row.kind != "fact" || new_row.valid_to.is_some() { return Ok(()); }
+    if !evidence_tier_allows_auto(&tx, record_id)? { return Ok(()); }
+    let Some((key, value)) = claim_key_for_content(&new_row.content) else { return Ok(()); };
+    let candidate_ids: Vec<String> = {
+        let mut statement = tx.prepare("SELECT id FROM commitments WHERE scope_type = ?1 AND scope_id = ?2 AND id <> ?3 AND kind = 'fact' AND status = 'active' ORDER BY recorded_at ASC, id ASC").map_err(db_failure)?;
+        let rows = statement.query_map(params![scope_kind_str(scope.kind), scope.id, record_id], |row| row.get::<_, String>(0)).map_err(db_failure)?;
+        let mut ids = Vec::new();
+        for entry in rows { ids.push(entry.map_err(db_failure)?); }
+        ids
+    };
+    let mut changed = false;
+    for old_id in candidate_ids {
+        let Some(old) = load_commitment(&tx, &old_id)? else { continue; };
+        // Confirm's deterministic same-scope conflict handling may have already closed this row's
+        // validTo at the admission instant. That closure is the admission's own write, not an
+        // earlier validity window: temporal reconciliation replaces it with the observation time.
+        let closed_by_admission = old.valid_to.as_deref() == Some(admitted_at);
+        if (old.valid_to.is_some() && !closed_by_admission) || !evidence_tier_allows_auto(&tx, &old_id)? { continue; }
+        let Some((old_key, old_value)) = claim_key_for_content(&old.content) else { continue; };
+        if old_key != key || old_value == value { continue; }
+        let input = ConflictAdjudicationInput {
+            r#type: ConflictType::Temporal, scope: scope.clone(), task_id: None,
+            claims: vec![
+                ConflictClaimInput {
+                    r#ref: old.id.clone(), claim: old.content.clone(), authority_class: Some(authority_from_row(&old)), is_new: Some(false),
+                    subject: Some(key.clone()), attribute: Some("claim_value".to_string()), asserted_at: Some(old.asserted_at.clone()),
+                    valid_from: old.valid_from.clone(), valid_to: if closed_by_admission { None } else { old.valid_to.clone() }, ..Default::default()
+                },
+                ConflictClaimInput {
+                    r#ref: new_row.id.clone(), claim: new_row.content.clone(), authority_class: Some(authority_from_row(&new_row)), is_new: Some(true),
+                    subject: Some(key.clone()), attribute: Some("claim_value".to_string()), asserted_at: Some(new_row.asserted_at.clone()),
+                    valid_from: new_row.valid_from.clone(), valid_to: new_row.valid_to.clone(), ..Default::default()
+                },
+            ],
+            relation: None, evidence_refs: Vec::new(), experiment_ref: None, create_experiment: Some(false), allowed_command_id: None,
+            discriminating_test: None, expected_if_true: None, expected_if_false: None, budget: None, apply: Some(true),
+        };
+        let sp = tx.savepoint().map_err(db_failure)?;
+        if closed_by_admission {
+            // Re-open the admission-time closure inside the savepoint so the temporal table sees
+            // the pre-admission window; the adjudicated writeback (or savepoint rollback) owns it.
+            sp.execute("UPDATE commitments SET valid_to = NULL WHERE id = ?1", params![old_id]).map_err(db_failure)?;
+        }
+        // Automatic reconciliation runs inside the admission flow, which carries no host id
+        // budget: the conflict case id is derived deterministically from the pair instead.
+        let conflict_id = format!("conf_{}", crate::safety::hash_text(&format!("auto_temporal|{}|{}", old_id, record_id)).chars().take(24).collect::<String>());
+        let mut auto_ids = CallRuntime { ids: Some(vec![conflict_id]), ..Default::default() }.ids();
+        let mut env = WorldEnv { ctx, now: &now, ids: &mut auto_ids };
+        match adjudicate_conflict(&sp, &mut env, &input) {
+            Ok(_) => { sp.commit().map_err(db_failure)?; changed = true; }
+            Err(_) => { /* savepoint drops and rolls back this candidate only */ }
+        }
+    }
+    if changed { tx.commit().map_err(db_failure)?; } else { let _ = tx.rollback(); }
+    Ok(())
+}
+
 
 // ---------------------------------------------------------------------------
 // World experiment execution (host VerificationCommands port only; Rust never spawns)

@@ -1204,6 +1204,18 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
         insert_credit(conn, &record)?;
         credits.push(record);
     }
+    // World prediction downstream: a credit allocated to an injected world prediction is linked
+    // back to that prediction so prediction outcome credit is visible to the world domain.
+    for credit in &credits {
+        let is_prediction: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM world_predictions WHERE id = ?1)", [&credit.logical_id], |row| row.get::<_, i64>(0))
+            .map(|value| value != 0).unwrap_or(false);
+        if is_prediction {
+            conn.execute(
+                "INSERT OR IGNORE INTO world_prediction_credits(prediction_id, credit_id, outcome_ref, outcome_class, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![credit.logical_id, credit.id, outcome_ref, Option::<String>::None, now],
+            ).map_err(|err| db_write(&err))?;
+        }
+    }
     let mut skill_cascade = Vec::new();
     for credit in &credits {
         if credit.signal == MemoryCreditSignal::MisledMemoryDefect && credit.credit < 0.0 {
@@ -1490,4 +1502,3 @@ pub(crate) fn execute_credit(
     tx.commit().map_err(|err| db_write(&err))?;
     Ok(result)
 }
-

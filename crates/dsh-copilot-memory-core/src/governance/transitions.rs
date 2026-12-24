@@ -220,7 +220,11 @@ fn confirm(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u
     let _ = adjudication;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    load_and_finish(conn, id, now_dt)
+    let finished = load_and_finish(conn, id, now_dt)?;
+    // Automatic temporal reconciliation for a newly admitted active fact is fail-open and runs
+    // after admission commits; the pure temporal table decides and Rust writes through.
+    let _ = crate::world::auto_adjudicate_new_record(conn, id, ctx, runtime, &now);
+    Ok(finished)
 }
 
 fn reject(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {

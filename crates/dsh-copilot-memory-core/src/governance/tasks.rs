@@ -388,11 +388,12 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
         let Some(row) = read_by_id(conn, &id)? else { continue; };
         let record = to_record(conn, &row)?;
         let record_scope = record.scope.as_ref();
+        let team_owned = owner_scope(&row).kind == ScopeKind::Team;
         let matches_filter = match &filter {
             ScopeFilter::All => true,
-            ScopeFilter::Task => allowed_task.as_deref().is_some_and(|task| record.task_id == task
+            ScopeFilter::Task => !team_owned && allowed_task.as_deref().is_some_and(|task| record.task_id == task
                 || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Task && scope.id == task)),
-            ScopeFilter::Project => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
+            ScopeFilter::Project => !team_owned && allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
                 || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Project && scope.id == project)),
             ScopeFilter::Team(None) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team),
             ScopeFilter::Team(Some(id)) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team && scope.id == *id),
@@ -567,11 +568,12 @@ pub(crate) fn list_task_experiences(conn: &Connection, filter: &TaskExperienceLi
         if let Some(task_id) = filter.task_id.as_deref() { if row.task_id != task_id { continue; } }
         let record = to_record(conn, &row)?;
         let record_scope = record.scope.as_ref();
+        let team_owned = owner_scope(&row).kind == ScopeKind::Team;
         let matches_filter = match &scope_filter {
             TaskListScope::All => true,
-            TaskListScope::Task => allowed_task.as_deref().is_some_and(|task| record.task_id == task
+            TaskListScope::Task => !team_owned && allowed_task.as_deref().is_some_and(|task| record.task_id == task
                 || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Task && scope.id == task)),
-            TaskListScope::Project => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
+            TaskListScope::Project => !team_owned && allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
                 || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Project && scope.id == project)),
             TaskListScope::Team(None) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team),
             TaskListScope::Team(Some(id)) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team && scope.id == *id),
