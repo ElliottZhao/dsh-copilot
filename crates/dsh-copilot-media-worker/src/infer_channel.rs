@@ -6,6 +6,7 @@
 //! after an explicit inferCancel and ignored.
 
 use std::collections::{HashMap, VecDeque};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -22,6 +23,29 @@ use crate::media::{
     MAX_HOST_INFER_TIMEOUT_MS,
 };
 use crate::protocol::{encode_message, InferCancel, InferReq, WireMessage};
+use crate::protocol::ReqId;
+
+thread_local! {
+    /// The worker-issued request id whose handler is running on this thread. The server's
+    /// per-request threads enter a scope; the stdio inference bridge stamps every inferReq with
+    /// this parent id so the host supervisor binds identity from its own pending-request snapshot.
+    static PARENT_REQUEST_ID: Cell<Option<ReqId>> = const { Cell::new(None) };
+}
+
+/// Restores the previous parent request id when the handler thread finishes.
+pub struct ParentRequestScope(Option<ReqId>);
+
+impl Drop for ParentRequestScope {
+    fn drop(&mut self) { PARENT_REQUEST_ID.with(|slot| slot.set(self.0)); }
+}
+
+/// Bind `id` as the wire request the current handler thread is serving.
+pub fn enter_parent_request(id: ReqId) -> ParentRequestScope {
+    let previous = PARENT_REQUEST_ID.with(|slot| slot.replace(Some(id)));
+    ParentRequestScope(previous)
+}
+
+fn current_parent_request() -> Option<ReqId> { PARENT_REQUEST_ID.with(Cell::get) }
 
 /// Maximum number of concurrently outstanding reverse inference requests on one connection.
 pub const MAX_PENDING_HOST_INFERS: usize = 16;
@@ -49,6 +73,7 @@ pub struct InferChannel {
     max_frame_bytes: usize,
     classify_enabled: AtomicBool,
     embed_enabled: AtomicBool,
+    complete_enabled: AtomicBool,
     next_id: AtomicU32,
 }
 
@@ -61,17 +86,19 @@ impl InferChannel {
             max_frame_bytes,
             classify_enabled: AtomicBool::new(false),
             embed_enabled: AtomicBool::new(false),
+            complete_enabled: AtomicBool::new(false),
             next_id: AtomicU32::new(1),
         })
     }
 
     /// Enable only after the worker negotiated the `host-infer` capability with the host.
-    pub fn set_operations(&self, classify: bool, embed: bool) {
+    pub fn set_operations(&self, classify: bool, embed: bool, complete: bool) {
         self.classify_enabled.store(classify, Ordering::Release);
         self.embed_enabled.store(embed, Ordering::Release);
+        self.complete_enabled.store(complete, Ordering::Release);
     }
 
-    pub fn is_enabled(&self) -> bool { self.classify_enabled.load(Ordering::Acquire) || self.embed_enabled.load(Ordering::Acquire) }
+    pub fn is_enabled(&self) -> bool { self.classify_enabled.load(Ordering::Acquire) || self.embed_enabled.load(Ordering::Acquire) || self.complete_enabled.load(Ordering::Acquire) }
 
     /// Deliver a host inferRes/inferFail payload. Returns false for a genuinely unknown id.
     pub fn complete(&self, id: u32, outcome: Result<HostInferResult, DomainErrorInfo>) -> bool {
@@ -126,6 +153,7 @@ impl HostInferPort for InferChannel {
         match operation {
             HostInferOperation::Classify => self.classify_enabled.load(Ordering::Acquire),
             HostInferOperation::Embed => self.embed_enabled.load(Ordering::Acquire),
+            HostInferOperation::Complete => self.complete_enabled.load(Ordering::Acquire),
             _ => false,
         }
     }
@@ -163,6 +191,7 @@ impl HostInferPort for InferChannel {
         if id == 0 || id == u32::MAX {
             return Err(MediaError::new(DomainErrorCode::MediaInternalError, "host inference id space is exhausted"));
         }
+        let parent_request_id = current_parent_request().ok_or_else(|| MediaError::new(DomainErrorCode::MediaInternalError, "host inference requires an active worker request"))?;
         {
             let mut state = self.state.lock().map_err(|_| MediaError::new(DomainErrorCode::MediaInternalError, "host inference state is unavailable"))?;
             if state.pending.len() >= MAX_PENDING_HOST_INFERS {
@@ -172,6 +201,7 @@ impl HostInferPort for InferChannel {
         }
         let message = WireMessage::InferReq(InferReq {
             id,
+            parent_request_id,
             operation: call.operation,
             input: call.input,
             timeout_ms: Some(timeout_ms),

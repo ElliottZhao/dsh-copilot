@@ -80,6 +80,9 @@ export interface FailMessage { readonly type: 'fail'; readonly id?: ReqId; reado
 export interface InferReqMessage {
   readonly type: 'inferReq';
   readonly id: number;
+  /** Worker-issued request id of the request whose handler waits for this inference. The
+   *  supervisor binds host identity from its own pending-request snapshot for this id. */
+  readonly parentRequestId: number;
   readonly operation: HostInferOperation;
   readonly input: JsonValue;
   readonly timeoutMs?: number;
@@ -273,7 +276,7 @@ function validateMessage(value: unknown): WireMessage {
       return { type: 'fail', ...(value.id === undefined ? {} : { id: assertNonNegative(value.id, 'fail id') }), ...(value.jobId === undefined ? {} : { jobId: assertString(value.jobId, 'fail jobId', 256) }), error: assertErrorInfo(value.error) };
     }
     case 'inferReq': {
-      assertKeys(value, ['type', 'id', 'operation', 'input', 'timeoutMs', 'deadlineMs', 'ctx'], ['type', 'id', 'operation', 'input', 'ctx'], 'inferReq');
+      assertKeys(value, ['type', 'id', 'parentRequestId', 'operation', 'input', 'timeoutMs', 'deadlineMs', 'ctx'], ['type', 'id', 'parentRequestId', 'operation', 'input', 'ctx'], 'inferReq');
       if (typeof value.operation !== 'string' || !INFER_OPERATIONS.includes(value.operation as HostInferOperation)) invalid('media worker inferReq operation is not supported');
       if (!isRecord(value.ctx)) invalid('media worker inferReq ctx must be an object');
       assertKeys(value.ctx, ['actor', 'purpose', 'requestId', 'deadline'], ['actor', 'purpose', 'requestId'], 'inferReq ctx');
@@ -282,7 +285,7 @@ function validateMessage(value: unknown): WireMessage {
       assertString(value.ctx.requestId, 'inferReq ctx requestId', 128);
       if (value.ctx.deadline !== undefined) assertString(value.ctx.deadline, 'inferReq ctx deadline', 64);
       return {
-        type: 'inferReq', id: assertNonNegative(value.id, 'inferReq id'), operation: value.operation as HostInferOperation,
+        type: 'inferReq', id: assertNonNegative(value.id, 'inferReq id'), parentRequestId: assertNonNegative(value.parentRequestId, 'inferReq parentRequestId'), operation: value.operation as HostInferOperation,
         input: assertJsonValue(value.input, 'inferReq input'),
         ...(value.timeoutMs === undefined ? {} : { timeoutMs: assertNonNegative(value.timeoutMs, 'inferReq timeoutMs') }),
         ...(value.deadlineMs === undefined ? {} : { deadlineMs: assertNonNegative(value.deadlineMs, 'inferReq deadlineMs') }),
