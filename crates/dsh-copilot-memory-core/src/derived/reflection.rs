@@ -317,11 +317,11 @@ pub(crate) fn execute_reflect(
     let (pairs, primary) = match input.scope.as_ref() {
         Some(requested) => {
             validate_scope(requested)?;
-            let pairs = authorized_pairs(Some(requested), &ctx.actor)?;
+            let pairs = authorized_pairs(conn, Some(requested), &ctx.actor)?;
             (pairs, requested.clone())
         }
         None => {
-            let pairs = authorized_pairs(None, &ctx.actor)?;
+            let pairs = authorized_pairs(conn, None, &ctx.actor)?;
             let primary = primary_scope(&pairs)?;
             (pairs, primary)
         }

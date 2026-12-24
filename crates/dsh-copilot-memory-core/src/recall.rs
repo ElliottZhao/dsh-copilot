@@ -7,7 +7,7 @@ use crate::safety::bounded_text;
 use crate::scopes::{parse_scope_kind, resolve_recall_scopes};
 use crate::timeutil;
 use chrono::{DateTime, Utc};
-use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
+use dsh_copilot_contracts::core::{Actor, CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryKind, MemoryRecallBudget, MemoryRecallRequest, MemoryRecallResult, MemoryRecord,
@@ -310,10 +310,12 @@ pub(crate) fn execute_recall(
         .statuses
         .as_ref()
         .map(|values| values.iter().copied().collect());
-    let scopes: HashSet<(String, String)> =
-        resolve_recall_scopes(request.scopes.as_deref(), &ctx.actor)?
-            .into_iter()
-            .collect();
+    let scope_pairs = resolve_recall_scopes(conn, request.scopes.as_deref(), &ctx.actor)?;
+    let pause_now_ms = runtime.clock_now()?.timestamp_millis();
+    if crate::policy::control::is_paused_for_scopes(conn, "recall", &scope_pairs, pause_now_ms) {
+        return Ok(paused_recall_result(limit, max_chars));
+    }
+    let scopes: HashSet<(String, String)> = scope_pairs.into_iter().collect();
     let embedding = runtime.embedding_space()?;
     let search_input = SearchInput {
         query: query.to_string(),
@@ -393,6 +395,29 @@ pub(crate) fn execute_recall(
         reranked: Some(false),
         degraded: Some(degraded),
     })
+}
+
+
+/// The honest degraded result for a paused recall: no records, no search, no fabricated hits.
+pub(crate) fn paused_recall_result(limit: u32, max_chars: u32) -> MemoryRecallResult {
+    let _ = limit;
+    let max_tokens = (max_chars / 4).max(1);
+    MemoryRecallResult {
+        items: Vec::new(),
+        total: 0,
+        truncated: false,
+        notice: RECALL_NOTICE.to_string(),
+        budget: Some(MemoryRecallBudget { max_chars, max_tokens, used_chars: 0, used_tokens: 0 }),
+        reranked: Some(false),
+        degraded: Some(vec!["recall-paused".to_string()]),
+    }
+}
+
+/// Pre-model pause check used by the orchestrated recall path before any model port call.
+pub(crate) fn is_recall_paused(conn: &Connection, requested: Option<&[ScopeRef]>, actor: &Actor, runtime: &CallRuntime) -> Result<bool, DomainErrorInfo> {
+    let scope_pairs = resolve_recall_scopes(conn, requested, actor)?;
+    let now_ms = runtime.clock_now()?.timestamp_millis();
+    Ok(crate::policy::control::is_paused_for_scopes(conn, "recall", &scope_pairs, now_ms))
 }
 
 /// Apply the original recall limit/character/token budget to already ordered records (for example after rerank).

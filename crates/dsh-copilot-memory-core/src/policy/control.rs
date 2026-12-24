@@ -75,6 +75,40 @@ fn value_bool(value_json: &str) -> bool {
     serde_json::from_str::<Value>(value_json).ok().and_then(|value| value.as_bool()).unwrap_or(false)
 }
 
+/// Rust execution hook: is the given pause kind active for any of these scope keys (or global)?
+/// An expired row is inactive without needing a sweeper; resume deletes the row.
+pub(crate) fn is_paused_for_scopes(conn: &Connection, kind: &str, scope_keys: &[(String, String)], now_ms: i64) -> bool {
+    let key = format!("pause:{kind}");
+    let mut candidates: Vec<(String, String)> = vec![("global".to_string(), "*".to_string())];
+    for (scope_type, scope_id) in scope_keys {
+        candidates.push((scope_type.clone(), scope_id.clone()));
+        candidates.push((scope_type.clone(), "*".to_string()));
+    }
+    for (scope_type, scope_id) in candidates {
+        let found: Result<(String, Option<String>), _> = conn.query_row(
+            "SELECT value_json, expires_at FROM memory_controls WHERE scope_type = ?1 AND scope_id = ?2 AND control_key = ?3",
+            params![scope_type, scope_id, key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        );
+        if let Ok((value, expires_at)) = found {
+            if row_active(expires_at.as_deref(), now_ms) && value_bool(&value) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The durable never-ask preference is an execution hook for clarification-producing decisions.
+pub(crate) fn never_ask_active(conn: &Connection, now_ms: i64) -> bool {
+    let found: Result<(String, Option<String>), _> = conn.query_row(
+        "SELECT value_json, expires_at FROM memory_controls WHERE scope_type = 'global' AND scope_id = '*' AND control_key = 'never_ask'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+    found.is_ok_and(|(value, expires_at)| row_active(expires_at.as_deref(), now_ms) && value_bool(&value))
+}
+
 struct ControlRow {
     scope_type: String,
     scope_id: String,
@@ -124,8 +158,14 @@ fn row_visible(row: &ControlRow, requested: Option<&ScopeRef>, visible: Option<&
     }
 }
 
-fn visible_scope_keys(actor: &Actor) -> std::collections::HashSet<(String, String)> {
-    actor.scopes.iter().map(|scope| (scope_kind_str(scope.kind).to_string(), scope.id.clone())).collect()
+fn visible_scope_keys(conn: &Connection, actor: &Actor) -> std::collections::HashSet<(String, String)> {
+    let mut keys: std::collections::HashSet<(String, String)> = actor.scopes.iter().map(|scope| (scope_kind_str(scope.kind).to_string(), scope.id.clone())).collect();
+    if let Ok(roles) = crate::policy::spaces::active_roles(conn, actor) {
+        for id in roles.keys() {
+            keys.insert(("team".to_string(), id.clone()));
+        }
+    }
+    keys
 }
 
 pub(crate) fn compute_state(
@@ -185,12 +225,12 @@ pub(crate) fn state(conn: &mut Connection, scope: Option<&ScopeRef>, ctx: &CallC
     let now = crate::timeutil::format_iso(now_dt);
     if let Some(scope) = scope {
         scopes::validate_scope(scope)?;
-        if !scopes::actor_authorizes(&ctx.actor, scope) {
+        if !scopes::actor_can_read(conn, &ctx.actor, scope) {
             return Err(forbidden("caller cannot read controls for this scope"));
         }
     }
     let role = control_role(&ctx.actor);
-    let visible = if has_full_control(role) { None } else { Some(visible_scope_keys(&ctx.actor)) };
+    let visible = if has_full_control(role) { None } else { Some(visible_scope_keys(conn, &ctx.actor)) };
     let view = compute_state(conn, scope, visible.as_ref(), now_dt.timestamp_millis(), &now)?;
     Ok(MemoryPolicyResult { state: Some(view), ..MemoryPolicyResult::ok() })
 }
@@ -290,7 +330,7 @@ pub(crate) fn apply(
         )?;
         tx.commit()
             .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory control write failed"))?;
-        let visible = if has_full_control(role) { None } else { Some(visible_scope_keys(&ctx.actor)) };
+        let visible = if has_full_control(role) { None } else { Some(visible_scope_keys(conn, &ctx.actor)) };
         let view = compute_state(conn, scope, visible.as_ref(), now_ms, &now)?;
         return Ok(MemoryPolicyResult {
             state: Some(view),
@@ -304,7 +344,7 @@ pub(crate) fn apply(
     };
     if let Some(scope) = scope {
         scopes::validate_scope(scope)?;
-        if !has_full_control(role) && !scopes::actor_authorizes(&ctx.actor, scope) {
+        if !has_full_control(role) && !scopes::actor_can_write(conn, &ctx.actor, scope) {
             return Err(forbidden("caller cannot control this scope"));
         }
     }
@@ -365,7 +405,7 @@ pub(crate) fn apply(
     )?;
     tx.commit()
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory control write failed"))?;
-    let visible = if has_full_control(role) { None } else { Some(visible_scope_keys(&ctx.actor)) };
+    let visible = if has_full_control(role) { None } else { Some(visible_scope_keys(conn, &ctx.actor)) };
     let view = compute_state(conn, scope, visible.as_ref(), now_ms, &now)?;
     Ok(MemoryPolicyResult {
         state: Some(view),
@@ -412,7 +452,7 @@ pub(crate) fn list_audit(conn: &mut Connection, limit: Option<u32>, ctx: &CallCt
         };
         if let Some((kind, id)) = &scope_view {
             if !has_full_control(role) {
-                let visible = ctx.actor.scopes.iter().any(|scope| scope_kind_str(scope.kind) == kind && &scope.id == id);
+                let visible = visible_scope_keys(conn, &ctx.actor).contains(&(kind.clone(), id.clone()));
                 if !visible {
                     continue;
                 }

@@ -32,7 +32,7 @@ async fn seed(engine: &MemoryEngine) {
     let envelope = MemoryIngestRequest::Envelope { envelope: MemoryEnvelopeInput {
         source_kind: "session_log".to_string(), source_id: "s1:turn:1".to_string(), source_locator: "session://sess-alpha/events/1".to_string(),
         source_hash: None, recorded_at: Some(t0.to_string()), occurred_at: Some(t0.to_string()), sensitivity: None, source_trust: None, scope: Some(project()),
-        blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: "Portable memory uses Rust.".to_string(), locator: Some("message:1".to_string()), occurred_at: None }],
+        blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: "Portable memory uses Rust.".to_string(), locator: Some("message:1".to_string()), occurred_at: None, media_ref: None }],
     } };
     let ingested = engine.ingest(envelope, ctx("seed-ingest"), runtime(t0, &["env_port_1", "ev_port_1"])).await.unwrap();
     assert_eq!(ingested.evidence_ids, vec!["ev_port_1".to_string()]);

@@ -76,6 +76,7 @@ pub(crate) fn execute_retention(conn: &mut Connection, _ctx: &CallCtx, now_dt: D
         let due = recorded + Duration::days(EVIDENCE_RETENTION_DAYS);
         tx.execute("UPDATE evidence SET excerpt = '', retention_status = 'expired' WHERE id = ?1", [&evidence_id]).map_err(|err| write_failure(&err))?;
         tx.execute("UPDATE memory_envelope_blocks SET content = '', retention_status = 'expired', truncated = 1 WHERE evidence_id = ?1", [&evidence_id]).map_err(|err| write_failure(&err))?;
+        tx.execute("DELETE FROM media_refs WHERE evidence_id = ?1", [&evidence_id]).map_err(|err| write_failure(&err))?;
         let linked: Vec<(String, String)> = {
             let mut statement = tx.prepare("SELECT c.id, c.status FROM commitments c WHERE c.evidence_id = ?1 OR c.id IN (SELECT commitment_id FROM commitment_evidence WHERE evidence_id = ?1) ORDER BY c.id ASC").map_err(|err| read_failure(&err))?;
             let mapped = statement.query_map([&evidence_id], |row| Ok((row.get(0)?, row.get(1)?))).map_err(|err| read_failure(&err))?;
@@ -102,6 +103,7 @@ pub(crate) fn execute_retention(conn: &mut Connection, _ctx: &CallCtx, now_dt: D
         let Some(recorded) = timeutil::parse_iso(&recorded_at) else { continue; };
         if recorded > evidence_cutoff { continue; }
         tx.execute("UPDATE memory_envelope_blocks SET content = '', retention_status = 'expired', truncated = 1 WHERE envelope_id = ?1", [&envelope_id]).map_err(|err| write_failure(&err))?;
+        tx.execute("DELETE FROM media_refs WHERE envelope_id = ?1", [&envelope_id]).map_err(|err| write_failure(&err))?;
         let linked: Vec<String> = {
             let mut statement = tx.prepare("SELECT evidence_id FROM memory_envelope_blocks WHERE envelope_id = ?1").map_err(|err| read_failure(&err))?;
             let mapped = statement.query_map([&envelope_id], |row| row.get::<_, String>(0)).map_err(|err| read_failure(&err))?;

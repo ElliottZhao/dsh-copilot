@@ -37,7 +37,7 @@ pub enum MemorySensitivity {
 
 pub type MemoryScope = ScopeRef;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryEnvelopeBlockInput {
     pub ordinal: u32,
@@ -46,9 +46,13 @@ pub struct MemoryEnvelopeBlockInput {
     pub locator: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<String>,
+    /// Optional metadata-only media pointer carried by this evidence block; validated and
+    /// registered inside the ingest transaction with inherited scope/sensitivity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_ref: Option<MemoryMediaRefInput>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryEnvelopeInput {
     pub source_kind: String,
@@ -69,7 +73,7 @@ pub struct MemoryEnvelopeInput {
     pub blocks: Vec<MemoryEnvelopeBlockInput>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum MemoryIngestRequest {
     Envelope { envelope: MemoryEnvelopeInput },
@@ -1009,6 +1013,8 @@ pub struct MemoryMediaRefSearchHit {
     pub evidence_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub envelope_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1139,6 +1145,15 @@ pub enum MemoryPolicyRequest {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scopes: Option<Vec<ScopeRef>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<MemoryMediaRefKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    MediaRefRecord {
+        record_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record_version: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<MemoryMediaRefKind>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

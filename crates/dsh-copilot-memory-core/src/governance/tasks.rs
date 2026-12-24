@@ -322,7 +322,7 @@ pub(crate) fn promote_task_experience(conn: &mut Connection, input: &TaskExperie
     let target_kind = if input.scope.as_deref() == Some("task") { ScopeKind::Task } else { ScopeKind::Project };
     let target = ctx.actor.scopes.iter().find(|scope| scope.kind == target_kind).cloned()
         .ok_or_else(|| error(DomainErrorCode::MemoryScopeUnavailable, "promotion target scope is unavailable"))?;
-    let target = resolve_mutations_scope(&target, &ctx.actor)?;
+    let target = resolve_mutations_scope(conn, &target, &ctx.actor)?;
     let now_dt = runtime.clock_now()?;
     let now = timeutil::format_iso(now_dt);
     let stored = bounded_text(raw_content, 500);

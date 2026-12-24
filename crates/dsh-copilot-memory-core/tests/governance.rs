@@ -41,7 +41,7 @@ fn envelope_with(blocks: &[&str], trust: Option<&str>) -> MemoryIngestRequest {
         recorded_at: Some("2026-12-23T10:00:01.000Z".into()), occurred_at: Some("2026-12-23T10:00:00.000Z".into()),
         sensitivity: None, source_trust: trust.map(str::to_string), scope: Some(scope()),
         blocks: blocks.iter().enumerate().map(|(ordinal, content)| MemoryEnvelopeBlockInput {
-            ordinal: ordinal as u32, content: content.to_string(), locator: Some(format!("message:{ordinal}")), occurred_at: None,
+            ordinal: ordinal as u32, content: content.to_string(), locator: Some(format!("message:{ordinal}")), occurred_at: None, media_ref: None,
         }).collect(),
     } }
 }

@@ -127,7 +127,15 @@
       "ordinal": 0,
       "content": "The project uses Rust domain cores.",
       "locator": "message:4",
-      "occurredAt": "2026-12-23T10:00:00.000Z"
+      "occurredAt": "2026-12-23T10:00:00.000Z",
+      "mediaRef": {
+        "mediaId": "media-1",
+        "kind": "image",
+        "locator": "attachment://diagram/1.png",
+        "contentHash": "sha256:0123456789abcdef",
+        "mime": "image/png",
+        "language": "und"
+      }
     },
     "MemoryEnvelopeInput": {
       "sourceKind": "session_log",

@@ -77,15 +77,16 @@ pub(crate) fn pair_label(kind: &str, id: &str) -> String {
 
 /// Resolve the requested scope (or every actor scope) exactly like recall: narrowing never widens.
 pub(crate) fn authorized_pairs(
+    conn: &Connection,
     requested: Option<&ScopeRef>,
     actor: &Actor,
 ) -> Result<Vec<(String, String)>, DomainErrorInfo> {
     let scopes = requested.map(|scope| vec![scope.clone()]);
-    scopes::resolve_recall_scopes(scopes.as_deref(), actor)
+    scopes::resolve_recall_scopes(conn, scopes.as_deref(), actor)
 }
 
-pub(crate) fn actor_sees_scope(actor: &Actor, scope: &ScopeRef) -> bool {
-    scopes::actor_authorizes(actor, scope)
+pub(crate) fn actor_sees_scope(conn: &Connection, actor: &Actor, scope: &ScopeRef) -> bool {
+    scopes::actor_can_read(conn, actor, scope)
 }
 
 pub(crate) fn primary_scope(pairs: &[(String, String)]) -> Result<ScopeRef, DomainErrorInfo> {

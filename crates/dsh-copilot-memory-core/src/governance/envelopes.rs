@@ -2,7 +2,7 @@
 use crate::error::{self, error};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::contains_secret_like_text;
-use crate::scopes::{actor_authorizes, parse_scope_kind, scope_kind_str};
+use crate::scopes::{actor_can_read, parse_scope_kind, scope_kind_str};
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -29,7 +29,7 @@ fn load_visible(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<EnvelopeRo
     if id.is_empty() || id.len() > 128 { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); }
     let Some(row) = load(conn, id)? else { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); };
     let scope = ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() };
-    if !actor_authorizes(&ctx.actor, &scope) { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); }
+    if !actor_can_read(conn, &ctx.actor, &scope) { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); }
     Ok(row)
 }
 fn view(conn: &Connection, row: &EnvelopeRow) -> Result<Value, DomainErrorInfo> {
@@ -76,7 +76,7 @@ pub(crate) fn list_envelopes(conn: &Connection, scopes: Option<&[ScopeRef]>, sou
     if let Some(scopes) = scopes {
         if scopes.is_empty() { return Err(error::invalid("scopes must contain at least one authorized scope")); }
         for scope in scopes {
-            if !actor_authorizes(&ctx.actor, scope) { return Err(error::forbidden("requested scope is not authorized")); }
+            if !actor_can_read(conn, &ctx.actor, scope) { return Err(error::forbidden("requested scope is not authorized")); }
             requested.push((scope_kind_str(scope.kind).to_string(), scope.id.clone()));
         }
     }
@@ -92,7 +92,7 @@ pub(crate) fn list_envelopes(conn: &Connection, scopes: Option<&[ScopeRef]>, sou
         if scanned % 64 == 0 { control.checkpoint()?; }
         let row = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
         let scope = ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() };
-        if !actor_authorizes(&ctx.actor, &scope) { continue; }
+        if !actor_can_read(conn, &ctx.actor, &scope) { continue; }
         if !requested.is_empty() && !requested.contains(&(row.scope_type.clone(), row.scope_id.clone())) { continue; }
         if source_kind.is_some_and(|value| value.trim() != row.source_kind) { continue; }
         if source_id.is_some_and(|value| value.trim() != row.source_id) { continue; }

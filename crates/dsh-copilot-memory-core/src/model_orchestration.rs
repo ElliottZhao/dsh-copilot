@@ -111,6 +111,12 @@ pub(crate) fn validate_extracted_candidates(candidates: &[ExtractedCandidate], e
 /// one retry attempt so transient host-model failures can converge without a retry storm.
 pub(crate) fn enqueue_capture_jobs(conn: &Connection, envelope: &CaptureEnvelope, now: &str) -> Result<(), DomainErrorInfo> {
     if envelope.source_kind != "session_log" { return Ok(()); }
+    // Learning pause is enforced in the domain: no capture/consolidate/reflect work is queued.
+    let now_ms = crate::timeutil::parse_iso(now).map(|at| at.timestamp_millis()).unwrap_or(0);
+    let scope_key = (crate::scopes::scope_kind_str(envelope.scope.kind).to_string(), envelope.scope.id.clone());
+    if crate::policy::control::is_paused_for_scopes(conn, "learning", &[scope_key], now_ms) {
+        return Ok(());
+    }
     let payload = json!({
         "envelopeId": envelope.id, "sourceKind": envelope.source_kind, "sourceId": envelope.source_id,
         "scope": envelope.scope, "blockCount": envelope.blocks.len()

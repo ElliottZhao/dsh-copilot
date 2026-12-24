@@ -60,7 +60,7 @@ async fn create_commitment(engine: &MemoryEngine, content: &str) -> String {
         source_locator: "session://session-alpha/events/1".into(), source_hash: None,
         recorded_at: Some("2026-03-01T00:00:00.000Z".into()), occurred_at: Some("2026-03-01T00:00:00.000Z".into()),
         sensitivity: None, source_trust: Some("user_direct".into()), scope: Some(project_scope()),
-        blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: content.to_string(), locator: Some("message:0".into()), occurred_at: None }],
+        blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: content.to_string(), locator: Some("message:0".into()), occurred_at: None, media_ref: None }],
     } };
     let ing = engine.ingest(ingest, ctx(), rt("2026-03-01T00:00:01.000Z", &["env_v", "ev_v"])).await.unwrap();
     let remembered = engine.remember(

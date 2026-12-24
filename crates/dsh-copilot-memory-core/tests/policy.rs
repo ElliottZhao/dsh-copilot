@@ -118,6 +118,7 @@ async fn seed_evidence(engine: &MemoryEngine, label: &str) -> String {
                 content: "The release checklist has a diagram in attachment://diagram/1.png".to_string(),
                 locator: Some("message:0".to_string()),
                 occurred_at: None,
+                media_ref: None,
             }],
         },
     };

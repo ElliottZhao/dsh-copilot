@@ -10,6 +10,7 @@ use dsh_copilot_contracts::background::{
     MemoryOutboxStatus,
 };
 use dsh_copilot_contracts::core::CallCtx;
+use dsh_copilot_contracts::core::ScopeRef;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::ports::{PublicationAction, PublicationReceipt, PublicationStatus, SkillPublication};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -59,6 +60,19 @@ fn validate_worker(worker: &str) -> Result<(), DomainErrorInfo> {
 fn validate_payload_size(payload: &Value) -> Result<(), DomainErrorInfo> {
     if payload.to_string().len() > 256 * 1024 { return Err(invalid("background payload is too large")); }
     Ok(())
+}
+
+fn payload_scope_keys(payload: &Value) -> Vec<(String, String)> {
+    payload
+        .get("scope")
+        .cloned()
+        .and_then(|value| serde_json::from_value::<ScopeRef>(value).ok())
+        .map(|scope| vec![(crate::scopes::scope_kind_str(scope.kind).to_string(), scope.id)])
+        .unwrap_or_default()
+}
+
+fn is_learning_kind(kind: MemoryBackgroundJobKind) -> bool {
+    matches!(kind, MemoryBackgroundJobKind::Capture | MemoryBackgroundJobKind::Consolidate | MemoryBackgroundJobKind::Reflect)
 }
 fn lease_ms(value: u32) -> i64 { value.clamp(1_000, 3_600_000) as i64 }
 fn lease_token(id: &str, attempts: i64, worker: &str, now: &str) -> String {
@@ -146,6 +160,9 @@ pub(crate) fn execute_background(conn: &mut Connection, request: MemoryBackgroun
                 }
                 return Err(conflict("idempotency key is already bound to different background work"));
             }
+            if is_learning_kind(kind) && crate::policy::control::is_paused_for_scopes(conn, "learning", &payload_scope_keys(&payload), now_dt.timestamp_millis()) {
+                return Err(error(DomainErrorCode::MemoryInvalidTransition, "learning is paused for this scope"));
+            }
             let id = runtime.ids().next()?;
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| write_failure(&err))?;
             control.checkpoint()?;
@@ -175,6 +192,10 @@ pub(crate) fn execute_background(conn: &mut Connection, request: MemoryBackgroun
                 if claimed_ids.len() >= limit as usize { break; }
                 let kind_ok = match &kinds { Some(filter) => load_job(&tx, &id)?.map(|(job, _)| filter.contains(&job.kind)).unwrap_or(false), None => true };
                 if !kind_ok { continue; }
+                let Some((job_for_scope, _)) = load_job(&tx, &id)? else { continue; };
+                if is_learning_kind(job_for_scope.kind) && crate::policy::control::is_paused_for_scopes(&tx, "learning", &payload_scope_keys(&job_for_scope.payload), now_dt.timestamp_millis()) {
+                    continue;
+                }
                 let attempts = attempts + 1;
                 if attempts > max_attempts {
                     tx.execute("UPDATE memory_background_jobs SET status = 'failed', last_error_code = 'attempts-exhausted', completed_at = ?2, updated_at = ?2 WHERE id = ?1", params![id, now]).map_err(|err| write_failure(&err))?;

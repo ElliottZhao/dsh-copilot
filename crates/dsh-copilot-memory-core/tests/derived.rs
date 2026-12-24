@@ -60,7 +60,7 @@ fn envelope(source_id: &str, block: &str) -> MemoryIngestRequest {
         source_locator: format!("session://sess-alpha/events/{source_id}"), source_hash: None,
         recorded_at: Some("2026-12-23T10:00:01.000Z".into()), occurred_at: Some("2026-12-23T10:00:00.000Z".into()),
         sensitivity: None, source_trust: Some("user_direct".into()), scope: Some(project()),
-        blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: block.into(), locator: Some("message:0".into()), occurred_at: None }],
+        blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: block.into(), locator: Some("message:0".into()), occurred_at: None, media_ref: None }],
     } }
 }
 async fn ingest_evidence(engine: &MemoryEngine, source_id: &str, block: &str, ids: &[&str]) -> String {

@@ -35,7 +35,7 @@ fn envelope(source_id: &str, content: &str, recorded: &str) -> MemoryIngestReque
         source_kind: "session_log".to_string(), source_id: source_id.to_string(),
         source_locator: format!("session://sess-alpha/events/{source_id}"), source_hash: None,
         recorded_at: Some(recorded.to_string()), occurred_at: Some(recorded.to_string()), sensitivity: None, source_trust: None,
-        scope: Some(project()), blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: content.to_string(), locator: Some("message:1".to_string()), occurred_at: None }],
+        scope: Some(project()), blocks: vec![MemoryEnvelopeBlockInput { ordinal: 0, content: content.to_string(), locator: Some("message:1".to_string()), occurred_at: None, media_ref: None }],
     } }
 }
 fn candidate(content: &str, evidence: &str) -> MemoryRememberRequest {
