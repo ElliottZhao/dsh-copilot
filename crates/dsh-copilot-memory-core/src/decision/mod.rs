@@ -666,7 +666,10 @@ pub(crate) fn decision_model_gate(conn: &Connection, input: &DecisionInput, ctx:
     if allow {
         if let Some(task_id) = prepared.task_id.as_deref() {
             if let Some(max_calls) = policy.max_calls_per_task {
-                let calls: i64 = conn.query_row("SELECT COUNT(*) FROM decision_runs WHERE task_id = ?1", [task_id], |row| row.get(0)).map_err(|err| db_read(&err))?;
+                // Legacy decision-store countTaskDecisionCalls counts only real model outcomes.
+                // Skipped attempts (provider outage / disabled / external-inference-off / budget
+                // denial) must never consume the per-task call budget and permanently exhaust it.
+                let calls: i64 = conn.query_row("SELECT COUNT(*) FROM decision_runs WHERE task_id = ?1 AND outcome IN ('success','failure','timeout','degraded')", [task_id], |row| row.get(0)).map_err(|err| db_read(&err))?;
                 if calls >= max_calls as i64 { allow = false; }
             }
             if let Some(max_tokens) = policy.max_tokens_per_task {
@@ -1445,6 +1448,11 @@ fn dispatch_decision_write(
             Ok(MemoryDecisionResult { calibration: Some(filter_visible_states(conn, states, ctx)), ..MemoryDecisionResult::ok() })
         }
         MemoryDecisionRequest::SetRuntimePolicy { policy } => {
+            // Runtime gating policy is host/owner-console configuration only; an ordinary caller
+            // (or agent) must not disable gates, raise budgets or allow external inference.
+            if !ctx.actor.roles.iter().any(|role| role == "owner-console") {
+                return Err(forbidden("decision runtime policy is owner-console only"));
+            }
             let now = timeutil::format_iso(runtime.clock_now()?);
             store_runtime_policy(conn, &policy, &now)?;
             Ok(MemoryDecisionResult { runtime_policy: Some(policy), ..MemoryDecisionResult::ok() })

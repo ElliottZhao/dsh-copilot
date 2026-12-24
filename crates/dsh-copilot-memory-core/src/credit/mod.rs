@@ -80,7 +80,9 @@ fn resolve_receipt_scope(conn: &Connection, scope: Option<&ScopeRef>, task_id: O
         ScopeRef { kind: ScopeKind::User, id: "owner".to_string() }
     };
     validate_scope(&scope)?;
-    if !actor_can_write(conn, &ctx.actor, &scope) {
+    // A recall receipt records an exposure a reader actually observed: reader ACL is the right
+    // boundary (read-only team viewers must be able to get receipts for what they can read).
+    if !actor_can_read(conn, &ctx.actor, &scope) {
         return Err(forbidden("recall receipt scope is not authorized"));
     }
     Ok(scope)
@@ -1259,6 +1261,12 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
             task_id: credit.task_id.clone(),
             note: Some(note.to_string()),
         }, ctx, now_dt, now)?;
+    }
+    // Real production feeder: settled credit rows feed the autonomy window automatically in the
+    // same transaction. Deterministic local ids avoid consuming host-presupplied id budgets.
+    if let Some(first_credit) = credits.first() {
+        let mut autonomy_ids = crate::promotion::auto_evidence_ids(&format!("autonomy-auto:{}:{}", outcome_ref, first_credit.id));
+        crate::promotion::auto_feed_autonomy_window(conn, first_credit.scope.clone(), ctx, &mut autonomy_ids, now)?;
     }
     let method = plain(&credits[0].method);
     Ok(MemoryCreditSettlement {

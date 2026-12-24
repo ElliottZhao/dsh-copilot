@@ -121,6 +121,19 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     throw new MemoryError(code, 'memory core native ledger is unavailable', { retryable: false, cause: error });
   }
 
+  // Bootstrap the Rust decision runtime gate from the plugin config (owner-console host role):
+  // the gate itself stays enforced in Rust; this only forwards the configured values once.
+  try {
+    const policyActor = { principal: { id: 'owner-console', kind: 'owner-console' as const }, scopes: [{ kind: 'user' as const, id: 'owner' }], isSubagent: false, roles: ['owner-console'] };
+    const policyCtx: CallCtx = { actor: policyActor, purpose: 'maintenance', requestId: ids.next('request') };
+    await module.decision({ action: 'set-runtime-policy', policy: {
+      decisionDisabled: resolved.decisionDisabled, cacheEnabled: resolved.decisionCacheEnabled,
+      ...(resolved.decisionModelMaxCallsPerTask > 0 ? { maxCallsPerTask: resolved.decisionModelMaxCallsPerTask } : {}),
+      ...(resolved.decisionModelMaxTokensPerTask > 0 ? { maxTokensPerTask: resolved.decisionModelMaxTokensPerTask } : {}),
+      externalInferenceAllowed: resolved.externalInferenceAllowed,
+    } }, policyCtx);
+  } catch { /* best effort: Rust defaults apply when bootstrap cannot be persisted */ }
+
   // Dispose the native handle last: Cordis runs effects in reverse registration order.
   ctx.effect(() => () => module.close(), 'dsh-copilot-memory: native core');
   ctx.effect(() => ctx.provide('copilotMemoryModule' as never, module as never), 'dsh-copilot-memory: module');

@@ -118,6 +118,7 @@ pub(crate) enum WriteCommand {
     BackgroundConsolidateCommit { input: crate::background_jobs::ConsolidateCommitInput, ctx: CallCtx, runtime: CallRuntime },
     BackgroundReflectCommit { input: crate::background_jobs::ReflectCommitInput, ctx: CallCtx, runtime: CallRuntime },
     Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
+    EvaluationWithObservations { request: MemoryEvaluationRequest, observations: crate::evaluation::JobObservationOverrides, ctx: CallCtx, runtime: CallRuntime },
     Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
     VerificationPrepare { input: VerificationRunInput, ctx: CallCtx, runtime: CallRuntime },
     VerificationRecord { prepared: PreparedVerification, outcome: VerificationOutcome, ctx: CallCtx, runtime: CallRuntime },
@@ -196,6 +197,7 @@ pub(crate) enum ReadCommand {
     Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
     Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
     EvaluationModelPrepare { task_id: String, goal_spec_id: Option<String>, observations: Vec<dsh_copilot_contracts::memory_evaluation::CriterionObservation>, ctx: CallCtx },
+    EvaluationEvalJobModels { kind: Option<String>, max_jobs: Option<u32>, now: String, ctx: CallCtx },
 }
 
 pub(crate) enum ReadReply {
@@ -213,6 +215,7 @@ pub(crate) enum ReadReply {
     Evaluation(MemoryEvaluationResult),
     Verification(MemoryVerificationResult),
     EvaluatorModel(Option<dsh_copilot_contracts::memory_evaluation::EvaluatorModelRequest>),
+    EvalJobModelRequests(Vec<(String, dsh_copilot_contracts::memory_evaluation::EvaluatorModelRequest)>),
 }
 
 struct ReadJob {
@@ -633,10 +636,16 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Promotion),
                 WriteCommand::RecallReceipt { context, items, query, rendered_chars, budget_chars, world_predictions, ctx, runtime } => {
                     let injected_at = timeutil::format_iso(runtime.clock_now()?);
-                    let receipt = crate::credit::record_recall_receipt_from_items(&conn, &context, &items, &world_predictions, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
+                    // Receipt row + world-injection dedupe marks commit or roll back together: a
+                    // failed second write can never leave a receipt whose injections are unmarked.
+                    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "recall receipt write failed"))?;
+                    let receipt = crate::credit::record_recall_receipt_from_items(&tx, &context, &items, &world_predictions, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
                     if let Some(session_id) = receipt.session_id.as_deref() {
-                        crate::world::mark_predictions_injected(&conn, session_id, &world_predictions, &injected_at)?;
+                        crate::world::mark_predictions_injected(&tx, session_id, &world_predictions, &injected_at)?;
                     }
+                    control.checkpoint()?;
+                    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "recall receipt write failed"))?;
                     Ok(WriteReply::Receipt(receipt.recall_event_id))
                 }
                 WriteCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived(&mut conn, request, &ctx, &runtime, &control).map(WriteReply::Derived),
@@ -666,6 +675,9 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 }
                 WriteCommand::Evaluation { request, ctx, runtime } => {
                     crate::evaluation::execute_evaluation(&mut conn, request, &ctx, runtime).map(WriteReply::Evaluation)
+                }
+                WriteCommand::EvaluationWithObservations { request, observations, ctx, runtime } => {
+                    crate::evaluation::execute_evaluation_with_observations(&mut conn, request, &ctx, runtime, observations).map(WriteReply::Evaluation)
                 }
                 WriteCommand::Verification { request, ctx, runtime } => {
                     crate::verification::execute_verification(&mut conn, request, &ctx, runtime).map(WriteReply::Verification)
@@ -789,6 +801,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                     ReadCommand::Evaluation { request, ctx, runtime } => crate::evaluation::execute_evaluation_read(&conn, request, &ctx, runtime).map(ReadReply::Evaluation),
                     ReadCommand::Verification { request, ctx, runtime } => crate::verification::execute_verification_read(&conn, request, &ctx, runtime).map(ReadReply::Verification),
                     ReadCommand::EvaluationModelPrepare { task_id, goal_spec_id, observations, ctx } => crate::evaluation::prepare_evaluator_model_request(&conn, &task_id, goal_spec_id.as_deref(), observations, &ctx).map(ReadReply::EvaluatorModel),
+                    ReadCommand::EvaluationEvalJobModels { kind, max_jobs, now, ctx } => crate::evaluation::jobs::pending_job_model_requests(&conn, kind.as_deref(), max_jobs, &ctx, &now).map(ReadReply::EvalJobModelRequests),
                 }
             },
         ));
@@ -1283,6 +1296,43 @@ impl MemoryEngine {
                         input_mut.observations = evaluated.observations;
                     }
                 }
+            }
+        } else if let MemoryEvaluationRequest::RunEvalJobs { kind, max_jobs, .. } = &request {
+            // Auto/explicit eval-job scheduler with the explicit host evaluator model: read the
+            // pending jobs' model requests, await the host model per job, then let the normal
+            // claim/lease/evaluate/complete loop run with per-job observation overrides.
+            let deadline_at = deadline_from_ctx(&ctx)?;
+            let guard = self.core.begin()?;
+            let registration = self.core.register_cancel(token);
+            let cancel = self.core.cancel_flag(token);
+            let control = JobControl { cancel, deadline_at };
+            let now = timeutil::format_iso(runtime.clock_now()?);
+            let pending = match self.submit_read(ReadCommand::EvaluationEvalJobModels { kind: kind.clone(), max_jobs: *max_jobs, now, ctx: ctx.clone() }, control.clone()).await? {
+                ReadReply::EvalJobModelRequests(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            };
+            drop(registration);
+            drop(guard);
+            let mut job_observations: crate::evaluation::JobObservationOverrides = std::collections::BTreeMap::new();
+            for (job_id, model_request) in pending {
+                match models.evaluate_criteria(model_request, ctx.clone()).await {
+                    Ok(evaluated) if !evaluated.observations.is_empty() => { job_observations.insert(job_id, evaluated.observations); }
+                    _ => { /* no model answer for this job: it runs the honest local evaluation */ }
+                }
+            }
+            if !job_observations.is_empty() {
+                let deadline_at = deadline_from_ctx(&ctx)?;
+                let guard = self.core.begin()?;
+                let registration = self.core.register_cancel(token);
+                let cancel = self.core.cancel_flag(token);
+                let control = JobControl { cancel, deadline_at };
+                let result = match self.submit_write(WriteCommand::EvaluationWithObservations { request, observations: job_observations, ctx, runtime }, control).await? {
+                    WriteReply::Evaluation(value) => value,
+                    _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                };
+                drop(registration);
+                drop(guard);
+                return Ok(result);
             }
         }
         self.evaluation_with_token(request, ctx, runtime, token).await

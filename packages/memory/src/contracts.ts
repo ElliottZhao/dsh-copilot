@@ -100,6 +100,12 @@ export interface MemoryConfig {
   readonly captureTeamScopeId?: string | undefined;
   /** Clarification gate setting read by the adapter: true (default) suppresses high-impact questions. */
   readonly neverAsk?: boolean | undefined;
+  /** Host config for the Rust decision runtime gate (bootstrapped via set-runtime-policy). */
+  readonly decisionDisabled?: boolean | undefined;
+  readonly decisionCacheEnabled?: boolean | undefined;
+  readonly decisionModelMaxCallsPerTask?: number | undefined;
+  readonly decisionModelMaxTokensPerTask?: number | undefined;
+  readonly externalInferenceAllowed?: boolean | undefined;
 }
 
 export interface ResolvedMemoryConfig {
@@ -116,6 +122,11 @@ export interface ResolvedMemoryConfig {
   readonly maxExcerptChars: number;
   readonly captureTeamScopeId: string | undefined;
   readonly neverAsk: boolean;
+  readonly decisionDisabled: boolean;
+  readonly decisionCacheEnabled: boolean;
+  readonly decisionModelMaxCallsPerTask: number;
+  readonly decisionModelMaxTokensPerTask: number;
+  readonly externalInferenceAllowed: boolean;
 }
 
 export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
@@ -132,6 +143,11 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   maxExcerptChars: 500,
   captureTeamScopeId: undefined,
   neverAsk: true,
+  decisionDisabled: false,
+  decisionCacheEnabled: true,
+  decisionModelMaxCallsPerTask: 0,
+  decisionModelMaxTokensPerTask: 0,
+  externalInferenceAllowed: true,
 };
 
 function unwrap(value: unknown): unknown {
@@ -176,6 +192,11 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     maxExcerptChars: int(raw.maxExcerptChars, DEFAULT_MEMORY_CONFIG.maxExcerptChars, 40, 4_000),
     captureTeamScopeId: optionalString(raw.captureTeamScopeId),
     neverAsk: bool(raw.neverAsk, DEFAULT_MEMORY_CONFIG.neverAsk),
+    decisionDisabled: bool(raw.decisionDisabled, DEFAULT_MEMORY_CONFIG.decisionDisabled),
+    decisionCacheEnabled: bool(raw.decisionCacheEnabled, DEFAULT_MEMORY_CONFIG.decisionCacheEnabled),
+    decisionModelMaxCallsPerTask: int(raw.decisionModelMaxCallsPerTask, DEFAULT_MEMORY_CONFIG.decisionModelMaxCallsPerTask, 0, 1_000_000),
+    decisionModelMaxTokensPerTask: int(raw.decisionModelMaxTokensPerTask, DEFAULT_MEMORY_CONFIG.decisionModelMaxTokensPerTask, 0, 1_000_000_000),
+    externalInferenceAllowed: bool(raw.externalInferenceAllowed, DEFAULT_MEMORY_CONFIG.externalInferenceAllowed),
   };
 }
 
@@ -193,4 +214,9 @@ export const Config: Schema<MemoryConfig> = Schema.object({
   maxExcerptChars: Schema.number().default(DEFAULT_MEMORY_CONFIG.maxExcerptChars).volatile(),
   captureTeamScopeId: Schema.string(),
   neverAsk: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.neverAsk),
+  decisionDisabled: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.decisionDisabled),
+  decisionCacheEnabled: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.decisionCacheEnabled),
+  decisionModelMaxCallsPerTask: Schema.number().default(DEFAULT_MEMORY_CONFIG.decisionModelMaxCallsPerTask),
+  decisionModelMaxTokensPerTask: Schema.number().default(DEFAULT_MEMORY_CONFIG.decisionModelMaxTokensPerTask),
+  externalInferenceAllowed: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.externalInferenceAllowed),
 }) as unknown as Schema<MemoryConfig>;

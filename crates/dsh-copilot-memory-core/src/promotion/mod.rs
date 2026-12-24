@@ -1139,6 +1139,13 @@ fn bump_promotions_used(conn: &Connection, scope: &ScopeRef, source: &str, now: 
     Ok(())
 }
 
+/// Production trigger for the autonomy window: called inside the credit settlement transaction
+/// right after the real memory_credit rows were written, so every settled outcome automatically
+/// refreshes the frozen R0 window state for its scope (no host FeedAutonomyWindow call needed).
+pub(crate) fn auto_feed_autonomy_window(conn: &Connection, scope: ScopeRef, ctx: &CallCtx, ids: &mut IdBag, now: &str) -> Result<AutonomyBudgetWindowApplyResult, DomainErrorInfo> {
+    feed_autonomy_window(conn, scope, Some("promotion".to_string()), None, None, None, None, None, None, ctx, ids, now)
+}
+
 fn report_autonomy_state(conn: &Connection, input: AutonomyStateInput, ctx: &CallCtx, ids: &mut IdBag, now: &str) -> Result<AutonomyState, DomainErrorInfo> {
     validate_scope(&input.scope)?;
     if !actor_can_write(conn, &ctx.actor, &input.scope) {

@@ -15,7 +15,7 @@ use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{bounded_text, contains_secret_like_text, hash_text};
 use crate::scopes::{actor_can_read, parse_scope_kind, scope_kind_str};
 use crate::timeutil;
-use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
+use dsh_copilot_contracts::core::{CallCtx, PrincipalKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     ForgetRequest, MemoryForgetTarget, MemoryGovernRequest, MemoryGovernResult, MemoryRecord, MemorySensitivity, MemoryStatus,
@@ -565,12 +565,21 @@ fn scrub_export_copies(conn: &Connection, removed_commitment: &str, removed_evid
 
 fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
     control.checkpoint()?;
-    let now_dt = runtime.clock_now()?;
-    let now = timeutil::format_iso(now_dt);
+    let now = timeutil::format_iso(runtime.clock_now()?);
     let safe_reason = normalize_transition_reason(reason, "user_forgot")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = load_writable_record(&tx, id, ctx)?;
+    let result = forget_commitment_core(&tx, id, &safe_reason, expected_rev, ctx, control, &now)?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    Ok(result)
+}
+
+/// Core of a hard commitment forget over one caller-owned transaction. It never commits; the
+/// caller either commits the deletion together with its own bookkeeping (forget request release)
+/// or rolls everything back.
+fn forget_commitment_core(tx: &Connection, id: &str, safe_reason: &str, expected_rev: Option<u32>, ctx: &CallCtx, control: &JobControl, now: &str) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    let row = load_writable_record(tx, id, ctx)?;
     let _ = check_expected_rev(&tx, id, expected_rev)?;
     let mut linked: Vec<String> = Vec::new();
     if let Some(primary) = &row.evidence_id { linked.push(primary.clone()); }
@@ -701,8 +710,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
         params![audit_id, id, row.scope_type, row.scope_id, safe_reason, now, counts.to_string()],
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     control.checkpoint()?;
-    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forget", "counts": counts})]), data: None })
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: Some(vec![json!({"id": audit_id, "action": "forget", "counts": counts})]), data: Some(counts) })
 }
 
 fn forget_envelope(conn: &mut Connection, id: &str, reason: &str, ctx: &CallCtx, runtime: &CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
@@ -790,6 +798,17 @@ fn rollback(conn: &mut Connection, id: &str, version: Option<u32>, version_id: O
     let mut resolved_from: Option<String> = None;
     let target_content: String = if let Some(raw) = version_id.map(str::trim).filter(|value| !value.is_empty()) {
         if let Some((prefix, rev)) = raw.rsplit_once("@r") {
+            // Only this record's own supersedes lineage is readable/copyable from a rollback; an
+            // unrelated <otherId>@rN must not leak content across scopes or lineages.
+            if !chain.iter().any(|(cid, _)| cid == prefix) {
+                return Err(error(DomainErrorCode::MemoryNotFound, "rollback revision not found in this memory lineage"));
+            }
+            if let Some(source) = load_commitment(&tx, prefix)? {
+                let source_scope = ScopeRef { kind: parse_scope_kind(&source.scope_type), id: source.scope_id.clone() };
+                if !crate::scopes::actor_can_read(&tx, &ctx.actor, &source_scope) {
+                    return Err(error(DomainErrorCode::Forbidden, "rollback source version scope is not readable"));
+                }
+            }
             let parsed = rev.trim().parse::<u32>().map_err(|_| error::invalid("versionId must be <id>@r<revision>"))?;
             let snap: String = tx.query_row("SELECT snapshot_json FROM commitment_revisions WHERE commitment_id = ?1 AND revision = ?2", params![prefix, parsed], |row| row.get(0)).optional().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "rollback revision not found"))?;
             let value: Value = serde_json::from_str(&snap).unwrap_or(Value::Null);
@@ -876,7 +895,15 @@ fn request_forget(conn: &Connection, logical_id: &str, reason: &str, target_vers
     let now = timeutil::format_iso(runtime.clock_now()?);
     let mut ids = runtime.ids();
     let id = ids.next()?;
-    let target_version_id = target_version_id.map(str::trim).filter(|value| !value.is_empty()).map(|value| value.to_string());
+    // targetVersionId is the record version this request refers to (legacy stored the latest
+    // version id). It defaults to the current ref and must not name another/stale version.
+    let latest = latest_rev(conn, &logical_id)?;
+    let current_ref = format!("{logical_id}@r{latest}");
+    let target_version_id = match target_version_id.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) if value == current_ref || value == logical_id => current_ref.clone(),
+        Some(_) => return Err(error::invalid("targetVersionId must be the current version of this memory record")),
+        None => current_ref.clone(),
+    };
     conn.execute(
         "INSERT INTO memory_forget_requests(id, logical_id, target_version_id, reason, requested_by, status, policy_version, scope_type, scope_id, task_id, sensitivity, retention_policy, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,'pending',?6,?7,?8,?9,?10,'evidence-30d',?11,?11)",
         params![id, logical_id, target_version_id, safe_reason, ctx.actor.principal.id.clone(), FORGET_REQUEST_POLICY_VERSION, scope_kind_str(scope.kind), scope.id, task_id.map(str::trim).filter(|value| !value.is_empty()), row.sensitivity, now],
@@ -913,6 +940,13 @@ fn resolve_forget_request(conn: &mut Connection, id: &str, approve: bool, reason
     if !crate::scopes::actor_can_write(conn, &ctx.actor, &request.scope) {
         return Err(error(DomainErrorCode::MemoryNotFound, "forget request not found"));
     }
+    // ADR-0013: hard forget requires end-user or host authority; an ordinary scope writer / agent
+    // cannot approve its own pending request.
+    let end_user_or_host = ctx.actor.roles.iter().any(|role| role == "owner-console" || role == "owner")
+        || matches!(ctx.actor.principal.kind, PrincipalKind::Owner | PrincipalKind::User | PrincipalKind::Host | PrincipalKind::OwnerConsole);
+    if !end_user_or_host {
+        return Err(error(DomainErrorCode::Forbidden, "hard forget requires the user or host authority"));
+    }
     if request.status != "pending" {
         return Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: None, code: None, reason: None, rev: None, audit: None, data: Some(json!({"request": request})) });
     }
@@ -924,33 +958,111 @@ fn resolve_forget_request(conn: &mut Connection, id: &str, approve: bool, reason
         let updated = load_forget_request(conn, &request.id)?.ok_or_else(|| error(DomainErrorCode::Internal, "forget request disappeared"))?;
         return Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(false), code: None, reason: None, rev: None, audit: None, data: Some(json!({"request": updated})) });
     }
-    // Approve: perform the real commitment forget, then mark the request released with the counts.
-    let forgotten = forget_commitment(conn, &request.logical_id, &reason_text, None, ctx, &runtime, control)?;
+    // Approve: the hard delete and the request's released transition share ONE Immediate
+    // transaction, so a failed request update rolls the deletion back and never leaves a pending
+    // request pointing at already-erased content.
+    if let Some(target) = request.target_version_id.as_deref() {
+        let latest = latest_rev(conn, &request.logical_id)?;
+        let current_ref = format!("{}@r{latest}", request.logical_id);
+        if target != current_ref {
+            return Err(error(DomainErrorCode::Conflict, "forget request target version is stale; the memory record has changed since the request"));
+        }
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let forgotten = forget_commitment_core(&tx, &request.logical_id, &reason_text, None, ctx, control, &now)?;
     let counts = forgotten.data.clone().unwrap_or(Value::Null);
-    conn.execute("UPDATE memory_forget_requests SET status = 'released', decision_code = 'forget_request_approved', decision_reason = ?1, released_by = ?2, released_at = ?3, result_counts_json = ?4, updated_at = ?3 WHERE id = ?5",
-        params![reason_text, ctx.actor.principal.id, now, counts.to_string(), request.id]).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let updated = load_forget_request(conn, &request.id)?.ok_or_else(|| error(DomainErrorCode::Internal, "forget request disappeared"))?;
+    tx.execute("UPDATE memory_forget_requests SET status = 'released', decision_code = 'forget_request_approved', decision_reason = ?1, released_by = ?2, released_at = ?3, result_counts_json = ?4, updated_at = ?3 WHERE id = ?5",
+        params![reason_text, ctx.actor.principal.id.clone(), now, counts.to_string(), request.id]).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let updated = load_forget_request(&tx, &request.id)?.ok_or_else(|| error(DomainErrorCode::Internal, "forget request disappeared"))?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: None, data: Some(json!({"request": updated, "counts": counts})) })
 }
 
+fn task_table_exists(tx: &Connection, table: &str) -> Result<bool, DomainErrorInfo> {
+    let exists: i64 = tx.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |row| row.get(0))
+        .map_err(crate::evaluation::db_read)?;
+    Ok(exists > 0)
+}
+
+fn task_table_has_column(tx: &Connection, table: &str, column: &str) -> Result<bool, DomainErrorInfo> {
+    let mut statement = tx.prepare(&format!("PRAGMA table_info({table})")).map_err(crate::evaluation::db_read)?;
+    let names = statement.query_map([], |row| row.get::<_, String>(1)).map_err(crate::evaluation::db_read)?;
+    for name in names {
+        if name.map_err(crate::evaluation::db_read)? == column { return Ok(true); }
+    }
+    Ok(false)
+}
+
+/// Delete every task-scoped row from `table` for `column = task_id`. A missing table/column is a
+/// legitimate older-schema skip; every real SQL error propagates so the cascade transaction rolls
+/// back instead of reporting a false success.
+fn delete_task_rows(tx: &Connection, table: &str, column: &str, task_id: &str, counts: &mut serde_json::Map<String, Value>) -> Result<(), DomainErrorInfo> {
+    if !task_table_exists(tx, table)? || !task_table_has_column(tx, table, column)? { return Ok(()); }
+    let removed = tx.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![task_id]).map_err(crate::evaluation::db_write)?;
+    if removed > 0 { counts.insert(table.to_string(), json!(removed)); }
+    Ok(())
+}
+
+fn delete_task_experience_dependents(tx: &Connection, table: &str, task_id: &str, counts: &mut serde_json::Map<String, Value>) -> Result<(), DomainErrorInfo> {
+    if !task_table_exists(tx, table)? || !task_table_has_column(tx, table, "task_experience_id")? { return Ok(()); }
+    let removed = tx.execute(&format!("DELETE FROM {table} WHERE task_experience_id IN (SELECT id FROM task_experiences WHERE task_id = ?1)"), params![task_id]).map_err(crate::evaluation::db_write)?;
+    if removed > 0 { counts.insert(table.to_string(), json!(removed)); }
+    Ok(())
+}
+
+/// Full legacy task-data cascade (e67fd9c correct-forget-cascade.ts cascadeTaskOrSessionDelete 'task'):
+/// evaluation/decision/credit/promotion/world/verification/derived/skill-source rows for the task,
+/// its clarification gates and one cascade audit row. It never touches commitments or evidence.
+/// Every table/column in the list is required when present in the schema; SQL errors propagate and
+/// roll the transaction back, so the API can never report deleted=true while rows survive.
 fn forget_task_data(conn: &mut Connection, task_id: &str, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
     control.checkpoint()?;
     let task_id = bounded_text(task_id.trim(), 256);
     if !crate::evaluation::task_writable(conn, ctx, &task_id) {
         return Err(error(DomainErrorCode::Forbidden, "task data scope is not authorized"));
     }
+    let now = timeutil::format_iso(runtime.clock_now()?);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     let mut counts = serde_json::Map::new();
-    for table in ["task_run_lineage", "task_experiences", "memory_task_states", "memory_forget_requests", "observations", "eval_jobs", "progress_states", "step_assessments", "trajectory_assessments", "task_outcomes", "strategy_assessments", "evaluation_runs"] {
-        let sql = format!("DELETE FROM {table} WHERE task_id = ?1");
-        if let Ok(removed) = tx.execute(&sql, params![task_id]) {
-            if removed > 0 { counts.insert(table.to_string(), json!(removed)); }
-        }
+    // Dependents first: their rows reference task_experiences ids which disappear below.
+    delete_task_experience_dependents(&tx, "task_experience_provenance", &task_id, &mut counts)?;
+    delete_task_experience_dependents(&tx, "memory_skill_sources", &task_id, &mut counts)?;
+    // TASK_AND_SESSION_TABLES (legacy: task_id + session_id) delete by task_id for a task target.
+    for table in [
+        "progress_states", "step_assessments", "trajectory_assessments", "task_outcomes", "evaluation_runs",
+        "eval_jobs", "inference_costs", "recall_events", "memory_use", "recall_attributions",
+        "reflection_episodes", "decision_runs", "memory_task_states",
+    ] {
+        delete_task_rows(&tx, table, "task_id", &task_id, &mut counts)?;
     }
+    // TASK_ONLY_TABLES.
+    for table in [
+        "goal_specs", "strategy_assessments", "memory_credit", "counterfactual_runs", "observations",
+        "promotion_evidence", "task_experiences", "world_experiments", "world_rules", "world_predictions",
+        "verification_runs",
+    ] {
+        delete_task_rows(&tx, table, "task_id", &task_id, &mut counts)?;
+    }
+    // Legacy extra task-scoped tables + Rust-owned task-run lineage.
+    for table in ["conflict_cases", "memory_correction_proposals", "memory_forget_requests", "task_run_lineage"] {
+        delete_task_rows(&tx, table, "task_id", &task_id, &mut counts)?;
+    }
+    if task_table_exists(&tx, "clarification_gates")? {
+        let removed = tx.execute("DELETE FROM clarification_gates WHERE (scope_type = 'task' AND scope_id = ?1) OR task_tree_id = ?1", params![task_id])
+            .map_err(crate::evaluation::db_write)?;
+        if removed > 0 { counts.insert("clarification_gates".to_string(), json!(removed)); }
+    }
+    let audit_id = format!("caud_{}", &hash_text(&format!("task_delete|{task_id}|{now}"))[..24]);
+    tx.execute(
+        "INSERT INTO memory_cascade_audits(id, audit_kind, target_ref, scope_type, scope_id, actor, reason_code, outcome, counts_json, error_code, sensitivity, retention_policy, created_at) VALUES (?1, 'task_delete', ?2, 'task', ?2, ?3, 'evaluation_data_delete', 'deleted', ?4, NULL, 'normal', 'evidence-30d', ?5)",
+        params![audit_id, task_id, ctx.actor.principal.id.clone(), Value::Object(counts.clone()).to_string(), now],
+    ).map_err(crate::evaluation::db_write)?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: None, data: Some(Value::Object(counts)) })
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: None, data: Some(json!({"counts": Value::Object(counts), "auditId": audit_id})) })
 }
 
 pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {

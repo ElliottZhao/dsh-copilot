@@ -777,7 +777,12 @@ fn record_step_assessment(conn: &Connection, input: StepAssessmentInput, ctx: &C
         Some(value) => bounded_text(value, "idempotencyKey", 512)?,
         None => sha256_hex(&format!("step|{task_id}|{batch_id}|{}|{}|{}|{}|{source_hash}|{assessor_version}|{rubric_version}", input.turn, input.step_ordinal, input.first_seq, input.last_seq)),
     };
-    if let Some(existing) = step_by_key(conn, &idempotency_key)? { return Ok(existing); }
+    if let Some(existing) = step_by_key(conn, &idempotency_key)? {
+        if existing.task_id != task_id {
+            return Err(error(DomainErrorCode::MemoryInvalidInput, "idempotencyKey already belongs to a different task"));
+        }
+        return Ok(existing);
+    }
     let id = match input.id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         Some(value) => bounded_text(value, "id", 256)?,
         None => ids.next()?,
@@ -903,6 +908,10 @@ pub(crate) fn is_read_only(request: &MemoryEvaluationRequest) -> bool {
 }
 
 /// Read-only evaluation use cases run on a reader connection without a write transaction.
+/// Per-job evaluator-model observations computed outside the writer by the explicit host model
+/// port. Only `run-eval-jobs` consumes these; every other use case ignores the map.
+pub(crate) type JobObservationOverrides = std::collections::BTreeMap<String, Vec<CriterionObservation>>;
+
 pub(crate) fn execute_evaluation_read(
     conn: &Connection,
     request: MemoryEvaluationRequest,
@@ -912,7 +921,7 @@ pub(crate) fn execute_evaluation_read(
     if !is_read_only(&request) {
         return Err(error(DomainErrorCode::Internal, "write evaluation request reached a read connection"));
     }
-    dispatch_evaluation(conn, request, ctx, runtime)
+    dispatch_evaluation(conn, request, ctx, runtime, &JobObservationOverrides::new())
 }
 
 /// Every write evaluation use case runs in one explicit IMMEDIATE transaction: goal specs,
@@ -924,10 +933,28 @@ pub(crate) fn execute_evaluation(
     runtime: crate::runtime::CallRuntime,
 ) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
     if is_read_only(&request) {
-        return dispatch_evaluation(conn, request, ctx, runtime);
+        return dispatch_evaluation(conn, request, ctx, runtime, &JobObservationOverrides::new());
     }
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| db_write(err))?;
-    let out = dispatch_evaluation(&tx, request, ctx, runtime)?;
+    let out = dispatch_evaluation(&tx, request, ctx, runtime, &JobObservationOverrides::new())?;
+    tx.commit().map_err(db_write)?;
+    Ok(out)
+}
+
+/// `run-eval-jobs` variant that injects host-evaluator-model observations per job id into the
+/// same Rust evaluation pipeline and transaction (claims, lease fencing, calibration unchanged).
+pub(crate) fn execute_evaluation_with_observations(
+    conn: &mut Connection,
+    request: MemoryEvaluationRequest,
+    ctx: &CallCtx,
+    runtime: crate::runtime::CallRuntime,
+    job_observations: JobObservationOverrides,
+) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
+    if is_read_only(&request) {
+        return dispatch_evaluation(conn, request, ctx, runtime, &job_observations);
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| db_write(err))?;
+    let out = dispatch_evaluation(&tx, request, ctx, runtime, &job_observations)?;
     tx.commit().map_err(db_write)?;
     Ok(out)
 }
@@ -937,6 +964,7 @@ fn dispatch_evaluation(
     request: MemoryEvaluationRequest,
     ctx: &CallCtx,
     runtime: crate::runtime::CallRuntime,
+    job_observations: &JobObservationOverrides,
 ) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
     let now = timeutil::format_iso(runtime.clock_now()?);
     let mut ids = runtime.ids();
@@ -966,7 +994,7 @@ fn dispatch_evaluation(
         MemoryEvaluationRequest::CompleteEvalJob { id, worker_id, lease_token, result } => out.job = Some(jobs::complete_job(conn, &id, &worker_id, lease_token.as_deref().unwrap_or(""), result, ctx, &now)?),
         MemoryEvaluationRequest::FailEvalJob { id, worker_id, lease_token, error_code, retryable, retry_after_ms } => out.job = Some(jobs::fail_job(conn, &id, &worker_id, lease_token.as_deref().unwrap_or(""), &error_code, retryable, retry_after_ms, ctx, &now)?),
         MemoryEvaluationRequest::RecoverEvalJobs => out.recovered = Some(jobs::recover_jobs(conn, ctx, &now)?),
-        MemoryEvaluationRequest::RunEvalJobs { worker_id, max_jobs, lease_ms, kind } => out.run_report = Some(jobs::run_jobs(conn, &worker_id, max_jobs, lease_ms, kind.as_deref(), ctx, &now, &mut ids)?),
+        MemoryEvaluationRequest::RunEvalJobs { worker_id, max_jobs, lease_ms, kind } => out.run_report = Some(jobs::run_jobs(conn, &worker_id, max_jobs, lease_ms, kind.as_deref(), ctx, &now, &mut ids, job_observations)?),
         MemoryEvaluationRequest::RecordInferenceCost { input } => out.cost = Some(costs::record_cost(conn, input, ctx, &now, &mut ids)?),
         MemoryEvaluationRequest::ListInferenceCosts { filter } => out.costs = Some(costs::list_costs(conn, &filter, ctx)?),
         MemoryEvaluationRequest::InferenceCostSummary { filter } => out.cost_summary = Some(costs::summarize_costs(conn, &filter, ctx)?),

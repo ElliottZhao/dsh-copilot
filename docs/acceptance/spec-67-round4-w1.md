@@ -137,3 +137,23 @@ TS：`packages/contracts/src/memory-promotion.ts`、`memory-evaluation.ts`、`po
 - 磁盘说明：测试期间 D: 多次 100% 满；已清理本 worktree 全部 target（memory-core/media-worker/contracts/strategy-worker）；未触碰其它 worktree 的 target（除 lead 指示的清理）。
 
 
+
+## 11. Round-4 Spec/Standards 复审修复（提交 9156869 起）
+
+- TaskData forget：`forget_task_data` 恢复 legacy 完整 task 级联（13 张 task+session 表、11 张 task-only 表、conflict_cases/memory_correction_proposals/memory_forget_requests/task_run_lineage、clarification_gates 按 scope/task_tree、task_experience_provenance/memory_skill_sources 先于 task_experiences），SQL 错误不再吞掉（建表/建列缺失才跳过），写 `memory_cascade_audits` 审计；测试为该表集逐表插入 fixture 并断言 0 残留。
+- Decision per-task budget：calls 统计加 `outcome IN ('success','failure','timeout','degraded')`（legacy decision-store 语义），Skipped 不再消耗预算；新回归测试 `decision_skipped_attempts_do_not_consume_per_task_call_budget`。
+- S-R4-03：撤回 prepare 的隐式模板注册；只有 owner-console `register-verification-commands` 的模板是全局/权威，ad hoc 模板仅本次使用、不落库；测试 `ad_hoc_verification_template_is_not_implicitly_registered_and_cannot_hijack_a_console_template`。
+- S-R4-04：由 W7 aa7229a 修复（lease rollback 释放），本分支合入 integration 后不重复实现。
+- S-R4-05：`resolve_receipt_scope` 改用读 ACL（team reader 可记录 exposure receipt）；`review_round2` 对应断言更新。
+- S-R4-06：`ops_export` 全 section 要求 owner-console（非 console → Forbidden）；测试同时断言。
+- S-R4-07：rollback `<id>@rN` 前缀必须属于本记录 supersedes lineage 且源 scope 可读，否则 NOT_FOUND/Forbidden；测试覆盖 unrelated `other@r1` 被拒且内容不变。
+- S-R4-08：`forget_commitment` 拆出 `forget_commitment_core(&Connection)`；approve 在同一 Immediate 事务内完成硬删 + request released + counts（失败全回滚）；`targetVersionId` 默认/校验为当前版本，approve 时过期 → Conflict；测试用 SQLite trigger 强制 release UPDATE 失败，验证记录仍在/request 仍 pending，随后成功。
+- S-R4-09：resolve forget request 需 owner-console 或 Owner/User/Host principal（agent scope writer → Forbidden）；测试覆盖。
+- S-R4-10：step idempotencyKey 命中既有行时校验 task_id 一致，跨 task 重放 → MEMORY_INVALID_INPUT；测试覆盖。
+- S-R4-12：engine RecallReceipt 写入与 `world::mark_predictions_injected` 合并进同一 Immediate 事务（失败一起回滚）。
+- H05：credit settlement 在同一事务末尾自动 `auto_feed_autonomy_window`（真实 memory_credit 行汇总，确定性本地 id）；测试在 settle 后（未调用 FeedAutonomyWindow）读 GetAutonomyState 断言 consecutive_low_windows=1，再 feed 得 suspended。
+- M02：`run-eval-jobs` 在宿主 MemoryModels.evaluateCriteria 可用时经 `evaluation_with_models` 预取待执行 job 的 criteria 请求 → 模型 → 以 per-job observations override 进入 `jobs::run_jobs`（一次 transaction 内 claim/evaluate/complete）；TS adapter 对 `run-eval-jobs` 自动路由 `evaluationWithModels`；测试 `run_eval_jobs_uses_the_explicit_evaluator_model_for_each_claimed_job`。
+- M07：`SetRuntimePolicy` 仅 owner-console（非 admin Forbidden）；`MemoryConfig` 新增 `decisionDisabled/decisionCacheEnabled/decisionModelMaxCallsPerTask/decisionModelMaxTokensPerTask/externalInferenceAllowed`，`apply()` 启动时用 owner-console 上下文调用 set-runtime-policy bootstrap；TS 测试覆盖 config resolve。
+
+最终本地测试：round4_closure 13/13、decision 2/2、verification 2/2、review_round2 3/3、round4_golden 2/2、schema.test 6/6、pnpm typecheck exit 0。全量 pnpm test/test:cargo 因 D: 盘多次被并行构建占满仍未在本机跑完（与代码无关，需 lead 在空闲盘复跑）。
+

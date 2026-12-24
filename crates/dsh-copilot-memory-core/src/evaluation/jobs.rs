@@ -276,6 +276,7 @@ fn settle_leased(conn: &Connection, job: &EvalJob, worker: &str, now: &str, set_
 pub(crate) fn run_jobs(
     conn: &Connection, worker_id: &str, max_jobs: Option<u32>, lease_ms: Option<u32>, kind: Option<&str>,
     ctx: &CallCtx, now: &str, ids: &mut IdBag,
+    job_observations: &std::collections::BTreeMap<String, Vec<CriterionObservation>>,
 ) -> Result<EvalJobRunReport, DomainErrorInfo> {
     let mut report = EvalJobRunReport { processed: 0, completed: 0, failed: 0, timeout: 0, budget_skipped: 0, retried: 0, skipped: 0, jobs: Vec::new() };
     let max = max_jobs.unwrap_or(50).clamp(1, 1000);
@@ -331,6 +332,12 @@ pub(crate) fn run_jobs(
                 continue;
             }
         };
+        // Host evaluator-model observations (when the explicit MemoryModels.evaluateCriteria port
+        // is configured) precomputed for this job id replace the locally observed criteria.
+        let mut input = input;
+        if let Some(observations) = job_observations.get(&job.id) {
+            if !observations.is_empty() { input.observations = observations.clone(); }
+        }
         // The evaluation itself runs in the same writer command; if it fails halfway the caller's
         // transaction rolls the evaluation rows back while the job transition below is applied only
         // on success (see execute_evaluation's per-command transaction).
@@ -367,3 +374,32 @@ pub(crate) fn run_jobs(
     }
     Ok(report)
 }
+
+/// Pending turn_evaluation jobs whose payload resolves to a goal, with the evaluator-model
+/// request per job. Read-only: no job is leased here; the engine awaits the host model for these
+/// requests and then runs the normal claim/evaluate/complete loop with per-job observations.
+pub(crate) fn pending_job_model_requests(
+    conn: &Connection, kind: Option<&str>, max_jobs: Option<u32>, ctx: &CallCtx, now: &str,
+) -> Result<Vec<(String, EvaluatorModelRequest)>, DomainErrorInfo> {
+    let max = max_jobs.unwrap_or(50).clamp(1, 1000) as i64;
+    let mut statement = conn.prepare(
+        "SELECT * FROM eval_jobs WHERE status IN ('pending','leased','timeout') AND (next_attempt_at IS NULL OR next_attempt_at <= ?1) AND (lease_until IS NULL OR lease_until <= ?1) AND (?2 IS NULL OR kind = ?2) ORDER BY priority DESC, created_at ASC, rowid ASC LIMIT ?3"
+    ).map_err(db_read)?;
+    let candidates: Vec<EvalJob> = statement.query_map(params![now, kind, max], job_from_row).map_err(db_read)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db_read)?;
+    let mut out = Vec::new();
+    for job in candidates {
+        if job.kind != "turn_evaluation" { continue; }
+        let Ok(mut input) = serde_json::from_value::<EvaluateTaskInput>(job.payload.clone()) else { continue; };
+        if input.task_id.trim().is_empty() {
+            input.task_id = job.task_id.clone().unwrap_or_else(|| match (job.session_id.as_deref(), job.turn) {
+                (Some(session), Some(turn)) => format!("{session}:turn:{turn}"), _ => String::new(),
+            });
+        }
+        if input.task_id.trim().is_empty() { continue; }
+        if let Ok(Some(request)) = super::prepare_evaluator_model_request(conn, &input.task_id, input.goal_spec_id.as_deref(), input.observations.clone(), ctx) {
+            out.push((job.id.clone(), request));
+        }
+    }
+    Ok(out)
+}
+
