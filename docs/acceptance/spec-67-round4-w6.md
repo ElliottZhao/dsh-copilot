@@ -3,7 +3,7 @@
 - Issue：#109（Spec #67 最终清零轮 Round 4，计划 §3 W6 / 遗留账本 F1/H-07）。
 - Tree / task：`tree-6883bd5484f59a94` / `w6`，r4-w6 implementer。
 - Worktree：`.agents/worktrees/r4-w6-perf-baseline`；分支：`r4-w6-perf-baseline`；起点 `adf8ce90244e190cde0c9380bd9d64789b03112b`（当时的 `main` = `origin/main` = `integration/spec-67-rust-core`）。
-- 提交：`f1597af`（before/after 数据、对比脚本、报告）→ `6afd3d5`（合入 `integration/spec-67-rust-core` 的 `25ff22f`：W7 CI 离线 fetch 修复，仅 CI/测试/package.json test 脚本，无运行时改动）→ 本文档与最终验证记录在紧随其后的 docs commit（分支 tip）。
+- 提交：`f1597af`（before/after 数据、对比脚本、报告）→ `6afd3d5`（合入 integration `25ff22f`：W7 CI 离线 fetch 修复）→ `1ba1361`（本交付记录）→ `9b220d1`（合入 integration `ccf97cd`：W7 跨平台 CI/签名 + macOS read_ram）→ `f9b9392`（合入 integration `eae9348`：W7 Unix runtime fixes，Windows cfg 下 no-op）→ 本文档的最终更新 commit（分支 tip）。所有 merge 均零冲突。
 - 未 push、未合 main、未关闭 issue；未改旧 TS 代码、未改新 `bench-acceptance.mjs`、未引入 legacy/fallback 运行时。
 
 ## 1. 结论
@@ -81,26 +81,26 @@
 | `scripts/acceptance/compare-perf-round4.mjs` | 生成对比 JSON 并做预算/未解释回退门禁（exit 1/2） |
 | `docs/acceptance/spec-67-round4-w6.md` | 本文件 |
 
-## 5. 最终树验证（merge `integration/spec-67-rust-core` 之后，commit `6afd3d5` + 本 docs commit）
+## 5. 最终树验证（merge `integration/spec-67-rust-core` 之后，commit `f9b9392` + 本 docs commit）
 
-在 `.agents/worktrees/r4-w6-perf-baseline` 实跑（日志在 `/tmp/w6-final-*.log`）：
+在 `.agents/worktrees/r4-w6-perf-baseline` 实跑（日志在 `/tmp/w6-final3-*.log`，f9b9392 全量重跑）：
 
 | 命令 | exit | 结果 |
 | --- | --- | --- |
 | `pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11` | 0 | lockfile 命中，离线安装完成 |
 | `pnpm typecheck` | 0 | contracts / root tsc / memory / media 全部通过 |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | 0 | JS **132 pass / 0 fail**：contracts 15 + architecture-boundaries+release-ci 12（11+1）+ memory 43 + media 62；Node 报告 132 条目（contracts 15 含 3 个类型探针） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | 0 | JS **136 pass / 0 fail**：contracts 15 + architecture-boundaries/release-ci/release-signing 16（11+1+4）+ memory 43 + media 62；Node 报告 136 条目（contracts 15 含 3 个类型探针） |
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | 0 | **204 passed / 0 failed / 0 ignored**，42 个 `test result: ok` 块（contracts + memory-core + media-worker，含 doc-tests 0） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm build` | 0 | contracts/root/memory/media TypeScript + napi release addon + media worker release（Finished release profile in 3.34s，worker binary 产出） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm build` | 0 | contracts/root/memory/media TypeScript + napi release addon + media worker release（Finished release profile in 24.82s，worker binary 产出） |
 | `pnpm verify:package` | 0 | `ok:true`、`failures:[]`；tarball 文件数 contracts 63 / memory 40 / media 49 / root 9；含 `native/dsh_copilot_memory_core.node`、`native/sqlite-vec/vec0.dll`、`bin/win32-x64/dsh-copilot-media-worker.exe` |
 
-此前在 `adf8ce9`（merge 前）也已实跑 `pnpm build` exit 0（media worker release 2m06s）；merge 仅带入 W7 的 CI/测试/package.json test 脚本改动，无运行时变更。
+此前 `6afd3d5`（132 JS pass / 204 cargo pass）与 `9b220d1`（136 JS pass / 204 cargo pass，`/tmp/w6-final2-*.log`）的同套验证也全部 exit 0；`9b220d1` 那次 `pnpm test:cargo` 首次因 D: 仅剩 3.7G 失败（E0463 can't find crate），其他 agent 释放空间后原命令重跑 exit 0。此后 merge 带入的 W7 改动为 CI workflow、release signing 脚本、macOS `read_ram` 与 Unix runtime fixes（`#[cfg(unix)]` / `#[cfg(not(unix))]` no-op）——**Windows 运行时无差异**。`adf8ce9`（最初 merge 前）也已实跑 `pnpm build` exit 0（media worker release 2m06s）。
 
-性能基准的 4 次 before + 2 次 after 运行全部 exit 0；after 的 2 次见 §3；before 的 4 次见 §4 的 before JSON。
+性能基准的 4 次 before + 2 次 after 运行全部 exit 0；after 的 2 次见 §3，采集于 `adf8ce9`；before 的 4 次见 §4 的 before JSON。after 之后 merge 的 W7 改动在 Windows 上无运行时行为/性能差异（见上），因此该数据对 `f9b9392` 适用。lead 已安排在 W1–W4 全部合并到最终 main 后通知本 WP 在最终 tip 用同一脚本重采 after/compare 并更新报告（`bench-acceptance.mjs --out ...` + `compare-perf-round4.mjs`，约 5s）；这是 lead 的最终 main 合流步骤，不改变 W6 交付。
 
 ## 6. 清理/边界
 
 - 源 checkout 仅执行了 `git worktree add .agents/worktrees/r4-w6-perf-baseline -b r4-w6-perf-baseline adf8ce9` 与 `git worktree add .agents/worktrees/r4-w6-perf-before --detach e67fd9c`；未改 `.local/`、用户未跟踪文件（strategy-worker、research/design 文档）或 spec-37 worktree。
 - 两个 worktree 都留在 `.agents/worktrees/` 下供 lead 合并/清理（`r4-w6-perf-before` 是 detached 一次性旧基线环境，含被 ignore 的 `node_modules`/`dist`，未加入任何提交）。清理时 `git worktree remove --force .agents/worktrees/r4-w6-perf-before` 与删除 `r4-w6-perf-baseline` 即可；均未改动源 checkout 已跟踪内容。
-- 旧代码零改动、零 shim；未把 legacy/fallback 引入当前树；架构边界测试（11 项）与 release-ci 测试（1 项）通过。
+- 旧代码零改动、零 shim；未把 legacy/fallback 引入当前树；架构边界测试（11 项）、release-ci 测试（1 项）、release-signing 测试（4 项）通过。
 - 外部阻塞：**无**。需要 lead/用户新裁决的事项：**无**（性能门禁全部已由本 WP 实测闭合；W6 不改运行时；imageDelivery 差异是已有记录的功能面，仅作观测记录）。

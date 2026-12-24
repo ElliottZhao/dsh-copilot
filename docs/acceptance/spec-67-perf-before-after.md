@@ -160,3 +160,4 @@ pnpm bench:acceptance        # 重新生成 after 数据（默认 --out 不写�
 - 没有改动旧代码；没有改新 `bench-acceptance.mjs`；没有把 legacy/fallback 引入运行时。
 - 复现前提：本机 `e67fd9c` worktree（本次保留到 lead 合并清理阶段；含旧 `node_modules`/`dist`，未加入版本库）、ffmpeg/ffprobe 9.0.1、DSH Electron 44.11.5 可执行文件、Node 26.14.0 与离线 pnpm store。
 - W6 的 H-07/F1 账本项（迁移前同机基线缺失）**已关闭**：before 真实旧 MemoryService/MediaService 数据与 after 数据都在仓库内，百分比/预算/解释齐全，外部阻塞 = 0，无 deferred/follow-up/partial。
+- 时间线：after 数据采集于 `adf8ce9`；W6 分支随后合并的 W7 提交（`6afd3d5` / `9b220d1` / `f9b9392` 对应 integration `25ff22f` / `ccf97cd` / `eae9348`）只含 CI、release signing、macOS `read_ram` 与 Unix runtime fixes（Windows cfg 下 no-op），Windows 运行时无差异，故这些 after 数字对 `f9b9392` 适用。lead 将在 W1–W4 全部合并到最终 main 后通知本 WP 在最终 tip 重采 after/compare 并更新本报告（同脚本，约 5s）。
