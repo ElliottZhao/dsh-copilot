@@ -151,7 +151,11 @@ export async function authorizationFromExec(ctx: Context, exec: MediaToolExecCon
       if (!isRecord(block)) continue;
       if (block.type === 'text' && typeof block.text === 'string') {
         for (const candidate of extractPathCandidates(block.text)) {
-          const absolute = isAbsolute(candidate) ? candidate : (cwd !== null ? resolve(cwd, candidate) : candidate);
+          // Canonicalize an absolute grant with the same host resolver used for the media_open
+          // request. Windows resolve() turns "C:/..." into "C:\\..."; preserving the raw
+          // forward-slash spelling here makes the worker's exact grant match fail (issue #93).
+          // Relative candidates without a host cwd stay fail-closed as before.
+          const absolute = isAbsolute(candidate) ? resolve(candidate) : (cwd !== null ? resolve(cwd, candidate) : candidate);
           localPaths.add(absolute);
         }
       } else if (block.type === 'file') {
