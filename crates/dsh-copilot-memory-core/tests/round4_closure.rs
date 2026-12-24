@@ -117,7 +117,8 @@ fn host_pass() -> HostVerificationRunResult {
 fn recall_request() -> MemoryRecallRequest {
     MemoryRecallRequest {
         query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None,
-        statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None,
+        statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None,
+        session_id: None,
     }
 }
 

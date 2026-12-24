@@ -36,9 +36,9 @@
   },
   "scripts": {
     "build": "pnpm --filter dsh-copilot-contracts build && tsc -p tsconfig.json && pnpm --filter dsh-copilot-memory build && pnpm --filter dsh-copilot-media build && pnpm build:media-worker && pnpm --filter dsh-copilot-strategy build && pnpm build:strategy-worker",
-    "typecheck": "pnpm --filter dsh-copilot-contracts build && pnpm --filter dsh-copilot-contracts typecheck && tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck && pnpm --filter dsh-copilot-media typecheck && pnpm --filter dsh-copilot-strategy typecheck",
-    "test": "pnpm --filter dsh-copilot-contracts test && node --test test/architecture-boundaries.test.mjs test/release-ci.test.mjs test/release-signing.test.mjs && pnpm --filter dsh-copilot-memory test && pnpm --filter dsh-copilot-media test && pnpm --filter dsh-copilot-strategy test",
-    "test:cargo": "cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-strategy-worker/Cargo.toml --offline",
+    "typecheck": "pnpm --filter dsh-copilot-contracts build && pnpm --filter dsh-copilot-contracts typecheck && tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck && pnpm --filter dsh-copilot-memory build:types && pnpm --filter dsh-copilot-media typecheck && pnpm --filter dsh-copilot-strategy typecheck",
+    "test": "pnpm --filter dsh-copilot-contracts test && node --test test/architecture-boundaries.test.mjs test/release-ci.test.mjs test/release-signing.test.mjs test/strategy-build.test.mjs && pnpm --filter dsh-copilot-memory test && pnpm --filter dsh-copilot-media test && pnpm --filter dsh-copilot-strategy test",
+    "test:cargo": "cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline && node packages/strategy/scripts/strategy-cargo.mjs --offline",
     "dev": "node --watch src/index.ts",
     "start": "node dist/index.js",
     "test:cargo:memory": "cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline",
@@ -51,7 +51,7 @@
     "pack:release": "node scripts/release/pack-tarballs.mjs",
     "bench:acceptance": "node scripts/acceptance/bench-acceptance.mjs",
     "build:strategy-worker": "node packages/strategy/scripts/build-strategy-worker.mjs --release",
-    "test:cargo:strategy": "cargo test --manifest-path crates/dsh-copilot-strategy-worker/Cargo.toml --offline"
+    "test:cargo:strategy": "node packages/strategy/scripts/strategy-cargo.mjs --offline"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
