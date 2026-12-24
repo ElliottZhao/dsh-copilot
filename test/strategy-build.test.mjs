@@ -61,3 +61,17 @@ test('root scripts route every strategy cargo invocation through the job-policy 
   const workflow = readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8');
   assert.match(workflow, /CARGO_BUILD_JOBS: '2'/, 'CI still exports 2 jobs globally; the strategy wrappers are the guard');
 });
+
+test('root typecheck emits memory declarations before the strategy adapter typechecks', () => {
+  // packages/strategy/src/memory-bridge.ts imports 'dsh-copilot-memory', whose types live in
+  // dist/. `memory typecheck` is --noEmit, so on a fresh checkout the strategy typecheck
+  // must be preceded by an emitting memory build (CI run 51642351840 failed here).
+  const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
+  const typecheck = pkg.scripts.typecheck;
+  const emitAt = typecheck.indexOf('dsh-copilot-memory build:types');
+  const strategyAt = typecheck.indexOf('dsh-copilot-strategy typecheck');
+  assert.notEqual(emitAt, -1, 'typecheck must emit memory declarations');
+  assert.ok(emitAt < strategyAt, 'memory declarations must be emitted before strategy typecheck');
+  const memory = JSON.parse(readFileSync(new URL('packages/memory/package.json', root), 'utf8'));
+  assert.equal(memory.scripts['build:types'], 'tsc -p tsconfig.json');
+});
