@@ -16,7 +16,10 @@ use dsh_copilot_contracts::background::{
 };
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
-use dsh_copilot_contracts::memory::{MemoryBackgroundRetentionSummary, MemoryRecord, MemoryStatus};
+use dsh_copilot_contracts::memory::{
+    MemoryBackgroundJobTombstone, MemoryBackgroundRetentionSummary, MemoryBackgroundTombstoneReport,
+    MemoryRecord, MemoryStatus,
+};
 use dsh_copilot_contracts::memory_derived::{
     MemoryReflectResult, MemoryReflectionBudget, MemoryReflectionBudgetUsage, MemoryReflectionCitation,
     MemoryReflectionOutcome, MemoryReflectionStatus, REFLECTION_GENERATOR_VERSION, REFLECTION_NOTICE,
@@ -532,10 +535,11 @@ pub(crate) fn execute_background_retention(
     control.checkpoint()?;
     let recovered_leases = crate::background::recover_jobs(&tx, now_dt, &now)?;
     let cutoff = timeutil::format_iso(now_dt - Duration::days(BACKGROUND_TERMINAL_TTL_DAYS));
-    let expired_terminal_removed = tx.execute(
-        "DELETE FROM memory_background_jobs WHERE status IN ('completed', 'failed', 'cancelled') AND COALESCE(completed_at, updated_at) <= ?1",
-        params![cutoff],
-    ).map_err(|err| write_failure(&err))? as u32;
+    // Terminal rows older than the TTL are physically deleted, but first leave a content-free
+    // tombstone in the SAME transaction. The queue row may contain host payload/result text that
+    // must be erased; the tombstone only carries identity, lifecycle and timing metadata.
+    let mut tombstones_recorded = 0u32;
+    let expired_terminal_removed = purge_expired_terminal_jobs(&tx, &cutoff, &now, control, &mut tombstones_recorded)?;
 
     let mut excess_pending_cancelled = 0u32;
     for kind in ["consolidate", "reflect"] {
@@ -603,10 +607,76 @@ pub(crate) fn execute_background_retention(
         terminal_ttl_days: BACKGROUND_TERMINAL_TTL_DAYS as u32,
         max_pending_per_kind: BACKGROUND_MAX_PENDING_PER_KIND,
         expired_terminal_removed,
+        tombstones_recorded,
         excess_pending_cancelled,
         orphaned_capture_cancelled,
         recovered_leases,
         pending_remaining: pending_remaining.max(0) as u32,
         capture_pending_remaining: capture_pending_remaining.max(0) as u32,
     })
+}
+
+/// Delete terminal queue rows older than the cutoff while recording each one as a content-free
+/// tombstone. Both writes share the caller's transaction so a purge can never lose its audit row
+/// or leave an audit row for a row that was not deleted.
+fn purge_expired_terminal_jobs(
+    tx: &rusqlite::Transaction<'_>,
+    cutoff: &str,
+    now: &str,
+    control: &JobControl,
+    tombstones_recorded: &mut u32,
+) -> Result<u32, DomainErrorInfo> {
+    let expired: Vec<(String, String, String, String, String, i64, Option<String>)> = {
+        let mut statement = tx.prepare(
+            "SELECT id, kind, status, created_at, COALESCE(completed_at, updated_at), attempts, last_error_code FROM memory_background_jobs WHERE status IN ('completed', 'failed', 'cancelled') AND COALESCE(completed_at, updated_at) <= ?1 ORDER BY id ASC",
+        ).map_err(|err| read_failure(&err))?;
+        let mapped = statement.query_map([cutoff], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))
+        }).map_err(|err| read_failure(&err))?;
+        let mut out = Vec::new();
+        for entry in mapped { out.push(entry.map_err(|err| read_failure(&err))?); }
+        out
+    };
+    for (job_id, kind, status, created_at, completed_at, attempts, last_error_code) in &expired {
+        control.checkpoint()?;
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO memory_background_job_tombstones(job_id, kind, status, created_at, completed_at, purged_at, purge_reason, attempts, last_error_code) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'terminal-ttl-expired', ?7, ?8)",
+            params![job_id, kind, status, created_at, completed_at, now, attempts, last_error_code],
+        ).map_err(|err| write_failure(&err))?;
+        *tombstones_recorded += inserted as u32;
+    }
+    let removed = tx.execute(
+        "DELETE FROM memory_background_jobs WHERE status IN ('completed', 'failed', 'cancelled') AND COALESCE(completed_at, updated_at) <= ?1",
+        params![cutoff],
+    ).map_err(|err| write_failure(&err))?;
+    Ok(removed as u32)
+}
+
+/// Read the durable, content-free tombstones left behind by terminal queue purges.
+/// The report is bounded (default 200, max 500) and the total is the full retained tombstone count.
+pub(crate) fn read_background_tombstones(
+    conn: &Connection,
+    limit: Option<u32>,
+) -> Result<MemoryBackgroundTombstoneReport, DomainErrorInfo> {
+    let bounded = limit.map(|value| value.clamp(1, 500)).unwrap_or(200) as i64;
+    let total: i64 = conn.query_row("SELECT COUNT(*) FROM memory_background_job_tombstones", [], |row| row.get(0)).map_err(|err| read_failure(&err))?;
+    let mut statement = conn.prepare(
+        "SELECT job_id, kind, status, created_at, completed_at, purged_at, purge_reason, attempts, last_error_code FROM memory_background_job_tombstones ORDER BY purged_at DESC, job_id ASC LIMIT ?1",
+    ).map_err(|err| read_failure(&err))?;
+    let rows = statement.query_map([bounded], |row| {
+        Ok(MemoryBackgroundJobTombstone {
+            job_id: row.get(0)?,
+            kind: row.get(1)?,
+            status: row.get(2)?,
+            created_at: row.get(3)?,
+            completed_at: row.get(4)?,
+            purged_at: row.get(5)?,
+            purge_reason: row.get(6)?,
+            attempts: row.get::<_, i64>(7)?.max(0) as u32,
+            last_error_code: row.get(8)?,
+        })
+    }).map_err(|err| read_failure(&err))?;
+    let mut tombstones = Vec::new();
+    for entry in rows { tombstones.push(entry.map_err(|err| read_failure(&err))?); }
+    Ok(MemoryBackgroundTombstoneReport { total: total.max(0) as u32, tombstones })
 }

@@ -37,7 +37,7 @@
   "scripts": {
     "build": "pnpm --filter dsh-copilot-contracts build && tsc -p tsconfig.json && pnpm --filter dsh-copilot-memory build && pnpm --filter dsh-copilot-media build && pnpm build:media-worker",
     "typecheck": "pnpm --filter dsh-copilot-contracts build && pnpm --filter dsh-copilot-contracts typecheck && tsc -p tsconfig.json --noEmit && pnpm --filter dsh-copilot-memory typecheck && pnpm --filter dsh-copilot-media typecheck",
-    "test": "pnpm --filter dsh-copilot-contracts test && node --test test/architecture-boundaries.test.mjs && pnpm --filter dsh-copilot-memory test && pnpm --filter dsh-copilot-media test",
+    "test": "pnpm --filter dsh-copilot-contracts test && node --test test/architecture-boundaries.test.mjs test/release-ci.test.mjs test/release-signing.test.mjs && pnpm --filter dsh-copilot-memory test && pnpm --filter dsh-copilot-media test",
     "test:cargo": "cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline && cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline",
     "dev": "node --watch src/index.ts",
     "start": "node dist/index.js",
@@ -47,6 +47,8 @@
     "build:media-worker": "node packages/media/scripts/build-media-worker.mjs --release",
     "test:cargo:media": "cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline",
     "verify:package": "node scripts/acceptance/verify-package-contents.mjs",
+    "verify:windows-signing": "node scripts/release/verify-windows-selfsigned.mjs",
+    "pack:release": "node scripts/release/pack-tarballs.mjs",
     "bench:acceptance": "node scripts/acceptance/bench-acceptance.mjs"
   },
   "devDependencies": {

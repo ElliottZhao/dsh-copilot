@@ -458,6 +458,90 @@ async fn background_retention_caps_pending_derived_jobs_prunes_terminal_rows_and
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn purged_terminal_background_jobs_leave_contentless_queryable_tombstones() {
+    let (dir, _path, engine) = open("tombstones").await;
+    let t0 = "2026-12-24T10:00:00.000Z";
+    for (index, marker) in ["TOP_SECRET_DONE_PAYLOAD", "TOP_SECRET_FAILED_PAYLOAD", "TOP_SECRET_CANCELLED_PAYLOAD"].iter().enumerate() {
+        let id = format!("job_tomb_{index}");
+        engine.background_with_token(
+            MemoryBackgroundRequest::Enqueue {
+                idempotency_key: format!("capture:tombstone:{index}"), kind: MemoryBackgroundJobKind::Capture,
+                payload: serde_json::json!({ "sessionId": "sess-tomb", "turn": index, "marker": marker }),
+                max_attempts: Some(1), available_at: None,
+            },
+            ctx("enqueue-tombstone"), rt(t0, &[&id]), None,
+        ).await.unwrap();
+    }
+    let completed = claim(&engine, "worker-done", MemoryBackgroundJobKind::Capture, t0).await;
+    assert_eq!(completed.id, "job_tomb_0");
+    engine.background_with_token(
+        MemoryBackgroundRequest::Complete { id: completed.id.clone(), worker_id: "worker-done".into(), lease_token: completed.lease_token.clone().unwrap(), result: serde_json::json!({ "marker": "TOP_SECRET_DONE_RESULT" }) },
+        ctx("complete-tombstone"), rt(t0, &[]), None,
+    ).await.unwrap();
+    let failed = claim(&engine, "worker-fail", MemoryBackgroundJobKind::Capture, t0).await;
+    assert_eq!(failed.id, "job_tomb_1");
+    engine.background_with_token(
+        MemoryBackgroundRequest::Fail { id: failed.id.clone(), worker_id: "worker-fail".into(), lease_token: failed.lease_token.clone().unwrap(), error_code: "HOST_PORT_FAILED".into(), error_message: Some("TOP_SECRET_FAILURE_MESSAGE".into()), retryable: Some(false), retry_after_ms: None },
+        ctx("fail-tombstone"), rt(t0, &[]), None,
+    ).await.unwrap();
+    engine.background_with_token(
+        MemoryBackgroundRequest::Cancel { id: "job_tomb_2".into(), reason: Some("TOP_SECRET_CANCEL_REASON".into()) },
+        ctx("cancel-tombstone"), rt(t0, &[]), None,
+    ).await.unwrap();
+
+    // Before the terminal TTL expires nothing is purged and no tombstone exists.
+    let early = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::BackgroundRetention, compact: None }, ctx("tombstone-early"), rt("2026-12-25T10:00:00.000Z", &[])).await.unwrap().background.unwrap();
+    assert_eq!(early.expired_terminal_removed, 0);
+    assert_eq!(early.tombstones_recorded, 0);
+    let none = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::BackgroundTombstones, compact: None }, ctx("tombstone-none"), rt("2026-12-25T10:00:00.000Z", &[])).await.unwrap();
+    assert_eq!(none.action, MemoryMaintainAction::BackgroundTombstones);
+    let none = none.tombstones.expect("tombstone report is returned");
+    assert_eq!(none.total, 0);
+    assert!(none.tombstones.is_empty());
+
+    // Past the TTL the queue rows are physically deleted and replaced by content-free tombstones in the same transaction.
+    let later = "2026-12-31T11:00:00.000Z";
+    let swept = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::BackgroundRetention, compact: None }, ctx("tombstone-sweep"), rt(later, &[])).await.unwrap().background.unwrap();
+    assert_eq!(swept.expired_terminal_removed, 3);
+    assert_eq!(swept.tombstones_recorded, 3);
+    let queued = list_jobs(&engine).await;
+    assert!(queued.iter().all(|job| !matches!(job.status, MemoryBackgroundJobStatus::Completed | MemoryBackgroundJobStatus::Failed | MemoryBackgroundJobStatus::Cancelled)), "purged terminal rows are no longer in the queue");
+    let report = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::BackgroundTombstones, compact: None }, ctx("tombstone-list"), rt(later, &[])).await.unwrap();
+    assert!(report.ok);
+    let tombstones = report.tombstones.expect("tombstone report is returned");
+    assert_eq!(tombstones.total, 3);
+    assert_eq!(tombstones.tombstones.len(), 3);
+    let by_id = |id: &str| tombstones.tombstones.iter().find(|entry| entry.job_id == id).expect("tombstone for purged job");
+    let done = by_id("job_tomb_0");
+    assert_eq!(done.kind, "capture");
+    assert_eq!(done.status, "completed");
+    assert_eq!(done.created_at, t0);
+    assert_eq!(done.purged_at, later);
+    assert_eq!(done.purge_reason, "terminal-ttl-expired");
+    assert_eq!(done.attempts, 1);
+    assert_eq!(done.last_error_code, None);
+    let bad = by_id("job_tomb_1");
+    assert_eq!(bad.status, "failed");
+    assert_eq!(bad.last_error_code.as_deref(), Some("HOST_PORT_FAILED"));
+    let cancelled = by_id("job_tomb_2");
+    assert_eq!(cancelled.status, "cancelled");
+    let serialized = serde_json::to_string(&tombstones).unwrap();
+    for secret in ["TOP_SECRET_DONE_PAYLOAD", "TOP_SECRET_DONE_RESULT", "TOP_SECRET_FAILED_PAYLOAD", "TOP_SECRET_FAILURE_MESSAGE", "TOP_SECRET_CANCELLED_PAYLOAD", "TOP_SECRET_CANCEL_REASON", "sess-tomb"] {
+        assert!(!serialized.contains(secret), "tombstones are metadata only and must not retain payload/result/error text ({secret})");
+    }
+
+    // Re-running retention is idempotent: no duplicate tombstones and no new counts.
+    let again = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::BackgroundRetention, compact: None }, ctx("tombstone-again"), rt("2027-01-10T11:00:00.000Z", &[])).await.unwrap().background.unwrap();
+    assert_eq!(again.expired_terminal_removed, 0);
+    assert_eq!(again.tombstones_recorded, 0);
+    let still = engine.maintain(MemoryMaintainRequest { action: MemoryMaintainAction::BackgroundTombstones, compact: None }, ctx("tombstone-still"), rt("2027-01-10T11:00:00.000Z", &[])).await.unwrap().tombstones.unwrap();
+    assert_eq!(still.total, 3);
+    assert_eq!(still.tombstones.len(), 3);
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 async fn set_learning_pause(engine: &MemoryEngine, paused: bool, id: &str) {
     engine.policy(
         MemoryPolicyRequest::ControlApply { kind: "learning".into(), paused, scope: None, ttl_ms: None },

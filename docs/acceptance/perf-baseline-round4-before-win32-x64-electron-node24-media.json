@@ -1,0 +1,72 @@
+{
+  "generatedAt": "2026-12-24T15:12:20.791Z",
+  "kind": "pre-migration-baseline-legacy-ts",
+  "sourceCommit": "e67fd9cd8a4d3c50caa537df4763e9905cfeedd9",
+  "runtime": {
+    "node": "24.22.3",
+    "electron": "44.11.5",
+    "napi": "10",
+    "platform": "win32",
+    "arch": "x64",
+    "cpus": 24,
+    "cpuModel": "Intel(R) Core(TM) i7-14650HX"
+  },
+  "fixture": {
+    "name": "tiny-2s.mkv",
+    "bytes": 31315,
+    "sha256": "2858a0512d6581b017e59fcf73ab1a8535ff9076bf33fcb5ce54990f95fbf041"
+  },
+  "note": "Pre-migration legacy TS MediaService (e67fd9c) through its own harness; same fixture, 15 warm iterations and same five tool operations as bench-acceptance.mjs media section. Host attachments/LLM are deterministic doubles; ffprobe/ffmpeg are the real sidecars discovered from PATH.",
+  "media": {
+    "iterations": 15,
+    "metrics": {
+      "openExisting": {
+        "n": 15,
+        "minMs": 2.026,
+        "p50Ms": 2.307,
+        "p95Ms": 3.013,
+        "maxMs": 3.013,
+        "meanMs": 2.37
+      },
+      "overview": {
+        "n": 15,
+        "minMs": 0.889,
+        "p50Ms": 1.294,
+        "p95Ms": 9.098,
+        "maxMs": 9.098,
+        "meanMs": 1.816
+      },
+      "read": {
+        "n": 15,
+        "minMs": 1.055,
+        "p50Ms": 1.247,
+        "p95Ms": 3.219,
+        "maxMs": 3.219,
+        "meanMs": 1.532
+      },
+      "searchLexical": {
+        "n": 15,
+        "minMs": 0.73,
+        "p50Ms": 0.949,
+        "p95Ms": 4.414,
+        "maxMs": 4.414,
+        "meanMs": 1.272
+      },
+      "inspectFrames": {
+        "n": 15,
+        "minMs": 1.563,
+        "p50Ms": 1.916,
+        "p95Ms": 150.74,
+        "maxMs": 150.74,
+        "meanMs": 11.899
+      }
+    },
+    "checks": {
+      "allSamplesOk": true,
+      "savedImages": 15
+    },
+    "coldOpen": 223.385,
+    "workerSpawnIncludedInColdOpen": false,
+    "imageDelivery": "images"
+  }
+}
