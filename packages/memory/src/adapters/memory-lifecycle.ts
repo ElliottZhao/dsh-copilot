@@ -7,7 +7,7 @@
  * orchestration was removed with the old domain implementation.
  */
 import type { CallCtx, ScopeRef, DomainError } from 'dsh-copilot-contracts';
-import type { MemoryModule, MemoryRecord, TaskExperienceInput } from 'dsh-copilot-contracts/memory';
+import type { MemoryModule, MemoryRecord, TaskRunInput } from 'dsh-copilot-contracts/memory';
 import { MEMORY_NOTICE, MemoryError, type ResolvedMemoryConfig } from '../contracts.ts';
 import {
   HostContextRuntime, isSubagentSession, messageText, stripAgentPrefix, textFromContent,
@@ -41,13 +41,6 @@ interface TrackedRun {
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
-// Exact, closed stop-reason vocabulary for successful local subagent runs. Substring matching used to
-// classify `incomplete`, `unsuccessful` and `not_complete` as success.
-const SUCCESS_STOP_REASONS: ReadonlySet<string> = new Set(['complete', 'completed', 'success', 'succeeded', 'end_turn', 'end-turn']);
-function outcomeForStopReason(stopReason: string): TaskExperienceInput['outcome'] {
-  return SUCCESS_STOP_REASONS.has(stopReason.trim().toLowerCase()) ? 'success' : 'negative_candidate';
 }
 
 function hasToolCallBlock(content: unknown): boolean {
@@ -254,28 +247,19 @@ export function attachMemoryLifecycle(
     const stopReason = typeof info.stopReason === 'string' && info.stopReason.length > 0 ? info.stopReason : 'unknown';
     const endedAt = runtime.now();
     const summarySource = messageText(info.lastAssistantMessage).replace(/\s+/gu, ' ').trim();
-    const resultSummary = (summarySource.length > 0 ? summarySource : 'subagent run ended: ' + stopReason).slice(0, 500);
-    const parsed = /^(.*):turn:(\d+)$/u.exec(run.taskId);
-    const rootSessionId = parsed?.[1] ?? run.parentSessionId;
-    const rootTurn = parsed === null ? 0 : Number(parsed[2]);
-    const outcome: TaskExperienceInput['outcome'] = outcomeForStopReason(stopReason);
-    const input: TaskExperienceInput = {
-      lineage: {
-        taskId: run.taskId, rootSessionId, rootTurn, parentSessionId: run.parentSessionId,
-        childSessionId: run.childSessionId, runId: run.runId, provider: run.provider,
-        depth: 1, ancestorRunIds: [], activationIndex: 1,
-      },
-      taskId: run.taskId, childSessionId: run.childSessionId, runId: run.runId, provider: run.provider,
-      stopReason, outcome, resultSummary, validatedFindings: [], failureModes: [], lessons: [],
-      evidenceRefs: [], startedAt: run.startedAt, endedAt, recordedAt: endedAt, sourceKind: 'local_subagent',
-      intent: 'subagent',
+    // The host sends only facts it observed. Exact stop-reason classification, root turn parsing,
+    // empty-summary fallback and the lineage tree are all derived by the Rust memory domain.
+    const input: TaskRunInput = {
+      taskId: run.taskId, parentSessionId: run.parentSessionId,
+      childSessionId: run.childSessionId, runId: run.runId, provider: run.provider, local: run.local,
+      stopReason, resultSummary: summarySource, startedAt: run.startedAt, endedAt, recordedAt: endedAt,
     };
     track((async () => {
       if (disposed) return;
       const session = { id: run.childSessionId };
       try {
         const actor = runtime.actorForSession(session);
-        await module.govern({ action: 'record-task-experience', input }, runtime.callCtx(actor, 'capture'));
+        await module.govern({ action: 'record-task-run', input }, runtime.callCtx(actor, 'capture'));
       } catch { /* task experience capture is fail-open */ }
     })());
   };
