@@ -360,10 +360,16 @@ fn runtime_service_downloads_after_confirmation_switches_tier_and_removes_artifa
     let ready = service.runtime_admin(model, &ctx).unwrap();
     assert!(ready.speech_available);
     assert_eq!(ready.installed_artifacts.len(), 2);
+    let speech_paths = service.speech_runtime_paths().expect("installed and selected Whisper artifacts resolve for inference");
+    assert_eq!(speech_paths.runtime_id, "test-gpu-runtime");
+    assert_eq!(speech_paths.model_id, "test-model");
+    assert!(speech_paths.executable_path.ends_with("artifacts/runtime/test-runtime/test-runtime.bin"));
+    assert!(speech_paths.model_path.ends_with("artifacts/model/test-model/test-model.bin"));
 
     let mut remove = admin_request(MediaRuntimeAdminAction::RemoveArtifact); remove.artifact_id = Some("test-model".into());
     let removed = service.runtime_admin(remove, &ctx).unwrap();
     assert_eq!(removed.installed_artifacts, vec!["test-runtime".to_string()]);
+    assert!(service.speech_runtime_paths().is_none(), "removing the selected model disables speech resolution");
     assert!(!dir.join("artifacts/model/test-model/test-model.bin").exists());
     let cleared = service.runtime_admin(admin_request(MediaRuntimeAdminAction::RemoveAllArtifacts), &ctx).unwrap();
     assert!(cleared.installed_artifacts.is_empty());
