@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { dsh, REPO } from './setup.mjs';
 
 // One isolated DSH_HOME per acceptance run (override with W5_DSH_HOME to keep/inspect a fixed one).
-export const HOME = process.env.W5_DSH_HOME ?? join(tmpdir(), 'dsh-r4w5-home');
+export const HOME = (process.env.W5_DSH_HOME ?? join(tmpdir(), 'dsh-r4w5-home')).replace(/\\/g, '/');
 const PROBE_MODULE = REPO + '/scripts/acceptance/r4-w5-dsh-probe.mjs';
 // Optional real Whisper runtime/model; when present the media worker's speech analyzer is real
 // (used by the in-flight crash/cancel/timeout probes and the optional real Whisper smoke).

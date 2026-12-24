@@ -4,7 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 // Repo root of the worktree that contains this script.
-export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+// Forward slashes keep YAML overlay paths valid on Windows (backslashes are YAML escapes).
+export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..').replace(/\\/g, '/');
 // Real DSH installation (override with DSH_EXE / DSH_CLI on another machine).
 export const EXE = process.env.DSH_EXE ?? 'D:/DeepSeek Harness/DeepSeek Harness.exe';
 export const CLI = process.env.DSH_CLI ?? 'D:/DeepSeek Harness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js';
