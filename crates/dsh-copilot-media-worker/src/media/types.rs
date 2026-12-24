@@ -31,6 +31,7 @@ pub(super) struct SourceCheck {
     pub mtime_ms: Option<i64>,
     pub availability: String,
 }
+#[derive(Clone)]
 pub(super) struct StoredStream {
     pub stream_id: String,
     pub stream_index: u32,

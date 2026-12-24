@@ -657,7 +657,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
     pending.generation = this.generation;
     this.pending.set(id, pending);
     let job: JobContext | undefined;
-    if (pending.jobId !== undefined && pending.method === 'stream') {
+    if (pending.jobId !== undefined) {
       job = {
         jobId: pending.jobId, reqId: id, lastSeq: 0, accepted: false,
         ...(pending.options.onEvent === undefined ? {} : { onEvent: pending.options.onEvent }),

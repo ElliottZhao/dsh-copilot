@@ -52,6 +52,8 @@ struct JobState {
     events_credit: u64,
     bytes_credit: u64,
     artifact_ids: Vec<String>,
+    /// Last sequence number emitted for analysis progress events on this job.
+    next_event_seq: u64,
 }
 
 struct Artifact {
@@ -417,6 +419,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                     events_credit: 0,
                     bytes_credit: 0,
                     artifact_ids: Vec::new(),
+                    next_event_seq: 0,
                 });
             }
             let job_id_for_thread = job_id.clone();
@@ -515,6 +518,7 @@ fn handle_media_admin_req(shared: Arc<Shared>, req: Req) {
         return;
     }
     let cancel_signal = CancelSignal::new();
+    let mut accepted_job_id: Option<String> = None;
     {
         let mut state = shared.state.lock().expect("state lock");
         if state.requests.contains_key(&req.id) {
@@ -526,7 +530,34 @@ fn handle_media_admin_req(shared: Arc<Shared>, req: Req) {
             Ok(deadline) => deadline,
             Err((code, message)) => { drop(state); shared.send_fail(Some(req.id), req.job_id.clone(), code, message); return; }
         };
+        // Only analyze streams stage-progress events; when the host supplies a jobId we allocate
+        // the same credit-governed job state the reference stream method uses.
+        if req.method == "media.admin.analyze" {
+            if let Some(job_id) = req.job_id.as_ref() {
+                if job_id.len() > MAX_JOB_ID_CHARS {
+                    drop(state);
+                    shared.send_fail(Some(req.id), Some(job_id.clone()), DomainErrorCode::InvalidInput, "media worker jobId is too long");
+                    return;
+                }
+                if state.jobs.contains_key(job_id) {
+                    drop(state);
+                    shared.send_fail(Some(req.id), Some(job_id.clone()), DomainErrorCode::Conflict, "media worker jobId is already in use");
+                    return;
+                }
+            }
+        }
         state.requests.insert(req.id, RequestState { job_id: req.job_id.clone(), cancel_signal: cancel_signal.clone(), cancel_requested: false, deadline, terminal: false });
+        if req.method == "media.admin.analyze" {
+            if let Some(job_id) = req.job_id.clone() {
+                let order = state.next_job_order;
+                state.next_job_order += 1;
+                state.jobs.insert(job_id.clone(), JobState { req_id: req.id, terminal: false, order, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new(), next_event_seq: 0 });
+                accepted_job_id = Some(job_id);
+            }
+        }
+    }
+    if let Some(job_id) = accepted_job_id {
+        shared.send(WireMessage::Accepted(Accepted { id: req.id, job_id }));
     }
     std::thread::spawn(move || run_media_admin_req(&shared, &req, &cancel_signal));
 }
@@ -574,7 +605,11 @@ fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal)
         "media.admin.analyze" => {
             let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaAnalysisAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin analyze input is invalid") else { return; };
             let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
-            match core.analyze_admin(&input, &ctx) {
+            let progress_sink = |update: crate::media::AnalysisProgress| {
+                if let Some(job_id) = req.job_id.as_deref() { emit_analysis_progress(shared, req.id, job_id, &update); }
+            };
+            let progress: Option<&dyn Fn(crate::media::AnalysisProgress)> = if req.job_id.is_some() { Some(&progress_sink) } else { None };
+            match core.analyze_admin_with_progress(&input, &ctx, progress) {
                 Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
@@ -657,7 +692,7 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
                         if !state.jobs.contains_key(job_id) {
                             let order = state.next_job_order;
                             state.next_job_order += 1;
-                            state.jobs.insert(job_id.clone(), JobState { req_id: req.id, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new() });
+                            state.jobs.insert(job_id.clone(), JobState { req_id: req.id, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new(), next_event_seq: 0 });
                         }
                         let job = state.jobs.get_mut(job_id).expect("inspect job");
                         for artifact_id in artifact_ids { if !job.artifact_ids.contains(&artifact_id) { job.artifact_ids.push(artifact_id); } }
@@ -926,6 +961,40 @@ fn handle_credit(shared: &Shared, credit: Credit) {
     } else {
         log::event("credit_ignored_unknown_job");
     }
+}
+
+/// Emit one analysis progress event only when the host supplied a jobId and granted credit.
+/// A short bounded wait lets the supervisor's initial credit race settle without stalling the
+/// synchronous analysis when no host is consuming events for this job.
+fn emit_analysis_progress(shared: &Shared, req_id: ReqId, job_id: &str, update: &crate::media::AnalysisProgress) {
+    let data = json!({ "taskId": update.task_id, "kind": update.kind, "status": update.status, "progress": update.progress, "stage": update.stage });
+    let cost = match canonical_cbor_len(&data) { Ok(cost) => cost as u64, Err(_) => return };
+    let deadline = Instant::now() + Duration::from_millis(250);
+    let seq = {
+        let mut state = shared.state.lock().expect("state lock");
+        loop {
+            let (ready, wait_for) = {
+                let Some(request) = state.requests.get(&req_id) else { return; };
+                if request.terminal || request.cancel_requested { return; }
+                let Some(job) = state.jobs.get_mut(job_id) else { return; };
+                if job.req_id != req_id || job.terminal { return; }
+                if job.events_credit >= 1 && job.bytes_credit >= cost {
+                    job.events_credit -= 1;
+                    job.bytes_credit -= cost;
+                    job.next_event_seq += 1;
+                    (Some(job.next_event_seq), Duration::ZERO)
+                } else {
+                    let now = Instant::now();
+                    if now >= deadline { return; }
+                    (None, deadline - now)
+                }
+            };
+            if let Some(seq) = ready { break seq; }
+            let (guard, _) = shared.cv.wait_timeout(state, wait_for).expect("condvar wait");
+            state = guard;
+        }
+    };
+    shared.send(WireMessage::Event(Event { id: req_id, job_id: job_id.to_string(), seq, data }));
 }
 
 fn handle_cancel(shared: &Shared, cancel: Cancel) {
@@ -1305,7 +1374,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
 mod state_bounds_tests {
     use super::*;
     fn terminal_job(order: u64, artifacts: Vec<String>) -> JobState {
-        JobState { req_id: order as u32 + 1, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: artifacts }
+        JobState { req_id: order as u32 + 1, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: artifacts, next_event_seq: 0 }
     }
     fn artifact(bytes: usize) -> Arc<Artifact> { Arc::new(Artifact { bytes: vec![1u8; bytes] }) }
 
@@ -1332,7 +1401,7 @@ mod state_bounds_tests {
         let mut state = State::default();
         state.artifacts.insert("artifact-live".into(), artifact(32));
         let active_order = state.next_job_order; state.next_job_order += 1;
-        state.jobs.insert("job-live".into(), JobState { req_id: 1, terminal: false, order: active_order, events_credit: 0, bytes_credit: 0, artifact_ids: vec!["artifact-live".into()] });
+        state.jobs.insert("job-live".into(), JobState { req_id: 1, terminal: false, order: active_order, events_credit: 0, bytes_credit: 0, artifact_ids: vec!["artifact-live".into()], next_event_seq: 0 });
         for index in 0..300u32 {
             let order = state.next_job_order; state.next_job_order += 1;
             let artifact_id = format!("artifact-{index:03}");

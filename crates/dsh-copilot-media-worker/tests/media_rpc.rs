@@ -184,3 +184,47 @@ fn media_search_index_consistency_and_embedding_methods_work_through_the_real_wo
     assert_eq!(semantic["hits"][0]["semanticCosine"], 1.0);
     harness.close(); let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn media_admin_analyze_emits_credited_progress_events_when_the_host_supplies_a_job_id() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-admin-open")), None, Some("idem-admin-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let admin_ctx = json!({ "actor": { "principal": { "id": "owner", "kind": "owner" }, "scopes": [{"kind":"session","id":"session-1"}], "isSubagent": false, "roles": ["media-admin"] }, "purpose": "admin", "requestId": "rpc-admin-analyze-1" });
+    let request = req(2, "media.admin.analyze", media_params(json!({"action":"rerun","target":"light","mediaId": media_id}), admin_ctx), Some("job-admin-analyze-1"), Some("idem-admin-analyze-1"), None);
+    harness.send(&WireMessage::Req(request));
+    harness.send(&WireMessage::Credit(Credit { job_id: "job-admin-analyze-1".into(), events: 16, bytes: 1_000_000 }));
+    let mut events = Vec::new();
+    let mut accepted = false;
+    let result = loop {
+        match harness.message() {
+            WireMessage::Accepted(accepted_frame) => {
+                assert_eq!(accepted_frame.id, 2);
+                assert_eq!(accepted_frame.job_id, "job-admin-analyze-1");
+                accepted = true;
+            }
+            WireMessage::Event(event) => {
+                assert_eq!(event.id, 2);
+                assert_eq!(event.job_id, "job-admin-analyze-1");
+                events.push(event);
+            }
+            WireMessage::Done(done) => break done.result,
+            WireMessage::Fail(failure) => panic!("admin analyze failed: {:?}", failure.error),
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    };
+    assert!(accepted, "analyze with a host jobId is accepted before progress events");
+    assert!(!events.is_empty(), "analysis should emit real progress events when the host granted credit");
+    for (index, event) in events.iter().enumerate() {
+        assert_eq!(event.seq as usize, index + 1);
+        assert_eq!(event.data["kind"], "light_analysis");
+        assert!(event.data["taskId"].as_str().unwrap().starts_with("tsk_"));
+        assert!(event.data["progress"].as_f64().unwrap() >= 0.0);
+    }
+    let final_event = events.last().unwrap();
+    assert_eq!(final_event.data["status"], "complete");
+    assert_eq!(final_event.data["progress"].as_f64(), Some(1.0));
+    assert_eq!(result["status"], "complete");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
