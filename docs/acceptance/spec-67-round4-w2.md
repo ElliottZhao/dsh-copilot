@@ -71,7 +71,28 @@ golden/v1.json：补上述样本/字段、`MemoryGovernRequest.*` 三条 action 
 `packages/contracts/test/schema.test.mjs` 零覆盖审计 6/6 通过。
 
 ## 3. 实跑命令与计数（最终树，merge 后）
-见下方最终复跑结果（提交前由本轮实际命令填写）。
+
+| 命令 | 结果 |
+| --- | --- |
+| `pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11` | exit 0；26 packages reused 100%，lockfile 未改 |
+| `pnpm typecheck` | exit 0（contracts build/typecheck、root tsc、memory/media typecheck） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | exit 0；JS **142 pass / 0 fail / 0 skipped**（contracts 16、architecture-boundaries + memory 48、media 62 等 node --test 汇总 ℹ tests 16/16/48/62，共 142 条 ✔ 且 0 ✖；包含新增 memory-core-world round4 与 memory-task-lineage team capture/list/copy/transfer 测试） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；**45 个 test-result 块合计 217 passed / 0 failed / 0 ignored**（contracts 含 core 1、equivalence 10、round4_golden 2；memory-core 含新增 world_round4 5 条及 W1 round4_closure；media-worker） |
+| `cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline --test round4_golden` | 2 passed / 0 failed（每个 golden sample 经对应 Rust 契约类型往返 + 每个 enumValues 对照） |
+| `node --test packages/contracts/test/schema.test.mjs` | 6/6 项测试通过（DTO 字段、declarations zero-uncovered、enum、action 样本） |
+| `node --test test/memory-task-lineage.test.mjs test/memory-core-world.test.mjs`（packages/memory） | 3 + 7 = 10 pass / 0 fail（新增 JS 轮次 2 条 + 既有全过） |
+| `pnpm --filter dsh-copilot-memory build` | exit 0（TS 构建成功；release native addon 编译并复制 `native/dsh_copilot_memory_core.node`；sqlite-vec staged） |
+
+定向迭代失败/修复（均在本轮内修复后全量复跑绿）：合并后 `round4_closure.rs` 3 处 W1 新测试的 `MemoryRecallRequest` 字面量补 `session_id: None`；`round4_golden.rs` 补合并带入的 `MemoryMaintainAction::BackgroundTombstones` 与 tombstone DTO 断言、补 W2 新 DTO/action 断言；`MemoryGovernRequest.copy-task-experience` 在 TS NAPI `runtimeForGovern` 补 1 个 `record` id（首次 JS 测试报 host runtime did not supply enough identifiers）；JS world 测试注册 verification scope root 后再跑 experiment。一次 `pnpm test:cargo` 曾遇 Windows 页面文件不足 `os error 1455`（并行其它 worktree 构建致内存压力，非代码失败），错峰重跑 exit 0，以上计数取自最终退出 0 的完整日志。
+
+新增 Rust 集成测试文件：`crates/dsh-copilot-memory-core/tests/world_round4.rs`（5 条，全绿）：
+1. experiment_executor_runs_host_port_records_result_and_writes_hypothesis_evidence
+2. auto_adjudicate_new_record_alias_and_stored_authority_are_applied
+3. prediction_reflection_is_scheduled_persistently_and_injection_dedup_survives_turns
+4. task_experience_list_get_copy_and_transfer_preserve_scope_and_acl
+5. rerank_recall_rebudgets_world_predictions_with_the_original_budget
+
+新增/修改 JS 测试：`packages/memory/test/memory-core-world.test.mjs`（round4 worldExperimentRun + reflection + session dedup）+ `packages/memory/test/memory-task-lineage.test.mjs`（team capture + list/get/copy/transfer 经 napi）。
 
 ## 4. 外部阻塞 / 残留
 - 外部阻塞：0（无证书/用户裁定/外部服务需求）。
