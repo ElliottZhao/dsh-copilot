@@ -70,6 +70,32 @@ interface PendingRequest extends PendingBase {
   readonly reject: (error: unknown) => void;
   retriesLeft: number;
   readonly idempotent: boolean;
+  /**
+   * Host-authenticated call context copied from the original host request params before the
+   * frame was written to the worker. HostInfer calls must use this snapshot, never a CallCtx
+   * rebuilt from worker-returned data (the worker is not an identity authority).
+   */
+  hostCtx?: CallCtx;
+}
+
+/** Copy the host-supplied identity material out of the original request params, ignoring the
+ * live signal (the supervisor creates its own AbortSignal per inference). */
+function hostCallCtxFromParams(params: JsonValue | undefined): CallCtx | undefined {
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) return undefined;
+  const raw = (params as { readonly [key: string]: JsonValue }).ctx;
+  if (raw === null || raw === undefined || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const ctx = raw as { readonly [key: string]: JsonValue };
+  const actor = ctx['actor'];
+  if (actor === null || actor === undefined || typeof actor !== 'object' || Array.isArray(actor)) return undefined;
+  if (typeof ctx['purpose'] !== 'string' || typeof ctx['requestId'] !== 'string') return undefined;
+  const deadline = ctx['deadline'];
+  if (deadline !== undefined && typeof deadline !== 'string') return undefined;
+  return {
+    actor: actor as unknown as CallCtx['actor'],
+    purpose: ctx['purpose'] as CallCtx['purpose'],
+    requestId: ctx['requestId'],
+    ...(deadline === undefined ? {} : { deadline }),
+  };
 }
 
 interface PullReady {
@@ -514,12 +540,26 @@ export class MediaWorkerSupervisor implements MediaWorker {
       this.finishInferFailure(message.id, new DomainError('DEADLINE_EXCEEDED', 'host inference exceeded its deadline', { retryable: true }));
     }, budgetMs);
     entry.timer.unref?.();
+    // Bind by requestId to the host CallCtx snapshot of the outstanding worker request. The
+    // worker's actor/purpose/deadline claims are ignored: a tampered ctx cannot change identity.
     const raw = message.ctx as { readonly [key: string]: JsonValue };
+    const claimedRequestId = typeof raw['requestId'] === 'string' ? raw['requestId'] : undefined;
+    let snapshot: PendingRequest | undefined;
+    if (claimedRequestId !== undefined) {
+      for (const candidate of this.pending.values()) {
+        if (candidate.kind === 'request' && candidate.hostCtx?.requestId === claimedRequestId) { snapshot = candidate; break; }
+      }
+    }
+    const hostCtx = snapshot?.hostCtx;
+    if (hostCtx === undefined) {
+      this.writeInferFail(message.id, new DomainError('FORBIDDEN', 'host inference is not bound to an authenticated host call'));
+      return;
+    }
     const ctx: CallCtx = {
-      actor: raw['actor'] as unknown as CallCtx['actor'],
-      purpose: raw['purpose'] as CallCtx['purpose'],
-      requestId: raw['requestId'] as string,
-      ...(typeof raw['deadline'] === 'string' ? { deadline: raw['deadline'] } : {}),
+      actor: hostCtx.actor,
+      purpose: hostCtx.purpose,
+      requestId: hostCtx.requestId,
+      ...(hostCtx.deadline === undefined ? {} : { deadline: hostCtx.deadline }),
       signal: controller.signal,
     };
     const request: HostInferRequest = {
@@ -839,6 +879,11 @@ export class MediaWorkerSupervisor implements MediaWorker {
     this.nextReqId += 1;
     pending.id = id;
     pending.generation = this.generation;
+    // Snapshot the host-issued CallCtx while the request is still host data. Inferences the worker
+    // asks for later are bound back to this snapshot by requestId, never trusted from the frame.
+    const hostCtxSnapshot = hostCallCtxFromParams(pending.params);
+    if (hostCtxSnapshot === undefined) delete pending.hostCtx;
+    else pending.hostCtx = hostCtxSnapshot;
     this.pending.set(id, pending);
     let job: JobContext | undefined;
     if (pending.jobId !== undefined) {

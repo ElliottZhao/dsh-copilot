@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "versions": { "core": 1, "memory": 1, "media": 1 },
+  "versions": { "core": 1, "memory": 2, "media": 1 },
   "methods": {
     "MemoryModule": ["ingest", "recall", "remember", "govern", "transfer", "maintain"],
     "MediaModule": ["open", "overview", "search", "read", "inspect"],

@@ -323,8 +323,8 @@ export interface TaskExperienceRecord {
   readonly status: 'candidate' | 'promoted' | 'rejected';
   readonly outcome: 'success' | 'negative_candidate';
   readonly taskScope: ScopeRef;
-  /** Rust-owned ownership/sharing scope of this experience (backfilled for legacy rows). */
-  readonly scope: ScopeRef;
+  /** Rust-owned ownership/sharing scope of this experience (backfilled for legacy rows). Optional for backward compatibility with older v1 producers. */
+  readonly scope?: ScopeRef;
   readonly taskId: string;
   readonly projectId?: string;
   readonly lineage: TaskExperienceLineage;

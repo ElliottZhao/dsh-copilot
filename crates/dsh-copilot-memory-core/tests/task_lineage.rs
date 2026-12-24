@@ -143,18 +143,18 @@ async fn team_shared_task_experience_uses_live_acl_and_rust_owned_promotion_scop
     let recorded = engine.govern(MemoryGovernRequest::RecordTaskRun { input }, ctx_for(&writer, "writer-record"), rt("2026-12-24T07:00:02.000Z", &["texp_team_1"])).await.unwrap();
     let first = task(&recorded);
     assert_eq!(first.id, "texp_team_1");
-    assert_eq!(first.scope, team(), "the recorded scope is the team ownership scope");
+    assert_eq!(first.scope.as_ref(), Some(&team()), "the recorded scope is the team ownership scope");
     assert_eq!(recorded.data.as_ref().unwrap()["inserted"], true);
 
     // A second team experience stays unpromoted for the revocation check below.
     let second_recorded = engine.govern(MemoryGovernRequest::RecordTaskExperience { input: experience_input("team-child-2", "team-run-2", None, "Team amber release checklist verified.", Some(team())) }, ctx_for(&writer, "writer-record-2"), rt("2026-12-24T07:00:02.500Z", &["texp_team_2"])).await.unwrap();
-    assert_eq!(task(&second_recorded).scope, team());
+    assert_eq!(task(&second_recorded).scope.as_ref(), Some(&team()));
 
     // A reader sees both team experiences through live membership (no task/project scopes at all).
     let read_all = engine.govern(MemoryGovernRequest::SearchTaskExperiences { query: "team".into(), scope: None, limit: Some(20) }, ctx_for(&reader, "reader-search-all"), rt("2026-12-24T07:00:03.000Z", &[])).await.unwrap();
     let read_items = items(&read_all);
     assert_eq!(read_items.len(), 2, "live team reader sees the shared task experiences");
-    assert!(read_items.iter().all(|entry| entry.scope == team()));
+    assert!(read_items.iter().all(|entry| entry.scope.as_ref() == Some(&team())));
     let read_team = engine.govern(MemoryGovernRequest::SearchTaskExperiences { query: "cobalt checklist".into(), scope: Some("team".into()), limit: Some(20) }, ctx_for(&reader, "reader-search-team"), rt("2026-12-24T07:00:03.100Z", &[])).await.unwrap();
     assert_eq!(items(&read_team).iter().filter(|entry| entry.id == "texp_team_1").count(), 1);
     let read_specific = engine.govern(MemoryGovernRequest::SearchTaskExperiences { query: "amber".into(), scope: Some(format!("team:{TEAM}")), limit: Some(20) }, ctx_for(&reader, "reader-search-team-id"), rt("2026-12-24T07:00:03.200Z", &[])).await.unwrap();
@@ -185,7 +185,7 @@ async fn team_shared_task_experience_uses_live_acl_and_rust_owned_promotion_scop
     let commitment = promoted.record.clone().unwrap();
     assert_eq!(commitment.scope, team());
     assert_eq!(task(&promoted).status, "promoted");
-    assert_eq!(task(&promoted).scope, team());
+    assert_eq!(task(&promoted).scope.as_ref(), Some(&team()));
     // A reader cannot replay a promotion either.
     let reader_replay = engine.govern(MemoryGovernRequest::PromoteTaskExperience { input: TaskExperiencePromotionInput { id: "texp_team_1".into(), kind: MemoryKind::Fact, content: None, scope: None, user_confirmed: Some(true), rule: None } }, ctx_for(&reader, "reader-replay"), rt("2026-12-24T07:00:06.100Z", &[])).await.unwrap_err();
     assert_eq!(reader_replay.code, DomainErrorCode::Forbidden);
@@ -206,7 +206,7 @@ async fn team_shared_task_experience_uses_live_acl_and_rust_owned_promotion_scop
     let console_all = engine.govern(MemoryGovernRequest::SearchTaskExperiences { query: "*".into(), scope: Some("all".into()), limit: Some(20) }, ctx_for(&console, "console-search"), rt("2026-12-24T07:00:11.000Z", &[])).await.unwrap();
     let console_items = items(&console_all);
     assert_eq!(console_items.len(), 2);
-    assert!(console_items.iter().all(|entry| entry.scope == team()));
+    assert!(console_items.iter().all(|entry| entry.scope.as_ref() == Some(&team())));
 
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&_dir).ok();
@@ -225,9 +225,9 @@ async fn legacy_v10_task_experiences_are_backfilled_and_keep_their_legacy_visibi
     {
         let engine = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
         let first = engine.govern(MemoryGovernRequest::RecordTaskExperience { input: experience_input("legacy-child-1", "legacy-run-1", Some("proj-legacy"), "Legacy memo alpha with a project.", None) }, ctx("record-legacy-1"), rt("2026-12-24T07:20:00.000Z", &["texp_legacy_1"])).await.unwrap();
-        assert_eq!(task(&first).scope, ScopeRef { kind: ScopeKind::Project, id: "proj-legacy".into() });
+        assert_eq!(task(&first).scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Project, id: "proj-legacy".into() }));
         let second = engine.govern(MemoryGovernRequest::RecordTaskExperience { input: experience_input("legacy-child-2", "legacy-run-2", None, "Legacy memo alpha without a project.", None) }, ctx("record-legacy-2"), rt("2026-12-24T07:20:01.000Z", &["texp_legacy_2"])).await.unwrap();
-        assert_eq!(task(&second).scope, ScopeRef { kind: ScopeKind::Task, id: "task-legacy-child-2".into() });
+        assert_eq!(task(&second).scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Task, id: "task-legacy-child-2".into() }));
         engine.close().await.unwrap();
     }
     // Simulate a pre-#90 v10 ledger: the scope columns and the run-lineage aux table did not exist.
@@ -250,7 +250,7 @@ async fn legacy_v10_task_experiences_are_backfilled_and_keep_their_legacy_visibi
     let project_items = items(&by_project);
     assert_eq!(project_items.len(), 1);
     assert_eq!(project_items[0].id, "texp_legacy_1");
-    assert_eq!(project_items[0].scope, ScopeRef { kind: ScopeKind::Project, id: "proj-legacy".into() }, "old rows are backfilled to the project owner scope");
+    assert_eq!(project_items[0].scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Project, id: "proj-legacy".into() }), "old rows are backfilled to the project owner scope");
     assert_eq!(project_items[0].result_summary, "Legacy memo alpha with a project.", "old data is preserved");
     // The same old row remains visible to a task-scope actor through the documented legacy task OR project semantics.
     let task_view = task_actor("task-legacy-child-1");
@@ -262,7 +262,7 @@ async fn legacy_v10_task_experiences_are_backfilled_and_keep_their_legacy_visibi
     let all_items = items(&all);
     assert_eq!(all_items.len(), 2);
     let second = all_items.iter().find(|entry| entry.id == "texp_legacy_2").unwrap();
-    assert_eq!(second.scope, ScopeRef { kind: ScopeKind::Task, id: "task-legacy-child-2".into() }, "rows without a project backfill to their task scope");
+    assert_eq!(second.scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Task, id: "task-legacy-child-2".into() }), "rows without a project backfill to their task scope");
     let mut sortable: Vec<String> = all_items.iter().map(|entry| entry.id.clone()).collect();
     sortable.sort();
     assert_eq!(sortable, vec!["texp_legacy_1", "texp_legacy_2"]);
@@ -273,7 +273,7 @@ async fn legacy_v10_task_experiences_are_backfilled_and_keep_their_legacy_visibi
     let again_all = again.govern(MemoryGovernRequest::SearchTaskExperiences { query: "*".into(), scope: Some("all".into()), limit: Some(20) }, ctx_for(&console, "legacy-console-again"), rt("2026-12-24T07:20:04.000Z", &[])).await.unwrap();
     let again_items = items(&again_all);
     assert_eq!(again_items.len(), 2);
-    assert_eq!(again_items.iter().find(|entry| entry.id == "texp_legacy_1").unwrap().scope, ScopeRef { kind: ScopeKind::Project, id: "proj-legacy".into() });
+    assert_eq!(again_items.iter().find(|entry| entry.id == "texp_legacy_1").unwrap().scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Project, id: "proj-legacy".into() }));
     again.close().await.unwrap();
 
     // An explicit non-default owner scope is authoritative: the old task_id/project_id OR fallback
@@ -281,7 +281,7 @@ async fn legacy_v10_task_experiences_are_backfilled_and_keep_their_legacy_visibi
     let explicit_engine = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
     let explicit_input = experience_input("explicit-child", "explicit-run", Some("proj-legacy"), "Explicit other-project scope.", Some(ScopeRef { kind: ScopeKind::Project, id: "proj-other".into() }));
     let recorded = explicit_engine.govern(MemoryGovernRequest::RecordTaskExperience { input: explicit_input }, ctx_for(&console, "record-explicit-scope"), rt("2026-12-24T07:21:00.000Z", &["texp_explicit"] )).await.unwrap();
-    assert_eq!(task(&recorded).scope, ScopeRef { kind: ScopeKind::Project, id: "proj-other".into() });
+    assert_eq!(task(&recorded).scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Project, id: "proj-other".into() }));
     let legacy_project_still = explicit_engine.govern(MemoryGovernRequest::SearchTaskExperiences { query: "explicit other-project".into(), scope: Some("project".into()), limit: Some(20) }, ctx_for(&project_view, "legacy-cannot-see-explicit-other"), rt("2026-12-24T07:21:01.000Z", &[])).await.unwrap();
     assert!(items(&legacy_project_still).is_empty(), "projectId alone must not override an explicit owner scope");
     let other_project_view = project_actor("proj-other");
@@ -331,12 +331,13 @@ async fn record_task_run_derives_main_agent_and_external_lineage_from_raw_facts(
     assert!(main_exp.lineage.ancestor_run_ids.is_empty());
     assert!(main_exp.result_summary.contains("main-agent"), "Rust owns the empty-summary fallback");
     assert!(main_exp.result_summary.contains("completed"));
-    assert_eq!(main_exp.scope, ScopeRef { kind: ScopeKind::Project, id: "proj-models".into() }, "main-agent runs default to the observed project owner");
+    assert_eq!(main_exp.scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Project, id: "proj-models".into() }), "main-agent runs default to the observed project owner");
 
     // Idempotent replay returns the first stored record and does not replace it.
     let mut duplicate = main.clone();
     duplicate.result_summary = "A second summary must not overwrite the first.".into();
-    let replay = engine.govern(MemoryGovernRequest::RecordTaskRun { input: duplicate }, ctx("main-run-replay"), rt("2026-12-24T10:00:01.000Z", &["texp_unused"])).await.unwrap();
+    // Replay is now ACL-gated to the owning project scope; an actor carrying proj-models still replays.
+    let replay = engine.govern(MemoryGovernRequest::RecordTaskRun { input: duplicate }, ctx_for(&project_actor("proj-models"), "main-run-replay"), rt("2026-12-24T10:00:01.000Z", &["texp_unused"])).await.unwrap();
     assert_eq!(replay.data.as_ref().unwrap()["inserted"], false);
     assert_eq!(task(&replay).id, "texp_main_1");
     assert_eq!(task(&replay).result_summary, main_exp.result_summary);
@@ -525,3 +526,30 @@ async fn deep_subagent_ancestors_are_derived_from_registered_raw_starts() {
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&_dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_team_task_experience_replay_requires_the_owner_write_acl() {
+    let (_dir, engine) = open("replay-acl").await;
+    let mut run = base_run();
+    run.project_id = Some("proj-alpha".into());
+    let recorded = engine.govern(MemoryGovernRequest::RecordTaskRun { input: run.clone() }, ctx("record"), rt("2026-12-24T07:00:00.000Z", &["texp_replay_1"])).await.unwrap();
+    let first = task(&recorded);
+    assert_eq!(first.id, "texp_replay_1");
+    assert_eq!(first.scope.as_ref(), Some(&ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".into() }));
+    // The owner replaying the same activation still gets the record idempotently.
+    let replay = engine.govern(MemoryGovernRequest::RecordTaskRun { input: run.clone() }, ctx("replay-owner"), rt("2026-12-24T07:00:01.000Z", &[])).await.unwrap();
+    assert_eq!(task(&replay).id, "texp_replay_1");
+    // Knowing (childSessionId, runId) is not a capability: another project cannot replay the record.
+    let foreign = project_actor("proj-beta");
+    let denied = engine.govern(MemoryGovernRequest::RecordTaskRun { input: run.clone() }, ctx_for(&foreign, "replay-foreign"), rt("2026-12-24T07:00:02.000Z", &[])).await.unwrap_err();
+    assert_eq!(denied.code, DomainErrorCode::Forbidden);
+    let direct = engine.govern(MemoryGovernRequest::RecordTaskExperience { input: experience_input("child-1", "run-1", Some("proj-alpha"), "attempted foreign replay", None) }, ctx_for(&foreign, "experience-foreign"), rt("2026-12-24T07:00:03.000Z", &[])).await.unwrap_err();
+    assert_eq!(direct.code, DomainErrorCode::Forbidden);
+    // A writer carrying the owning project scope may still replay and observes the same record.
+    let alpha = project_actor("proj-alpha");
+    let allowed = engine.govern(MemoryGovernRequest::RecordTaskRun { input: run.clone() }, ctx_for(&alpha, "replay-alpha"), rt("2026-12-24T07:00:04.000Z", &[])).await.unwrap();
+    assert_eq!(task(&allowed).id, "texp_replay_1");
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&_dir).ok();
+}
+

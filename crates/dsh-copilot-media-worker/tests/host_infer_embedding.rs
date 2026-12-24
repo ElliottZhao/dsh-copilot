@@ -23,6 +23,20 @@ use dsh_copilot_media_worker::media::{
 };
 use serde_json::{json, Value};
 
+fn index_admin_ctx() -> CallCtx {
+    CallCtx {
+        actor: Actor {
+            principal: Principal { id: "test-owner".into(), kind: PrincipalKind::Owner },
+            scopes: Vec::new(), is_subagent: false, agent_id: None, cwd: None, roles: Vec::new(),
+        },
+        purpose: CallPurpose::Admin,
+        request_id: "test-index-admin".into(),
+        deadline: None,
+        signal: None,
+    }
+}
+
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 fn temp_dir() -> PathBuf {
@@ -162,7 +176,7 @@ fn embedding_index_rebuilds_from_host_port_and_hybrid_search_uses_host_query_emb
     append_transcript(&opened, "quiet forest morning", 0, 800);
     append_transcript(&opened, "loud music performance with drums", 800, 1600);
 
-    let status = opened.core.index_admin(&embedding_request(&opened.media_id, IndexAction::Status)).expect("embedding status");
+    let status = opened.core.index_admin_with_ctx(&embedding_request(&opened.media_id, IndexAction::Status), &index_admin_ctx()).expect("embedding status");
     assert_eq!(status.state, "missing");
     let before = opened.core.search_with_host_embedding(search_request(&opened.media_id, "music", MediaSearchMode::Hybrid), media_ctx(&opened.source, "embed-search-before")).expect("search before rebuild");
     assert_eq!(before.effective_mode, MediaSearchMode::Lexical, "no embedding index degrades honestly to lexical");
@@ -222,7 +236,7 @@ fn embedding_rebuild_refuses_unconfigured_and_invalid_host_results_without_deriv
     // No host inference port: explicit ok:false refusal; search degrades to lexical without a model call.
     let opened = open_with(None);
     append_transcript(&opened, "quiet forest morning", 0, 800);
-    let refused = opened.core.index_admin(&embedding_request(&opened.media_id, IndexAction::Rebuild)).expect("unconfigured rebuild returns an explicit result");
+    let refused = opened.core.index_admin_with_ctx(&embedding_request(&opened.media_id, IndexAction::Rebuild), &index_admin_ctx()).expect("unconfigured rebuild returns an explicit result");
     assert!(!refused.ok);
     assert!(!refused.rebuilt);
     assert_eq!(refused.state, "missing");
@@ -245,7 +259,7 @@ fn embedding_rebuild_refuses_unconfigured_and_invalid_host_results_without_deriv
         let (port, _, _) = embed_port(move |_call, _ctx| Ok(bad_for_closure.clone()));
         let opened = open_with(Some(port));
         append_transcript(&opened, "quiet forest morning", 0, 800);
-        let error = opened.core.index_admin(&embedding_request(&opened.media_id, IndexAction::Rebuild)).expect_err("invalid host embedding output fails closed");
+        let error = opened.core.index_admin_with_ctx(&embedding_request(&opened.media_id, IndexAction::Rebuild), &index_admin_ctx()).expect_err("invalid host embedding output fails closed");
         assert_eq!(error.code, DomainErrorCode::MediaAnalysisFailed, "bad output: {bad_output}");
         assert_eq!(derived_counts(&opened), (0, 0), "no partially written vector rows");
         drop(opened.core);
@@ -256,7 +270,7 @@ fn embedding_rebuild_refuses_unconfigured_and_invalid_host_results_without_deriv
     let (failing_port, _, _) = embed_port(|_call, _ctx| Err(MediaError::new(DomainErrorCode::HostPortFailed, "host inference failed")));
     let opened = open_with(Some(failing_port));
     append_transcript(&opened, "quiet forest morning", 0, 800);
-    let error = opened.core.index_admin(&embedding_request(&opened.media_id, IndexAction::Rebuild)).expect_err("host port failure propagates");
+    let error = opened.core.index_admin_with_ctx(&embedding_request(&opened.media_id, IndexAction::Rebuild), &index_admin_ctx()).expect_err("host port failure propagates");
     assert_eq!(error.code, DomainErrorCode::HostPortFailed);
     assert_eq!(derived_counts(&opened), (0, 0));
     drop(opened.core);

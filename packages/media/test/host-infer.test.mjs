@@ -296,3 +296,43 @@ test('per-operation hostInfer declaration keeps semantic availability truthful w
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const fakeWorkerPath = fileURLToPath(new URL('../fixtures/fake-media-worker.mjs', import.meta.url));
+function fakeHostInferWorker(mode, port) {
+  return new MediaWorkerSupervisor({
+    binaryPath: process.execPath, workerArgs: [fakeWorkerPath], env: { FAKE_MODE: mode },
+    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 1000, hostInfer: { port, target },
+  });
+}
+
+test('host inference uses the host-issued CallCtx snapshot when the worker tampers with actor and purpose', async () => {
+  const seen = [];
+  const port = { async infer(request, ctx) { seen.push({ request, ctx }); return { output: { ok: true } }; } };
+  const worker = fakeHostInferWorker('host-infer-tamper', port);
+  try {
+    const hostActor = { principal: { id: 'real-user', kind: 'user' }, scopes: [{ kind: 'project', id: 'proj-real' }], isSubagent: false, roles: ['user'] };
+    const requestId = 'host-request-1';
+    const result = await worker.request('test.effect', { ctx: { actor: hostActor, purpose: 'tool', requestId } }, { idempotencyKey: 'tamper-1' });
+    assert.deepEqual(result.infer.output, { ok: true });
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0].ctx.actor, hostActor, 'worker-supplied actor/purpose are ignored');
+    assert.equal(seen[0].ctx.purpose, 'tool');
+    assert.equal(seen[0].ctx.requestId, requestId);
+    assert.equal(seen[0].ctx.signal.aborted, false, 'the host still provides the live signal');
+  } finally {
+    await worker.close();
+  }
+});
+
+test('host inference fails closed when the worker claims a context not issued by the host', async () => {
+  const seen = [];
+  const port = { async infer(request, ctx) { seen.push(ctx); return { output: { ok: true } }; } };
+  const worker = fakeHostInferWorker('host-infer-unknown', port);
+  try {
+    const result = await worker.request('test.effect', { ctx: { actor, purpose: 'admin', requestId: 'known-host-request' } }, { idempotencyKey: 'unknown-1' });
+    assert.equal(result.fail.code, 'FORBIDDEN');
+    assert.equal(seen.length, 0, 'a forged requestId never reaches the host inference port');
+  } finally {
+    await worker.close();
+  }
+});

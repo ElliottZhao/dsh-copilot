@@ -56,8 +56,16 @@ test('promotion evidence, autonomy budget, clarification gate and legacy audit r
     } }, ctx('evidence-1'));
     assert.equal(first.evidenceResult.applied, true);
     assert.equal(first.evidenceResult.decision.decisionCode, 'promoted_to_provisional');
-    assert.equal(first.evidenceResult.record.status, 'active');
+    // Evidence alone never confirms: the candidate stays non-actionable until explicit governance confirmation.
+    assert.equal(first.evidenceResult.record.status, 'candidate');
+    assert.equal(first.evidenceResult.record.actionable, false);
     assert.equal(first.evidenceResult.evidence.scope.kind, 'project');
+    const unconfirmedState = await module.promotion({ action: 'get-policy-state', memoryVersionId: recordId }, ctx('state-unconfirmed'));
+    assert.equal(unconfirmedState.policyState.evidenceTier, 'provisional');
+    assert.equal(unconfirmedState.policyState.recallEligible, false);
+    const confirmed = await module.govern({ action: 'confirm', id: recordId, reason: 'user confirmed the promoted candidate' }, ctx('confirm'));
+    assert.equal(confirmed.record.status, 'active');
+    assert.equal(confirmed.record.actionable, true);
 
     const duplicate = await module.promotion({ action: 'record-evidence', input: {
       memoryVersionId: recordId, kind: 'verification_pass', independenceKey: 'indep-a', coveragePath: 'path-a', hardVerified: true,
@@ -113,11 +121,15 @@ test('promotion evidence, autonomy budget, clarification gate and legacy audit r
       trials: [
         { trialKey: 't1', outcome: 'supported' }, { trialKey: 't2', outcome: 'supported' },
         { trialKey: 't3', outcome: 'misled_memory_defect' }, { trialKey: 't1', outcome: 'misled_memory_defect' },
+        { trialKey: 't4', outcome: 'unknown' },
       ],
       rollbackRate: 0.3, scope: project, source: 'promotion', windowKey: 'w2',
     } }, ctx('window'));
-    assert.equal(windowed.autonomyWindow.window.uniqueTrials, 3);
+    assert.equal(windowed.autonomyWindow.window.uniqueTrials, 4);
     assert.equal(windowed.autonomyWindow.window.duplicateTrialKeys, 1);
+    assert.equal(windowed.autonomyWindow.window.counts.unknown, 1);
+    assert.equal(windowed.autonomyWindow.window.unknownTrials, 1);
+    assert.equal(windowed.autonomyWindow.window.unknownRate, 0.25);
     assert.equal(windowed.autonomyWindow.window.freezeFactor, 0);
     assert.equal(windowed.autonomyWindow.window.autonomyScale, 0);
 
@@ -162,18 +174,49 @@ test('promotion evidence, autonomy budget, clarification gate and legacy audit r
     assert.equal(legacy1.record.status, 'candidate');
     assertDomain(await rejection(module.promotion({ action: 'migrate-legacy-policy-state' }, ctx('legacy-denied'))), 'FORBIDDEN');
     const migrated = await module.promotion({ action: 'migrate-legacy-policy-state' }, ctx('legacy-migrate', consoleActor));
-    assert.equal(migrated.legacyReport.scanned, 2);
-    assert.equal(migrated.legacyReport.migrated, 2);
-    assert.equal(migrated.legacyReport.audits.length, 2);
-    assert.equal(migrated.legacyReport.audits[0].mappedEvidenceTier, 'provisional');
+    // record2 reached evidence tier provisional but is still an unconfirmed commitment candidate,
+    // so this scan also audits it (it is never auto-confirmed by evidence).
+    assert.equal(migrated.legacyReport.scanned, 3);
+    assert.equal(migrated.legacyReport.migrated, 3);
+    assert.equal(migrated.legacyReport.audits.length, 3);
+    const legacyAudit = migrated.legacyReport.audits.find((audit) => audit.commitmentId === legacy1.record.id);
+    assert.equal(legacyAudit.mappedEvidenceTier, 'provisional');
     const again = await module.promotion({ action: 'migrate-legacy-policy-state' }, ctx('legacy-again', consoleActor));
     assert.equal(again.legacyReport.migrated, 0);
-    assert.equal(again.legacyReport.alreadyMigrated, 2);
+    assert.equal(again.legacyReport.alreadyMigrated, 3);
     const audits = await module.promotion({ action: 'list-legacy-policy-audits', legacyStatus: 'candidate' }, ctx('legacy-audits', consoleActor));
-    assert.equal(audits.legacyAudits.length, 2);
+    assert.equal(audits.legacyAudits.length, 3);
     const after = await module.govern({ action: 'get', id: legacy1.record.id }, ctx('after'));
     assert.equal(after.record.status, 'candidate');
     assertDomain(await rejection(module.promotion({ action: 'respond-clarification-gate', id: 'missing-gate', input: { kind: 'yes' } }, ctx('missing'))), 'MEMORY_NOT_FOUND');
+  } finally {
+    await module.close();
+  }
+});
+
+test('legacy policy migration of more than 32 candidate rows succeeds through the real napi adapter', async () => {
+  const dir = tempDir('migration-many');
+  const module = await NapiMemoryModule.open({
+    databasePath: join(dir, 'memory.sqlite'), busyTimeoutMs: 500, readers: 2,
+    clock: mutableClock('2026-12-24T04:00:00.000Z'), ids: sequentialIds(),
+  });
+  try {
+    for (let index = 0; index < 34; index += 1) {
+      const remembered = await module.remember({ action: 'candidate', input: { content: `Legacy candidate ${index}.`, kind: 'fact', scope: project } }, ctx('legacy-create-' + index));
+      assert.equal(remembered.record.status, 'candidate');
+    }
+    // The adapter no longer pre-allocates a fixed 32-id pool; Rust derives decision ids per row.
+    const migrated = await module.promotion({ action: 'migrate-legacy-policy-state' }, ctx('legacy-migrate', consoleActor));
+    assert.equal(migrated.legacyReport.scanned, 34);
+    assert.equal(migrated.legacyReport.migrated, 34);
+    assert.equal(migrated.legacyReport.alreadyMigrated, 0);
+    assert.equal(migrated.legacyReport.audits.length, 34);
+    const decisions = await module.promotion({ action: 'list-decisions', filter: { kind: 'legacy_migration', limit: 100 } }, ctx('legacy-decisions', consoleActor));
+    assert.equal(decisions.decisions.length, 34);
+    assert.equal(new Set(decisions.decisions.map((decision) => decision.id)).size, 34);
+    const again = await module.promotion({ action: 'migrate-legacy-policy-state' }, ctx('legacy-again', consoleActor));
+    assert.equal(again.legacyReport.migrated, 0);
+    assert.equal(again.legacyReport.alreadyMigrated, 34);
   } finally {
     await module.close();
   }

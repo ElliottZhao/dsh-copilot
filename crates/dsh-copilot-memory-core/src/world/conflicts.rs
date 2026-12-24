@@ -11,7 +11,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::*;
 use crate::governance::store::{append_revision, load_commitment, NewRevision};
-use crate::recall::{CommitmentRowData, COMMITMENT_COLUMNS};
+use crate::recall::CommitmentRowData;
 use serde_json::{json, Value};
 
 const POLICY_VERSION: &str = "memory-conflict-policy/v1";
@@ -581,10 +581,20 @@ fn load_claim_records(
     Ok(out)
 }
 
-fn validity_of(status: &str, valid_to: Option<&str>) -> &'static str {
+/// Commitment status -> the legal `MemoryGovernance` contract value written to policy decisions.
+/// `superseded` is retired and `candidate` is governance-active (its evidence tier keeps it
+/// non-actionable); only the three contract enum values ever reach `policy_decisions`.
+fn governance_of_status(status: &str) -> &'static str {
     match status {
-        "superseded" => if valid_to.is_some() { "expired" } else { "invalidated" },
-        "retracted" | "archived" | "rejected" => "invalidated",
+        "disputed" => "disputed",
+        "archived" | "superseded" | "retired" => "retired",
+        _ => "active",
+    }
+}
+/// Commitment status -> the legal `MemoryValidity` contract value (`current` | `invalidated`).
+fn validity_of(status: &str) -> &'static str {
+    match status {
+        "superseded" | "retracted" | "archived" | "rejected" | "retired" => "invalidated",
         _ => "current",
     }
 }
@@ -603,6 +613,7 @@ fn apply_governance_decision(
     reason: &str,
     evidence_refs: &[String],
     evaluation: &ConflictEvaluation,
+    decision_seq: usize,
 ) -> Result<Option<Value>, DomainErrorInfo> {
     if !matches!(row.status.as_str(), "candidate" | "active" | "disputed") { return Ok(None); }
     if row.status == new_status && (new_valid_to.is_none() || row.valid_to.as_deref() == new_valid_to) {
@@ -611,7 +622,10 @@ fn apply_governance_decision(
     let scope = scope_from_row(&row.scope_type, &row.scope_id);
     if !actor_can_write(conn, &env.ctx.actor, &scope) { return Ok(None); }
     let previous_valid_to = row.valid_to.clone();
-    let from_validity = validity_of(&row.status, row.valid_to.as_deref());
+    let from_validity = validity_of(&row.status);
+    let to_validity = if validity_after == "expired" { "invalidated" } else { validity_after };
+    let from_governance = governance_of_status(&row.status);
+    let to_governance = governance_of_status(new_status);
     if let Some(valid_to) = new_valid_to {
         conn.execute(
             "UPDATE commitments SET status = ?1, valid_to = ?2, updated_at = ?3 WHERE id = ?4",
@@ -637,19 +651,21 @@ fn apply_governance_decision(
         policy_version: &row.policy_version, generator_version: &row.generator_version,
         policy_id: row.policy_id.as_deref(), decision_code: Some(decision_code), details: Some(&details),
     })?;
-    let decision_id = env.next_id()?;
+    // Decision ids are derived deterministically from the conflict case id: a tie/coexist
+    // writeback needs one decision per claim and must never depend on a fixed host id budget.
+    let decision_id = format!("pdec_conflict:{}:{}", conflict_id, decision_seq);
     let evidence_json = serde_json::to_string(evidence_refs).unwrap_or_else(|_| "[]".to_string());
     conn.execute(
         "INSERT INTO policy_decisions(id, decision_kind, decision_code, applied, policy_version, decided_by, logical_id, memory_version_id, from_version_id, to_version_id, from_evidence_tier, to_evidence_tier, from_governance, to_governance, from_validity, to_validity, trigger_kind, trigger_ref, evidence_refs_json, reason, pinned_protected, autonomy_scale, scope_type, scope_id, created_at) VALUES (?1, 'demotion', ?2, 1, ?3, 'policy_engine', ?4, ?4, ?4, ?4, NULL, NULL, ?5, ?6, ?7, ?8, 'conflict_adjudication', ?9, ?10, ?11, 0, NULL, ?12, ?13, ?14)",
-        params![decision_id, decision_code, POLICY_VERSION, &row.id, &row.status, new_status, from_validity, validity_after, conflict_id, evidence_json, reason, scope_kind_str(scope.kind), &scope.id, now],
+        params![decision_id, decision_code, POLICY_VERSION, &row.id, from_governance, to_governance, from_validity, to_validity, conflict_id, evidence_json, reason, scope_kind_str(scope.kind), &scope.id, now],
     ).map_err(db_failure)?;
     Ok(Some(json!({
         "id": decision_id, "kind": "demotion", "decisionCode": decision_code, "applied": true,
         "policyVersion": POLICY_VERSION, "decidedBy": "policy_engine",
         "logicalId": &row.id, "memoryVersionId": &row.id, "fromVersionId": &row.id, "toVersionId": &row.id,
         "fromEvidenceTier": Value::Null, "toEvidenceTier": Value::Null,
-        "fromGovernance": &row.status, "toGovernance": new_status,
-        "fromValidity": from_validity, "toValidity": validity_after,
+        "fromGovernance": from_governance, "toGovernance": to_governance,
+        "fromValidity": from_validity, "toValidity": to_validity,
         "triggerKind": "conflict_adjudication", "triggerRef": conflict_id,
         "evidenceRefs": evidence_refs, "reason": reason, "pinnedProtected": false,
         "autonomyScale": Value::Null,
@@ -676,7 +692,7 @@ fn apply_conflict_decisions(
     let mut decisions = Vec::new();
     match evaluation.outcome {
         ConflictOutcome::Winner => {
-            for claim in &normalized.claims {
+            for (index, claim) in normalized.claims.iter().enumerate() {
                 if evaluation.resolution.winner_ref.as_deref() == Some(claim.r#ref.as_str()) { continue; }
                 let Some(row) = lookups.get(&claim.r#ref) else { continue; };
                 let (code, new_valid_to, validity_after, reason) = if evaluation.r#type == ConflictType::Temporal {
@@ -697,7 +713,7 @@ fn apply_conflict_decisions(
                 };
                 if let Some(decision) = apply_governance_decision(
                     conn, env, now, conflict_id, row, "superseded", code, new_valid_to.as_deref(),
-                    validity_after, &reason, evidence_refs, evaluation,
+                    validity_after, &reason, evidence_refs, evaluation, index,
                 )? { decisions.push(decision); }
             }
         }
@@ -711,10 +727,10 @@ fn apply_conflict_decisions(
                 "{} conflict {}: both sides are retained and marked conflicted; neither is a certain premise and high-impact use is blocked",
                 type_str(evaluation.r#type), outcome_str(evaluation.outcome),
             );
-            for claim in &normalized.claims {
+            for (index, claim) in normalized.claims.iter().enumerate() {
                 let Some(row) = lookups.get(&claim.r#ref) else { continue; };
                 if let Some(decision) = apply_governance_decision(
-                    conn, env, now, conflict_id, row, "disputed", code, None, "current", &reason, evidence_refs, evaluation,
+                    conn, env, now, conflict_id, row, "disputed", code, None, "current", &reason, evidence_refs, evaluation, index,
                 )? { decisions.push(decision); }
             }
         }

@@ -123,8 +123,10 @@ async fn promotion_evidence_ladder_demotes_retires_dedupes_and_changes_recall() 
     assert_eq!(first.decision.from_version_id.as_deref(), Some("mem_ladder@r1"));
     assert_eq!(first.decision.to_version_id.as_deref(), Some("mem_ladder@r2"));
     assert_eq!(first.decision.scope, Some(project()));
-    assert_eq!(first.record.status, MemoryStatus::Active);
-    assert!(first.record.actionable);
+    // Evidence alone never confirms: an unconfirmed candidate stays non-actionable.
+    assert_eq!(first.record.status, MemoryStatus::Candidate);
+    assert!(!first.record.actionable);
+    assert!(!first.record.flags.user_confirmed);
     assert!(!first.weak_update_only && !first.pinned_protected && !first.autonomy_denied && !first.duplicate);
     assert_eq!(first.evidence.id, "pev_1");
     assert_eq!(first.evidence.scope, project());
@@ -134,8 +136,17 @@ async fn promotion_evidence_ladder_demotes_retires_dedupes_and_changes_recall() 
     assert_eq!(state.governance, MemoryGovernance::Active);
     assert_eq!(state.validity, MemoryValidity::Current);
     assert_eq!(state.independent_verification_paths, 1);
-    assert!(state.recall_eligible);
+    assert!(!state.recall_eligible, "an unconfirmed candidate is never actionable/recall eligible");
     assert!(!state.pinned);
+
+    // Explicit governance confirmation is the only path that turns the record active/actionable.
+    let confirmed = engine.govern(MemoryGovernRequest::Confirm { id: record_id.clone(), reason: "user confirmed the promoted candidate".into(), expected_rev: Some(2) }, ctx("confirm"), rt(T1, &[])).await.unwrap().record.unwrap();
+    assert_eq!(confirmed.status, MemoryStatus::Active);
+    assert!(confirmed.actionable);
+    assert!(confirmed.flags.user_confirmed);
+    let state = engine.promotion(MemoryPromotionRequest::GetPolicyState { memory_version_id: record_id.clone() }, ctx("state-confirmed"), rt(T1, &[])).await.unwrap().policy_state.unwrap();
+    assert_eq!(state.evidence_tier, MemoryEvidenceTier::Provisional);
+    assert!(state.recall_eligible);
 
     let second = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record_id, PromotionEvidenceKind::VerificationPass, "indep-b", Some("path-b")) }, ctx("ev-2"), rt(T2, &["pev_2", "pdec_2"])).await.unwrap().evidence_result.unwrap();
     assert!(second.applied);
@@ -273,7 +284,7 @@ async fn autonomy_budget_suspends_blocks_promotion_recovers_and_quota_denies() {
     assert_eq!(denied.decision.decision_code, "autonomy_suspended");
     assert_eq!(denied.decision.autonomy_scale, Some(0.0));
     assert_eq!(denied.decision.to_evidence_tier, Some(MemoryEvidenceTier::Established));
-    assert_eq!(denied.record.status, MemoryStatus::Active);
+    assert_eq!(denied.record.status, MemoryStatus::Candidate);
     let state = engine.promotion(MemoryPromotionRequest::GetPolicyState { memory_version_id: record_id.clone() }, ctx("state-denied"), rt(T2, &[])).await.unwrap().policy_state.unwrap();
     assert_eq!(state.evidence_tier, MemoryEvidenceTier::Provisional, "denied promotion never writes the ladder state");
 
@@ -379,13 +390,40 @@ async fn autonomy_budget_window_dedupes_trials_and_freezes() {
     assert_eq!(explicit.state.source, "prediction");
 
     // Only the last 100 unique trials count in the window.
-    let many: Vec<AutonomyTrial> = (0..102).map(|index| AutonomyTrial { trial_key: format!("m-{index}"), outcome: AutonomyTrialOutcome::Supported }).collect();
+    // The two trials excluded before the window are Unknown: they must not leak into the counts.
+    let many: Vec<AutonomyTrial> = (0..102).map(|index| AutonomyTrial { trial_key: format!("m-{index}"), outcome: if index < 2 { AutonomyTrialOutcome::Unknown } else { AutonomyTrialOutcome::Supported } }).collect();
     let large = engine.promotion(MemoryPromotionRequest::ApplyAutonomyBudgetWindow { input: AutonomyBudgetWindowInput { trials: many, frozen: None, freeze_factor: None, rollback_rate: None, calibration_drift: None, scope: project(), source: Some("prediction".into()), window_key: "w-large".into() } }, ctx("window-4"), rt(T3, &["pdec_w4"])).await.unwrap().autonomy_window.unwrap().window;
     assert_eq!(large.input_trials, 102);
     assert_eq!(large.unique_trials, 102);
     assert_eq!(large.excluded_before_window, 2);
     assert_eq!(large.counts.supported, 100);
+    assert_eq!(large.counts.unknown, 0);
     assert_eq!(large.known_trials, 100);
+    assert_eq!(large.unknown_trials, 0);
+    assert_eq!(large.unknown_rate, Some(0.0));
+
+    // Unknown trials are counted from the real input (previously hard-coded to zero).
+    let mixed = engine.promotion(MemoryPromotionRequest::ApplyAutonomyBudgetWindow { input: AutonomyBudgetWindowInput {
+        trials: vec![
+            AutonomyTrial { trial_key: "u1".into(), outcome: AutonomyTrialOutcome::Supported },
+            AutonomyTrial { trial_key: "u2".into(), outcome: AutonomyTrialOutcome::Supported },
+            AutonomyTrial { trial_key: "u3".into(), outcome: AutonomyTrialOutcome::Unknown },
+            AutonomyTrial { trial_key: "u4".into(), outcome: AutonomyTrialOutcome::Unknown },
+            // Duplicate key: a later known outcome dominates the earlier Unknown.
+            AutonomyTrial { trial_key: "u4".into(), outcome: AutonomyTrialOutcome::Neutral },
+        ],
+        frozen: None, freeze_factor: None, rollback_rate: None, calibration_drift: None,
+        scope: project(), source: Some("prediction".into()), window_key: "w-unknown".into(),
+    } }, ctx("window-unknown"), rt(T4, &["pdec_w5"])).await.unwrap().autonomy_window.unwrap().window;
+    assert_eq!(mixed.input_trials, 5);
+    assert_eq!(mixed.unique_trials, 4);
+    assert_eq!(mixed.duplicate_trial_keys, 1);
+    assert_eq!(mixed.counts.supported, 2);
+    assert_eq!(mixed.counts.neutral, 1);
+    assert_eq!(mixed.counts.unknown, 1);
+    assert_eq!(mixed.known_trials, 3);
+    assert_eq!(mixed.unknown_trials, 1);
+    assert_eq!(mixed.unknown_rate, Some(0.25));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -466,30 +504,38 @@ async fn clarification_gate_lifecycle_blocks_promotion_and_isolates_scopes() {
     let state = engine.promotion(MemoryPromotionRequest::GetPolicyState { memory_version_id: record_id.clone() }, ctx("state"), rt(T2, &[])).await.unwrap().policy_state.unwrap();
     assert_eq!(state.evidence_tier, MemoryEvidenceTier::Candidate);
 
-    // Closed gates are not consent either.
+    // A closed gate is terminal non-consent: it never consents, but it no longer blocks later evidence.
     let record2 = seed_candidate(&engine, "gate2").await;
     let created2 = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T4.into()), ..gate_request(&record2, "tree-2") } }, ctx("gate-create-2"), rt(T2, &["cgate_2", "pdec_g3"])).await.unwrap().clarification_request.unwrap();
     assert!(created2.created);
     let closed = engine.promotion(MemoryPromotionRequest::CloseClarificationGate { id: "cgate_2".into() }, ctx("close"), rt(T2, &[])).await.unwrap().clarification_gate.unwrap();
     assert_eq!(closed.resolution, ClarificationGateResolution::Closed);
     assert_eq!(closed.answer_effect, "closed_is_not_consent_safe_fallback");
-    let denied_closed = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record2, PromotionEvidenceKind::VerificationPass, "indep-c2", Some("path-c2")) }, ctx("closed-denied"), rt(T2, &["pev_3", "pdec_3"])).await.unwrap().evidence_result.unwrap();
-    assert!(!denied_closed.applied);
-    assert_eq!(denied_closed.decision.decision_code, "clarification_gate_closed");
+    let allowed_after_close = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record2, PromotionEvidenceKind::VerificationPass, "indep-c2", Some("path-c2")) }, ctx("closed-allowed"), rt(T2, &["pev_3", "pdec_3"])).await.unwrap().evidence_result.unwrap();
+    assert!(allowed_after_close.applied);
+    assert_eq!(allowed_after_close.decision.decision_code, "promoted_to_provisional");
+    assert_eq!(allowed_after_close.record.status, MemoryStatus::Candidate);
+    let reopened2 = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T4.into()), ..gate_request(&record2, "tree-2") } }, ctx("gate-recreate-2"), rt(T2, &["cgate_2b", "pdec_g3b"])).await.unwrap().clarification_request.unwrap();
+    assert!(reopened2.created, "a closed gate frees the one-gate task tree budget");
 
     // Expiry: silence/timeout is never consent.
     let record3 = seed_candidate(&engine, "gate3").await;
     let _ = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T1.into()), ..gate_request(&record3, "tree-3") } }, ctx("gate-create-3"), rt(T05, &["cgate_3", "pdec_g4"])).await.unwrap();
     let expired = engine.promotion(MemoryPromotionRequest::ExpireClarificationGates, ctx("expire"), rt(T5, &[])).await.unwrap().clarification_gates.unwrap();
-    assert_eq!(expired.len(), 1);
-    assert_eq!(expired[0].id, "cgate_3");
-    assert_eq!(expired[0].resolution, ClarificationGateResolution::Expired);
-    assert_eq!(expired[0].answer_effect, "timeout_is_not_consent_skip_irreversible");
+    // cgate_3 and the reopened gate from tree-2 (expires T4) both become expired at T5.
+    assert_eq!(expired.len(), 2);
+    let expired3 = expired.iter().find(|gate| gate.id == "cgate_3").expect("cgate_3 expires");
+    assert_eq!(expired3.resolution, ClarificationGateResolution::Expired);
+    assert_eq!(expired3.answer_effect, "timeout_is_not_consent_skip_irreversible");
     let expired_list = engine.promotion(MemoryPromotionRequest::ListClarificationGates { filter: ClarificationGateFilter { resolution: Some(ClarificationGateResolution::Expired), ..Default::default() } }, ctx("list-expired"), rt(T5, &[])).await.unwrap().clarification_gates.unwrap();
-    assert_eq!(expired_list.len(), 1);
-    let denied_expired = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record3, PromotionEvidenceKind::VerificationPass, "indep-c3", Some("path-c3")) }, ctx("expired-denied"), rt(T5, &["pev_4", "pdec_4"])).await.unwrap().evidence_result.unwrap();
-    assert!(!denied_expired.applied);
-    assert_eq!(denied_expired.decision.decision_code, "clarification_gate_expired");
+    assert_eq!(expired_list.len(), 2);
+    assert!(expired_list.iter().any(|gate| gate.id == "cgate_3"));
+    let allowed_after_expiry = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record3, PromotionEvidenceKind::VerificationPass, "indep-c3", Some("path-c3")) }, ctx("expired-allowed"), rt(T5, &["pev_4", "pdec_4"])).await.unwrap().evidence_result.unwrap();
+    assert!(allowed_after_expiry.applied);
+    assert_eq!(allowed_after_expiry.decision.decision_code, "promoted_to_provisional");
+    assert_eq!(allowed_after_expiry.record.status, MemoryStatus::Candidate);
+    let reopened3 = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T6.into()), ..gate_request(&record3, "tree-3") } }, ctx("gate-recreate-3"), rt(T5, &["cgate_3b", "pdec_g4b"])).await.unwrap().clarification_request.unwrap();
+    assert!(reopened3.created, "an expired gate no longer consumes the task tree budget");
 
     // Only an explicit yes confirms and releases; then the promotion is allowed.
     let record4 = seed_candidate(&engine, "gate4").await;
@@ -500,7 +546,9 @@ async fn clarification_gate_lifecycle_blocks_promotion_and_isolates_scopes() {
     let allowed = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record4, PromotionEvidenceKind::VerificationPass, "indep-c4", Some("path-c4")) }, ctx("allowed"), rt(T6, &["pev_5", "pdec_5"])).await.unwrap().evidence_result.unwrap();
     assert!(allowed.applied);
     assert_eq!(allowed.decision.decision_code, "promoted_to_provisional");
-    assert_eq!(allowed.record.status, MemoryStatus::Active);
+    assert_eq!(allowed.record.status, MemoryStatus::Candidate);
+    assert!(!allowed.record.actionable);
+    assert!(!allowed.record.flags.user_confirmed);
 
     let tree_list = engine.promotion(MemoryPromotionRequest::ListClarificationGates { filter: ClarificationGateFilter { task_tree_id: Some("tree-4".into()), ..Default::default() } }, ctx("list-tree"), rt(T6, &[])).await.unwrap().clarification_gates.unwrap();
     assert_eq!(tree_list.len(), 1);
@@ -565,3 +613,63 @@ async fn legacy_candidate_policy_migration_is_audited_idempotent_and_console_onl
     let got = engine.govern(MemoryGovernRequest::Get { id: record1.clone() }, ctx("get"), rt(T1, &[])).await.unwrap();
     assert_eq!(got.record.unwrap().status, MemoryStatus::Candidate);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clarification_gate_terminal_outcomes_and_unconfirmed_expiry_release_the_block() {
+    let (_dir, engine) = open("gate-terminal").await;
+
+    // blocked (no) is not consent, but it is terminal: it no longer blocks later evidence and frees the task tree budget.
+    let record = seed_candidate(&engine, "gblocked").await;
+    let created = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T3.into()), ..gate_request(&record, "tree-blocked") } }, ctx("gate-blocked-create"), rt(T0, &["cgate_b1", "pdec_b1"])).await.unwrap().clarification_request.unwrap();
+    assert!(created.created);
+    let blocked = engine.promotion(MemoryPromotionRequest::RespondClarificationGate { id: "cgate_b1".into(), input: ClarificationGateResponseInput { kind: ClarificationGateResponseKind::No, text_ref: None } }, ctx("respond-no"), rt(T0, &["pdec_b2"])).await.unwrap().clarification_gate.unwrap();
+    assert_eq!(blocked.resolution, ClarificationGateResolution::Blocked);
+    let allowed = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record, PromotionEvidenceKind::VerificationPass, "indep-b1", Some("path-b1")) }, ctx("blocked-allowed"), rt(T1, &["pev_b1", "pdec_b3"])).await.unwrap().evidence_result.unwrap();
+    assert!(allowed.applied);
+    assert_eq!(allowed.decision.decision_code, "promoted_to_provisional");
+    assert_eq!(allowed.record.status, MemoryStatus::Candidate);
+    let recreated = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T3.into()), ..gate_request(&record, "tree-blocked") } }, ctx("gate-blocked-recreate"), rt(T1, &["cgate_b2", "pdec_b4"])).await.unwrap().clarification_request.unwrap();
+    assert!(recreated.created, "a blocked gate no longer consumes the one-gate task tree budget");
+
+    // unconfirmed blocks only while its validity window is live; after expiry it stops blocking (it never consents).
+    let record2 = seed_candidate(&engine, "gunconfirmed").await;
+    let created2 = engine.promotion(MemoryPromotionRequest::RequestClarificationGate { input: ClarificationGateRequest { never_ask: Some(false), expires_at: Some(T3.into()), ..gate_request(&record2, "tree-unconfirmed") } }, ctx("gate-unconfirmed-create"), rt(T0, &["cgate_u1", "pdec_u1"])).await.unwrap().clarification_request.unwrap();
+    assert!(created2.created);
+
+
+    let unconfirmed = engine.promotion(MemoryPromotionRequest::RespondClarificationGate { id: "cgate_u1".into(), input: ClarificationGateResponseInput { kind: ClarificationGateResponseKind::Unknown, text_ref: None } }, ctx("respond-unknown"), rt(T0, &["pdec_u2"])).await.unwrap().clarification_gate.unwrap();
+    assert_eq!(unconfirmed.resolution, ClarificationGateResolution::Unconfirmed);
+    let still_denied = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record2, PromotionEvidenceKind::VerificationPass, "indep-u1", Some("path-u1")) }, ctx("unconfirmed-live"), rt(T1, &["pev_u1", "pdec_u3"])).await.unwrap().evidence_result.unwrap();
+    assert!(!still_denied.applied);
+    assert_eq!(still_denied.decision.decision_code, "clarification_gate_unconfirmed");
+    let allowed_after_window = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record2, PromotionEvidenceKind::VerificationPass, "indep-u2", Some("path-u2")) }, ctx("unconfirmed-expired-window"), rt(T4, &["pev_u2", "pdec_u4"])).await.unwrap().evidence_result.unwrap();
+    assert!(allowed_after_window.applied);
+    assert_eq!(allowed_after_window.decision.decision_code, "promoted_to_provisional");
+    let state = engine.promotion(MemoryPromotionRequest::GetPolicyState { memory_version_id: record2.clone() }, ctx("state-unconfirmed"), rt(T4, &[])).await.unwrap().policy_state.unwrap();
+    assert_eq!(state.evidence_tier, MemoryEvidenceTier::Provisional);
+    assert!(!state.recall_eligible, "evidence-tier promotion of an unconfirmed candidate is still not recall eligible");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_policy_migration_scales_beyond_32_rows_without_host_ids() {
+    let (_dir, engine) = open("legacy-many").await;
+    for index in 0..40 {
+        let id = seed_candidate(&engine, &format!("bulk{index}")).await;
+        assert!(id.starts_with("mem_bulk"));
+    }
+    // No host identifiers are supplied: migration derives per-row decision ids itself, so a
+    // ledger larger than the old hard-coded 32-id pool no longer rolls back.
+    let report = engine.promotion(MemoryPromotionRequest::MigrateLegacyPolicyState, ctx_for(&console_actor(), "migrate-many"), rt(T0, &[])).await.unwrap().legacy_report.unwrap();
+    assert_eq!(report.scanned, 40);
+    assert_eq!(report.migrated, 40);
+    assert_eq!(report.already_migrated, 0);
+    assert_eq!(report.audits.len(), 40);
+    let decisions = engine.promotion(MemoryPromotionRequest::ListDecisions { filter: PolicyDecisionFilter { kind: Some(PolicyDecisionKind::LegacyMigration), limit: Some(100), ..Default::default() } }, ctx_for(&console_actor(), "migrate-many-decisions"), rt(T0, &[])).await.unwrap().decisions.unwrap();
+    assert_eq!(decisions.len(), 40);
+    let ids: std::collections::HashSet<&str> = decisions.iter().map(|decision| decision.id.as_str()).collect();
+    assert_eq!(ids.len(), 40, "derived legacy decision ids are unique");
+    let again = engine.promotion(MemoryPromotionRequest::MigrateLegacyPolicyState, ctx_for(&console_actor(), "migrate-many-again"), rt(T1, &[])).await.unwrap().legacy_report.unwrap();
+    assert_eq!(again.migrated, 0);
+    assert_eq!(again.already_migrated, 40);
+}
+
