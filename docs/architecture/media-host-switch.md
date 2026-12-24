@@ -33,7 +33,7 @@
 
 ## 诚实未完成
 
-- whisper.cpp/sherpa-onnx/ONNX 推理适配器、inspect audio。
+- whisper.cpp inspect audio 已迁入并由真实 worker 验收；sherpa-onnx/ONNX 推理适配器、speaker/diarization、tags、embedding/query embedding 仍未迁入。详见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md)。
 - `MediaAdministration.index/analyze/music/inspectDelivery`。
 - 完整旧 maintenance/retention/一致性修复/framecache 回收、下载进度事件。
 - 上述富工具展示字段兼容投影。

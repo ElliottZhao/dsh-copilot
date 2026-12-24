@@ -337,10 +337,18 @@
       "index": 0, "atMs": 1000, "width": 1280, "height": 720,
       "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
     },
+    "MediaInspectAudioSegment": {
+      "evidenceId": "evd-speech-0", "streamIndex": 1, "startMs": 1000, "endMs": 2500, "text": "Please remember to water the plants."
+    },
+    "MediaInspectAudio": {
+      "streamIndex": 1, "language": "en", "segments": [{ "evidenceId": "evd-speech-0", "streamIndex": 1, "startMs": 1000, "endMs": 2500, "text": "Please remember to water the plants." }],
+      "analyzerId": "whisper-cpp", "analyzerVersion": "1", "model": "whisper-large-v3-turbo-q5_0", "reused": false
+    },
     "MediaInspectResult": {
       "mediaId": "media-1", "status": "ok", "range": { "startMs": 0, "endMs": 60000 },
       "frames": [{ "index": 0, "atMs": 1000, "width": 1280, "height": 720, "artifact": { "artifactId": "artifact-frame-0", "mediaType": "image/jpeg", "bytes": 8192, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } }],
-      "missing": [], "imageDelivery": "images", "reused": false, "notice": "Inspect returns artifact refs; the host writes images."
+      "missing": [], "imageDelivery": "images", "reused": false, "notice": "Inspect returns artifact refs; the host writes images.",
+      "audio": { "streamIndex": 1, "language": "en", "segments": [{ "evidenceId": "evd-speech-0", "streamIndex": 1, "startMs": 1000, "endMs": 2500, "text": "Please remember to water the plants." }], "analyzerId": "whisper-cpp", "analyzerVersion": "1", "model": "whisper-large-v3-turbo-q5_0", "reused": false }
     },
     "MediaRuntimeStatus": {
       "generatedAt": "2026-12-23T10:00:03.000Z", "ready": true, "degraded": [], "selectedTier": "balanced",

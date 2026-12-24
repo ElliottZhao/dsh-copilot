@@ -92,7 +92,7 @@ impl Sidecar {
     }
 }
 
-fn find_executable(name: &str) -> Option<PathBuf> {
+pub(super) fn find_executable(name: &str) -> Option<PathBuf> {
     let env_path = std::env::var_os("PATH")?;
     let raw = env_path.to_string_lossy();
     let split = if cfg!(windows) { if raw.contains(';') { ';' } else { ':' } } else { ':' };

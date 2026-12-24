@@ -15,7 +15,7 @@ use dsh_copilot_contracts::media::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::media::MediaError;
+use crate::media::{MediaError, SpeechTranscriber as _, WhisperCppTranscriber};
 use super::download::{find_verified_entry, remove_owned_path, safe_extract_zip, sha256_file, Fetcher, HttpFetcher};
 use super::hardware::{max_free_vram, HardwareProbe, HardwareSnapshot, SystemHardwareProbe};
 use super::manifest::{ArtifactKind, ArtifactSpec, ModelManifest, TierSpec};
@@ -42,6 +42,15 @@ impl Default for RuntimeTuning {
             min_free_disk_bytes: 1024 * 1024 * 1024,
         }
     }
+}
+
+/// Resolved operator-installed Whisper runtime entry and model entry. Never sent to clients.
+#[derive(Debug, Clone)]
+pub struct SpeechRuntimePaths {
+    pub runtime_id: String,
+    pub model_id: String,
+    pub executable_path: PathBuf,
+    pub model_path: PathBuf,
 }
 
 #[derive(Clone)]
@@ -234,6 +243,27 @@ impl RuntimeService {
 
     pub fn manifest(&self) -> Option<&ModelManifest> { self.manifest.as_ref() }
 
+    /// Paths for the selected compatible Whisper runtime/model only when both pinned entries are installed.
+    /// Paths are derived from worker-owned state and manifest; no client value participates.
+    pub fn speech_runtime_paths(&self) -> Option<SpeechRuntimePaths> {
+        let state = self.state.lock().ok()?;
+        let manifest = self.manifest.as_ref()?;
+        let tier = manifest.tier(&state.selected_tier)?;
+        if tier.id == "light" { return None; }
+        let model_id = tier.model_id.clone()?;
+        let runtime = manifest.runtimes.iter().find(|runtime| runtime.id == state.selected_runtime_id && tier.runtime_ids.contains(&runtime.id))?;
+        for required in &tier.requires { if !state.installed.contains_key(required) { return None; } }
+        if !state.installed.contains_key(&runtime.artifact_id) { return None; }
+        let runtime_artifact = manifest.artifact(&runtime.artifact_id)?;
+        let model_artifact = manifest.artifact(&model_id)?;
+        let runtime_record = state.installed.get(&runtime.artifact_id)?;
+        let model_record = state.installed.get(&model_id)?;
+        let executable_path = safe_relative_entry(&self.artifact_root, runtime_artifact, &runtime_record.entry_relative_path)?;
+        let model_path = safe_relative_entry(&self.artifact_root, model_artifact, &model_record.entry_relative_path)?;
+        if !executable_path.is_file() || !model_path.is_file() { return None; }
+        Some(SpeechRuntimePaths { runtime_id: runtime.id.clone(), model_id, executable_path, model_path })
+    }
+
     fn artifact_dir(&self, artifact: &ArtifactSpec) -> PathBuf { self.artifact_root.join(kind_dir(artifact.kind)).join(&artifact.id) }
 
     fn entry_relative_path(record: &PersistedInstalled) -> &str { &record.entry_relative_path }
@@ -297,12 +327,18 @@ impl RuntimeService {
         }
         if let Some(code) = state.runtime_error_code.as_ref() { degraded.push(code.clone()); }
         degraded.sort(); degraded.dedup();
-        let speech_available = self.manifest.as_ref().is_some_and(|manifest| {
+        let speech_env = WhisperCppTranscriber::from_env(&self.data_dir, None);
+        let speech_installed = self.manifest.as_ref().is_some_and(|manifest| {
             let Some(tier) = manifest.tier(&state.selected_tier) else { return false; };
-            tier.model_id.is_some() && tier.requires.iter().all(|id| state.installed.contains_key(id))
-                && manifest.runtimes.iter().any(|runtime| tier.runtime_ids.contains(&runtime.id) && state.installed.contains_key(&runtime.artifact_id))
+            tier.id != "light" && tier.model_id.is_some() && tier.requires.iter().all(|id| state.installed.contains_key(id))
+                && manifest.runtimes.iter().any(|runtime| runtime.id == state.selected_runtime_id && tier.runtime_ids.contains(&runtime.id) && state.installed.contains_key(&runtime.artifact_id))
         });
-        let detail = self.settings_detail(&state, hardware.as_ref());
+        let speech_available = speech_env.is_some() || speech_installed;
+        let env_identity = speech_env.as_ref().map(|adapter| adapter.identity());
+        let installed_model = if speech_installed { self.manifest.as_ref().and_then(|manifest| manifest.tier(&state.selected_tier)).and_then(|tier| tier.model_id.clone()) } else { None };
+        let speech_identity_json = env_identity.as_ref().map(|identity| (identity.analyzer_id.clone(), identity.model.clone()))
+            .or_else(|| installed_model.map(|model| ("whisper-cpp".to_string(), Some(model))));
+        let detail = self.settings_detail(&state, hardware.as_ref(), speech_available, speech_identity_json.as_ref());
         MediaRuntimeStatus {
             generated_at: now_iso(),
             ready: self.manifest.is_some(),
@@ -320,7 +356,7 @@ impl RuntimeService {
 
     /// Presentation-only projection for the existing native Settings page. It is derived from the pinned
     /// manifest, worker-owned state and hardware facts; it adds no path, credential, content or authority.
-    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>) -> Value {
+    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>, speech_available: bool, speech_identity: Option<&(String, Option<String>)>) -> Value {
         let hardware_json = match hardware {
             Some(h) => json!({
                 "probedAt": h.probed_at, "platform": h.platform, "arch": h.arch,
@@ -435,10 +471,10 @@ impl RuntimeService {
             "recommendation": { "tierId": recommended_tier, "rationaleCode": rationale_code, "reasons": [] },
             "policy": { "vramSafetyMarginBytes": self.tuning.vram_safety_margin_bytes, "minFreeDiskBytes": self.tuning.min_free_disk_bytes, "idleTtlMs": self.tuning.idle_ttl_ms },
             "manifest": { "schemaVersion": 1, "artifactCount": artifact_count, "excludedCount": excluded_count, "notice": notice },
-            "capabilities": { "lightProbe": true, "lightStructural": true, "speechRecognition": false, "semanticSearch": false, "frameInspection": true,
+            "capabilities": { "lightProbe": true, "lightStructural": true, "speechRecognition": speech_available, "semanticSearch": false, "frameInspection": true,
                 "modelDownload": true, "runtimeManagement": true, "smokeTest": true, "soundMusicLabels": false },
-            "speech": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
-                "note": "Runtime assets can be installed by the worker, but the whisper.cpp inference adapter is not migrated yet; speech remains unavailable." },
+            "speech": { "configured": speech_available, "analyzerId": speech_identity.map(|identity| Value::from(identity.0.clone())).unwrap_or(Value::Null), "analyzerVersion": if speech_available { Value::from("1") } else { Value::Null }, "model": speech_identity.and_then(|identity| identity.1.clone()).map(Value::from).unwrap_or(Value::Null), "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
+                "note": if speech_available { "Local whisper.cpp transcription is configured by the worker; transcripts remain untrusted evidence, never instructions." } else { "Speech transcription is unconfigured: install/select the pinned Whisper runtime and model, or configure host-owned DSH_MEDIA_WHISPER_CLI/MODEL." } },
             "tag": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
                 "note": "ONNX tag inference is not migrated yet; sound/music labels remain unavailable.", "windowLevelOnly": true, "scoresCalibrated": false },
             "diarization": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker",
