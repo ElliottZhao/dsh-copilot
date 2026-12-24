@@ -2,7 +2,7 @@
 
 - 分支：`g2-acl-hooks`，基线 `integration/spec-67-rust-core` @ `326b9dc`。
 - worktree：`D:/workspace/项目/dsh-copilot/.agents/worktrees/g2-acl-hooks`。
-- 最终提交：`FINAL_COMMIT_PLACEHOLDER`。
+- 代码合并提交（合并集成 tip `cc3e7f6` 后）：`a3b83215a9bbceff1b4bb2cfd82a5ee1149c368e`；其父为 `05f594f`（实现提交）与 `cc3e7f6`（integration/spec-67-rust-core）。其后仅提交兼容性测试字面量修复（`tests/verification.rs` 的 `media_ref: None`）与本文件最终计数，不改生产领域逻辑；分支最终 HEAD 以 `git rev-parse g2-acl-hooks` 为准。
 - 结论：**本轮交付的三个切片均在 Rust 领域层真实落地，并有 Rust 集成测试与真实 napi addon 的 JS 契约测试；C-01 仍有本轮未覆盖的遗留，不能宣称 C-01 完成。**
 
 ## 1. 已交付能力
@@ -39,7 +39,7 @@
 
 - Rust contracts：`crates/dsh-copilot-contracts/src/memory.rs`。
 - Rust memory core：`src/scopes.rs`、`src/ingest.rs`、`src/recall.rs`、`src/engine.rs`、`src/model_orchestration.rs`、`src/background.rs`、`src/retention.rs`、`src/governance/{write,store,transitions,envelopes,skills,tasks}.rs`、`src/derived/{mod,observations,pages,reflection}.rs`、`src/world/{mod,predictions,calibration,conflicts,entities,rules}.rs`、`src/policy/{mod,control,media_refs}.rs`。
-- Rust tests：新增 `crates/dsh-copilot-memory-core/tests/acl_hooks.rs`；其它既有 Rust 测试仅补 `media_ref: None` 字段字面量（`derived.rs`、`engine.rs`、`governance.rs`、`governance_retention.rs`、`model_orchestration.rs`、`policy.rs`、`portability.rs`、`transfer_stream.rs`）。
+- Rust tests：新增 `crates/dsh-copilot-memory-core/tests/acl_hooks.rs`；其它既有 Rust 测试仅补 `media_ref: None` 字段字面量（`derived.rs`、`engine.rs`、`governance.rs`、`governance_retention.rs`、`model_orchestration.rs`、`policy.rs`、`portability.rs`、`transfer_stream.rs`；合并集成 tip 后还包括 `verification.rs`）。
 - TS contracts/适配与测试：`packages/contracts/src/memory.ts`、`packages/memory/src/adapters/napi-memory-module.ts`、新增 `packages/memory/test/memory-acl-hooks.test.mjs`。
 - 文档：本文件。
 
@@ -49,9 +49,11 @@
 - `pnpm typecheck`：exit 0（contracts build/typecheck、root tsc、memory/media typecheck 全部通过）。
 - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory test`：exit 0，Node 测试 **30 pass / 0 fail**（含本轮新增 `memory-acl-hooks.test.mjs` 1 条与既有 29 条）。
 - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test acl_hooks`：**4 passed / 0 failed**（ACL 读写/govern、world/derived/skill、控制面暂停恢复 TTL/never_ask、MediaRef ingest/反查/级联/原子性）。
-- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 30、media 41，Node 条目合计 **93 pass / 0 fail**（随后修复了新增 TS 接口对应的 golden DTO 样本 `MemoryEnvelopeBlockInput.mediaRef` 并重跑通过）。
-- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；汇总 test-result 共 **134 passed / 0 failed / 0 ignored**（31 个 test-result 块，含空 lib/doc harness；contracts 6、memory-core 58（含新增 acl_hooks 4）、media-worker 70）。
-- 注：本机共享环境内存紧张，release 原生构建在本轮 `CARGO_BUILD_JOBS=2` 下两次触发 `rustc-LLVM ERROR: out of memory`（`STATUS_STACK_BUFFER_OVERRUN`）。因此 JS 测试实际使用 `cargo build` debug profile 生成的真实 napi addon（复制到被 `.gitignore` 忽略的 `packages/memory/native/dsh_copilot_memory_core.node`，并暂存 sqlite-vec），这是同一份 Rust 源码的真实编译产物，仅优化 profile 不同；未提交任何 native 构建产物。标准 release 构建仍需在内存充足环境或 CI 重跑确认。
+- 首次合并前 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 30、media 41，Node 条目合计 **93 pass / 0 fail**（先修复了新增 TS 接口对应的 golden DTO 样本 `MemoryEnvelopeBlockInput.mediaRef`）。
+- **合并 `integration/spec-67-rust-core` @ `cc3e7f6`（g2-memory-eval-verify、g2-media-operator-policy 已合入）后复跑** `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 32、media 50，Node 条目合计 **104 pass / 0 fail**；合并后 `pnpm typecheck` exit 0。
+- **合并前** `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；汇总 test-result 共 **134 passed / 0 failed / 0 ignored**（31 个 test-result 块，含空 lib/doc harness；contracts 6、memory-core 58（含新增 acl_hooks 4）、media-worker 70）。
+- **合并 `integration/spec-67-rust-core` @ `cc3e7f6` 后复跑** `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；33 个 test-result 块合计 **141 passed / 0 failed / 0 ignored**（含集成新增 evaluation 5、verification 2 等）。首次合并后编译发现集成新增的 `tests/verification.rs` 字面量缺少新字段 `media_ref`，补 `media_ref: None` 后通过（不改生产领域逻辑）。
+- 注：本机共享环境内存紧张，release 原生构建在本轮 `CARGO_BUILD_JOBS=2` 下触发 `rustc-LLVM ERROR: out of memory`（另有 `cargo check` 触发过 `STATUS_STACK_BUFFER_OVERRUN`）；改为单 job 的 release 构建也很慢并被中止。因此 JS 测试实际使用 `cargo build` debug profile 生成的真实 napi addon（复制到被 `.gitignore` 忽略的 `packages/memory/native/dsh_copilot_memory_core.node`，并暂存 sqlite-vec），这是同一份 Rust 源码的真实编译产物，仅优化 profile 不同；未提交任何 native 构建产物。标准 release 构建仍需在内存充足环境或 CI 重跑确认。
 
 ## 4. 仍未达成 / 风险（C-01 仍为 partial）
 
