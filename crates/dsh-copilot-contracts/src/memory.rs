@@ -86,6 +86,28 @@ pub struct MemoryIngestResult {
     pub accepted_blocks: u32,
 }
 
+/// Domain-owned capture use case. The host only names the envelope; Rust decides whether to call
+/// the model port and which returned proposals may enter the ledger as candidates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryCaptureRequest {
+    pub envelope_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_candidates: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryCaptureResult {
+    pub ok: bool,
+    pub envelope_id: String,
+    pub candidates: Vec<crate::ports::ExtractedCandidate>,
+    pub records: Vec<MemoryRecord>,
+    pub rejected: u32,
+    #[serde(default)]
+    pub degraded: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryRecordFlags {
@@ -262,6 +284,8 @@ pub enum MemoryGovernRequest {
         expected_rev: Option<u32>,
     },
     RecordTaskExperience { input: TaskExperienceInput },
+    /// Raw local/external activation facts. Rust derives both outcome and lineage.
+    RecordTaskRun { input: TaskRunInput },
     SearchTaskExperiences { query: String, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     PromoteTaskExperience { input: TaskExperiencePromotionInput },
     DraftSkill { task_experience_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String> },
@@ -370,6 +394,39 @@ pub struct TaskExperienceInput {
     pub outcome_class: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_run_ids: Option<Vec<String>>,
+}
+
+/// Host-observed activation facts. Classification and lineage are domain responsibilities, so the
+/// host supplies only what it actually observed (not a pre-classified outcome).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskRunInput {
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    pub parent_session_id: String,
+    pub child_session_id: String,
+    pub run_id: String,
+    pub provider: String,
+    /// True only when the host authenticated this activation as a local subagent.
+    pub local: bool,
+    #[serde(default)]
+    pub stop_reason: String,
+    #[serde(default)]
+    pub result_summary: String,
+    #[serde(default)]
+    pub validated_findings: Vec<String>,
+    #[serde(default)]
+    pub failure_modes: Vec<String>,
+    #[serde(default)]
+    pub lessons: Vec<String>,
+    #[serde(default)]
+    pub evidence_refs: Vec<TaskExperienceEvidenceRef>,
+    pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

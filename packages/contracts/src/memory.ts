@@ -2,6 +2,7 @@
 import type { CallCtx, ScopeRef } from './core.ts';
 import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
+import type { ExtractedCandidate, MemoryExtractionRequest, MemoryExtractionResult } from './ports.ts';
 import { MEMORY_CONTRACT_VERSION } from './versions.ts';
 
 export { MEMORY_CONTRACT_VERSION };
@@ -49,6 +50,21 @@ export interface MemoryIngestResult {
   readonly evidenceIds: readonly string[];
   readonly reused: boolean;
   readonly acceptedBlocks: number;
+}
+
+/** Host names a captured envelope; Rust decides when to call MemoryModels and what may be persisted. */
+export interface MemoryCaptureRequest {
+  readonly envelopeId: string;
+  readonly maxCandidates?: number;
+}
+
+export interface MemoryCaptureResult {
+  readonly ok: boolean;
+  readonly envelopeId: string;
+  readonly candidates: readonly ExtractedCandidate[];
+  readonly records: readonly MemoryRecord[];
+  readonly rejected: number;
+  readonly degraded: readonly string[];
 }
 
 export interface MemoryRecordFlags {
@@ -161,6 +177,7 @@ export type MemoryGovernRequest =
       readonly expectedRev?: number;
     }
   | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
+  | { readonly action: 'record-task-run'; readonly input: TaskRunInput }
   | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all'; readonly limit?: number }
   | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput }
   | { readonly action: 'draft-skill'; readonly taskExperienceId: string; readonly name?: string; readonly description?: string; readonly content?: string; readonly scope?: 'user' | 'project' | 'task' }
@@ -234,6 +251,26 @@ export interface TaskExperienceInput {
   readonly intent?: string;
   readonly outcomeClass?: 'verified_success' | 'completed_unverified' | 'failed' | 'cancelled' | 'corrected' | 'timeout';
   readonly verificationRunIds?: readonly string[];
+}
+
+/** Raw facts observed by the host; Rust derives outcome classification and lineage. */
+export interface TaskRunInput {
+  readonly taskId: string;
+  readonly projectId?: string;
+  readonly parentSessionId: string;
+  readonly childSessionId: string;
+  readonly runId: string;
+  readonly provider: string;
+  readonly local: boolean;
+  readonly stopReason?: string;
+  readonly resultSummary?: string;
+  readonly validatedFindings?: readonly string[];
+  readonly failureModes?: readonly string[];
+  readonly lessons?: readonly string[];
+  readonly evidenceRefs?: readonly TaskExperienceEvidenceRef[];
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  readonly recordedAt?: string;
 }
 
 export interface TaskExperienceRecord {
@@ -388,6 +425,12 @@ export interface MemoryModule {
   govern(input: MemoryGovernRequest, ctx: CallCtx): Promise<MemoryGovernResult>;
   transfer(input: MemoryTransferRequest, ctx: CallCtx): Promise<MemoryTransferResult>;
   maintain(input: MemoryMaintainRequest, ctx: CallCtx): Promise<MemoryMaintainResult>;
+}
+
+/** Optional model-backed use cases available when the host injects a MemoryModels port. */
+export interface MemoryModelOrchestration {
+  extractCandidates(request: MemoryExtractionRequest, ctx: CallCtx): Promise<MemoryExtractionResult>;
+  capture(request: MemoryCaptureRequest, ctx: CallCtx): Promise<MemoryCaptureResult>;
 }
 
 export interface MemoryAdminQueryRequest {

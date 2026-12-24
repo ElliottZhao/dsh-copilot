@@ -8,12 +8,11 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { DomainError, isDomainErrorCode, type CallCtx, type Clock, type Ids, type IdPrefix } from 'dsh-copilot-contracts';
-import type { EmbedRequest, MemoryModels, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
+import type { EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
 import type {
-  MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
-  MemoryMaintainResult, MemoryModule, MemoryPolicyModule, MemoryPolicyRequest, MemoryPolicyResult,
-  MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult,
-  MemoryTransferRequest, MemoryTransferResult,
+  MemoryCaptureRequest, MemoryCaptureResult, MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
+  MemoryMaintainResult, MemoryModelOrchestration, MemoryModule, MemoryPolicyModule, MemoryPolicyRequest, MemoryPolicyResult,
+  MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
 } from 'dsh-copilot-contracts/memory';
 import type {
   MemoryTransferEntry, MemoryTransferStream, MemoryTransferStreamRequest, MemoryTransferStreamResult,
@@ -27,6 +26,10 @@ interface NativeMemoryCore {
   ingest(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   recall(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   recallWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  extractCandidates(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  capture(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  extractCandidates(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  capture(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   remember(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   govern(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   transfer(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
@@ -129,9 +132,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'policy';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy';
 
-export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryPolicyModule {
+export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -204,6 +207,9 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
     if (parsed.operation === 'rerank' && parsed.request !== undefined && parsed.request !== null) {
       return JSON.stringify(await models.rerank(parsed.request as unknown as RerankRequest, ctx));
     }
+    if (parsed.operation === 'extract' && parsed.request !== undefined && parsed.request !== null) {
+      return JSON.stringify(await models.extractCandidates(parsed.request as unknown as MemoryExtractionRequest, ctx));
+    }
     throw new Error('unsupported memory model operation');
   }
 
@@ -232,6 +238,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
       case 'supersede':
         return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
       case 'record-task-experience':
+      case 'record-task-run':
       case 'draft-skill':
         return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'promote-task-experience':
@@ -299,7 +306,8 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
       }
       let resultJson: string;
       if (withModels) {
-        const call = native[(method + 'WithModels') as 'recallWithModels' | 'maintainWithModels'];
+        const nativeName = method === 'recall' || method === 'maintain' ? method + 'WithModels' : method;
+        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture'];
         resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx));
       } else {
         const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined) => Promise<string>;
@@ -346,6 +354,20 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
   async maintain(input: MemoryMaintainRequest, ctx: CallCtx): Promise<MemoryMaintainResult> {
     const withModels = this.models !== undefined;
     return this.invoke<MemoryMaintainResult>('maintain', input, ctx, withModels ? this.runtimeJsonForRetrieval() : this.runtimeJsonForNow(), withModels);
+  }
+
+  async extractCandidates(request: MemoryExtractionRequest, ctx: CallCtx): Promise<MemoryExtractionResult> {
+    if (this.models === undefined) {
+      throw new DomainError('HOST_PORT_FAILED', 'memory model port is not configured', { retryable: false });
+    }
+    return this.invoke<MemoryExtractionResult>('extractCandidates', request, ctx, this.runtimeJsonForNow(), true);
+  }
+
+  async capture(request: MemoryCaptureRequest, ctx: CallCtx): Promise<MemoryCaptureResult> {
+    if (this.models === undefined) {
+      throw new DomainError('HOST_PORT_FAILED', 'memory model port is not configured', { retryable: false });
+    }
+    return this.invoke<MemoryCaptureResult>('capture', request, ctx, this.runtimeJsonForNow(), true);
   }
 
   private transferStreamRequest(request: MemoryTransferStreamRequest, ctx: CallCtx): Promise<MemoryTransferStreamResult> {

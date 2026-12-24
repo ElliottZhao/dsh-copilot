@@ -6,6 +6,7 @@ pub(crate) mod policy;
 pub(crate) mod skills;
 pub(crate) mod store;
 pub(crate) mod tasks;
+pub(crate) mod task_runs;
 pub(crate) mod transitions;
 pub(crate) mod write;
 

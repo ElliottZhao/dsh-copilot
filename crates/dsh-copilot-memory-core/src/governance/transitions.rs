@@ -774,6 +774,7 @@ pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest
             }
         },
         MemoryGovernRequest::RecordTaskExperience { input } => crate::governance::tasks::record_task_experience(conn, &input, ctx, &runtime, control),
+        MemoryGovernRequest::RecordTaskRun { input } => crate::governance::task_runs::record_task_run(conn, &input, ctx, &runtime, control),
         MemoryGovernRequest::SearchTaskExperiences { query, scope, limit } => crate::governance::tasks::search_task_experiences(conn, &query, scope.as_deref(), limit, ctx, control),
         MemoryGovernRequest::PromoteTaskExperience { input } => crate::governance::tasks::promote_task_experience(conn, &input, ctx, runtime, control),
         MemoryGovernRequest::DraftSkill { task_experience_id, name, description, content, scope } => crate::governance::skills::execute_skill(conn, "draft-skill", &json!({ "taskExperienceId": task_experience_id, "name": name, "description": description, "content": content, "scope": scope }), ctx, runtime, control),
