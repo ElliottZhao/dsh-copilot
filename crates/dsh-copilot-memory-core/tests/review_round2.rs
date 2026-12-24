@@ -327,6 +327,9 @@ async fn decision_ordinal_answers_are_integer_levels_and_failure_metadata_is_hon
         is_subagent: false, agent_id: None, cwd: None, roles: vec!["owner".into()],
     };
     let ctx = ctx_for(&actor, "f08");
+    // Round 4 W1 added a default-on validated decision cache; these cases reuse one question key
+    // with different model answers, so exercise the uncached judge path explicitly.
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, ..DecisionRuntimePolicy::default() } }, ctx.clone(), rt(T0, &[])).await.unwrap();
 
     // A fractional ordinal level index is rejected as an invalid model response (honest failure run).
     let fractional = engine.decision_with_models(MemoryDecisionRequest::Judge { input: ordinal_input() }, ctx.clone(), rt(T0, &["decision_frac"]), None, &FixedModel(ordinal_model(1.5))).await.unwrap().result.unwrap();

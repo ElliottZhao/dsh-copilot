@@ -97,6 +97,9 @@ fn noul_with_answer(key: &str, answer: DecisionPrediction) -> DecisionModelResul
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn decision_judge_normalizes_closed_predictions_abstain_unknown_and_failures() {
     let (_dir, engine) = open("judge").await;
+    // Round 4 W1 added a default-on validated decision cache; these scenarios deliberately reuse
+    // the same question key with different model answers, so exercise the uncached judge path.
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, ..DecisionRuntimePolicy::default() } }, ctx(), rt(T0, &[])).await.unwrap();
     let model = FakeModel(noul_answer(0.8));
     let judged = engine.decision_with_models(MemoryDecisionRequest::Judge { input: noul_input("q", "m1") }, ctx(), rt(T0, &["decision_1"]), None, &model).await.unwrap();
     let result = judged.result.unwrap();
