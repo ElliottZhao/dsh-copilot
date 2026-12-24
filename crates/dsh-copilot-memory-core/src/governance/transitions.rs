@@ -933,24 +933,89 @@ fn resolve_forget_request(conn: &mut Connection, id: &str, approve: bool, reason
     Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: None, data: Some(json!({"request": updated, "counts": counts})) })
 }
 
+fn task_table_exists(tx: &Connection, table: &str) -> Result<bool, DomainErrorInfo> {
+    let exists: i64 = tx.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |row| row.get(0))
+        .map_err(crate::evaluation::db_read)?;
+    Ok(exists > 0)
+}
+
+fn task_table_has_column(tx: &Connection, table: &str, column: &str) -> Result<bool, DomainErrorInfo> {
+    let mut statement = tx.prepare(&format!("PRAGMA table_info({table})")).map_err(crate::evaluation::db_read)?;
+    let names = statement.query_map([], |row| row.get::<_, String>(1)).map_err(crate::evaluation::db_read)?;
+    for name in names {
+        if name.map_err(crate::evaluation::db_read)? == column { return Ok(true); }
+    }
+    Ok(false)
+}
+
+/// Delete every task-scoped row from `table` for `column = task_id`. A missing table/column is a
+/// legitimate older-schema skip; every real SQL error propagates so the cascade transaction rolls
+/// back instead of reporting a false success.
+fn delete_task_rows(tx: &Connection, table: &str, column: &str, task_id: &str, counts: &mut serde_json::Map<String, Value>) -> Result<(), DomainErrorInfo> {
+    if !task_table_exists(tx, table)? || !task_table_has_column(tx, table, column)? { return Ok(()); }
+    let removed = tx.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![task_id]).map_err(crate::evaluation::db_write)?;
+    if removed > 0 { counts.insert(table.to_string(), json!(removed)); }
+    Ok(())
+}
+
+fn delete_task_experience_dependents(tx: &Connection, table: &str, task_id: &str, counts: &mut serde_json::Map<String, Value>) -> Result<(), DomainErrorInfo> {
+    if !task_table_exists(tx, table)? || !task_table_has_column(tx, table, "task_experience_id")? { return Ok(()); }
+    let removed = tx.execute(&format!("DELETE FROM {table} WHERE task_experience_id IN (SELECT id FROM task_experiences WHERE task_id = ?1)"), params![task_id]).map_err(crate::evaluation::db_write)?;
+    if removed > 0 { counts.insert(table.to_string(), json!(removed)); }
+    Ok(())
+}
+
+/// Full legacy task-data cascade (e67fd9c correct-forget-cascade.ts cascadeTaskOrSessionDelete 'task'):
+/// evaluation/decision/credit/promotion/world/verification/derived/skill-source rows for the task,
+/// its clarification gates and one cascade audit row. It never touches commitments or evidence.
+/// Every table/column in the list is required when present in the schema; SQL errors propagate and
+/// roll the transaction back, so the API can never report deleted=true while rows survive.
 fn forget_task_data(conn: &mut Connection, task_id: &str, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
     control.checkpoint()?;
     let task_id = bounded_text(task_id.trim(), 256);
     if !crate::evaluation::task_writable(conn, ctx, &task_id) {
         return Err(error(DomainErrorCode::Forbidden, "task data scope is not authorized"));
     }
+    let now = timeutil::format_iso(runtime.clock_now()?);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     let mut counts = serde_json::Map::new();
-    for table in ["task_run_lineage", "task_experiences", "memory_task_states", "memory_forget_requests", "observations", "eval_jobs", "progress_states", "step_assessments", "trajectory_assessments", "task_outcomes", "strategy_assessments", "evaluation_runs"] {
-        let sql = format!("DELETE FROM {table} WHERE task_id = ?1");
-        if let Ok(removed) = tx.execute(&sql, params![task_id]) {
-            if removed > 0 { counts.insert(table.to_string(), json!(removed)); }
-        }
+    // Dependents first: their rows reference task_experiences ids which disappear below.
+    delete_task_experience_dependents(&tx, "task_experience_provenance", &task_id, &mut counts)?;
+    delete_task_experience_dependents(&tx, "memory_skill_sources", &task_id, &mut counts)?;
+    // TASK_AND_SESSION_TABLES (legacy: task_id + session_id) delete by task_id for a task target.
+    for table in [
+        "progress_states", "step_assessments", "trajectory_assessments", "task_outcomes", "evaluation_runs",
+        "eval_jobs", "inference_costs", "recall_events", "memory_use", "recall_attributions",
+        "reflection_episodes", "decision_runs", "memory_task_states",
+    ] {
+        delete_task_rows(&tx, table, "task_id", &task_id, &mut counts)?;
     }
+    // TASK_ONLY_TABLES.
+    for table in [
+        "goal_specs", "strategy_assessments", "memory_credit", "counterfactual_runs", "observations",
+        "promotion_evidence", "task_experiences", "world_experiments", "world_rules", "world_predictions",
+        "verification_runs",
+    ] {
+        delete_task_rows(&tx, table, "task_id", &task_id, &mut counts)?;
+    }
+    // Legacy extra task-scoped tables + Rust-owned task-run lineage.
+    for table in ["conflict_cases", "memory_correction_proposals", "memory_forget_requests", "task_run_lineage"] {
+        delete_task_rows(&tx, table, "task_id", &task_id, &mut counts)?;
+    }
+    if task_table_exists(&tx, "clarification_gates")? {
+        let removed = tx.execute("DELETE FROM clarification_gates WHERE (scope_type = 'task' AND scope_id = ?1) OR task_tree_id = ?1", params![task_id])
+            .map_err(crate::evaluation::db_write)?;
+        if removed > 0 { counts.insert("clarification_gates".to_string(), json!(removed)); }
+    }
+    let audit_id = format!("caud_{}", &hash_text(&format!("task_delete|{task_id}|{now}"))[..24]);
+    tx.execute(
+        "INSERT INTO memory_cascade_audits(id, audit_kind, target_ref, scope_type, scope_id, actor, reason_code, outcome, counts_json, error_code, sensitivity, retention_policy, created_at) VALUES (?1, 'task_delete', ?2, 'task', ?2, ?3, 'evaluation_data_delete', 'deleted', ?4, NULL, 'normal', 'evidence-30d', ?5)",
+        params![audit_id, task_id, ctx.actor.principal.id.clone(), Value::Object(counts.clone()).to_string(), now],
+    ).map_err(crate::evaluation::db_write)?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: None, data: Some(Value::Object(counts)) })
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: Some(true), code: None, reason: None, rev: None, audit: None, data: Some(json!({"counts": Value::Object(counts), "auditId": audit_id})) })
 }
 
 pub(crate) fn execute_govern(conn: &mut Connection, request: MemoryGovernRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {

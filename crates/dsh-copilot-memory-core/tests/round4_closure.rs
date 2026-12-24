@@ -759,3 +759,105 @@ async fn rollback_restores_a_historical_version_as_a_new_immutable_revision() {
     assert!(recalled.items.iter().any(|item| item.id == new_id), "the rolled-back record stays recallable");
 }
 
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn decision_skipped_attempts_do_not_consume_per_task_call_budget() {
+    let (_dir, engine) = open("decisionbudget").await;
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, max_calls_per_task: Some(1), ..DecisionRuntimePolicy::default() } }, ctx(), rt(T2, &[])).await.unwrap();
+    // Provider outage / disabled style Skipped attempts must never eat maxCallsPerTask.
+    for index in 0..2 {
+        let skipped = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids(&format!("skip{index}"), 4)), None, &FailingDecisionModel).await.unwrap().result.unwrap();
+        assert_eq!(skipped.run.outcome, DecisionRunOutcome::Skipped, "provider outage records a Skipped run");
+    }
+    let first_success = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("budget_ok", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(first_success.run.outcome, DecisionRunOutcome::Success, "skipped attempts did not consume the one-call budget");
+    let denied = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("budget_denied", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(denied.run.outcome, DecisionRunOutcome::Skipped, "the model call budget is really enforced after one Success");
+    assert_eq!(denied.run.error_code.as_deref(), Some("decision-provider-unavailable"));
+    // The budget-denied Skipped attempt itself is not counted: raising the cap by one permits exactly one more Success.
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, max_calls_per_task: Some(2), ..DecisionRuntimePolicy::default() } }, ctx(), rt(T2, &[])).await.unwrap();
+    let second_success = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("budget_ok2", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(second_success.run.outcome, DecisionRunOutcome::Success, "skipped/denied attempts never drained the budget");
+    let denied_again = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("budget_denied2", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(denied_again.run.outcome, DecisionRunOutcome::Skipped);
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_data_forget_cascades_every_legacy_task_scoped_table_without_residue() {
+    let (dir, engine) = open("taskcascade").await;
+    let record = seed_candidate(&engine, "taskcascade").await;
+    let tables = [
+        "progress_states", "step_assessments", "trajectory_assessments", "task_outcomes", "evaluation_runs", "eval_jobs",
+        "inference_costs", "recall_events", "memory_use", "recall_attributions", "reflection_episodes", "decision_runs",
+        "memory_task_states", "goal_specs", "strategy_assessments", "memory_credit", "counterfactual_runs", "observations",
+        "promotion_evidence", "task_experiences", "world_experiments", "world_rules", "world_predictions", "verification_runs",
+        "conflict_cases", "memory_correction_proposals", "memory_forget_requests", "task_run_lineage", "clarification_gates",
+    ];
+    let mut inserted: Vec<&str> = Vec::new();
+    {
+        let conn = rusqlite::Connection::open(dir.join("memory.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap(); // fixture-only connection; the engine keeps FK enforcement on
+        for table in tables {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+            let info: Vec<(String, String, i64, Option<String>, i64)> = stmt.query_map([], |row| Ok((row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))).unwrap().map(|row| row.unwrap()).collect();
+            if info.is_empty() { continue; } // table absent in this ledger schema
+            let mut cols: Vec<String> = Vec::new();
+            let mut values: Vec<rusqlite::types::Value> = Vec::new();
+            for (name, decl_type, notnull, default, pk) in &info {
+                let needs_value = (*notnull != 0 || *pk != 0) && default.is_none();
+                let key_column = matches!(name.as_str(), "task_id" | "scope_type" | "scope_id" | "task_tree_id" | "session_id" | "id");
+                if !needs_value && !key_column { continue; }
+                cols.push(name.clone());
+                let upper = decl_type.to_uppercase();
+                let value = if name == "task_id" || name == "scope_id" || name == "task_tree_id" { rusqlite::types::Value::Text("task-alpha".into()) }
+                    else if name == "scope_type" { rusqlite::types::Value::Text("task".into()) }
+                    else if name == "session_id" { rusqlite::types::Value::Text("sess-fixture".into()) }
+                    else if name == "id" || name.ends_with("_id") { rusqlite::types::Value::Text(format!("fix_{table}_{name}")) }
+                    else if upper.contains("INT") { rusqlite::types::Value::Integer(1) }
+                    else if upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") { rusqlite::types::Value::Real(0.5) }
+                    else { rusqlite::types::Value::Text("x".into()) };
+                values.push(value);
+            }
+            let placeholders = vec!["?"; cols.len()].join(",");
+            let sql = format!("INSERT INTO {table} ({}) VALUES ({placeholders})", cols.join(","));
+            conn.execute(&sql, rusqlite::params_from_iter(values.iter())).unwrap_or_else(|error| panic!("fixture insert failed for {table}: {error} (sql: {sql})"));
+            inserted.push(table);
+        }
+        conn.execute("INSERT OR REPLACE INTO task_experience_provenance(task_experience_id, created_at, updated_at) VALUES ('fix_task_experiences_id', ?1, ?1)", [T1]).unwrap();
+        conn.execute("INSERT OR REPLACE INTO memory_skill_sources(skill_id, task_experience_id, created_at) VALUES ('fix_skill', 'fix_task_experiences_id', ?1)", [T1]).unwrap();
+    }
+    assert!(inserted.len() >= 29, "all legacy task-scoped tables received fixtures: {inserted:?}");
+    let result = engine.govern(MemoryGovernRequest::Forget { id: "task-alpha".into(), reason: "delete task data".into(), target: Some(dsh_copilot_contracts::memory::MemoryForgetTarget::TaskData), expected_rev: None }, ctx(), rt(T2, &[])).await.unwrap();
+    assert_eq!(result.deleted, Some(true));
+    let data = result.data.unwrap();
+    assert!(data["auditId"].as_str().unwrap().starts_with("caud_"));
+    let counts = &data["counts"];
+    for expected in ["decision_runs", "promotion_evidence", "world_predictions", "world_rules", "world_experiments", "verification_runs", "goal_specs", "memory_credit", "recall_events", "memory_use", "recall_attributions", "reflection_episodes", "inference_costs", "conflict_cases", "memory_forget_requests", "clarification_gates", "task_experience_provenance", "memory_skill_sources"] {
+        let counted = counts[expected].as_u64().unwrap_or_else(|| panic!("missing cascade count for {expected}: {counts}"));
+        assert!(counted >= 1, "cascade counted {expected}: {counts}");
+    }
+    {
+        let conn = rusqlite::Connection::open(dir.join("memory.sqlite")).unwrap();
+        for table in tables {
+            let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+            let names: Vec<String> = stmt.query_map([], |row| row.get::<_, String>(1)).unwrap().map(|row| row.unwrap()).collect();
+            if names.is_empty() { continue; }
+            if names.iter().any(|name| name == "task_id") {
+                let residue: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE task_id = 'task-alpha'"), [], |row| row.get(0)).unwrap();
+                assert_eq!(residue, 0, "{table} still has task rows after TaskData forget");
+            }
+        }
+        let gates: i64 = conn.query_row("SELECT COUNT(*) FROM clarification_gates WHERE (scope_type = 'task' AND scope_id = 'task-alpha') OR task_tree_id = 'task-alpha'", [], |row| row.get(0)).unwrap();
+        assert_eq!(gates, 0, "task clarification gates are removed by the cascade");
+        let provenance: i64 = conn.query_row("SELECT COUNT(*) FROM task_experience_provenance WHERE task_experience_id = 'fix_task_experiences_id'", [], |row| row.get(0)).unwrap();
+        assert_eq!(provenance, 0, "task experience provenance is removed before task_experiences");
+        let sources: i64 = conn.query_row("SELECT COUNT(*) FROM memory_skill_sources WHERE task_experience_id = 'fix_task_experiences_id'", [], |row| row.get(0)).unwrap();
+        assert_eq!(sources, 0, "skill sources referencing the task experience are removed");
+        let audit_rows: i64 = conn.query_row("SELECT COUNT(*) FROM memory_cascade_audits WHERE audit_kind = 'task_delete' AND target_ref = 'task-alpha' AND outcome = 'deleted'", [], |row| row.get(0)).unwrap();
+        assert_eq!(audit_rows, 1, "the cascade writes its own deletion audit");
+    }
+    // The task-data cascade never touches the commitment or its evidence.
+    assert!(engine.govern(MemoryGovernRequest::Get { id: record.clone() }, ctx(), rt(T2, &[])).await.unwrap().record.is_some(), "task-data forget keeps memory records/evidence intact");
+}
+

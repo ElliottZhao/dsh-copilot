@@ -666,7 +666,10 @@ pub(crate) fn decision_model_gate(conn: &Connection, input: &DecisionInput, ctx:
     if allow {
         if let Some(task_id) = prepared.task_id.as_deref() {
             if let Some(max_calls) = policy.max_calls_per_task {
-                let calls: i64 = conn.query_row("SELECT COUNT(*) FROM decision_runs WHERE task_id = ?1", [task_id], |row| row.get(0)).map_err(|err| db_read(&err))?;
+                // Legacy decision-store countTaskDecisionCalls counts only real model outcomes.
+                // Skipped attempts (provider outage / disabled / external-inference-off / budget
+                // denial) must never consume the per-task call budget and permanently exhaust it.
+                let calls: i64 = conn.query_row("SELECT COUNT(*) FROM decision_runs WHERE task_id = ?1 AND outcome IN ('success','failure','timeout','degraded')", [task_id], |row| row.get(0)).map_err(|err| db_read(&err))?;
                 if calls >= max_calls as i64 { allow = false; }
             }
             if let Some(max_tokens) = policy.max_tokens_per_task {
