@@ -673,3 +673,53 @@ async fn legacy_policy_migration_scales_beyond_32_rows_without_host_ids() {
     assert_eq!(again.already_migrated, 40);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn version_refs_from_policy_decisions_round_trip_into_promotion_inputs() {
+    let (_dir, engine) = open("version-ref").await;
+    let record_id = seed_candidate(&engine, "version-ref").await;
+
+    let first = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&record_id, PromotionEvidenceKind::VerificationPass, "indep-a", Some("path-a")) }, ctx("vr-ev-1"), rt(T0, &["pev_vr1", "pdec_vr1"])).await.unwrap().evidence_result.unwrap();
+    let from_version = first.decision.from_version_id.clone().expect("decision carries fromVersionId");
+    let to_version = first.decision.to_version_id.clone().expect("decision carries toVersionId");
+    assert_eq!(from_version, "mem_version-ref@r1");
+    assert_eq!(to_version, "mem_version-ref@r2");
+
+    // Feeding the decision's toVersionId back into record-evidence is accepted and resolves to the
+    // current revision of the commitment.
+    let second = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&to_version, PromotionEvidenceKind::VerificationPass, "indep-b", Some("path-b")) }, ctx("vr-ev-2"), rt(T1, &["pev_vr2", "pdec_vr2"])).await.unwrap().evidence_result.unwrap();
+    assert_eq!(second.decision.decision_code, "promoted_to_established");
+    assert_eq!(second.evidence.memory_version_id, record_id, "evidence is stored against the canonical commitment id");
+    let duplicate = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&to_version, PromotionEvidenceKind::VerificationPass, "indep-b", Some("path-b")) }, ctx("vr-ev-dup"), rt(T1, &[])).await.unwrap().evidence_result.unwrap();
+    assert!(duplicate.duplicate, "the @rN form dedupes with the same bare-id evidence");
+
+    // get-policy-state accepts an existing revision ref (current or older) and returns the
+    // current state with the canonical id; an unknown revision or unknown record resolves to none.
+    for existing_ref in [to_version.clone(), from_version.clone()] {
+        let state = engine.promotion(MemoryPromotionRequest::GetPolicyState { memory_version_id: existing_ref.clone() }, ctx("vr-state"), rt(T1, &[])).await.unwrap().policy_state.unwrap_or_else(|| panic!("policy state for existing {existing_ref}"));
+        assert_eq!(state.memory_version_id, record_id);
+        assert_eq!(state.evidence_tier, MemoryEvidenceTier::Established);
+        assert!(!state.recall_eligible, "an unconfirmed candidate stays non-actionable");
+    }
+    for missing in ["mem_version-ref@r999".to_string(), "missing_record@r1".to_string()] {
+        let none = engine.promotion(MemoryPromotionRequest::GetPolicyState { memory_version_id: missing.clone() }, ctx("vr-state-none"), rt(T1, &[])).await.unwrap().policy_state;
+        assert!(none.is_none(), "no policy state for {missing}");
+    }
+
+    // A stale revision and a non-existent revision are rejected on record-evidence.
+    let stale = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input(&from_version, PromotionEvidenceKind::VerificationPass, "indep-c", Some("path-c")) }, ctx("vr-stale"), rt(T2, &[])).await.unwrap_err();
+    assert_eq!(stale.code, DomainErrorCode::MemoryInvalidTransition);
+    let unknown_revision = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input("mem_version-ref@r999", PromotionEvidenceKind::VerificationPass, "indep-d", Some("path-d")) }, ctx("vr-missing-rev"), rt(T2, &[])).await.unwrap_err();
+    assert_eq!(unknown_revision.code, DomainErrorCode::MemoryNotFound);
+    let unknown_record = engine.promotion(MemoryPromotionRequest::RecordEvidence { input: evidence_input("missing_record@r1", PromotionEvidenceKind::VerificationPass, "indep-e", Some("path-e")) }, ctx("vr-missing-id"), rt(T2, &[])).await.unwrap_err();
+    assert_eq!(unknown_record.code, DomainErrorCode::MemoryNotFound);
+
+    // list filters accept the @rN form and compare against the canonical stored id.
+    let listed = engine.promotion(MemoryPromotionRequest::ListEvidence { filter: PolicyEvidenceFilter { memory_version_id: Some(to_version.clone()), ..Default::default() } }, ctx("vr-list-ev"), rt(T2, &[])).await.unwrap().evidence_list.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().any(|evidence| evidence.independence_key == "indep-b"));
+    let decisions = engine.promotion(MemoryPromotionRequest::ListDecisions { filter: PolicyDecisionFilter { memory_version_id: Some(to_version.clone()), ..Default::default() } }, ctx("vr-list-dec"), rt(T2, &[])).await.unwrap().decisions.unwrap();
+    assert_eq!(decisions.len(), 2);
+    engine.close().await.unwrap();
+}
+
+

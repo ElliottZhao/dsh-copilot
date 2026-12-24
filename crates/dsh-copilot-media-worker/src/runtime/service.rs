@@ -629,6 +629,9 @@ impl RuntimeService {
             entry_relative = artifact.entry_file_name().to_string();
         }
         let _ = std::fs::remove_file(&part);
+        if artifact.kind == ArtifactKind::Runtime {
+            mark_executable(&self.artifact_dir(artifact).join(&entry_relative));
+        }
         let installed_at = now_iso();
         let mut state = self.state.lock().unwrap();
         state.installed.insert(artifact.id.clone(), PersistedInstalled { installed_at, entry_relative_path: entry_relative, installed_bytes: artifact.installed_bytes() });
@@ -728,6 +731,22 @@ impl RuntimeService {
         self.supervisor.dispose();
     }
 }
+
+/// Installed runtime entries are executed by the supervisor; on Unix a freshly written
+/// file is not executable, so grant the execute bits to owner/group/other (read bits are
+/// kept from the original mode). Windows has no execute bit.
+#[cfg(unix)]
+fn mark_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() | 0o755);
+        let _ = std::fs::set_permissions(path, permissions);
+    }
+}
+
+#[cfg(not(unix))]
+fn mark_executable(_path: &Path) {}
 
 fn parse_smoke_version(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();

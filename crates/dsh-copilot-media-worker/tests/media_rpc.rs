@@ -242,6 +242,8 @@ fn media_admin_analyze_emits_credited_progress_events_when_the_host_supplies_a_j
         assert_eq!(event.data["kind"], "light_analysis");
         assert!(event.data["taskId"].as_str().unwrap().starts_with("tsk_"));
         assert!(event.data["progress"].as_f64().unwrap() >= 0.0);
+        let shared: dsh_copilot_contracts::media::MediaAnalysisProgress = serde_json::from_value(event.data.clone()).expect("progress event matches the shared contract");
+        assert_eq!(serde_json::to_value(&shared).unwrap(), event.data, "worker progress event is the shared contract shape byte-for-byte");
     }
     let final_event = events.last().unwrap();
     assert_eq!(final_event.data["status"], "complete");

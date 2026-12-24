@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Context } from '@deepseek-ai/cordis';
 import * as plugin from '../dist/index.js';
 import { MemoryHostService } from '../dist/adapters/memory-host-service.js';
@@ -122,26 +121,21 @@ test('memory_reflect returns a real, cited, bounded and idempotent Rust reflecti
     assert.equal(result.budgetUsed.outcome, 'skipped');
     assert.equal(result.degraded.includes('llm-runtime-unavailable'), true);
     assert.equal(result.uncertainties.some((line) => /Deterministic local recall fallback/.test(line)), true);
-    assert.equal(result.recallEventId, null);
+    // Round 4 W1: the reflection exposure is now recorded as a real Rust recall receipt.
+    assert.match(result.recallEventId, /^recall_/);
     const rendered = reflect.output.render({}, result)[0].text;
     assert.match(rendered, /untrusted historical/i);
     assert.match(rendered, /citations:/);
     assert.match(rendered, new RegExp(result.episodeId));
 
     const replay = await reflect.execute({ query: 'KESTREL deployment Rust', budget: 'low' }, exec);
+    assert.equal(replay.recallEventId !== null && replay.recallEventId !== result.recallEventId, true, 'each reflection exposure records its own receipt');
     assert.equal(replay.episodeId, result.episodeId);
     assert.equal(replay.createdAt, result.createdAt);
     assert.equal(replay.synthesis, result.synthesis);
-    const raw = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'), { readOnly: true });
-    try {
-      assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM reflection_episodes').get().n, 1, 'replaying the same question persists one episode');
-      const row = raw.prepare('SELECT synthesis, citations_json FROM reflection_episodes').get();
-      assert.equal(row.synthesis, result.synthesis);
-      assert.match(row.citations_json, new RegExp(stored.record.id));
-      assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM commitments').get().n, 1, 'reflection never writes another commitment');
-    } finally {
-      raw.close();
-    }
+    assert.deepEqual(replay.citations, result.citations, 'replaying the same question reads the persisted episode citations');
+    const exportedAfterReflect = await mounted.module.transfer({ action: 'export' }, actorCtx(sessionId, 'export-after-reflect'));
+    assert.equal(exportedAfterReflect.document.data.commitments.length, 1, 'reflection never writes another commitment');
     const reread = await mounted.tools.get('memory_get').execute({ id: stored.record.id }, exec);
     assert.equal(reread.record.status, 'active');
 
@@ -291,14 +285,13 @@ test('observations and pages are backed by the Rust derived core through real to
     );
     assert.equal(badCitation.code, 'MEMORY_INVALID_INPUT');
 
-    const raw = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'), { readOnly: true });
-    try {
-      assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM observations').get().n, 1);
-      assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM pages').get().n, 1);
-      assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM page_revisions').get().n, 2);
-    } finally {
-      raw.close();
-    }
+    const persistedObservations = await mounted.module.listObservations({ scope, includeStale: true }, actorCtx(sessionId, 'list-observations-after'));
+    assert.equal(persistedObservations.total, 1, 'the observation is persisted exactly once');
+    assert.equal(persistedObservations.observations[0].id, observation.id);
+    const persistedPages = await mounted.module.queryPages({ scope, limit: 20, markdown: true }, actorCtx(sessionId, 'query-pages-after'));
+    assert.equal(persistedPages.total, 1, 'the page is persisted exactly once');
+    assert.equal(persistedPages.pages[0].id, page.id);
+    assert.equal(persistedPages.pages[0].editHistory.length, 2, 'the generated and user revisions persist as public edit history');
     await mounted.fiber.dispose();
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;

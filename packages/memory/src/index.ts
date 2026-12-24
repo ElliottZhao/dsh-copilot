@@ -19,6 +19,7 @@ import { attachMemoryLifecycle } from './adapters/memory-lifecycle.ts';
 import { MemoryHostService } from './adapters/memory-host-service.ts';
 import { createSkillPublicationGate, type HostSkillPublicationGate } from './adapters/background-host.ts';
 import { runMemoryBackgroundJobsPass } from './adapters/model-background.ts';
+import { runMemoryEvalJobsPass } from './adapters/eval-scheduler.ts';
 import {
   Config, DEFAULT_MEMORY_CONFIG, MEMORY_NOTICE, MAX_MEMORY_CONTENT_CHARS, MemoryError, resolveMemoryConfig,
   type MemoryConfig, type MemoryErrorCode, type ResolvedMemoryConfig,
@@ -39,6 +40,8 @@ export { createMemoryTools } from './adapters/memory-tools.ts';
 export { attachMemoryLifecycle } from './adapters/memory-lifecycle.ts';
 export { createSkillPublicationGate, runMemoryBackgroundPass } from './adapters/background-host.ts';
 export { runMemoryBackgroundJobsPass, runMemoryModelCapturePass } from './adapters/model-background.ts';
+export { runMemoryEvalJobsPass } from './adapters/eval-scheduler.ts';
+export type { MemoryEvalJobsModule, MemoryEvalJobsPassOptions } from './adapters/eval-scheduler.ts';
 export type { MemoryBackgroundJobsModule, MemoryBackgroundJobsPassOptions, MemoryModelCapturePassOptions } from './adapters/model-background.ts';
 
 export const name = 'dsh-copilot-memory';
@@ -109,6 +112,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       ...(runtimeOptions.models === undefined ? {} : { models: runtimeOptions.models }),
       ...(embedding === undefined ? {} : { embedding }),
       ...(rerank === undefined ? {} : { rerank }),
+      neverAsk: resolved.neverAsk,
     });
   } catch (error) {
     const code = (error as { code?: unknown })?.code === 'MEMORY_MIGRATION_FAILED' ? 'MEMORY_MIGRATION_FAILED' : 'MEMORY_LEDGER_UNAVAILABLE';
@@ -219,6 +223,26 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     interval.unref?.();
     return () => { clearTimeout(first); clearInterval(interval); };
   }, 'dsh-copilot-memory: retention sweep');
+
+  // Eval-job scheduler: Rust owns claim/lease/attempts/backoff/evaluation; this unref'd pass is
+  // the automatic trigger (the explicit `run-eval-jobs` request stays available for callers).
+  ctx.effect(() => {
+    const state = { disposed: false, busy: false };
+    const workerId = 'memory-eval-host-' + process.pid + '-' + randomUUID();
+    const runPass = (): void => {
+      if (state.disposed || state.busy) return;
+      state.busy = true;
+      const actor = { principal: { id: 'owner-console', kind: 'owner-console' as const }, scopes: [{ kind: 'user' as const, id: 'owner' }], isSubagent: false, roles: ['owner-console'] };
+      const workCtx: CallCtx = { actor, purpose: 'maintenance', requestId: ids.next('request') };
+      void runMemoryEvalJobsPass(module, { workerId, maxJobs: 4, leaseMs: 30_000 }, workCtx)
+        .catch(() => { /* failures stay durable in the Rust eval_jobs queue */ })
+        .finally(() => { state.busy = false; });
+    };
+    const first = setTimeout(runPass, 1_000);
+    const interval = setInterval(runPass, 2_000);
+    first.unref?.(); interval.unref?.();
+    return () => { state.disposed = true; clearTimeout(first); clearInterval(interval); };
+  }, 'dsh-copilot-memory: eval job scheduler');
 
   // Drain the Rust-owned skill publication outbox (host PublicationGate performs registration).
   ctx.effect(() => {

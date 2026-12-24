@@ -545,6 +545,21 @@ async fn recall_budget_is_shared_between_memory_items_and_world_predictions() {
     assert_eq!(tight.budget.as_ref().unwrap().used_chars, item_chars);
     assert!(tight.budget.as_ref().unwrap().used_chars <= tight_budget);
     assert!(tight.degraded.as_ref().is_some_and(|degraded| degraded.iter().any(|entry| entry == "world-injection-budget-exhausted")));
+
+    // The memory item consumes the whole budget exactly: world selection must still run so the
+    // skipped prediction is reported as world-injection-budget-exhausted (not silently omitted).
+    // (a) character budget: one char less trims the excerpt to exactly maxChars; token budget: +3
+    // chars raises maxTokens to the item's exact token count while usedChars stays below maxChars.
+    for (label, exact_budget) in [("chars", item_chars - 1), ("tokens", item_chars + 3)] {
+        let exact = engine.recall(recall_request("widget deploy canary", vec![project()], Some(exact_budget)), ctx(), rt("2026-03-01T00:00:05.000Z", &[])).await.unwrap();
+        assert_eq!(exact.items.len(), 1, "{label}: the memory item exactly fills the budget");
+        let used = exact.budget.as_ref().unwrap();
+        if label == "chars" { assert_eq!(used.used_chars, exact_budget, "chars budget exactly full"); }
+        else { assert_eq!(used.used_tokens, exact_budget / 4, "tokens budget exactly full"); assert!(used.used_chars < exact_budget); }
+        assert!(exact.world_predictions.is_none(), "{label}: no prediction fits after an exactly full budget");
+        assert!(exact.truncated, "{label}: the skipped world prediction makes the recall truncated");
+        assert!(exact.degraded.as_ref().is_some_and(|degraded| degraded.iter().any(|entry| entry == "world-injection-budget-exhausted")), "{label}: exactly-full budget must still report the world injection degradation: {:?}", exact.degraded);
+    }
     engine.close().await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }

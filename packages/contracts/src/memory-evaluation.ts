@@ -549,6 +549,101 @@ export interface TaskEvaluation {
   readonly evalJobs: readonly EvalJob[];
 }
 
+
+export interface StepAssessmentInput {
+  readonly id?: string;
+  readonly batchId: string;
+  readonly taskId: string;
+  readonly goalSpecId?: string;
+  readonly goalSpecVersion?: number;
+  readonly sessionId?: string;
+  readonly turn?: number;
+  readonly stepOrdinal: number;
+  readonly firstSeq: number;
+  readonly lastSeq: number;
+  readonly closure: string;
+  readonly sourceHash: string;
+  readonly beforeStateId?: string;
+  readonly afterStateId?: string;
+  readonly deltaLow?: number | null;
+  readonly deltaHigh?: number | null;
+  readonly direction: string;
+  readonly epsilon?: number | null;
+  readonly sePair?: number | null;
+  readonly sePairN?: number | null;
+  readonly alpha?: number | null;
+  readonly coverage: number;
+  readonly beforeCoverage: number;
+  readonly afterCoverage: number;
+  readonly requiredRegression?: JsonValue;
+  readonly regression?: JsonValue;
+  readonly infoGain?: number | null;
+  readonly infoGainMethod?: string;
+  readonly horizon?: number | null;
+  readonly method: string;
+  readonly confidence?: number | null;
+  readonly predictedDelta?: number | null;
+  readonly surprise?: number | null;
+  readonly methodChange?: boolean;
+  readonly tamperFlag?: boolean;
+  readonly tamperedArtifacts?: readonly string[];
+  readonly evaluationBasis?: string;
+  readonly included?: boolean;
+  readonly evidenceRefs?: readonly string[];
+  readonly cost?: JsonValue;
+  readonly assessorVersion: string;
+  readonly rubricVersion: string;
+  readonly checkerVersion?: string | null;
+  readonly idempotencyKey?: string;
+}
+export interface StepAssessment {
+  readonly id: string;
+  readonly batchId: string;
+  readonly taskId: string;
+  readonly goalSpecId: string | null;
+  readonly goalSpecVersion: number | null;
+  readonly sessionId: string | null;
+  readonly turn: number;
+  readonly stepOrdinal: number;
+  readonly firstSeq: number;
+  readonly lastSeq: number;
+  readonly closure: string;
+  readonly sourceHash: string;
+  readonly beforeStateId: string | null;
+  readonly afterStateId: string | null;
+  readonly deltaLow: number | null;
+  readonly deltaHigh: number | null;
+  readonly direction: string;
+  readonly epsilon: number | null;
+  readonly sePair: number | null;
+  readonly sePairN: number | null;
+  readonly alpha: number | null;
+  readonly coverage: number;
+  readonly beforeCoverage: number;
+  readonly afterCoverage: number;
+  readonly requiredRegression: JsonValue;
+  readonly regression: JsonValue;
+  readonly infoGain: number | null;
+  readonly infoGainMethod: string | null;
+  readonly horizon: number | null;
+  readonly method: string;
+  readonly confidence: number | null;
+  readonly predictedDelta: number | null;
+  readonly surprise: number | null;
+  readonly methodChange: boolean;
+  readonly tamperFlag: boolean;
+  readonly tamperedArtifacts: readonly string[];
+  readonly evaluationBasis: string;
+  readonly included: boolean;
+  readonly evidenceRefs: readonly string[];
+  readonly cost: JsonValue | null;
+  readonly assessorVersion: string;
+  readonly rubricVersion: string;
+  readonly checkerVersion: string | null;
+  readonly createdAt: string;
+  readonly idempotencyKey: string;
+}
+
 export type MemoryEvaluationRequest =
   | { readonly action: 'create-goal-spec'; readonly input: GoalSpecInput }
   | { readonly action: 'activate-goal-spec'; readonly id: string }
@@ -571,7 +666,9 @@ export type MemoryEvaluationRequest =
   | { readonly action: 'list-inference-costs'; readonly filter?: InferenceCostFilter }
   | { readonly action: 'inference-cost-summary'; readonly filter?: InferenceCostFilter }
   | { readonly action: 'record-strategy-assessment'; readonly input: StrategyAssessmentInput }
-  | { readonly action: 'list-strategy-assessments'; readonly taskId?: string; readonly limit?: number };
+  | { readonly action: 'list-strategy-assessments'; readonly taskId?: string; readonly limit?: number }
+  | { readonly action: 'record-step-assessment'; readonly input: StepAssessmentInput }
+  | { readonly action: 'list-step-assessments'; readonly taskId: string; readonly batchId?: string; readonly limit?: number };
 
 export interface MemoryEvaluationResult {
   readonly goalSpec?: GoalSpec;
@@ -593,6 +690,8 @@ export interface MemoryEvaluationResult {
   readonly costSummary?: InferenceCostSummary;
   readonly recovered?: number;
   readonly evaluate?: EvaluateTaskResult;
+  readonly stepAssessment?: StepAssessment;
+  readonly stepAssessments?: readonly StepAssessment[];
 }
 
 export interface MemoryEvaluationModule {

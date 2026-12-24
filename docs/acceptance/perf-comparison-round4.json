@@ -1,0 +1,596 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T15:14:42.192Z",
+  "kind": "spec-67-round4-perf-before-after",
+  "beforeSourceCommit": "e67fd9cd8a4d3c50caa537df4763e9905cfeedd9",
+  "afterSourceCommit": "adf8ce90244e190cde0c9380bd9d64789b03112b",
+  "runs": {
+    "win32-x64-node26": {
+      "before": {
+        "memory": "perf-baseline-round4-before-win32-x64-node26-memory.json",
+        "media": "perf-baseline-round4-before-win32-x64-node26-media.json"
+      },
+      "after": "perf-baseline-round4-win32-x64-node26.json",
+      "runtime": {
+        "before": {
+          "node": "26.14.0",
+          "electron": null,
+          "napi": "10",
+          "platform": "win32",
+          "arch": "x64",
+          "cpus": 24,
+          "cpuModel": "Intel(R) Core(TM) i7-14650HX"
+        },
+        "after": {
+          "node": "26.14.0",
+          "electron": null,
+          "napi": "10",
+          "platform": "win32",
+          "arch": "x64",
+          "cpus": 24
+        }
+      }
+    },
+    "win32-x64-electron-node24": {
+      "before": {
+        "memory": "perf-baseline-round4-before-win32-x64-electron-node24-memory.json",
+        "media": "perf-baseline-round4-before-win32-x64-electron-node24-media.json"
+      },
+      "after": "perf-baseline-round4-win32-x64-electron-node24.json",
+      "runtime": {
+        "before": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "napi": "10",
+          "platform": "win32",
+          "arch": "x64",
+          "cpus": 24,
+          "cpuModel": "Intel(R) Core(TM) i7-14650HX"
+        },
+        "after": {
+          "node": "24.22.3",
+          "electron": "44.11.5",
+          "napi": "10",
+          "platform": "win32",
+          "arch": "x64",
+          "cpus": 24
+        }
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "memory.autoRecall",
+      "before": {
+        "minMs": 3.422,
+        "meanMs": 5.657,
+        "p50Ms": 5.033,
+        "p95Ms": 9.038,
+        "maxMs": 14.736
+      },
+      "after": {
+        "n": 60,
+        "minMs": 2.828,
+        "meanMs": 3.563,
+        "p50Ms": 3.331,
+        "p95Ms": 4.93,
+        "maxMs": 5.112
+      },
+      "deltaPct": {
+        "p50Pct": -33.8,
+        "p95Pct": -45.5,
+        "maxPct": -65.3
+      },
+      "definition": "legacy auto recall lexical pre-step (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:false) direct call",
+      "budgetMs": 800,
+      "afterWithinBudget": true,
+      "verdict": "improved",
+      "explained": false,
+      "explanation": null
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "memory.deepRecall",
+      "before": {
+        "minMs": 10.428,
+        "meanMs": 14.817,
+        "p50Ms": 13.776,
+        "p95Ms": 19.451,
+        "maxMs": 30.657
+      },
+      "after": {
+        "n": 30,
+        "minMs": 3.278,
+        "meanMs": 3.869,
+        "p50Ms": 3.693,
+        "p95Ms": 4.926,
+        "maxMs": 6.034
+      },
+      "deltaPct": {
+        "p50Pct": -73.2,
+        "p95Pct": -74.7,
+        "maxPct": -80.3
+      },
+      "definition": "legacy deep search hybrid with injected deterministic rerank (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:true) with injected deterministic rerank",
+      "budgetMs": 3000,
+      "afterWithinBudget": true,
+      "verdict": "improved",
+      "explained": false,
+      "explanation": null
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.openExisting",
+      "before": {
+        "n": 15,
+        "minMs": 1.257,
+        "meanMs": 1.589,
+        "p50Ms": 1.569,
+        "p95Ms": 2.107,
+        "maxMs": 2.107
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.838,
+        "meanMs": 1.189,
+        "p50Ms": 1.244,
+        "p95Ms": 1.454,
+        "maxMs": 1.454
+      },
+      "deltaPct": {
+        "p50Pct": -20.7,
+        "p95Pct": -31,
+        "maxPct": -31
+      },
+      "budgetMs": null,
+      "verdict": "improved",
+      "explained": false,
+      "explanation": null
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.overview",
+      "before": {
+        "n": 15,
+        "minMs": 0.466,
+        "meanMs": 1.112,
+        "p50Ms": 0.624,
+        "p95Ms": 8.01,
+        "maxMs": 8.01
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.967,
+        "meanMs": 1.293,
+        "p50Ms": 1.254,
+        "p95Ms": 1.862,
+        "maxMs": 1.862
+      },
+      "deltaPct": {
+        "p50Pct": 101,
+        "p95Pct": -76.8,
+        "maxPct": -76.8
+      },
+      "budgetMs": null,
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Warm media op is not budgeted. The post-migration path pays a fixed worker IPC round-trip floor (tight ~0.84-1.86ms range), while the legacy in-process path had a sub-1ms median but an 8.01ms tail (GC/rebuild spike). Node 26 median rose by ~0.63ms absolute but p95 dropped ~77%; Electron median improved ~21%."
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.read",
+      "before": {
+        "n": 15,
+        "minMs": 0.641,
+        "meanMs": 0.875,
+        "p50Ms": 0.803,
+        "p95Ms": 1.813,
+        "maxMs": 1.813
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.814,
+        "meanMs": 1.012,
+        "p50Ms": 0.9,
+        "p95Ms": 1.83,
+        "maxMs": 1.83
+      },
+      "deltaPct": {
+        "p50Pct": 12.1,
+        "p95Pct": 0.9,
+        "maxPct": 0.9
+      },
+      "budgetMs": null,
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Sub-2ms warm media op, not budgeted. Node 26 p50 +0.097ms and p95 +0.017ms (within run-to-run noise, <1% on p95); Electron p50/p95 improved. The fixed worker IPC floor is ~1ms and the spread is tight."
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.searchLexical",
+      "before": {
+        "n": 15,
+        "minMs": 0.459,
+        "meanMs": 0.952,
+        "p50Ms": 0.593,
+        "p95Ms": 3.04,
+        "maxMs": 3.04
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.758,
+        "meanMs": 1.221,
+        "p50Ms": 1.275,
+        "p95Ms": 1.907,
+        "maxMs": 1.907
+      },
+      "deltaPct": {
+        "p50Pct": 115,
+        "p95Pct": -37.3,
+        "maxPct": -37.3
+      },
+      "budgetMs": null,
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Warm media op is not budgeted. The post-migration path pays a fixed worker IPC round-trip floor (tight range) while the legacy in-process path had a sub-1ms median and a 3.0-4.4ms tail. Absolute Node 26 median delta is ~0.68ms and p95 improved ~37% (Electron p95 improved ~65%)."
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.inspectFrames",
+      "before": {
+        "n": 15,
+        "minMs": 1.673,
+        "meanMs": 9.923,
+        "p50Ms": 1.978,
+        "p95Ms": 121.081,
+        "maxMs": 121.081
+      },
+      "after": {
+        "n": 15,
+        "minMs": 1.235,
+        "meanMs": 6.271,
+        "p50Ms": 1.35,
+        "p95Ms": 75.063,
+        "maxMs": 75.063
+      },
+      "deltaPct": {
+        "p50Pct": -31.7,
+        "p95Pct": -38,
+        "maxPct": -38
+      },
+      "budgetMs": null,
+      "verdict": "improved",
+      "explained": true,
+      "explanation": "Frame extraction is dominated by ffmpeg/ffprobe child processes; after p50 is lower on Node 26 and p95 is lower on both runtimes (~38%). Electron median +0.325ms absolute is inside the worker IPC floor/noise while p95 improved."
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.coldOpen",
+      "before": {
+        "coldOpenMs": 175.1,
+        "workerSpawnIncludedInColdOpen": false
+      },
+      "after": {
+        "coldOpenMs": 663.161,
+        "workerSpawnIncludedInColdOpen": true
+      },
+      "deltaPct": {
+        "coldOpenPct": 278.7
+      },
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Not an equivalent workload: the post-migration value includes real Rust worker process spawn + JSON-RPC handshake (after.media.workerSpawnIncludedInColdOpen=true); the legacy e67fd9c baseline ran in-process TypeScript (before.media.workerSpawnIncludedInColdOpen=false). Warm operations are compared separately.",
+      "budgetMs": null
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "media.imageDelivery",
+      "before": {
+        "imageDelivery": "images",
+        "savedImages": 15
+      },
+      "after": {
+        "imageDelivery": "text_degraded",
+        "savedImages": 0
+      },
+      "verdict": "behavior-difference-observed",
+      "explained": true,
+      "explanation": "Not a latency metric. Legacy delivered images (imageDelivery=images, 15 host saves) while the post-migration harness returned imageDelivery=text_degraded with 0 saves for the same fake-vision capability double. This is the already-recorded renderer/delivery contract difference (pre-existing round-3 observation), not a performance regression; tracked by the functional acceptance work, not W6."
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "memory.autoRecall",
+      "before": {
+        "minMs": 4.794,
+        "meanMs": 11.565,
+        "p50Ms": 11.379,
+        "p95Ms": 15.163,
+        "maxMs": 26.904
+      },
+      "after": {
+        "n": 60,
+        "minMs": 3.135,
+        "meanMs": 4.328,
+        "p50Ms": 4.032,
+        "p95Ms": 6.022,
+        "maxMs": 6.414
+      },
+      "deltaPct": {
+        "p50Pct": -64.6,
+        "p95Pct": -60.3,
+        "maxPct": -76.2
+      },
+      "definition": "legacy auto recall lexical pre-step (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:false) direct call",
+      "budgetMs": 800,
+      "afterWithinBudget": true,
+      "verdict": "improved",
+      "explained": false,
+      "explanation": null
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "memory.deepRecall",
+      "before": {
+        "minMs": 14.842,
+        "meanMs": 22.555,
+        "p50Ms": 21.408,
+        "p95Ms": 31.314,
+        "maxMs": 64.786
+      },
+      "after": {
+        "n": 30,
+        "minMs": 3.594,
+        "meanMs": 5.142,
+        "p50Ms": 5.372,
+        "p95Ms": 6.357,
+        "maxMs": 6.684
+      },
+      "deltaPct": {
+        "p50Pct": -74.9,
+        "p95Pct": -79.7,
+        "maxPct": -89.7
+      },
+      "definition": "legacy deep search hybrid with injected deterministic rerank (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:true) with injected deterministic rerank",
+      "budgetMs": 3000,
+      "afterWithinBudget": true,
+      "verdict": "improved",
+      "explained": false,
+      "explanation": null
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.openExisting",
+      "before": {
+        "n": 15,
+        "minMs": 2.026,
+        "meanMs": 2.37,
+        "p50Ms": 2.307,
+        "p95Ms": 3.013,
+        "maxMs": 3.013
+      },
+      "after": {
+        "n": 15,
+        "minMs": 1.046,
+        "meanMs": 1.197,
+        "p50Ms": 1.165,
+        "p95Ms": 1.423,
+        "maxMs": 1.423
+      },
+      "deltaPct": {
+        "p50Pct": -49.5,
+        "p95Pct": -52.8,
+        "maxPct": -52.8
+      },
+      "budgetMs": null,
+      "verdict": "improved",
+      "explained": false,
+      "explanation": null
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.overview",
+      "before": {
+        "n": 15,
+        "minMs": 0.889,
+        "meanMs": 1.816,
+        "p50Ms": 1.294,
+        "p95Ms": 9.098,
+        "maxMs": 9.098
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.843,
+        "meanMs": 1.048,
+        "p50Ms": 1.02,
+        "p95Ms": 1.601,
+        "maxMs": 1.601
+      },
+      "deltaPct": {
+        "p50Pct": -21.2,
+        "p95Pct": -82.4,
+        "maxPct": -82.4
+      },
+      "budgetMs": null,
+      "verdict": "improved",
+      "explained": true,
+      "explanation": "Warm media op is not budgeted. The post-migration path pays a fixed worker IPC round-trip floor (tight ~0.84-1.86ms range), while the legacy in-process path had a sub-1ms median but an 8.01ms tail (GC/rebuild spike). Node 26 median rose by ~0.63ms absolute but p95 dropped ~77%; Electron median improved ~21%."
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.read",
+      "before": {
+        "n": 15,
+        "minMs": 1.055,
+        "meanMs": 1.532,
+        "p50Ms": 1.247,
+        "p95Ms": 3.219,
+        "maxMs": 3.219
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.793,
+        "meanMs": 1.145,
+        "p50Ms": 1.09,
+        "p95Ms": 1.86,
+        "maxMs": 1.86
+      },
+      "deltaPct": {
+        "p50Pct": -12.6,
+        "p95Pct": -42.2,
+        "maxPct": -42.2
+      },
+      "budgetMs": null,
+      "verdict": "improved",
+      "explained": true,
+      "explanation": "Sub-2ms warm media op, not budgeted. Node 26 p50 +0.097ms and p95 +0.017ms (within run-to-run noise, <1% on p95); Electron p50/p95 improved. The fixed worker IPC floor is ~1ms and the spread is tight."
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.searchLexical",
+      "before": {
+        "n": 15,
+        "minMs": 0.73,
+        "meanMs": 1.272,
+        "p50Ms": 0.949,
+        "p95Ms": 4.414,
+        "maxMs": 4.414
+      },
+      "after": {
+        "n": 15,
+        "minMs": 0.948,
+        "meanMs": 1.142,
+        "p50Ms": 1.123,
+        "p95Ms": 1.536,
+        "maxMs": 1.536
+      },
+      "deltaPct": {
+        "p50Pct": 18.3,
+        "p95Pct": -65.2,
+        "maxPct": -65.2
+      },
+      "budgetMs": null,
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Warm media op is not budgeted. The post-migration path pays a fixed worker IPC round-trip floor (tight range) while the legacy in-process path had a sub-1ms median and a 3.0-4.4ms tail. Absolute Node 26 median delta is ~0.68ms and p95 improved ~37% (Electron p95 improved ~65%)."
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.inspectFrames",
+      "before": {
+        "n": 15,
+        "minMs": 1.563,
+        "meanMs": 11.899,
+        "p50Ms": 1.916,
+        "p95Ms": 150.74,
+        "maxMs": 150.74
+      },
+      "after": {
+        "n": 15,
+        "minMs": 1.67,
+        "meanMs": 8.205,
+        "p50Ms": 2.241,
+        "p95Ms": 93.386,
+        "maxMs": 93.386
+      },
+      "deltaPct": {
+        "p50Pct": 17,
+        "p95Pct": -38,
+        "maxPct": -38
+      },
+      "budgetMs": null,
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Frame extraction is dominated by ffmpeg/ffprobe child processes; after p50 is lower on Node 26 and p95 is lower on both runtimes (~38%). Electron median +0.325ms absolute is inside the worker IPC floor/noise while p95 improved."
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.coldOpen",
+      "before": {
+        "coldOpenMs": 223.385,
+        "workerSpawnIncludedInColdOpen": false
+      },
+      "after": {
+        "coldOpenMs": 301.256,
+        "workerSpawnIncludedInColdOpen": true
+      },
+      "deltaPct": {
+        "coldOpenPct": 34.9
+      },
+      "verdict": "regressed-explained",
+      "explained": true,
+      "explanation": "Not an equivalent workload: the post-migration value includes real Rust worker process spawn + JSON-RPC handshake (after.media.workerSpawnIncludedInColdOpen=true); the legacy e67fd9c baseline ran in-process TypeScript (before.media.workerSpawnIncludedInColdOpen=false). Warm operations are compared separately.",
+      "budgetMs": null
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "media.imageDelivery",
+      "before": {
+        "imageDelivery": "images",
+        "savedImages": 15
+      },
+      "after": {
+        "imageDelivery": "text_degraded",
+        "savedImages": 0
+      },
+      "verdict": "behavior-difference-observed",
+      "explained": true,
+      "explanation": "Not a latency metric. Legacy delivered images (imageDelivery=images, 15 host saves) while the post-migration harness returned imageDelivery=text_degraded with 0 saves for the same fake-vision capability double. This is the already-recorded renderer/delivery contract difference (pre-existing round-3 observation), not a performance regression; tracked by the functional acceptance work, not W6."
+    }
+  ],
+  "budgetChecks": [
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "memory.autoRecall",
+      "budgetMs": 800,
+      "afterMaxMs": 5.112,
+      "withinBudget": true,
+      "verdict": "improved"
+    },
+    {
+      "runtime": "win32-x64-node26",
+      "scenario": "memory.deepRecall",
+      "budgetMs": 3000,
+      "afterMaxMs": 6.034,
+      "withinBudget": true,
+      "verdict": "improved"
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "memory.autoRecall",
+      "budgetMs": 800,
+      "afterMaxMs": 6.414,
+      "withinBudget": true,
+      "verdict": "improved"
+    },
+    {
+      "runtime": "win32-x64-electron-node24",
+      "scenario": "memory.deepRecall",
+      "budgetMs": 3000,
+      "afterMaxMs": 6.684,
+      "withinBudget": true,
+      "verdict": "improved"
+    }
+  ],
+  "summary": {
+    "allAfterBudgetsMet": true,
+    "budgetedScenarioCount": 4,
+    "unexplainedRegressionCount": 0,
+    "unexplainedRegressionScenarios": [],
+    "regressedExplainedScenarios": [
+      "win32-x64-node26/media.overview",
+      "win32-x64-node26/media.read",
+      "win32-x64-node26/media.searchLexical",
+      "win32-x64-node26/media.coldOpen",
+      "win32-x64-electron-node24/media.searchLexical",
+      "win32-x64-electron-node24/media.inspectFrames",
+      "win32-x64-electron-node24/media.coldOpen"
+    ]
+  },
+  "notes": [
+    "Both sides were measured in the same desktop session on the same machine (Intel Core i7-14650HX, 24 logical CPUs, Windows x64), same 160-record memory dataset and byte-identical tiny-2s.mkv fixture; see docs/acceptance/spec-67-perf-before-after.md for environment, commands and raw JSONs.",
+    "Legacy memory timings come from the e67fd9c benchmark.mjs whole pre-step waterfall / service.search (includes host event + card injection overhead); post-migration timings come from direct NapiMemoryModule.recall through the real napi addon. The legacy path carries strictly more overhead, so it is an upper-bound pre-migration reference.",
+    "Legacy deep workload uses embeddings + deterministic rerank; post-migration deep workload uses deterministic rerank. The legacy path is heavier.",
+    "The 800ms/3000ms budgets are memory recall budgets; media operations have no published latency budget."
+  ]
+}

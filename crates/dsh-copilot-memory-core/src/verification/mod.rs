@@ -10,6 +10,7 @@ use crate::world::scope_from_row;
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory_evaluation::TaskOutcomeClass;
+use dsh_copilot_contracts::memory_promotion::{PromotionEvidenceInput, PromotionEvidenceKind};
 use dsh_copilot_contracts::memory_verification::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Component, Path, PathBuf};
@@ -146,7 +147,11 @@ fn resolve_binding(conn: &Connection, memory_version_id: &str) -> Result<Option<
 fn binding_current(conn: &Connection, binding: &Binding) -> Result<bool, DomainErrorInfo> {
     if let Some(latest) = binding.latest_version_id.as_deref() { return Ok(latest == binding.memory_version_id); }
     if let Some(status) = binding.commitment_status.as_deref() {
-        return Ok(status == "active" && binding.superseded_by_id.is_none());
+        // A commitment is verifiable while it is a live candidate/active/disputed claim. Terminal
+        // or superseded states are stale; evidence-ladder promotion is precisely what turns a
+        // verification pass on an unconfirmed candidate into provisional evidence without ever
+        // confirming it.
+        return Ok(matches!(status, "candidate" | "active" | "disputed") && binding.superseded_by_id.is_none());
     }
     let _ = conn;
     Ok(false)
@@ -421,6 +426,9 @@ fn list_dependencies(conn: &Connection, filter: &VerificationSkillDependencyFilt
 pub(crate) struct PreparedContract {
     pub id: String,
     pub logical_id: String,
+    pub memory_version_id: String,
+    pub independence_key: String,
+    pub coverage_path: String,
     pub expected_effect: ValidationExpectedEffect,
     pub status: ValidationContractStatus,
 }
@@ -489,6 +497,9 @@ pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInpu
         target_refs.push(contract.memory_version_id.clone());
         contract_snapshot = Some(PreparedContract {
             id: contract.id.clone(), logical_id: contract.logical_id.clone(),
+            memory_version_id: contract.memory_version_id.clone(),
+            independence_key: contract.independence_key.clone(),
+            coverage_path: contract.coverage_path.clone(),
             expected_effect: contract.expected_effect, status: contract.status,
         });
     } else {
@@ -621,9 +632,40 @@ fn record_verification_outcome_inner(conn: &Connection, prepared: PreparedVerifi
 
 /// Record the run and, in the same transaction, auto-settle matching open predictions.
 fn record_verification_outcome_in_tx(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag, ctx: &CallCtx) -> Result<VerificationRunResult, DomainErrorInfo> {
+    let evidence_contract = prepared.contract.as_ref().map(|contract| (
+        contract.memory_version_id.clone(), contract.independence_key.clone(), contract.coverage_path.clone(), contract.logical_id.clone(),
+    ));
     let result = record_verification_outcome_inner(conn, prepared, outcome, now, ids)?;
     if let Some(run) = result.run.as_ref() {
         crate::world::auto_settle_verification_run(conn, ctx, now, ids, &run.id)?;
+        // The hard verification outcome feeds the promotion evidence ladder inside the same
+        // transaction. This mirrors the legacy verification-service contract: only a bound
+        // verified_success pass or a definitive fail produces strong evidence, attributed to the
+        // contract's own independence key and coverage path. Legacy `memory_record_versions`
+        // bindings are not commitments and are skipped rather than half-migrated.
+        if let Some((memory_version_id, independence_key, coverage_path, logical_id)) = evidence_contract {
+            let passed = run.passed;
+            let eligible = (passed == Some(true) && result.outcome_class == TaskOutcomeClass::VerifiedSuccess) || passed == Some(false);
+            if eligible && crate::promotion::commitment_evidence_target(conn, &memory_version_id)? {
+                let now_dt = timeutil::parse_iso(now).unwrap_or_else(chrono::Utc::now);
+                let (kind, kind_tag) = if passed == Some(true) { (PromotionEvidenceKind::VerificationPass, "pass") } else { (PromotionEvidenceKind::VerificationFailure, "failure") };
+                let mut auto_ids = crate::promotion::auto_evidence_ids(&format!("verification:{}:{}", run.id, kind_tag));
+                crate::promotion::record_evidence_in_tx(conn, &mut auto_ids, PromotionEvidenceInput {
+                    memory_version_id,
+                    kind,
+                    independence_key,
+                    coverage_path: Some(coverage_path),
+                    hard_verified: Some(true),
+                    soft: None,
+                    judge_only: None,
+                    inferred_criteria: None,
+                    source_ref: Some(run.id.clone()),
+                    outcome_ref: None,
+                    task_id: run.task_id.clone(),
+                    note: Some(format!("host verification run {} corroborates {}", run.id, logical_id)),
+                }, ctx, now_dt, now)?;
+            }
+        }
     }
     Ok(result)
 }

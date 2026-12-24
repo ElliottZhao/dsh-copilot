@@ -410,7 +410,7 @@ export interface MemoryTransferResult {
   readonly reason?: string;
 }
 
-export const MEMORY_MAINTAIN_ACTIONS = ['retention', 'rebuild-index', 'verify-index', 'storage', 'status', 'background-retention'] as const;
+export const MEMORY_MAINTAIN_ACTIONS = ['retention', 'rebuild-index', 'verify-index', 'storage', 'status', 'background-retention', 'background-tombstones'] as const;
 export type MemoryMaintainAction = (typeof MEMORY_MAINTAIN_ACTIONS)[number];
 
 export interface MemoryMaintainRequest {
@@ -439,11 +439,32 @@ export interface MemoryBackgroundRetentionSummary {
   readonly terminalTtlDays: number;
   readonly maxPendingPerKind: number;
   readonly expiredTerminalRemoved: number;
+  /** Content-free tombstone rows written by this sweep (0 on a no-op replay). */
+  readonly tombstonesRecorded: number;
   readonly excessPendingCancelled: number;
   readonly orphanedCaptureCancelled: number;
   readonly recoveredLeases: number;
   readonly pendingRemaining: number;
   readonly capturePendingRemaining: number;
+}
+
+/** Metadata-only audit record for a terminal background queue row physically deleted after its TTL. */
+export interface MemoryBackgroundJobTombstone {
+  readonly jobId: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly createdAt: string;
+  readonly completedAt: string;
+  readonly purgedAt: string;
+  readonly purgeReason: string;
+  readonly attempts: number;
+  readonly lastErrorCode?: string;
+}
+
+/** Durable, queryable result of the `background-tombstones` maintenance action. */
+export interface MemoryBackgroundTombstoneReport {
+  readonly total: number;
+  readonly tombstones: readonly MemoryBackgroundJobTombstone[];
 }
 
 export interface MemoryStorageMaintenanceSummary {
@@ -473,6 +494,7 @@ export interface MemoryMaintainResult {
   readonly maintenance?: MemoryStorageMaintenanceSummary;
   readonly index?: MemoryIndexReport;
   readonly background?: MemoryBackgroundRetentionSummary;
+  readonly tombstones?: MemoryBackgroundTombstoneReport;
 }
 
 /** Common model/tool use-case surface. This is deliberately not a single execute(command) union. */

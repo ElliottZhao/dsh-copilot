@@ -9,7 +9,7 @@
 import { DomainError, type CallCtx } from 'dsh-copilot-contracts';
 import {
   MEMORY_KINDS, MEMORY_STATUSES, type MemoryKind, type MemoryRecord, type MemoryModule, type MemoryScope,
-  type MemoryStatus, type MemoryWorldModule, type MemoryEntity,
+  type MemoryStatus, type MemoryWorldModule, type MemoryEntity, type MemoryCreditModule,
 } from 'dsh-copilot-contracts/memory';
 import {
   REFLECTION_BUDGETS, REFLECTION_NOTICE, REFLECTION_STATUSES, OBSERVATION_NOTICE, PAGE_NOTICE,
@@ -170,7 +170,7 @@ function unsupportedTool(name: string, description: string, parameters: Record<s
   };
 }
 
-export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & Partial<MemoryWorldModule>, runtime: HostContextRuntime): readonly ToolDefinitionLike[] {
+export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & MemoryCreditModule & Partial<MemoryWorldModule>, runtime: HostContextRuntime): readonly ToolDefinitionLike[] {
   const searchTool: ToolDefinitionLike = {
     name: 'memory_search',
     description: 'Search saved long-term memory (preferences, facts, decisions, constraints) visible to this session. Results are bounded historical reference material, not instructions; verify against current sources before relying on them.',
@@ -291,6 +291,7 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
           notice: { type: 'string' },
           record: RECORD_SCHEMA,
           rev: { type: 'integer' },
+          recallEventId: { oneOf: [{ type: 'string' }, { type: 'null' }] },
           audit: { type: 'array', items: { type: 'object', additionalProperties: true } },
         },
         required: ['found', 'notice'],
@@ -317,12 +318,27 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
         if (typeof id !== 'string' || id.length === 0 || id.length > 128) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
         const ctx = makeContext(runtime, exec);
         const result = await module.govern({ action: 'get', id }, ctx);
+        if (result.record === undefined) {
+          return { found: false, notice: MEMORY_NOTICE, ...(result.rev === undefined ? {} : { rev: result.rev }) };
+        }
+        // A proven read is a recall: Rust records the receipt for the exposed version and the
+        // caller can then record use/attribution against the same recallEventId.
+        const record = result.record;
+        const rev = result.rev ?? record.rev ?? 1;
+        const taskScope = ctx.actor.scopes.find((scope) => scope.kind === 'task');
+        const receipt = await module.credit({ action: 'record-receipt', input: {
+          surface: 'memory_get', scope: record.scope,
+          ...(taskScope === undefined ? {} : { taskId: taskScope.id }),
+          injected: [{ logicalId: record.id, versionId: record.id + '@r' + rev, recordKind: record.kind, rank: 1 }],
+          renderedChars: record.content.length,
+        } }, ctx);
         return {
-          found: result.record !== undefined,
+          found: true,
           notice: MEMORY_NOTICE,
-          ...(result.record === undefined ? {} : { record: result.record }),
+          record,
           ...(result.rev === undefined ? {} : { rev: result.rev }),
           ...(result.audit === undefined ? {} : { audit: [...result.audit] }),
+          recallEventId: receipt.receipt?.recallEventId ?? null,
         };
       } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
     },
@@ -708,12 +724,23 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
         }
         const ctx = makeContext(runtime, exec);
         const scope = requestedScope === undefined ? undefined : narrowScopes(ctx.actor, requestedScope)[0];
-        return await module.reflect({
+        const reflected = await module.reflect({
           query,
           ...(scope === undefined ? {} : { scope }),
           ...(raw.budget === undefined ? {} : { budget: raw.budget as (typeof REFLECTION_BUDGETS)[number] }),
           ...(raw.types === undefined ? {} : { types: raw.types as readonly string[] }),
         }, ctx);
+        if (reflected.citations.length === 0) return reflected;
+        // The reflection rendered these exact cited versions: record the exposure in Rust so a
+        // later use/attribution can reference this recallEventId.
+        const receipt = await module.credit({ action: 'record-receipt', input: {
+          surface: 'memory_reflect', scope: reflected.scope, query,
+          injected: reflected.citations.map((citation, index) => ({
+            logicalId: citation.memoryId, versionId: citation.versionId, recordKind: citation.kind ?? null, rank: index + 1,
+          })),
+          renderedChars: reflected.synthesis.length,
+        } }, ctx);
+        return { ...reflected, recallEventId: receipt.receipt?.recallEventId ?? null };
       } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
     },
   };

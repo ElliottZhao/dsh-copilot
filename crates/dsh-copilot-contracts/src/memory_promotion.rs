@@ -592,6 +592,25 @@ pub enum MemoryPromotionRequest {
         source: Option<String>,
     },
     ApplyAutonomyBudgetWindow { input: AutonomyBudgetWindowInput },
+    /// Host-driven window feeder: Rust aggregates real settled credit trials in `scope` into the
+    /// frozen R0 autonomy window, evaluates it and persists the resulting state atomically.
+    FeedAutonomyWindow {
+        scope: ScopeRef,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        window_key: Option<String>,
+        #[serde(default)]
+        rollback_rate: Option<f64>,
+        #[serde(default)]
+        calibration_drift: Option<f64>,
+        #[serde(default)]
+        freeze_factor: Option<f64>,
+        #[serde(default)]
+        frozen: Option<bool>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     ListAutonomyAudit {
         #[serde(default)]
         filter: AutonomyBudgetAuditFilter,

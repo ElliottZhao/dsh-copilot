@@ -4,7 +4,7 @@ use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, Princi
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::memory::{
     MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryGovernRequest, MemoryIngestRequest,
-    MemoryKind, MemoryProposalInput, MemoryRememberRequest, MemoryStatus, RememberInput,
+    MemoryKind, MemoryPolicyRequest, MemoryProposalInput, MemoryRememberRequest, MemoryStatus, RememberInput,
 };
 use dsh_copilot_memory_core::{CallRuntime, MemoryEngine, OpenOptions};
 use rusqlite::Connection;
@@ -365,12 +365,17 @@ async fn correction_supersedes_atomically_and_forget_erases_owned_rows_with_audi
     let gone = engine.govern(MemoryGovernRequest::Forget { id: "env_1".into(), reason: "already gone".into(), target: Some(dsh_copilot_contracts::memory::MemoryForgetTarget::Envelope), expected_rev: None }, ctx("forget-env-again"), rt("2026-12-23T10:00:15.000Z", &[])).await.unwrap_err();
     assert_eq!(gone.code, DomainErrorCode::MemoryNotFound);
 
+    // Audit rows are contentless: the public deletion-audit projection carries counters, not deleted text.
+    let audit = engine.policy(
+        MemoryPolicyRequest::AuditDeletion { limit: Some(10) },
+        ctx("audit-deletion"), rt("2026-12-23T10:00:15.500Z", &[]),
+    ).await.unwrap();
+    let entries = audit.audit.clone().unwrap_or_default();
+    assert!(!entries.is_empty(), "deletions are audited");
+    assert!(entries.iter().all(|entry| entry.get("counts").is_some()), "audit entries expose counters");
+    let text = serde_json::to_string(&entries).unwrap();
+    assert!(!text.contains("The deploy target") && !text.contains("Backups run nightly"), "audit rows never copy deleted content");
     engine.close().await.unwrap();
-    // Audit rows are contentless: no deleted evidence text is copied into deletion_audit.
-    let raw = Connection::open(dir.join("memory.sqlite")).unwrap();
-    let counts: String = raw.query_row("SELECT counts_json FROM deletion_audit LIMIT 1", [], |row| row.get(0)).unwrap();
-    assert!(!counts.contains("deploy") && !counts.contains("canary"));
-    drop(raw);
     std::fs::remove_dir_all(&dir).ok();
 }
 
