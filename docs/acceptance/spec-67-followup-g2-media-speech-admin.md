@@ -79,7 +79,10 @@ TS 真实 worker（41 条，断言更新/新增在既有 `RustMediaAdministratio
 | 定向 Rust：`cargo test --test media_admin_domain releases_the_sqlite -- --test-threads=1` | exit 0；2 passed |
 
 
-**合并最新 integration tip（`cc3e7f6`）后的最终复验（交付基线）**：`pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11` exit 0（集成 tip 引入 `@deepseek-ai/schemastery`，lockfile 由集成分支更新，本分支未手改）；`pnpm typecheck` exit 0；`pnpm test` exit 0：contracts 11、architecture 11、memory 31、media 50，共 103 条目（100 条具名 JS 测试 + 3 个类型探针），0 fail；计数增加来自合入的 g2-memory-eval-verify 与 g2-media-operator-policy；`pnpm test:cargo` exit 0：32 个 test-result 块合计 **144 passed / 0 failed / 0 ignored**：contracts 7、memory-core 61、media-worker 76；其中本票相关 `media_admin_domain` 10、`media_rpc` 6 全过。合并提交 `21e27f1`；最终 HEAD 包含本文件的本轮复验记录。
+**合并最新 integration tip 后的复验记录**：
+- 合入 `cc3e7f6`（含 g2-memory-eval-verify、g2-media-operator-policy）后：`pnpm typecheck` exit 0；`pnpm test` exit 0：contracts 11、architecture 11、memory 31、media 50 = 103 条目；`pnpm test:cargo` exit 0：32 个 test-result 块，144 passed / 0 failed：contracts 7、memory-core 61、media-worker 76。合并提交 `21e27f1`。
+- 再次合入 `5de0afa`（含 g2-acl-hooks）后（分支代码/合并 HEAD `1e39378`）：`pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11` exit 0（lockfile 由集成分支更新，本分支未手改）；`pnpm typecheck` exit 0；`pnpm test` exit 0：contracts 11、architecture 11、memory 32、media 50，共 104 条目（101 条具名 JS 测试 + 3 个类型探针），0 fail；`pnpm test:cargo` exit 0：33 个 test-result 块合计 **148 passed / 0 failed / 0 ignored**：contracts 7、memory-core 65、media-worker 76；其中本票相关 `media_admin_domain` 10、`media_rpc` 6 全过。
+- 本文件最终数字更新提交在其后；lead 的集成合并提交 `f121168` 已包含 `1e39378` 及之前全部代码/测试/文档。
 
 说明：未运行可选的真实 Whisper 模型 smoke（需本机模型/二进制，不属于默认门禁）；默认测试用确定性 `SpeechTranscriber` 端口/阻塞 adapter 驱动真实 worker 二进制与真实 ffmpeg 结构分析。
 
