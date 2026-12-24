@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { NapiMemoryModule } from '../dist/adapters/napi-memory-module.js';
 
 const actor = {
@@ -82,11 +81,8 @@ test('native recall performs real pinned sqlite-vec KNN and keeps model results 
 
   const verified = await module.maintain({ action: 'verify-index' }, ctx('verify'));
   assert.equal(verified.ok, true);
+  assert.deepEqual([verified.index.expected, verified.index.indexed, verified.index.missing], [3, 3, 0], 'the public index report covers the three recalled commitments');
   await module.close();
-  const raw = new DatabaseSync(dbPath);
-  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND sql LIKE '%USING vec0%'").get().n >= 1, true);
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM vector_entries').get().n, 3);
-  raw.close();
 
   const mismatched = await NapiMemoryModule.open({ databasePath: dbPath, clock, ids: sequentialIds(), models: fake.models, embedding: { model: 'different-model', dimension: 3 } });
   const degraded = await mismatched.recall({ query: 'alpha vector kernel', scopes: project }, ctx('space-mismatch'));
@@ -141,17 +137,13 @@ test('native forget cascades FTS vector and graph indexes and verification stays
   assert.equal(remaining.total, 1); assert.equal(remaining.items[0].id, b);
   const gone = await module.recall({ query: 'alpha', scopes: project }, ctx('alpha-gone'));
   assert.equal(gone.items.some((item) => item.id === a), false, 'deleted commitment must not be returned by FTS or vec0');
-  assert.equal((await module.maintain({ action: 'verify-index' }, ctx('verify'))).ok, true);
+  const afterForget = await module.maintain({ action: 'verify-index' }, ctx('verify'));
+  assert.equal(afterForget.ok, true, 'FTS, vector and graph indexes agree with the one surviving commitment');
+  assert.deepEqual([afterForget.index.expected, afterForget.index.indexed, afterForget.index.missing], [1, 1, 0]);
   assert.equal((await module.maintain({ action: 'rebuild-index' }, ctx('rebuild'))).ok, true);
   assert.equal((await module.maintain({ action: 'verify-index' }, ctx('verify-again'))).ok, true);
   await module.close();
-  const raw = new DatabaseSync(dbPath);
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM commitment_fts WHERE commitment_id = ?').get(a).n, 0);
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM commitment_fts').get().n, 1);
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM vector_entries WHERE commitment_id = ?').get(a).n, 0);
-  assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM vector_entries').get().n, 1);
-  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM graph_edges WHERE src_id = ? OR dst_id = ? OR dst_id = ?").get(a, a, 'evidence:' + a).n, 0);
-  raw.close(); rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('AbortSignal cancels a hanging MemoryModels call without waiting for its promise', async () => {

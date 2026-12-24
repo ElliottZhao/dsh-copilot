@@ -643,6 +643,8 @@ pub enum MemoryMaintainAction {
     Storage,
     Status,
     BackgroundRetention,
+    /// Read the content-free audit records left behind by terminal background queue purges.
+    BackgroundTombstones,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -682,11 +684,38 @@ pub struct MemoryBackgroundRetentionSummary {
     pub terminal_ttl_days: u32,
     pub max_pending_per_kind: u32,
     pub expired_terminal_removed: u32,
+    /// Number of content-free tombstone rows written by this sweep (0 on a no-op replay).
+    pub tombstones_recorded: u32,
     pub excess_pending_cancelled: u32,
     pub orphaned_capture_cancelled: u32,
     pub recovered_leases: u32,
     pub pending_remaining: u32,
     pub capture_pending_remaining: u32,
+}
+
+/// Metadata-only audit record for a terminal background queue row that was physically deleted
+/// after its retention TTL. Payload, result and error text are deliberately never copied here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryBackgroundJobTombstone {
+    pub job_id: String,
+    pub kind: String,
+    pub status: String,
+    pub created_at: String,
+    pub completed_at: String,
+    pub purged_at: String,
+    pub purge_reason: String,
+    pub attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error_code: Option<String>,
+}
+
+/// Durable, queryable result of `background-tombstones`: all retained tombstones plus the total.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryBackgroundTombstoneReport {
+    pub total: u32,
+    pub tombstones: Vec<MemoryBackgroundJobTombstone>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -727,6 +756,8 @@ pub struct MemoryMaintainResult {
     pub index: Option<MemoryIndexReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<MemoryBackgroundRetentionSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tombstones: Option<MemoryBackgroundTombstoneReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

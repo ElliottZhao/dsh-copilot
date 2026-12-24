@@ -80,6 +80,8 @@ fn rust_memory_dtos_match_golden_samples() {
     let _: MemoryModuleStatus = assert_sample("MemoryModuleStatus");
     let _: MemoryRetentionSummary = assert_sample("MemoryRetentionSummary");
     let _: MemoryBackgroundRetentionSummary = assert_sample("MemoryBackgroundRetentionSummary");
+    let _: dsh_copilot_contracts::memory::MemoryBackgroundJobTombstone = assert_sample("MemoryBackgroundJobTombstone");
+    let _: dsh_copilot_contracts::memory::MemoryBackgroundTombstoneReport = assert_sample("MemoryBackgroundTombstoneReport");
     let _: MemoryConsolidationInputRef = assert_sample("MemoryConsolidationInputRef");
     let _: MemoryConsolidateResult = assert_sample("MemoryConsolidateResult");
     let _: MemoryBackgroundRunRequest = assert_sample("MemoryBackgroundRunRequest");
@@ -419,6 +421,7 @@ fn rust_round3_unit_enum_variants_match_golden() {
             assert_eq!(actual, expected, "Rust enum variants drifted from golden for {}", $name);
         }};
     }
+    check_enum!("MemoryMaintainAction", dsh_copilot_contracts::memory::MemoryMaintainAction; dsh_copilot_contracts::memory::MemoryMaintainAction::Retention, dsh_copilot_contracts::memory::MemoryMaintainAction::RebuildIndex, dsh_copilot_contracts::memory::MemoryMaintainAction::VerifyIndex, dsh_copilot_contracts::memory::MemoryMaintainAction::Storage, dsh_copilot_contracts::memory::MemoryMaintainAction::Status, dsh_copilot_contracts::memory::MemoryMaintainAction::BackgroundRetention, dsh_copilot_contracts::memory::MemoryMaintainAction::BackgroundTombstones);
     check_enum!("DecisionQuestionType", dsh_copilot_contracts::memory_decision::DecisionQuestionType; dsh_copilot_contracts::memory_decision::DecisionQuestionType::Noul, dsh_copilot_contracts::memory_decision::DecisionQuestionType::Choice, dsh_copilot_contracts::memory_decision::DecisionQuestionType::Score);
     check_enum!("DecisionScoreScale", dsh_copilot_contracts::memory_decision::DecisionScoreScale; dsh_copilot_contracts::memory_decision::DecisionScoreScale::Ordinal, dsh_copilot_contracts::memory_decision::DecisionScoreScale::Continuous);
     check_enum!("DecisionSplit", dsh_copilot_contracts::memory_decision::DecisionSplit; dsh_copilot_contracts::memory_decision::DecisionSplit::Fit, dsh_copilot_contracts::memory_decision::DecisionSplit::Calibration, dsh_copilot_contracts::memory_decision::DecisionSplit::Heldout);
@@ -479,6 +482,13 @@ fn rust_round3_richer_variants_match_golden_samples() {
     let maintain: MemoryMaintainResult = assert_sample("MemoryMaintainResult.background-retention");
     assert_eq!(maintain.action, MemoryMaintainAction::BackgroundRetention);
     assert!(maintain.background.is_some(), "background-retention summary is present");
+    assert_eq!(maintain.background.unwrap().tombstones_recorded, 2);
+    let tombstones: MemoryMaintainResult = assert_sample("MemoryMaintainResult.background-tombstones");
+    assert_eq!(tombstones.action, MemoryMaintainAction::BackgroundTombstones);
+    let report = tombstones.tombstones.expect("background-tombstones report is present");
+    assert_eq!(report.total, 1);
+    assert_eq!(report.tombstones[0].purge_reason, "terminal-ttl-expired");
+    assert_eq!(report.tombstones[0].last_error_code.as_deref(), Some("HOST_PORT_FAILED"));
     let reflected: MemoryReflectResult = assert_sample("MemoryReflectResult");
     assert_eq!((reflected.mode.as_str(), reflected.trigger.as_str()), ("background", "background"));
     let policy: MemoryPolicyRequest = assert_sample("MemoryPolicyRequest.media-ref-record");

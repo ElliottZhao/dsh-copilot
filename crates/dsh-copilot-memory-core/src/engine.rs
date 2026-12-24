@@ -17,6 +17,7 @@ use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryCaptureRequest, MemoryCaptureResult, MemoryGovernRequest, MemoryGovernResult, MemoryIndexReport, MemoryIngestRequest,
+    MemoryBackgroundTombstoneReport,
     MemoryIngestResult, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult,
     MemoryPolicyRequest, MemoryPolicyResult, MemoryRecallRequest, MemoryRecallResult, MemoryRecord,
     MemoryRememberRequest, MemoryRememberResult, MemorySensitivity, MemoryStatus, MemoryTransferRequest,
@@ -174,6 +175,7 @@ pub(crate) enum ReadCommand {
         mode: VectorPrepareMode,
     },
     VerifyMaintenanceIndex,
+    BackgroundTombstones { limit: Option<u32> },
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     RecallPause { requested: Option<Vec<dsh_copilot_contracts::core::ScopeRef>>, ctx: CallCtx, runtime: CallRuntime },
     /// Read-only decision/credit/evaluation/verification use cases run on reader connections
@@ -190,6 +192,7 @@ pub(crate) enum ReadReply {
     Recall(MemoryRecallResult),
     Prepared(VectorPreparation),
     Index(MemoryIndexReport),
+    Tombstones(MemoryBackgroundTombstoneReport),
     Derived(MemoryDerivedResult),
     Paused(bool),
     Decision(MemoryDecisionResult),
@@ -736,6 +739,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                         Ok(ReadReply::Prepared(VectorPreparation { active, items }))
                     }
                     ReadCommand::VerifyMaintenanceIndex => crate::maintenance::verify_index(&conn, &control).map(ReadReply::Index),
+                    ReadCommand::BackgroundTombstones { limit } => crate::background_jobs::read_background_tombstones(&conn, limit).map(ReadReply::Tombstones),
                     ReadCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived_read(&conn, request, &ctx, &runtime, &control).map(ReadReply::Derived),
                     ReadCommand::RecallPause { requested, ctx, runtime } => crate::recall::is_recall_paused(&conn, requested.as_deref(), &ctx.actor, &runtime).map(ReadReply::Paused),
                     ReadCommand::Decision { request, ctx, runtime } => crate::decision::execute_decision_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Decision),
@@ -2421,7 +2425,13 @@ impl MemoryEngine {
                 let reply = self.submit_read(ReadCommand::VerifyMaintenanceIndex, control).await?;
                 let report = match reply { ReadReply::Index(report) => report, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
                 drop(registration); drop(guard);
-                Ok(MemoryMaintainResult { action, ok: report.ok, status: None, retention: None, maintenance: None, index: Some(report), background: None })
+                Ok(MemoryMaintainResult { action, ok: report.ok, status: None, retention: None, maintenance: None, index: Some(report), background: None, tombstones: None })
+            }
+            MemoryMaintainAction::BackgroundTombstones => {
+                let reply = self.submit_read(ReadCommand::BackgroundTombstones { limit: None }, control).await?;
+                let report = match reply { ReadReply::Tombstones(report) => report, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
+                drop(registration); drop(guard);
+                Ok(MemoryMaintainResult { action, ok: true, status: None, retention: None, maintenance: None, index: None, background: None, tombstones: Some(report) })
             }
             _ => {
                 let reply = self.submit_write(WriteCommand::Maintain { request, ctx, runtime }, control).await?;
