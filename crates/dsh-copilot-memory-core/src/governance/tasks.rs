@@ -8,9 +8,9 @@ use crate::governance::write::{insert_promoted_task_commitment, PromotedTaskInpu
 use crate::recall::{kind_text, CommitmentRowData, COMMITMENT_COLUMNS, commitment_from_row};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{bounded_text, contains_secret_like_text};
-use crate::scopes::{parse_scope_kind, resolve_mutations_scope};
+use crate::scopes::{actor_can_read, actor_can_write, parse_scope_kind, resolve_mutations_scope, scope_kind_str, validate_scope};
 use crate::timeutil;
-use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
+use dsh_copilot_contracts::core::{Actor, CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryGovernResult, TaskExperienceEvidenceRef, TaskExperienceInput, TaskExperienceLineage,
@@ -47,11 +47,12 @@ struct ExperienceRow {
     promoted_commitment_id: Option<String>, promoted_at: Option<String>, started_at: String,
     ended_at: String, recorded_at: String, updated_at: String, root_session_id: String,
     parent_session_id: String, root_turn: i64, depth: u32,
+    scope_type: Option<String>, scope_id: Option<String>,
 }
 
 fn read_row(conn: &Connection, predicate: &str, key: &str) -> Result<Option<ExperienceRow>, DomainErrorInfo> {
     conn.query_row(
-        &format!("SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth FROM task_experiences WHERE {predicate}"),
+        &format!("SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth, scope_type, scope_id FROM task_experiences WHERE {predicate}"),
         [key], |row| Ok(ExperienceRow {
             id: row.get(0)?, status: row.get(1)?, task_id: row.get(2)?, project_id: row.get(3)?,
             child_session_id: row.get(4)?, run_id: row.get(5)?, provider: row.get(6)?,
@@ -61,13 +62,14 @@ fn read_row(conn: &Connection, predicate: &str, key: &str) -> Result<Option<Expe
             promoted_commitment_id: row.get(16)?, promoted_at: row.get(17)?, started_at: row.get(18)?,
             ended_at: row.get(19)?, recorded_at: row.get(20)?, updated_at: row.get(21)?,
             root_session_id: row.get(22)?, parent_session_id: row.get(23)?, root_turn: row.get(24)?, depth: row.get(25)?,
+            scope_type: row.get(26)?, scope_id: row.get(27)?,
         }),
     ).optional().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))
 }
 fn read_by_id(conn: &Connection, id: &str) -> Result<Option<ExperienceRow>, DomainErrorInfo> { read_row(conn, "id = ?1", id) }
 fn read_by_activation(conn: &Connection, child: &str, run: &str) -> Result<Option<ExperienceRow>, DomainErrorInfo> {
     conn.query_row(
-        "SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth FROM task_experiences WHERE child_session_id = ?1 AND run_id = ?2",
+        "SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth, scope_type, scope_id FROM task_experiences WHERE child_session_id = ?1 AND run_id = ?2",
         params![child, run], |row| Ok(ExperienceRow {
             id: row.get(0)?, status: row.get(1)?, task_id: row.get(2)?, project_id: row.get(3)?,
             child_session_id: row.get(4)?, run_id: row.get(5)?, provider: row.get(6)?,
@@ -77,8 +79,85 @@ fn read_by_activation(conn: &Connection, child: &str, run: &str) -> Result<Optio
             promoted_commitment_id: row.get(16)?, promoted_at: row.get(17)?, started_at: row.get(18)?,
             ended_at: row.get(19)?, recorded_at: row.get(20)?, updated_at: row.get(21)?,
             root_session_id: row.get(22)?, parent_session_id: row.get(23)?, root_turn: row.get(24)?, depth: row.get(25)?,
+            scope_type: row.get(26)?, scope_id: row.get(27)?,
         }),
     ).optional().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))
+}
+
+/// Rust-owned ownership scope of a task-experience row. Legacy rows are backfilled by the aux
+/// schema; this fallback keeps an in-memory/unmigrated row readable with the same derivation.
+fn owner_scope(row: &ExperienceRow) -> ScopeRef {
+    if let (Some(kind), Some(id)) = (row.scope_type.as_deref(), row.scope_id.as_deref()) {
+        if !kind.trim().is_empty() && !id.trim().is_empty() {
+            return ScopeRef { kind: parse_scope_kind(kind), id: id.to_string() };
+        }
+    }
+    if let Some(project) = row.project_id.as_deref().filter(|value| !value.trim().is_empty()) {
+        ScopeRef { kind: ScopeKind::Project, id: project.to_string() }
+    } else {
+        ScopeRef { kind: ScopeKind::Task, id: row.task_id.clone() }
+    }
+}
+
+/// The scope Rust derives when no explicit owner scope was supplied. Legacy task/project OR
+/// visibility only applies to rows whose owner is still that implicit scope; an explicit
+/// non-team scope owns visibility on its own and cannot be widened by the old task_id/project_id.
+fn default_owner_scope(row: &ExperienceRow) -> ScopeRef {
+    if let Some(project) = row.project_id.as_deref().filter(|value| !value.trim().is_empty()) {
+        ScopeRef { kind: ScopeKind::Project, id: project.to_string() }
+    } else {
+        ScopeRef { kind: ScopeKind::Task, id: row.task_id.clone() }
+    }
+}
+
+/// Pre-#90 rows were visible through either their task_id or project_id in Actor.scopes. Keep that
+/// exact OR semantics for non-team owners while team-owned rows are gated only by live membership.
+fn legacy_visible(row: &ExperienceRow, actor: &Actor) -> bool {
+    actor.scopes.iter().any(|scope| match scope.kind {
+        ScopeKind::Task => scope.id == row.task_id,
+        ScopeKind::Project => row.project_id.as_deref() == Some(scope.id.as_str()),
+        _ => false,
+    })
+}
+
+fn experience_readable(conn: &Connection, row: &ExperienceRow, ctx: &CallCtx) -> bool {
+    let scope = owner_scope(row);
+    if scope.kind == ScopeKind::Team {
+        actor_can_read(conn, &ctx.actor, &scope)
+    } else {
+        actor_can_read(conn, &ctx.actor, &scope)
+            || (scope == default_owner_scope(row) && legacy_visible(row, &ctx.actor))
+    }
+}
+
+fn experience_writable(conn: &Connection, row: &ExperienceRow, ctx: &CallCtx) -> bool {
+    let scope = owner_scope(row);
+    if scope.kind == ScopeKind::Team {
+        actor_can_write(conn, &ctx.actor, &scope)
+    } else {
+        actor_can_write(conn, &ctx.actor, &scope)
+            || (scope == default_owner_scope(row) && legacy_visible(row, &ctx.actor))
+    }
+}
+
+/// Recording defaults to the former implicit owner (project when present, otherwise task). An
+/// explicit scope is checked against the live ACL before anything is written.
+fn resolve_owner_scope(conn: &Connection, input: &TaskExperienceInput, actor: &Actor) -> Result<ScopeRef, DomainErrorInfo> {
+    if let Some(scope) = input.scope.as_ref() {
+        validate_scope(scope)?;
+        if !actor_can_write(conn, actor, scope) {
+            return Err(error::forbidden("requested scope is not authorized for task experience"));
+        }
+        if contains_secret_like_text(&scope.id) {
+            return Err(error(DomainErrorCode::MemoryContentBlocked, "the scope identity looks like a credential and is not stored"));
+        }
+        return Ok(scope.clone());
+    }
+    if let Some(project) = input.project_id.as_deref().filter(|value| !value.trim().is_empty()) {
+        Ok(ScopeRef { kind: ScopeKind::Project, id: project.to_string() })
+    } else {
+        Ok(ScopeRef { kind: ScopeKind::Task, id: input.task_id.clone() })
+    }
 }
 
 fn to_record(conn: &Connection, row: &ExperienceRow) -> Result<TaskExperienceRecord, DomainErrorInfo> {
@@ -107,6 +186,7 @@ fn to_record(conn: &Connection, row: &ExperienceRow) -> Result<TaskExperienceRec
         id: row.id.clone(), record_type: "task_experience".into(), layer: "history_candidate".into(),
         label: TASK_EXPERIENCE_LABEL.into(), status: row.status.clone(), outcome: row.outcome.clone(),
         task_scope: ScopeRef { kind: ScopeKind::Task, id: row.task_id.clone() }, task_id: row.task_id.clone(),
+        scope: owner_scope(row),
         project_id: row.project_id.clone(), lineage, child_session_id: row.child_session_id.clone(),
         run_id: row.run_id.clone(), provider: row.provider.clone(), stop_reason: row.stop_reason.clone(),
         result_summary: row.result_summary.clone(), validated_findings, failure_modes, lessons, evidence_refs,
@@ -142,6 +222,17 @@ pub(crate) fn record_task_experience(conn: &mut Connection, input: &TaskExperien
         return Err(error::invalid("outcome must be success or negative_candidate"));
     }
     if let Some(existing) = read_by_activation(conn, &input.child_session_id, &input.run_id)? {
+        // Idempotent replay must never become an ACL bypass: an explicit scope still needs live
+        // write authority, and a team-owned row is only returned to a current writer.
+        if input.scope.is_some() {
+            let authorized = resolve_owner_scope(conn, input, &ctx.actor)?;
+            if owner_scope(&existing) != authorized {
+                return Err(error::invalid("scope does not match the recorded task experience"));
+            }
+        }
+        if owner_scope(&existing).kind == ScopeKind::Team && !experience_writable(conn, &existing, ctx) {
+            return Err(error::forbidden("task experience is not writable by this actor"));
+        }
         let record = to_record(conn, &existing)?;
         return Ok(result(json!({ "inserted": false, "taskExperience": record })));
     }
@@ -196,6 +287,8 @@ pub(crate) fn record_task_experience(conn: &mut Connection, input: &TaskExperien
         ancestor_run_ids: input.lineage.ancestor_run_ids.iter().take(32).cloned().collect(),
         activation_index: input.lineage.activation_index.max(1),
     };
+    let owner_scope = resolve_owner_scope(conn, input, &ctx.actor)?;
+    let owner_scope_type = scope_kind_str(owner_scope.kind);
     let mut ids = runtime.clone().ids();
     let id = ids.next()?;
     let lineage_json = serde_json::to_string(&lineage).unwrap_or_else(|_| "{}".to_string());
@@ -203,8 +296,8 @@ pub(crate) fn record_task_experience(conn: &mut Connection, input: &TaskExperien
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     control.checkpoint()?;
     tx.execute(
-        "INSERT INTO task_experiences(id, record_type, layer, status, task_id, project_id, child_session_id, run_id, provider, parent_session_id, root_session_id, root_turn, depth, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at) VALUES (?1, 'task_experience', 'history_candidate', 'candidate', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, NULL, NULL, NULL, ?19, ?20, ?21, ?21)",
-        params![id, input.task_id, input.project_id.as_deref().filter(|value| !value.is_empty()), input.child_session_id, input.run_id, input.provider, lineage.parent_session_id, lineage.root_session_id, lineage.root_turn, lineage.depth, stop_reason, input.outcome, summary_text, serde_json::to_string(&findings).unwrap(), serde_json::to_string(&failure_modes).unwrap(), serde_json::to_string(&lessons).unwrap(), serde_json::to_string(&evidence_refs).unwrap(), lineage_json, started_at, ended_at, recorded_at],
+        "INSERT INTO task_experiences(id, record_type, layer, status, task_id, project_id, child_session_id, run_id, provider, parent_session_id, root_session_id, root_turn, depth, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, scope_type, scope_id) VALUES (?1, 'task_experience', 'history_candidate', 'candidate', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, NULL, NULL, NULL, ?19, ?20, ?21, ?21, ?22, ?23)",
+        params![id, input.task_id, input.project_id.as_deref().filter(|value| !value.is_empty()), input.child_session_id, input.run_id, input.provider, lineage.parent_session_id, lineage.root_session_id, lineage.root_turn, lineage.depth, stop_reason, input.outcome, summary_text, serde_json::to_string(&findings).unwrap(), serde_json::to_string(&failure_modes).unwrap(), serde_json::to_string(&lessons).unwrap(), serde_json::to_string(&evidence_refs).unwrap(), lineage_json, started_at, ended_at, recorded_at, owner_scope_type, owner_scope.id],
     ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     tx.execute(
         "INSERT INTO task_experience_provenance(task_experience_id, source_kind, trusted, intent, outcome_class, verification_run_ids_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
@@ -235,21 +328,37 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
     if trimmed.is_empty() || trimmed.chars().count() > 500 {
         return Err(error::invalid("query must be a non-empty string of at most 500 characters"));
     }
-    let scope = scope.unwrap_or("all");
-    if !matches!(scope, "task" | "project" | "all") { return Err(error::invalid("scope must be task, project, or all")); }
+    enum ScopeFilter { All, Task, Project, Team(Option<String>) }
+    let raw_scope = scope.unwrap_or("all");
+    let filter = match raw_scope {
+        "all" => ScopeFilter::All,
+        "task" => ScopeFilter::Task,
+        "project" => ScopeFilter::Project,
+        "team" => ScopeFilter::Team(None),
+        value if value.starts_with("team:") => {
+            let id = value.trim_start_matches("team:");
+            if id.is_empty() || id.len() > 512 || id.contains('\0') {
+                return Err(error::invalid("scope must be task, project, all, team or team:<spaceId>"));
+            }
+            ScopeFilter::Team(Some(id.to_string()))
+        }
+        _ => return Err(error::invalid("scope must be task, project, all, team or team:<spaceId>")),
+    };
     let limit = match limit { Some(value) if (1..=20).contains(&value) => value as usize, Some(_) => return Err(error::invalid("limit must be an integer from 1 to 20")), None => 8 };
     let allowed_task = ctx.actor.scopes.iter().find(|entry| entry.kind == ScopeKind::Task).map(|entry| entry.id.clone());
     let allowed_project = ctx.actor.scopes.iter().find(|entry| entry.kind == ScopeKind::Project).map(|entry| entry.id.clone());
     let console = ctx.actor.roles.iter().any(|role| role == "owner-console");
-    let allowed = |record: &TaskExperienceRecord| console || match scope {
-        "task" => allowed_task.as_deref().is_some_and(|task| record.task_id == task),
-        "project" => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)),
-        _ => allowed_task.as_deref().is_some_and(|task| record.task_id == task)
-            || allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)),
-    };
-    if !console && ((scope == "task" && allowed_task.is_none()) || (scope == "project" && allowed_project.is_none())
-        || (scope == "all" && allowed_task.is_none() && allowed_project.is_none())) {
-        return Ok(result(json!({ "items": [], "total": 0, "notice": TASK_EXPERIENCE_NOTICE, "label": TASK_EXPERIENCE_LABEL })));
+    let empty = || Ok(result(json!({ "items": [], "total": 0, "notice": TASK_EXPERIENCE_NOTICE, "label": TASK_EXPERIENCE_LABEL })));
+    if !console && matches!(filter, ScopeFilter::Task) && allowed_task.is_none() { return empty(); }
+    if !console && matches!(filter, ScopeFilter::Project) && allowed_project.is_none() { return empty(); }
+    if let ScopeFilter::Team(Some(id)) = &filter {
+        if !console && !actor_can_read(conn, &ctx.actor, &ScopeRef { kind: ScopeKind::Team, id: id.clone() }) {
+            return empty();
+        }
+    }
+    if !console && matches!(filter, ScopeFilter::All) && allowed_task.is_none() && allowed_project.is_none()
+        && crate::policy::spaces::active_roles(conn, &ctx.actor).map(|roles| roles.is_empty()).unwrap_or(true) {
+        return empty();
     }
     let ids: Vec<String> = {
         let mut statement = conn.prepare("SELECT id FROM task_experiences ORDER BY recorded_at DESC, id ASC")
@@ -271,7 +380,16 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
         if scanned % 64 == 0 { control.checkpoint()?; }
         let Some(row) = read_by_id(conn, &id)? else { continue; };
         let record = to_record(conn, &row)?;
-        if !allowed(&record) { continue; }
+        let matches_filter = match &filter {
+            ScopeFilter::All => true,
+            ScopeFilter::Task => allowed_task.as_deref().is_some_and(|task| record.task_id == task
+                || (record.scope.kind == ScopeKind::Task && record.scope.id == task)),
+            ScopeFilter::Project => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
+                || (record.scope.kind == ScopeKind::Project && record.scope.id == project)),
+            ScopeFilter::Team(None) => record.scope.kind == ScopeKind::Team,
+            ScopeFilter::Team(Some(id)) => record.scope.kind == ScopeKind::Team && record.scope.id == *id,
+        };
+        if !matches_filter || !experience_readable(conn, &row, ctx) { continue; }
         let haystack = format!("{}\n{}\n{}\n{}", record.result_summary, record.validated_findings.join(" "), record.failure_modes.join(" "), record.lessons.join(" ")).to_lowercase();
         let mut score = if wildcard { 1 } else if haystack.contains(&lower_query) { 100 } else { 0 };
         if !wildcard { for term in &terms { if haystack.contains(term) { score += 2; } } }
@@ -284,19 +402,12 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
     Ok(result(json!({ "items": items, "total": total, "notice": TASK_EXPERIENCE_NOTICE, "label": TASK_EXPERIENCE_LABEL })))
 }
 
-fn visible_to_actor(row: &ExperienceRow, ctx: &CallCtx) -> bool {
-    ctx.actor.scopes.iter().any(|scope| match scope.kind {
-        ScopeKind::Task => scope.id == row.task_id,
-        ScopeKind::Project => row.project_id.as_deref() == Some(scope.id.as_str()),
-        _ => false,
-    })
-}
-
 pub(crate) fn promote_task_experience(conn: &mut Connection, input: &TaskExperiencePromotionInput, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
     control.checkpoint()?;
     if input.id.is_empty() || input.id.len() > 128 { return Err(error::invalid("task experience id must be a non-empty bounded string")); }
     let row = read_by_id(conn, &input.id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "task experience not found"))?;
-    if !visible_to_actor(&row, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "task experience not found")); }
+    if !experience_readable(conn, &row, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "task experience not found")); }
+    if !experience_writable(conn, &row, ctx) { return Err(error::forbidden("task experience is not writable by this actor")); }
     if row.status == "promoted" {
         if let Some(commitment_id) = &row.promoted_commitment_id {
             if let Some(commitment) = crate::governance::store::load_commitment(conn, commitment_id)? {
@@ -319,9 +430,29 @@ pub(crate) fn promote_task_experience(conn: &mut Connection, input: &TaskExperie
     let raw_content = input.content.as_deref().unwrap_or(&row.result_summary).trim();
     if raw_content.is_empty() || raw_content.chars().count() > 4_000 { return Err(error::invalid("promotion content must be a non-empty bounded string")); }
     if contains_secret_like_text(raw_content) { return Err(error(DomainErrorCode::MemoryContentBlocked, "content looks like a credential or secret and is not stored")); }
-    let target_kind = if input.scope.as_deref() == Some("task") { ScopeKind::Task } else { ScopeKind::Project };
-    let target = ctx.actor.scopes.iter().find(|scope| scope.kind == target_kind).cloned()
-        .ok_or_else(|| error(DomainErrorCode::MemoryScopeUnavailable, "promotion target scope is unavailable"))?;
+    let owner_scope = owner_scope(&row);
+    let target = match input.scope.as_deref() {
+        None => owner_scope.clone(),
+        Some("task") => ScopeRef { kind: ScopeKind::Task, id: row.task_id.clone() },
+        Some("project") => ScopeRef {
+            kind: ScopeKind::Project,
+            id: row.project_id.clone().filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| error(DomainErrorCode::MemoryScopeUnavailable, "task experience has no project scope"))?,
+        },
+        Some("team") => if owner_scope.kind == ScopeKind::Team {
+            owner_scope.clone()
+        } else {
+            return Err(error(DomainErrorCode::MemoryScopeUnavailable, "task experience has no team scope"));
+        },
+        Some(value) if value.starts_with("team:") => {
+            let id = value.trim_start_matches("team:").to_string();
+            if id.is_empty() || id.len() > 512 || id.contains('\0') {
+                return Err(error::invalid("promotion scope must be task, project, team or team:<spaceId>"));
+            }
+            ScopeRef { kind: ScopeKind::Team, id }
+        }
+        Some(_) => return Err(error::invalid("promotion scope must be task, project, team or team:<spaceId>")),
+    };
     let target = resolve_mutations_scope(conn, &target, &ctx.actor)?;
     let now_dt = runtime.clock_now()?;
     let now = timeutil::format_iso(now_dt);

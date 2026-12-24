@@ -223,14 +223,18 @@ test('session capture ingests a deterministic session_log envelope and subagent 
     mounted.ctx.emit('subagent/end', { runId: 'run-1', id: 'child-session', stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Completed the release audit with verified findings.' }] });
     const experiences = await waitFor(async () => {
       const result = await mounted.service.listTaskExperiencesForReview(10);
-      return result.length > 0 ? result : undefined;
+      return result.some((entry) => entry.runId === 'run-1') ? result : undefined;
     }, 'task experience row');
-    assert.equal(experiences.length, 1);
-    assert.equal(experiences[0].taskId, 'session-cap:turn:2');
-    assert.equal(experiences[0].childSessionId, 'child-session');
-    assert.equal(experiences[0].runId, 'run-1');
-    assert.equal(experiences[0].outcome, 'success', 'completed is an exact success token');
-    assert.match(String(experiences[0].resultSummary), /Completed the release audit/);
+    // The completed direct-user turn also produced one main-agent experience (new in #90); the
+    // subagent activation is a separate row keyed by its own run id.
+    const mainRow = experiences.find((entry) => entry.runId === 'main:session-cap:turn:1');
+    assert.equal(mainRow?.sourceKind, 'main_agent');
+    assert.equal(mainRow?.lineage?.rootTurn, 1);
+    const subagentRow = experiences.find((entry) => entry.runId === 'run-1');
+    assert.equal(subagentRow?.taskId, 'session-cap:turn:2');
+    assert.equal(subagentRow?.childSessionId, 'child-session');
+    assert.equal(subagentRow?.outcome, 'success', 'completed is an exact success token');
+    assert.match(String(subagentRow?.resultSummary), /Completed the release audit/);
     // Substring matches must never classify incomplete/unsuccessful runs as successful experiences.
     mounted.ctx.emit('subagent/start', { runId: 'run-2', provider: 'spawn', parentSessionId: 'session-cap', id: 'child-2', local: true });
     mounted.ctx.emit('subagent/end', { runId: 'run-2', id: 'child-2', stopReason: 'incomplete', lastAssistantMessage: [{ type: 'text', text: 'Stopped before finishing.' }] });

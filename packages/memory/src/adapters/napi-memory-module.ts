@@ -23,6 +23,9 @@ import type {
   MemoryEvaluationModule, MemoryEvaluationRequest, MemoryEvaluationResult,
 } from 'dsh-copilot-contracts/memory-evaluation';
 import type {
+  MemoryPromotionModule, MemoryPromotionRequest, MemoryPromotionResult,
+} from 'dsh-copilot-contracts/memory';
+import type {
   HostVerificationRunRequest, MemoryVerificationModule, MemoryVerificationRequest, MemoryVerificationResult,
   VerificationCommands, VerificationRunInput, VerificationRunResult,
 } from 'dsh-copilot-contracts/memory-verification';
@@ -66,6 +69,7 @@ interface NativeMemoryCore {
   world(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   evaluation(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   verification(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  promotion(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   verificationRun(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, commands: (requestJson: string) => Promise<string>): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
@@ -162,9 +166,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'derived' | 'world' | 'consolidateBackground' | 'reflectBackground' | 'evaluation' | 'verification';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'promotion' | 'derived' | 'world' | 'consolidateBackground' | 'reflectBackground' | 'evaluation' | 'verification';
 
-export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryDecisionModule, MemoryCreditModule, MemoryWorldModule, MemoryEvaluationModule, MemoryVerificationModule {
+export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryDecisionModule, MemoryCreditModule, MemoryPromotionModule, MemoryWorldModule, MemoryEvaluationModule, MemoryVerificationModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -283,7 +287,11 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       case 'supersede':
         return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
       case 'record-task-experience':
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'record-task-run':
+        // A started observation registers Rust-owned lineage only; no task-experience id is consumed.
+        if (request.input.phase === 'started') return JSON.stringify({ now });
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'draft-skill':
         return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'promote-task-experience':
@@ -549,6 +557,35 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
 
   credit(input: MemoryCreditRequest, ctx: CallCtx): Promise<MemoryCreditResult> {
     return this.invoke<MemoryCreditResult>('credit', input, ctx, this.runtimeForCredit(input));
+  }
+
+  /** Host-allocated ids for promotion policy mutations; order is fixed by the Rust promotion module. */
+  private runtimeForPromotion(request: MemoryPromotionRequest): string {
+    const now = this.clock.now();
+    const ids: string[] = [];
+    switch (request.action) {
+      case 'record-evidence':
+        ids.push(this.ids.next('pev'), this.ids.next('pdec'));
+        break;
+      case 'report-autonomy-state':
+      case 'apply-autonomy-budget-window':
+      case 'respond-clarification-gate':
+        ids.push(this.ids.next('pdec'));
+        break;
+      case 'request-clarification-gate':
+        ids.push(this.ids.next('cgate'), this.ids.next('pdec'));
+        break;
+      case 'migrate-legacy-policy-state':
+        for (let index = 0; index < 32; index += 1) ids.push(this.ids.next('pdec'));
+        break;
+      default:
+        break;
+    }
+    return JSON.stringify({ now, ...(ids.length === 0 ? {} : { ids }) });
+  }
+
+  promotion(input: MemoryPromotionRequest, ctx: CallCtx): Promise<MemoryPromotionResult> {
+    return this.invoke<MemoryPromotionResult>('promotion', input, ctx, this.runtimeForPromotion(input));
   }
 
   private runtimeForDerived(request: MemoryDerivedRequest): string {

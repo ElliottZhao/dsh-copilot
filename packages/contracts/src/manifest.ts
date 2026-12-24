@@ -27,6 +27,7 @@ export interface ContractManifest {
     readonly MemoryCreditModule: readonly string[];
     readonly MemoryEvaluationModule: readonly string[];
     readonly MemoryVerificationModule: readonly string[];
+    readonly MemoryPromotionModule: readonly string[];
   };
   readonly errorCodes: {
     readonly core: readonly string[];
@@ -55,6 +56,7 @@ export function contractManifest(): ContractManifest {
       MemoryCreditModule: ['credit'],
       MemoryEvaluationModule: ['evaluation'],
       MemoryVerificationModule: ['verification', 'verificationRun'],
+      MemoryPromotionModule: ['promotion'],
     },
     errorCodes: {
       core: [...CORE_DOMAIN_ERROR_CODES],

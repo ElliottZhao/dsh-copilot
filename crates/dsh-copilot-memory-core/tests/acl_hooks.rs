@@ -266,7 +266,7 @@ async fn team_acl_is_live_on_world_derived_and_skill_paths() {
 
     let experience = TaskExperienceInput {
         lineage: TaskExperienceLineage { task_id: "task-alpha".to_string(), root_session_id: "sess-root".to_string(), root_turn: 1, parent_session_id: "sess-parent".to_string(), child_session_id: "child-team".to_string(), run_id: "run-team".to_string(), provider: "local-subagent".to_string(), depth: 1, ancestor_run_ids: vec![], activation_index: 1 },
-        task_id: "task-alpha".to_string(), project_id: Some("proj-alpha".to_string()), child_session_id: "child-team".to_string(), run_id: "run-team".to_string(), provider: "local-subagent".to_string(), stop_reason: "completed".to_string(), outcome: "success".to_string(), result_summary: "Executed the team skill task.".to_string(), validated_findings: vec!["Verified the team procedure.".to_string()], failure_modes: vec![], lessons: vec!["Run the team verification first.".to_string()], evidence_refs: vec![TaskExperienceEvidenceRef { session_id: "child-team".to_string(), seq: 1, event_type: "tool_result".to_string(), source_kind: "tool".to_string(), source_ref: "session://child/1".to_string(), excerpt: "Verified.".to_string(), time: 1, message_id: None }], started_at: "2026-12-24T07:00:00.000Z".to_string(), ended_at: "2026-12-24T07:00:10.000Z".to_string(), recorded_at: None, source_kind: Some("local_subagent".to_string()), intent: Some("draft a team skill".to_string()), outcome_class: Some("verified_success".to_string()), verification_run_ids: Some(vec!["v-team".to_string()]),
+        task_id: "task-alpha".to_string(), project_id: Some("proj-alpha".to_string()), scope: None, child_session_id: "child-team".to_string(), run_id: "run-team".to_string(), provider: "local-subagent".to_string(), stop_reason: "completed".to_string(), outcome: "success".to_string(), result_summary: "Executed the team skill task.".to_string(), validated_findings: vec!["Verified the team procedure.".to_string()], failure_modes: vec![], lessons: vec!["Run the team verification first.".to_string()], evidence_refs: vec![TaskExperienceEvidenceRef { session_id: "child-team".to_string(), seq: 1, event_type: "tool_result".to_string(), source_kind: "tool".to_string(), source_ref: "session://child/1".to_string(), excerpt: "Verified.".to_string(), time: 1, message_id: None }], started_at: "2026-12-24T07:00:00.000Z".to_string(), ended_at: "2026-12-24T07:00:10.000Z".to_string(), recorded_at: None, source_kind: Some("local_subagent".to_string()), intent: Some("draft a team skill".to_string()), outcome_class: Some("verified_success".to_string()), verification_run_ids: Some(vec!["v-team".to_string()]),
     };
     engine.govern(MemoryGovernRequest::RecordTaskExperience { input: experience }, ctx("record-experience"), rt("2026-12-24T07:10:08.000Z", &["texp_team"])).await.unwrap();
     let drafted = engine.govern(MemoryGovernRequest::DraftSkill { task_experience_id: "texp_team".to_string(), name: None, description: None, content: None, scope: Some("team:team_alpha".to_string()) }, ctx_for(&writer, "writer-draft-skill"), rt("2026-12-24T07:10:09.000Z", &["skill_team"])).await.unwrap();
@@ -374,7 +374,7 @@ fn media_envelope(source_id: &str, recorded_at: &str, sensitivity: Option<Memory
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn media_ref_ingest_auto_registers_validates_looks_up_by_record_and_cascades() {
-    let (dir, engine) = open("media-ingest").await;
+    let (_dir, engine) = open("media-ingest").await;
     let media_block = MemoryEnvelopeBlockInput { ordinal: 0, content: "The flow diagram shows cobalt ingress at attachment://team/flow.png".to_string(), locator: Some("message:0".to_string()), occurred_at: None, media_ref: Some(media_input("media_ingest_1")) };
     let plain_block = MemoryEnvelopeBlockInput { ordinal: 1, content: "Second plain block for the same envelope".to_string(), locator: Some("message:1".to_string()), occurred_at: None, media_ref: None };
     let ingested = engine.ingest(media_envelope("media-turn-1", "2026-12-24T09:00:00.000Z", Some(MemorySensitivity::Private), vec![media_block, plain_block]), ctx("ingest-media"), rt("2026-12-24T09:00:00.000Z", &["env_media_1", "ev_media_1", "ev_media_2", "mref_ingest_1"])).await.unwrap();
@@ -386,10 +386,7 @@ async fn media_ref_ingest_auto_registers_validates_looks_up_by_record_and_cascad
     assert_eq!(media_ref.evidence_id.as_deref(), Some("ev_media_1"));
     assert_eq!(media_ref.envelope_id.as_deref(), Some("env_media_1"));
     assert_eq!(media_ref.scope.as_ref().map(|scope| (scope.kind, scope.id.as_str())), Some((ScopeKind::Project, "proj-alpha")));
-    let conn = rusqlite::Connection::open(dir.join("memory.sqlite")).unwrap();
-    let sensitivity: String = conn.query_row("SELECT sensitivity FROM media_refs WHERE media_id = 'media_ingest_1'", [], |row| row.get(0)).unwrap();
-    assert_eq!(sensitivity, "private", "MediaRef inherits envelope sensitivity");
-    drop(conn);
+    assert_eq!(media_ref.sensitivity, Some(MemorySensitivity::Private), "MediaRef inherits envelope sensitivity through the public projection");
 
     // A bad MediaRef aborts the whole ingest transaction: no envelope, evidence or media ref remains.
     let mut bad_media = media_input("media_bad_ingest");
