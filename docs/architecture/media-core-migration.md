@@ -27,6 +27,6 @@
 ## 仍存在的边界（不伪造）
 
 - 工具输出现在以领域 DTO 为基础，并保留固定工具信封、错误码、`coverageUnknown` 与 evidence/artifact id；旧 TS 的富展示字段尚未全部在 Rust 投影恢复（open 的 streams/container/probe/analysis、overview 的 structural items/semantic 列表、read 的完整 provenance/speaker annotation、inspect 的 requested/delivered/planIds/audio 详情）。
-- inspect 仅交付 frames；audio 明确返回 `audio_not_configured`，因为 speech/tags/speaker/embedding 的真实推理适配器尚未迁入。
+- inspect 的 frames 走 ffmpeg；显式请求 audio 时由 worker 的 `WhisperCppTranscriber` 在本机运行已安装/配置的 whisper.cpp，返回不可信转写证据并复用已提交分析。未配置时仍明确返回 `audio_not_configured`。ONNX tags/embedding、sherpa-onnx speaker/diarization 的真实适配器仍未迁入。
 - 完整旧 maintenance（深度一致性修复、帧缓存回收、全部 retention 细节）仍是子集；source integrity 仅按文件存在/size/mtime。
 - 旧的 TS 黄金对照与手动 eval 脚本已随旧实现删除；不再声称其通过。没有执行真实 DSH clean-profile 验收。

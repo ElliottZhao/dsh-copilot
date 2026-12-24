@@ -24,7 +24,7 @@ test('apply registers exactly five worker-backed tools; open/overview/read/searc
   const llm = makeFakeLlm({ 'fake-vision': ['text', 'image'], 'fake-text': ['text'] });
   const outboundChecks = [];
   const allowImages = { async check(request) { outboundChecks.push(request); return { allowed: true }; } };
-  const mounted = await mountMedia({ tools, attachments, llm, runtimeOptions: { outboundPolicy: allowImages } });
+  const mounted = await mountMedia({ tools, attachments, llm, runtimeOptions: { outboundPolicy: allowImages, workerEnvironment: { DSH_MEDIA_WHISPER_CLI: '', DSH_MEDIA_WHISPER_MODEL: '' } } });
   try {
     assert.deepEqual([...tools.tools.keys()].sort(), ['media_inspect', 'media_open', 'media_overview', 'media_read', 'media_search']);
     assert.equal(tools.getAll().every((tool) => tool.host === 'independent' && tool.isConcurrencySafe({}) === false), true);
@@ -138,6 +138,19 @@ test('apply registers exactly five worker-backed tools; open/overview/read/searc
     const imageBlocks = inspectTool.output.render({}, inspected).filter((block) => block.type === 'image');
     assert.equal(imageBlocks.length, inspected.frames.length);
     assert.equal(JSON.stringify(inspected).includes(source), false);
+    const attachmentCallsBeforeAudio = attachments.calls.length;
+    const audioUnconfigured = await inspectTool.execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1500, modalities: ['audio'] }, exec);
+    assert.equal(audioUnconfigured.ok, true, JSON.stringify(audioUnconfigured));
+    assert.equal(audioUnconfigured.status, 'gap');
+    assert.equal(audioUnconfigured.audio, undefined);
+    assert.equal(audioUnconfigured.coverageUnknown, true);
+    assert.ok(audioUnconfigured.missing.includes('audio_not_configured'));
+    assert.equal(outboundChecks.length, 1, 'audio-only inspection must not consult the image outbound policy');
+    assert.equal(attachments.calls.length, attachmentCallsBeforeAudio, 'audio-only inspection must not save images');
+    assert.equal(JSON.stringify(audioUnconfigured).includes(source), false);
+    assertToolOutputConforms(inspectTool, audioUnconfigured);
+    assert.equal(inspectTool.output.render({}, audioUnconfigured).filter((block) => block.type === 'image').length, 0);
+    assert.match(textOf(inspectTool.output.render({}, audioUnconfigured)), /audio_not_configured/);
 
     const textOnlyExec = makeExec({ cwd: workspace, text: 'Inspect "' + source + '"', model: 'fake-text' });
     const degraded = await inspectTool.execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000, fps: 1, resolution: '80x60' }, textOnlyExec);
