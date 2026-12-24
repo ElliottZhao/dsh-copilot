@@ -25,5 +25,5 @@
 
 - Rust `runtime_domain.rs`/`runtime_rpc.rs` 与 TS `rust-media-administration.test.mjs` 覆盖 manifest/硬件/下载/zip/监督/档位/runtime RPC/维护。
 - 宿主 `host-switch.test.mjs` 覆盖九个 remote-methods 描述符、参数校验、固定 ID、确认门禁、status 投影与卸载清理。
-- **未完成**：whisper.cpp/sherpa-onnx/ONNX 真实推理适配器；`MediaAdministration.index/analyze/music/inspectDelivery` 仍是 `MEDIA_NOT_IMPLEMENTED`；完整旧 retention/一致性修复/帧缓存回收未全迁；下载是同步 RPC、无进度事件；未做真实网络下载 E2E 与真实 DSH clean-profile 验收。
+- **未完成**：whisper.cpp/sherpa-onnx/ONNX 真实推理适配器（`analyze` 的 speech/speakers/tags/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`，embedding rebuild 在无宿主 adapter 时 `ok:false`）；完整旧 retention/TTL 调度与部分帧缓存回收细节未全迁（consistency-check/repair 已实现派生 FTS 重建、孤儿索引行/孤儿帧文件清理与来源刷新）；下载是同步 RPC、无进度事件；未做真实网络下载 E2E 与真实 DSH clean-profile 验收。`index`/`music`/`inspectDelivery` 已不再是桩，见 [follow-up 验收记录](../acceptance/spec-67-followup-media-admin.md)。
 - 旧的 TS `model-settings/runtime-lifecycle/downloader` 等测试随旧实现删除；不再声称其通过。

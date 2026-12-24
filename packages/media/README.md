@@ -10,7 +10,7 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 | --- | --- |
 | `src/index.ts` | Cordis 插件入口与生命周期。每个插件实例拥有一个懒启动的 `MediaWorkerSupervisor`；`apply(ctx, config, runtimeOptions)` 只注入 dataDir/worker 环境、注册五个工具、提供 `copilotMedia`/`copilotMediaWorker`、在卸载时关闭 worker。 |
 | `src/adapters/rust-media-module.ts` | `MediaModule` 的 RPC 翻译适配器：`open/overview/search/read/inspect` 与 out-of-band inspect artifact pull；只序列化 `MediaCallCtx`、deadline、AbortSignal、幂等键并映射错误码。 |
-| `src/adapters/rust-media-administration.ts` | `MediaAdministration` 翻译适配器：`runtime`/`maintain` 走 worker；`index`/`analyze`/`music`/`inspectDelivery` 仍诚实返回 `MEDIA_NOT_IMPLEMENTED`。 |
+| `src/adapters/rust-media-administration.ts` | `MediaAdministration` 翻译适配器：`runtime`/`maintain`/`index`/`analyze`/`music`/`inspectDelivery` 均经 worker RPC 转发。 |
 | `src/tools.ts` | 固定五个 Host-only 工具 `media_open/media_overview/media_search/media_read/media_inspect` 的参数校验、领域请求翻译、输出 schema、纯 render 与结构化错误。工具不依赖旧 TS 领域服务。 |
 | `src/host.ts` | 身份与来源适配：只从当前 turn 的直接用户消息/附件生成 `MediaCallCtx`（Actor、inputs、turnId）；`ctx.llm.resolveModelInfo` 解析图像能力。 |
 | `src/service.ts` | `ctx.copilotMedia` 的薄 Host facade，仅服务 Settings remote-methods；九个 remote 方法只校验固定 ID/确认参数并翻译为 `MediaAdministration.runtime` 动作，不含 SQL/模型/授权状态机。 |
@@ -49,7 +49,7 @@ pnpm bench:acceptance        # 真实 worker 的 open/overview/read/search/inspe
 ## 已知能力缺口（诚实边界）
 
 - **推理适配器尚未迁入**：worker 已实现 pinned 模型/运行时下载校验、档位/切换、GPU 准入/超时/smoke 与 Python-free 监督，但 whisper.cpp / sherpa-onnx / ONNX 标签/embedding 真实推理适配器尚未迁入。因此 speech/tags/speaker/embedding 分析仍不可用：`media_inspect` 的 audio 模态返回 `audio_not_configured`，search 在无 embedding 时显式降级为 lexical，Settings 中 `speech.configured` 为 false。
-- **管理角色子集**：`MediaAdministration.index/analyze/music/inspectDelivery` 仍是明确的 `MEDIA_NOT_IMPLEMENTED`。maintenance 支持 run-maintenance/status/delete/purge/source refresh/quick consistency/migration-status/list-tasks/cleanup-audit，但尚未迁入旧 TS 的完整 consistency 修复、framecache 回收与全部 retention 细节；运行时下载为同步 RPC、无进度事件。
+- **管理角色（部分依赖推理适配器）**：`MediaAdministration.index` 提供 search/embedding 派生索引 status/rebuild/drop（embedding rebuild 在无宿主 embedding adapter 时返回 `ok:false` 与说明）；`analyze` 仅 `light` 结构分析可重跑，speech/speakers/tags/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`；`music` 提供 Music Work/Recording/link/export 领域持久化；`inspectDelivery` 是两阶段交付确认/拒绝（`media_inspect` 支持可选 `deferDelivery`）。maintenance 的 consistency-check/repair 已实现派生 FTS 重建、孤儿索引行/孤儿帧缓存文件清理与来源刷新（`dryRun` 只报告），但完整旧 retention/TTL 调度与按 media 分层帧缓存仍部分缺失；运行时下载为同步 RPC、无进度事件。
 - **工具输出兼容性**：工具仍返回固定信封（`contractVersion/ok/tool/status/error/notice/coverageUnknown`）和领域 DTO 数据，但旧 TS 的若干富展示字段尚未在 Rust 投影中恢复：`media_open` 的 streams/container/probe/analysis 目录、`media_overview` 的 structural items/streams/semantic 列表、`media_read` 的完整 provenance/speaker annotation 字段、`media_inspect` 的 requested/delivered/planIds/audio 详情。当前 evidence id/时间/覆盖 unknown 可从 `media_read` 与 inspect artifact 元数据获得。这是相对旧工具富输出的契约缺口，未用假数据填充。
 - **Settings 状态投影**：worker 为既有原生页面提供 pinned manifest/硬件/档位/运行时/下载的派生展示 `detail`；该投影只读、无路径/凭据。下载进度、失败重试状态机等完整旧 UI 行为未全部等价迁移。
 - **真实 DSH clean-profile**：最小全链路已由 #79 实测（见上方与报告）；真实设置页 UI、真实模型下载网络 E2E、跨平台与代码签名仍未验证。旧的 TS 黄金对照与手动 eval 脚本依赖已删除的实现，一并移除。
