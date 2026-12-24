@@ -65,6 +65,7 @@ test('signers enforce the production verification steps and never embed credenti
   }
   assert.match(macos, /MACOS_CERT_P12_BASE64/);
   assert.match(macos, /<redacted>/);
+  assert.match(macos, /\['-p', '-P', '--password', '-k'\]/, 'redact must cover the keychain password flag -k (standards S-R4-15)');
   const pack = read('scripts/release/pack-tarballs.mjs');
   for (const pkg of ['packages/contracts', 'packages/memory', 'packages/media', 'packages/strategy', "'.'"]) assert.ok(pack.includes(pkg), 'pack must include ' + pkg);
   assert.match(pack, /tarballs\.length === packages\.length/);
