@@ -287,6 +287,14 @@ fn ingest_envelope(conn: &mut Connection, envelope: &MemoryEnvelopeInput, ctx: &
         )
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     }
+    let queued_envelope = crate::model_orchestration::CaptureEnvelope {
+        id: envelope_id.clone(), source_kind: source_kind.to_string(), source_id: source_id.to_string(),
+        scope: scope.clone(), stale: false, retention_status: "active".to_string(),
+        blocks: retained.iter().zip(evidence_ids.iter()).map(|(block, evidence_id)| crate::model_orchestration::CaptureBlock {
+            content: block.content.clone(), evidence_id: evidence_id.clone(),
+        }).collect(),
+    };
+    crate::model_orchestration::enqueue_capture_jobs(&tx, &queued_envelope, &now)?;
     control.checkpoint()?;
     tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     Ok(MemoryIngestResult { ok: true, envelope_id: Some(envelope_id), evidence_ids, reused: false, accepted_blocks: retained.len() as u32 })

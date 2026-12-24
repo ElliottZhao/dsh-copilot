@@ -6,7 +6,7 @@ use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryOutboxRequest};
 use dsh_copilot_contracts::memory::{
-    MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest,
+    MemoryCaptureRequest, MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest,
     MemoryRememberRequest, MemoryTransferRequest,
 };
 use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
@@ -91,13 +91,16 @@ impl NapiModels {
 impl MemoryModels for NapiModels {
     async fn extract_candidates(
         &self,
-        _request: MemoryExtractionRequest,
+        request: MemoryExtractionRequest,
         _ctx: CallCtx,
     ) -> Result<MemoryExtractionResult, DomainErrorInfo> {
-        Err(error(
-            DomainErrorCode::Unsupported,
-            "memory extraction is not part of recall",
-        ))
+        let json = self.invoke("extract", &request).await?;
+        serde_json::from_str(&json).map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model returned an invalid extraction result",
+            )
+        })
     }
     async fn embed(
         &self,
@@ -223,6 +226,29 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let result = self.inner.remember_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    /// Low-level MemoryModels extraction proxy. Governance/capture decisions stay in Rust use cases.
+    #[napi]
+    pub async fn extract_candidates(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryExtractionRequest = parse(&request_json, "invalid memory extraction request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self.inner.extract_candidates_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    /// One model-orchestrated capture: Rust reads the envelope, calls extraction, validates and
+    /// persists only candidates through governance. The host callback only implements MemoryModels.
+    #[napi]
+    pub async fn capture(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryCaptureRequest = parse(&request_json, "invalid memory capture request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self.inner.capture_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
         encode_result(&result)
     }
 

@@ -18,6 +18,7 @@ import { createMemoryTools, type ToolDefinitionLike } from './adapters/memory-to
 import { attachMemoryLifecycle } from './adapters/memory-lifecycle.ts';
 import { MemoryHostService } from './adapters/memory-host-service.ts';
 import { createSkillPublicationGate, type HostSkillPublicationGate } from './adapters/background-host.ts';
+import { runMemoryModelCapturePass } from './adapters/model-background.ts';
 import {
   Config, DEFAULT_MEMORY_CONFIG, MEMORY_NOTICE, MAX_MEMORY_CONTENT_CHARS, MemoryError, resolveMemoryConfig,
   type MemoryConfig, type MemoryErrorCode, type ResolvedMemoryConfig,
@@ -37,6 +38,8 @@ export { HostContextRuntime, resolveProjectId, resolveHostCwd, isSubagentSession
 export { createMemoryTools } from './adapters/memory-tools.ts';
 export { attachMemoryLifecycle } from './adapters/memory-lifecycle.ts';
 export { createSkillPublicationGate, runMemoryBackgroundPass } from './adapters/background-host.ts';
+export { runMemoryModelCapturePass } from './adapters/model-background.ts';
+export type { MemoryModelCapturePassOptions } from './adapters/model-background.ts';
 
 export const name = 'dsh-copilot-memory';
 
@@ -46,6 +49,8 @@ export interface MemoryRuntimeOptions {
   readonly ids?: Ids;
   readonly addonPath?: string;
   readonly sqliteVecPath?: string;
+  /** Host-owned MemoryModels port. Supplying it enables Rust-driven extraction on durable capture jobs;
+   * absent this port the default stays local lexical retrieval only (no invented candidates). */
   readonly models?: NapiMemoryModuleOptions['models'];
   readonly embedding?: NapiMemoryModuleOptions['embedding'];
   readonly rerank?: NapiMemoryModuleOptions['rerank'];
@@ -90,6 +95,10 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
   const clock = runtimeOptions.clock ?? defaultClock;
   const ids = runtimeOptions.ids ?? defaultIds;
   const databasePath = resolved.databasePath ?? resolveLedgerFile();
+  // The host port supplies behavior; these are the non-secret defaults for the vector space and deep
+  // rerank bounds that the Rust engine should drive whenever a host actually supplies MemoryModels.
+  const embedding = runtimeOptions.embedding ?? (runtimeOptions.models === undefined ? undefined : { model: 'BAAI/bge-m3', dimension: 1024 });
+  const rerank = runtimeOptions.rerank ?? (runtimeOptions.models === undefined ? undefined : {});
 
   let module: NapiMemoryModule;
   try {
@@ -98,8 +107,8 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       ...(runtimeOptions.addonPath === undefined ? {} : { addonPath: runtimeOptions.addonPath }),
       ...(runtimeOptions.sqliteVecPath === undefined ? {} : { sqliteVecPath: runtimeOptions.sqliteVecPath }),
       ...(runtimeOptions.models === undefined ? {} : { models: runtimeOptions.models }),
-      ...(runtimeOptions.embedding === undefined ? {} : { embedding: runtimeOptions.embedding }),
-      ...(runtimeOptions.rerank === undefined ? {} : { rerank: runtimeOptions.rerank }),
+      ...(embedding === undefined ? {} : { embedding }),
+      ...(rerank === undefined ? {} : { rerank }),
     });
   } catch (error) {
     const code = (error as { code?: unknown })?.code === 'MEMORY_MIGRATION_FAILED' ? 'MEMORY_MIGRATION_FAILED' : 'MEMORY_LEDGER_UNAVAILABLE';
@@ -168,6 +177,32 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     ...(runtimeOptions.ids === undefined ? {} : { idGenerator: (prefix?: string) => ids.next((prefix ?? 'artifact') as IdPrefix) }),
   });
   ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
+
+  // Model-backed capture is opt-in by the host's MemoryModels port. Rust owns the durable queue,
+  // extraction prompt input construction, validation, dedup and governance; this timer only
+  // schedules bounded claims and reports model/port outcomes back to the Rust queue.
+  if (runtimeOptions.models !== undefined) {
+    const state = { disposed: false, busy: false };
+    const workerId = 'memory-model-host-' + process.pid + '-' + randomUUID();
+    const runCapturePass = (): void => {
+      if (state.disposed || state.busy) return;
+      state.busy = true;
+      const actor = {
+        principal: { id: 'owner-console', kind: 'owner-console' as const },
+        scopes: [{ kind: 'user' as const, id: 'owner' }], isSubagent: false, roles: ['owner-console'],
+      };
+      const workCtx: CallCtx = { actor, purpose: 'maintenance', requestId: ids.next('request') };
+      void runMemoryModelCapturePass(module, { workerId, leaseMs: 60_000, maxJobs: 4 }, workCtx)
+        .catch(() => { /* model/port failures stay durable in the Rust queue; host pass remains fail-open */ })
+        .finally(() => { state.busy = false; });
+    };
+    ctx.effect(() => {
+      const first = setTimeout(runCapturePass, 250);
+      const interval = setInterval(runCapturePass, 1_000);
+      first.unref?.(); interval.unref?.();
+      return () => { state.disposed = true; clearTimeout(first); clearInterval(interval); };
+    }, 'dsh-copilot-memory: model capture scheduler');
+  }
 
   // Retention sweep is host scheduling only; the Rust core owns all retention rules.
   ctx.effect(() => {
