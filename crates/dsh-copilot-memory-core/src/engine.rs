@@ -1576,7 +1576,8 @@ impl MemoryEngine {
         let existing_review = self.govern_with_token(
             MemoryGovernRequest::Review {
                 scopes: Some(vec![envelope.scope.clone()]),
-                statuses: Some(vec![MemoryStatus::Candidate, MemoryStatus::Active, MemoryStatus::Disputed]),
+                statuses: Some(vec![MemoryStatus::Candidate, MemoryStatus::Active, MemoryStatus::Disputed,
+                    MemoryStatus::Superseded, MemoryStatus::Retracted, MemoryStatus::Archived, MemoryStatus::Rejected]),
                 limit: Some(100),
             },
             ctx.clone(), runtime.clone(), None,
@@ -1595,7 +1596,8 @@ impl MemoryEngine {
         let mut records: Vec<MemoryRecord> = Vec::new();
         for (index, candidate) in validated.accepted.iter().enumerate() {
             if cancel.load(Ordering::Acquire) { return Err(cancelled_error()); }
-            let digest = crate::safety::hash_text(&format!("{}:{}:{}", envelope.id, index, candidate.content));
+            let _ = index;
+            let digest = crate::safety::hash_text(&format!("{}:{}", envelope.id, candidate.content));
             let evidence_id = format!("evidence_extracted_{}", digest.chars().take(24).collect::<String>());
             let record_id = format!("record_extracted_{}", digest.chars().take(24).collect::<String>());
             let evidence_refs: Vec<String> = envelope.blocks.iter().map(|block| block.evidence_id.clone()).collect();
