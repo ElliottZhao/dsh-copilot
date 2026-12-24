@@ -109,6 +109,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
       ...(runtimeOptions.models === undefined ? {} : { models: runtimeOptions.models }),
       ...(embedding === undefined ? {} : { embedding }),
       ...(rerank === undefined ? {} : { rerank }),
+      neverAsk: resolved.neverAsk,
     });
   } catch (error) {
     const code = (error as { code?: unknown })?.code === 'MEMORY_MIGRATION_FAILED' ? 'MEMORY_MIGRATION_FAILED' : 'MEMORY_LEDGER_UNAVAILABLE';

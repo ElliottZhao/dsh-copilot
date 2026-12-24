@@ -96,6 +96,8 @@ export interface MemoryConfig {
   readonly searchCharBudget?: number | undefined;
   readonly searchTokenBudget?: number | undefined;
   readonly maxExcerptChars?: number | undefined;
+  /** Clarification gate setting read by the adapter: true (default) suppresses high-impact questions. */
+  readonly neverAsk?: boolean | undefined;
 }
 
 export interface ResolvedMemoryConfig {
@@ -110,6 +112,7 @@ export interface ResolvedMemoryConfig {
   readonly searchCharBudget: number;
   readonly searchTokenBudget: number;
   readonly maxExcerptChars: number;
+  readonly neverAsk: boolean;
 }
 
 export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
@@ -124,6 +127,7 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   searchCharBudget: 2400,
   searchTokenBudget: 600,
   maxExcerptChars: 500,
+  neverAsk: true,
 };
 
 function unwrap(value: unknown): unknown {
@@ -166,6 +170,7 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     searchCharBudget: int(raw.searchCharBudget, DEFAULT_MEMORY_CONFIG.searchCharBudget, 120, 20_000),
     searchTokenBudget: int(raw.searchTokenBudget, DEFAULT_MEMORY_CONFIG.searchTokenBudget, 20, 5_000),
     maxExcerptChars: int(raw.maxExcerptChars, DEFAULT_MEMORY_CONFIG.maxExcerptChars, 40, 4_000),
+    neverAsk: bool(raw.neverAsk, DEFAULT_MEMORY_CONFIG.neverAsk),
   };
 }
 
@@ -181,4 +186,5 @@ export const Config: Schema<MemoryConfig> = Schema.object({
   searchCharBudget: Schema.number().default(DEFAULT_MEMORY_CONFIG.searchCharBudget).volatile(),
   searchTokenBudget: Schema.number().default(DEFAULT_MEMORY_CONFIG.searchTokenBudget).volatile(),
   maxExcerptChars: Schema.number().default(DEFAULT_MEMORY_CONFIG.maxExcerptChars).volatile(),
+  neverAsk: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.neverAsk),
 }) as unknown as Schema<MemoryConfig>;

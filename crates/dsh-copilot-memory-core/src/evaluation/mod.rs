@@ -686,6 +686,15 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
         ],
     ).map_err(db_write)?;
     crate::world::auto_settle_task_outcome(conn, ctx, now, ids, &outcome.id)?;
+    // Same-transaction evaluation -> memory credit -> promotion evidence link. Only real
+    // attributions already recorded for this outcome carry credit; when none exist this is a
+    // no-op and writes no evidence. A verified_success outcome marks the settlement as hard.
+    if !outcome.verification_run_ids.is_empty() || outcome.outcome_class == TaskOutcomeClass::VerifiedSuccess {
+        crate::credit::settle_outcome_for_evaluation(
+            conn, &outcome.id, Some(&outcome.task_id), outcome_class_str(outcome.outcome_class),
+            outcome.outcome_class == TaskOutcomeClass::VerifiedSuccess, ctx, now, ids,
+        )?;
+    }
 
     let strategy_input = StrategyAssessmentInput {
         task_id: task_id.clone(), batch_id: Some(batch_id.clone()), plan_ref: goal.as_ref().map(|goal| goal.id.clone()),
