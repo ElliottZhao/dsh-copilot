@@ -73,6 +73,7 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory maintenance tables are unavailable"))?;
     ensure_eval_job_lease_columns(conn)?;
+    ensure_task_lineage_schema(conn)?;
     Ok(())
 }
 
@@ -92,6 +93,62 @@ fn ensure_eval_job_lease_columns(conn: &Connection) -> Result<(), DomainErrorInf
         conn.execute_batch(&format!("ALTER TABLE eval_jobs ADD COLUMN {column} TEXT"))
             .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
     }
+    Ok(())
+}
+
+/// Task-experience ownership scope + Rust-owned run lineage registry (#90). Both are additive
+/// aux-schema objects: existing v10 ledgers are upgraded in place and legacy rows are backfilled
+/// to their former implicit owner (project when present, otherwise task) without touching content.
+fn ensure_task_lineage_schema(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    let mut statement = conn
+        .prepare("PRAGMA table_info(task_experiences)")
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience scope columns are unavailable"))?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience scope columns are unavailable"))?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience scope columns are unavailable"))?;
+    if !names.is_empty() {
+        for column in ["scope_type", "scope_id"] {
+            if names.iter().any(|name| name == column) { continue; }
+            conn.execute_batch(&format!("ALTER TABLE task_experiences ADD COLUMN {column} TEXT"))
+                .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience scope columns are unavailable"))?;
+        }
+        conn.execute_batch(
+            "UPDATE task_experiences
+                SET scope_type = CASE WHEN project_id IS NOT NULL AND TRIM(project_id) <> '' THEN 'project' ELSE 'task' END,
+                    scope_id = CASE WHEN project_id IS NOT NULL AND TRIM(project_id) <> '' THEN project_id ELSE task_id END
+              WHERE scope_type IS NULL OR scope_type = '' OR scope_id IS NULL OR scope_id = '';"
+        )
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience scope backfill failed"))?;
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_task_experiences_scope ON task_experiences(scope_type, scope_id)")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience scope index is unavailable"))?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS task_run_lineage (
+             child_session_id TEXT NOT NULL,
+             run_id TEXT NOT NULL,
+             task_id TEXT NOT NULL,
+             parent_session_id TEXT NOT NULL,
+             parent_run_id TEXT,
+             root_session_id TEXT NOT NULL,
+             root_turn INTEGER NOT NULL,
+             depth INTEGER NOT NULL,
+             ancestor_run_ids_json TEXT NOT NULL,
+             activation_index INTEGER NOT NULL,
+             provider TEXT NOT NULL,
+             origin TEXT NOT NULL,
+             project_id TEXT,
+             scope_type TEXT,
+             scope_id TEXT,
+             started_at TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL,
+             PRIMARY KEY(child_session_id, run_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_task_run_lineage_run ON task_run_lineage(run_id);"
+    )
+    .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task run lineage registry is unavailable"))?;
     Ok(())
 }
 

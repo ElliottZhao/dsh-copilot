@@ -385,7 +385,7 @@ fn experience_for_credit() -> TaskExperienceInput {
             run_id: "run-credit".into(), provider: "local-subagent".into(), depth: 1,
             ancestor_run_ids: vec![], activation_index: 1,
         },
-        task_id: "task-alpha".into(), project_id: Some("proj-alpha".into()), child_session_id: "child-credit".into(),
+        task_id: "task-alpha".into(), project_id: Some("proj-alpha".into()), scope: None, child_session_id: "child-credit".into(),
         run_id: "run-credit".into(), provider: "local-subagent".into(), stop_reason: "completed".into(),
         outcome: "success".into(), result_summary: "Completed the credit cascade task.".into(),
         validated_findings: vec!["[read_file] Verified the procedure.".into()], failure_modes: vec![],

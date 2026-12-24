@@ -33,7 +33,7 @@ fn input(child: &str, run: &str, outcome: &str, source_kind: Option<&str>, summa
             parent_session_id: "sess-parent".into(), child_session_id: child.into(), run_id: run.into(),
             provider: "local-subagent".into(), depth: 1, ancestor_run_ids: vec!["run-root".into()], activation_index: 1,
         },
-        task_id: "task-alpha".into(), project_id: Some("proj-alpha".into()), child_session_id: child.into(),
+        task_id: "task-alpha".into(), project_id: Some("proj-alpha".into()), scope: None, child_session_id: child.into(),
         run_id: run.into(), provider: "local-subagent".into(), stop_reason: "completed".into(),
         outcome: outcome.into(), result_summary: summary.into(),
         validated_findings: vec!["[read_file] Confirmed atomic write implementation.".into()],

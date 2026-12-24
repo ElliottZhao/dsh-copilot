@@ -47,6 +47,8 @@ fn run(stop_reason: &str, local: bool) -> TaskRunInput {
         stop_reason: stop_reason.into(), result_summary: String::new(),
         validated_findings: vec![], failure_modes: vec![], lessons: vec![], evidence_refs: vec![],
         started_at: "2026-12-24T09:59:50.000Z".into(), ended_at: None, recorded_at: None,
+        origin: None, phase: None, parent_run_id: None, root_session_id: None, root_turn: None,
+        scope: None, verification_run_ids: None, intent: None,
     }
 }
 
