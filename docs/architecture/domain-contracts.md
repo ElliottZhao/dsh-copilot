@@ -87,7 +87,7 @@ Rust crate 模块对应 `core`、`error`、`ports`、`memory`、`media`、`versi
 
 TS 端口在 `packages/contracts/src/ports.ts`，Rust 对应在 `crates/dsh-copilot-contracts/src/ports.rs`；所有端口 DTO 字段纳入黄金样本等价校验。
 
-`OutboundPolicy` 的 TS 生产接入：`packages/media/src/tools.ts` 的 `media_inspect` 在拉取帧字节或调用 `attachments.saveImages` 之前，先调用宿主注入的 `outboundPolicy.check({ kind: 'image', principalId, purpose: 'display_inline', sourceKind: 'derived_artifact', mediaId, mediaType }, ctx)`。未注入策略、策略抛错或 `allowed !== true` 时一律不 pull、不上传，`imageDelivery` 降级为 `text_degraded`。策略入口是 `MediaRuntimeOptions.outboundPolicy`（`packages/media/src/index.ts`）；默认插件不内置用户同意/许可实现，因此默认不会上传派生帧，必须由宿主/操作者显式提供允许决策。
+`OutboundPolicy` 的 TS 生产接入：`packages/media/src/tools.ts` 的 `media_inspect` 在拉取帧字节或调用 `attachments.saveImages` 之前，先调用宿主注入的 `outboundPolicy.check({ kind: 'image', principalId, purpose: 'display_inline', sourceKind: 'derived_artifact', mediaId, mediaType }, ctx)`。未注入策略、策略抛错或 `allowed !== true` 时一律不 pull、不上传，`imageDelivery` 降级为 `text_degraded`。策略入口是 `MediaRuntimeOptions.outboundPolicy`（`packages/media/src/index.ts`）；显式注入优先。默认插件不自动启用任何策略，因此默认不会上传派生帧。宿主/operator 还可经插件 config 的 `outboundOperatorPolicy`（`Config` schema → `resolveMediaConfig` → `packages/media/src/outbound-policy.ts`）显式 opt-in 内置的 consent/license 策略：未配置/空对象仍是不注入策略的默认 fail-closed；`enabled:true` 后按 consent/license 记录标识、purpose/sourceKind/mediaType 白名单、可选 principal 限定与 `expiresAt` 判定，非法/过期/未覆盖一律拒绝并审计；`MediaRuntimeOptions.outboundPolicyAudit` 接收 allow/deny 审计事件。该策略是宿主许可职责，不是媒体领域规则，不持久化审计，也不替代真实 DSH clean-profile 复验。
 
 ## 4. 版本化与双端等价校验
 

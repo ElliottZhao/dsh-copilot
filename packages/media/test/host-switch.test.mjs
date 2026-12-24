@@ -287,3 +287,139 @@ test('current-turn media authorization fails closed without turn/start and ignor
     assert.deepEqual(mixed.localPaths, [source], 'only the direct user-source message in the current turn grants a path');
   } finally { cleanupDir(workspace); }
 });
+
+function operatorPolicyConfig(overrides = {}) {
+  return {
+    enabled: true,
+    consentRecordId: 'consent-2026-12-24-001',
+    licenseRecordId: 'license-2026-12-24-001',
+    purposes: ['display_inline'],
+    sourceKinds: ['derived_artifact'],
+    mediaTypes: ['image/jpeg', 'image/png'],
+    principalIds: ['session-1'],
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+test('operator outbound policy config enables frame delivery only when explicitly covered and audits before upload', async () => {
+  const workspace = makeTempDir('dsh-media-operator-allow-');
+  const source = copyFixture(workspace, 'tiny-2s.mkv', 'sample.mkv');
+  const tools = makeFakeTools();
+  const attachments = makeFakeAttachments({});
+  const llm = makeFakeLlm({ 'fake-vision': ['text', 'image'] });
+  const audit = [];
+  let attachmentCallsAtAudit = -1;
+  const mounted = await mountMedia({
+    config: { outboundOperatorPolicy: operatorPolicyConfig() },
+    runtimeOptions: {
+      outboundPolicyAudit: (event) => { audit.push(event); attachmentCallsAtAudit = attachments.calls.length; },
+      workerEnvironment: { DSH_MEDIA_WHISPER_CLI: '', DSH_MEDIA_WHISPER_MODEL: '' },
+    },
+    tools, attachments, llm,
+  });
+  try {
+    const exec = makeExec({ cwd: workspace, text: 'Inspect "' + source + '"', model: 'fake-vision' });
+    const opened = await tools.get('media_open').execute({ path: source }, exec);
+    assert.equal(opened.ok, true, JSON.stringify(opened));
+    const inspectTool = tools.get('media_inspect');
+    const inspected = await inspectTool.execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000, fps: 1, resolution: '80x60' }, exec);
+    assert.equal(inspected.ok, true, JSON.stringify(inspected));
+    assert.equal(inspected.imageDelivery, 'images');
+    assert.ok(inspected.frames.length > 0);
+    assert.equal(inspected.frames.every((frame) => typeof frame.hostImage?.attachmentId === 'string'), true);
+    assert.ok(attachments.calls.length >= inspected.frames.length);
+    assert.equal(audit.length, 1, 'one policy decision per inspect upload batch');
+    assert.equal(audit[0].allowed, true);
+    assert.equal(audit[0].configValid, true);
+    assert.equal(audit[0].principalId, 'session-1');
+    assert.equal(audit[0].purpose, 'display_inline');
+    assert.equal(audit[0].sourceKind, 'derived_artifact');
+    assert.equal(audit[0].mediaId, opened.mediaId);
+    assert.equal(audit[0].mediaType, inspected.frames[0].artifact.mediaType);
+    assert.equal(audit[0].requestId, inspected.requestId);
+    assert.equal(audit[0].consentRecordId, 'consent-2026-12-24-001');
+    assert.equal(audit[0].licenseRecordId, 'license-2026-12-24-001');
+    assert.equal(audit[0].expiresAt, '2099-01-01T00:00:00.000Z');
+    assert.match(audit[0].reason, /consent-2026-12-24-001/);
+    assert.match(audit[0].reason, /license-2026-12-24-001/);
+    assert.equal(attachmentCallsAtAudit, 0, 'the policy check (audit) must run before any pull/saveImages');
+    assertToolOutputConforms(inspectTool, inspected);
+    const attachmentCallsAfterImages = attachments.calls.length;
+    const audioOnly = await inspectTool.execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000, modalities: ['audio'] }, exec);
+    assert.equal(audioOnly.ok, true, JSON.stringify(audioOnly));
+    assert.equal(audit.length, 1, 'audio-only inspect must not consult the image operator policy');
+    assert.equal(attachments.calls.length, attachmentCallsAfterImages, 'audio-only inspect must not save images');
+  } finally {
+    const worker = mounted.ctx.get('copilotMediaWorker');
+    await mounted.dispose();
+    if (worker !== undefined) assert.equal(worker.state, 'stopped');
+    rmSync(join(mounted.home, 'data', 'dsh-copilot-media'), { recursive: true, force: true });
+    cleanupDir(mounted.home);
+    cleanupDir(workspace);
+  }
+});
+
+test('operator outbound policy config fails closed for unconfigured, disabled, malformed, expired and uncovered requests', async () => {
+  const workspace = makeTempDir('dsh-media-operator-deny-');
+  const source = copyFixture(workspace, 'tiny-2s.mkv', 'sample.mkv');
+  const execFor = () => makeExec({ cwd: workspace, text: 'Inspect "' + source + '"', model: 'fake-vision' });
+  const run = async (config) => {
+    const tools = makeFakeTools();
+    const attachments = makeFakeAttachments({});
+    const llm = makeFakeLlm({ 'fake-vision': ['text', 'image'] });
+    const audit = [];
+    const mounted = await mountMedia({
+      config,
+      runtimeOptions: { outboundPolicyAudit: (event) => audit.push(event), workerEnvironment: { DSH_MEDIA_WHISPER_CLI: '', DSH_MEDIA_WHISPER_MODEL: '' } },
+      tools, attachments, llm,
+    });
+    try {
+      const opened = await tools.get('media_open').execute({ path: source }, execFor());
+      assert.equal(opened.ok, true, JSON.stringify(opened));
+      const inspected = await tools.get('media_inspect').execute({ mediaId: opened.mediaId, startMs: 0, endMs: 1000, fps: 1, resolution: '80x60' }, execFor());
+      assert.equal(inspected.ok, true, JSON.stringify(inspected));
+      return { audit, inspected, attachmentCalls: attachments.calls.length };
+    } finally {
+      await mounted.dispose();
+      rmSync(join(mounted.home, 'data', 'dsh-copilot-media'), { recursive: true, force: true });
+      cleanupDir(mounted.home);
+    }
+  };
+  const cases = [
+    ['unconfigured', {}, 0, /.*/],
+    ['empty policy object', { outboundOperatorPolicy: {} }, 0, /.*/],
+    ['disabled', { outboundOperatorPolicy: operatorPolicyConfig({ enabled: false }) }, 1, /enabled must be boolean true/],
+    ['consent missing', { outboundOperatorPolicy: operatorPolicyConfig({ consentRecordId: undefined }) }, 1, /consentRecordId/],
+    ['license missing', { outboundOperatorPolicy: operatorPolicyConfig({ licenseRecordId: undefined }) }, 1, /licenseRecordId/],
+    ['purposes missing', { outboundOperatorPolicy: operatorPolicyConfig({ purposes: undefined }) }, 1, /purposes/],
+    ['sourceKinds missing', { outboundOperatorPolicy: operatorPolicyConfig({ sourceKinds: undefined }) }, 1, /sourceKinds/],
+    ['mediaTypes missing', { outboundOperatorPolicy: operatorPolicyConfig({ mediaTypes: undefined }) }, 1, /mediaTypes/],
+    ['expiresAt missing', { outboundOperatorPolicy: operatorPolicyConfig({ expiresAt: undefined }) }, 1, /expiresAt/],
+    ['expired', { outboundOperatorPolicy: operatorPolicyConfig({ expiresAt: '2020-01-01T00:00:00.000Z' }) }, 1, /expired at 2020-01-01T00:00:00.000Z/],
+    ['principal not covered', { outboundOperatorPolicy: operatorPolicyConfig({ principalIds: ['other-session'] }) }, 1, /principal "session-1" is not covered/],
+    ['purpose not covered', { outboundOperatorPolicy: operatorPolicyConfig({ purposes: ['publish'] }) }, 1, /purpose "display_inline" is not covered/],
+    ['sourceKind not covered', { outboundOperatorPolicy: operatorPolicyConfig({ sourceKinds: ['local_path'] }) }, 1, /sourceKind "derived_artifact" is not covered/],
+    ['mediaType not covered', { outboundOperatorPolicy: operatorPolicyConfig({ mediaTypes: ['image/webp'] }) }, 1, /mediaType "image\/jpeg" is not covered/],
+    ['enabled wrong type', { outboundOperatorPolicy: operatorPolicyConfig({ enabled: 'yes' }) }, 1, /enabled must be boolean true/],
+    ['policy value wrong type', { outboundOperatorPolicy: 'enabled' }, 1, /config must be an object/],
+  ];
+  try {
+    for (const [label, config, expectedAudit, reason] of cases) {
+      const result = await run(config);
+      assert.equal(result.inspected.imageDelivery, 'text_degraded', label);
+      assert.ok(result.inspected.frames.length > 0, label + ': worker still reports local frame references');
+      assert.equal(result.inspected.frames.every((frame) => frame.hostImage === undefined), true, label);
+      assert.equal(result.attachmentCalls, 0, label + ': no frame bytes may be pulled or saved');
+      assert.equal(result.audit.length, expectedAudit, label + ': audit decision count');
+      if (expectedAudit === 1) {
+        assert.equal(result.audit[0].allowed, false, label);
+        assert.match(result.audit[0].reason, reason, label);
+        assert.equal(result.audit[0].code, 'MEDIA_CONFIRMATION_REQUIRED', label);
+        assert.equal(result.audit[0].purpose, 'display_inline', label);
+        assert.equal(result.audit[0].sourceKind, 'derived_artifact', label);
+        assert.equal(result.audit[0].principalId, 'session-1', label);
+      }
+    }
+  } finally { cleanupDir(workspace); }
+});
