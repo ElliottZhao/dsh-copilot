@@ -30,7 +30,11 @@ import { killProcessTree } from './process-tree.ts';
 export interface MediaWorkerHostInferConfig {
   readonly port: HostInfer;
   readonly target: ModelTarget;
-  /** Operations this port declares; omitted means classify + embed. Availability is negotiated per operation. */
+  /**
+   * Operations this port declares. Omitted means classify + embed only; `complete` (anonymous
+   * speaker diarization) is opt-in and must be listed explicitly. Availability is negotiated per
+   * operation from this declaration (and must match what the port actually implements).
+   */
   readonly operations?: readonly HostInferOperation[];
 }
 
@@ -515,7 +519,8 @@ export class MediaWorkerSupervisor implements MediaWorker {
     const operations = config.operations;
     if (capability === 'host-infer.classify') return operations === undefined || operations.includes('classify');
     if (capability === 'host-infer.embed') return operations === undefined || operations.includes('embed');
-    if (capability === 'host-infer.complete') return operations === undefined || operations.includes('complete');
+    // `complete` (anonymous speaker diarization) is opt-in: never advertised unless declared.
+    if (capability === 'host-infer.complete') return operations !== undefined && operations.includes('complete');
     return false;
   }
 
@@ -533,7 +538,20 @@ export class MediaWorkerSupervisor implements MediaWorker {
       this.writeInferFail(message.id, new DomainError('BUSY', 'host inference is busy', { retryable: true }));
       return;
     }
-    const budgetMs = this.inferBudgetMs(message);
+    // Bind by the worker-issued parent request id to our own pending request snapshot. The
+    // actor/purpose/deadline claims inside `ctx` are never trusted: a tampered ctx cannot change
+    // identity, and an unknown or non-request parent id fails closed without calling the port.
+    // Resolve the binding BEFORE allocating a pending-inference entry or timer: a rejected/forged
+    // parent must never leak a timer or consume one of the bounded inference slots.
+    const snapshot = this.pending.get(message.parentRequestId);
+    const hostCtx = snapshot?.kind === 'request' ? snapshot.hostCtx : undefined;
+    if (hostCtx === undefined) {
+      this.writeInferFail(message.id, new DomainError('FORBIDDEN', 'host inference is not bound to an authenticated host call'));
+      return;
+    }
+    // The host-issued CallCtx deadline is authoritative for the supervisor timer; the worker frame's
+    // own timeoutMs/deadlineMs claims never replace it while a host deadline is present.
+    const budgetMs = this.inferBudgetMs(message, hostCtx);
     const controller = new AbortController();
     const entry: PendingHostInfer = { settled: false, controller };
     this.pendingInfers.set(message.id, entry);
@@ -541,15 +559,6 @@ export class MediaWorkerSupervisor implements MediaWorker {
       this.finishInferFailure(message.id, new DomainError('DEADLINE_EXCEEDED', 'host inference exceeded its deadline', { retryable: true }));
     }, budgetMs);
     entry.timer.unref?.();
-    // Bind by the worker-issued parent request id to our own pending request snapshot. The
-    // actor/purpose/deadline claims inside `ctx` are never trusted: a tampered ctx cannot change
-    // identity, and an unknown or non-request parent id fails closed without calling the port.
-    const snapshot = this.pending.get(message.parentRequestId);
-    const hostCtx = snapshot?.kind === 'request' ? snapshot.hostCtx : undefined;
-    if (hostCtx === undefined) {
-      this.writeInferFail(message.id, new DomainError('FORBIDDEN', 'host inference is not bound to an authenticated host call'));
-      return;
-    }
     const ctx: CallCtx = {
       actor: hostCtx.actor,
       purpose: hostCtx.purpose,
@@ -576,7 +585,13 @@ export class MediaWorkerSupervisor implements MediaWorker {
     );
   }
 
-  private inferBudgetMs(message: InferReqMessage): number {
+  /** Budget for the supervisor's host-inference timeout. A host-issued CallCtx deadline is
+   *  authoritative; worker frame timeoutMs/deadlineMs are only a fallback when the host gave none. */
+  private inferBudgetMs(message: InferReqMessage, hostCtx: CallCtx): number {
+    if (hostCtx.deadline !== undefined) {
+      const at = Date.parse(hostCtx.deadline);
+      if (Number.isFinite(at)) return Math.max(0, Math.min(MEDIA_WORKER_MAX_HOST_INFER_TIMEOUT_MS, at - Date.now()));
+    }
     if (message.timeoutMs === undefined && message.deadlineMs === undefined) return MEDIA_WORKER_DEFAULT_HOST_INFER_TIMEOUT_MS;
     const candidates: number[] = [MEDIA_WORKER_MAX_HOST_INFER_TIMEOUT_MS];
     if (message.timeoutMs !== undefined && message.timeoutMs > 0) candidates.push(message.timeoutMs);

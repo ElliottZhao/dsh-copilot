@@ -162,6 +162,33 @@ impl MediaCore {
 
     fn now(&self) -> String { Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) }
 
+    /// Safe single path-segment check for a media id used as a cache directory name. Rejects
+    /// separators, drive prefixes, `.`/`..`, control characters and Windows-trailing dots/spaces so
+    /// `artifact_dir.join(id)` can never escape the artifact directory.
+    fn is_safe_cache_segment(media_id: &str) -> bool {
+        if media_id.is_empty() || media_id.len() > 128 { return false; }
+        if media_id == "." || media_id == ".." { return false; }
+        if media_id.chars().any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | ':')) { return false; }
+        if media_id.ends_with('.') || media_id.ends_with(' ') { return false; }
+        let mut components = Path::new(media_id).components();
+        matches!(components.next(), Some(std::path::Component::Normal(_))) && components.next().is_none()
+    }
+
+    /// Resolve the per-asset cache directory as a direct child of the artifact root. Returns None
+    /// when the id is not a safe segment, the root does not exist yet, or an existing entry resolves
+    /// (via symlink/junction) outside the artifact root.
+    fn safe_media_cache_dir(artifact_dir: &Path, media_id: &str) -> Option<PathBuf> {
+        if !Self::is_safe_cache_segment(media_id) { return None; }
+        let root = fs::canonicalize(artifact_dir).ok()?;
+        let candidate = root.join(media_id);
+        if candidate.parent() != Some(root.as_path()) { return None; }
+        if candidate.symlink_metadata().is_ok() {
+            let resolved = fs::canonicalize(&candidate).ok()?;
+            if resolved == root || resolved.parent() != Some(root.as_path()) { return None; }
+        }
+        Some(candidate)
+    }
+
     /// Per-asset frame cache directory (layered cache: `<artifact_dir>/<mediaId>/<artifact>.jpg`).
     fn media_cache_dir(&self, media_id: &str) -> PathBuf { self.artifact_dir.join(media_id) }
     fn frame_cache_path(&self, media_id: &str, file_name: &str) -> PathBuf { self.media_cache_dir(media_id).join(file_name) }
@@ -871,22 +898,30 @@ impl MediaCore {
     /// Same cascade with an explicit cleanup trigger so TTL/scheduled purges are audited distinctly.
     /// Returns (existed, cacheRemovedFiles, cacheRemovedBytes). Removes the real per-asset frame cache directory.
     pub fn delete_media_with_trigger(&self, media_id: &str, trigger: &str) -> Result<(bool, u32, u64)> {
+        // Reject path traversal/absolute ids before any file-system access (admin input is untrusted).
+        validate_media_id(media_id)?;
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let tx = conn.unchecked_transaction().map_err(|_| MediaError::write_failed())?;
         let exists: i64 = tx.query_row("SELECT count(*) FROM media_assets WHERE media_id=?1", [media_id], |row| row.get(0)).map_err(|_| MediaError::write_failed())?;
         if exists == 0 {
-            // Idempotent repeat: no new audit row; a leftover cache directory is still cleaned.
+            // Idempotent repeat: no new audit row. Only a cache directory that resolves as a direct
+            // child of the artifact root is cleaned (validated id + canonical prefix check).
             drop(tx); drop(conn);
-            let dir = self.media_cache_dir(media_id);
-            let (removed, bytes, _failed) = Self::remove_media_cache_dir(&dir);
+            let (removed, bytes) = match Self::safe_media_cache_dir(&self.artifact_dir, media_id) {
+                Some(dir) => { let (removed, bytes, _failed) = Self::remove_media_cache_dir(&self.artifact_dir, &dir); (removed, bytes) }
+                None => (0, 0),
+            };
             return Ok((false, removed, bytes));
         }
         let count = |table: &str| -> i64 { tx.query_row(&format!("SELECT count(*) FROM {table} WHERE media_id=?1"), [media_id], |row| row.get(0)).unwrap_or(0) };
         let removed = json!({ "assets": 1, "sources": count("media_sources"), "streams": count("media_streams"), "evidence": count("media_evidence"), "coverage": count("media_coverage"), "samplingPlans": count("sampling_plans"), "requests": count("media_requests"), "inspectFrames": count("media_inspect_frames"), "analysisRuns": count("media_analysis_runs"), "reconJobs": count("media_recon_jobs"), "reconSnapshots": count("media_recon_snapshots"), "tasks": count("media_tasks"), "searchDocuments": count("media_search_fts"), "searchIndexMeta": count("media_search_index_meta"), "embeddingVectors": count("media_embedding_vectors"), "embeddingIndexMeta": count("media_embedding_index_meta") });
         let now = self.now(); let audit_id = self.next_id("cln");
-        // Remove the real per-asset frame cache directory (layered `<artifact_dir>/<mediaId>/`).
-        let cache_dir = self.media_cache_dir(media_id);
-        let (removed_files, removed_bytes, cache_failed) = Self::remove_media_cache_dir(&cache_dir);
+        // Remove the real per-asset frame cache directory (layered `<artifact_dir>/<mediaId>/`) only
+        // through the validated, canonical-root-checked resolver; an unsafe/unresolvable path is skipped.
+        let (removed_files, removed_bytes, cache_failed) = match Self::safe_media_cache_dir(&self.artifact_dir, media_id) {
+            Some(cache_dir) => Self::remove_media_cache_dir(&self.artifact_dir, &cache_dir),
+            None => (0, 0, false),
+        };
         tx.execute("DELETE FROM media_assets WHERE media_id=?1", [media_id]).map_err(|_| MediaError::write_failed())?;
         tx.execute("INSERT INTO media_tombstones(media_id,generation,audit_id,deleted_at) VALUES (?1,1,?2,?3) ON CONFLICT(media_id) DO UPDATE SET generation=media_tombstones.generation+1, audit_id=excluded.audit_id, deleted_at=excluded.deleted_at", params![media_id, audit_id, now]).map_err(|_| MediaError::write_failed())?;
         let outcome = if cache_failed { "partial" } else { "completed" };
@@ -908,11 +943,16 @@ impl MediaCore {
     }
 
     /// Remove a cache directory recursively; returns (removedFiles, removedBytes, failed).
-    fn remove_media_cache_dir(dir: &Path) -> (u32, u64, bool) {
+    /// Defense in depth: the resolved directory must be a direct canonical child of `artifact_dir`
+    /// (rejecting symlink/junction/hand-crafted ids that would escape the media artifact root).
+    fn remove_media_cache_dir(artifact_dir: &Path, dir: &Path) -> (u32, u64, bool) {
         if !dir.exists() { return (0, 0, false); }
-        let (files, bytes) = Self::cache_files_recursive(dir);
-        let attempt = fs::remove_dir_all(dir);
-        if attempt.is_err() || dir.exists() { (0, 0, true) } else { (files.len() as u32, bytes, false) }
+        let Ok(root) = fs::canonicalize(artifact_dir) else { return (0, 0, false); };
+        let Ok(resolved) = fs::canonicalize(dir) else { return (0, 0, false); };
+        if resolved == root || resolved.parent() != Some(root.as_path()) { return (0, 0, false); }
+        let (files, bytes) = Self::cache_files_recursive(&resolved);
+        let attempt = fs::remove_dir_all(&resolved);
+        if attempt.is_err() || resolved.exists() { (0, 0, true) } else { (files.len() as u32, bytes, false) }
     }
 }
 
@@ -973,7 +1013,11 @@ fn union_ms(mut intervals: Vec<(i64, i64)>) -> i64 {
     for (start, end) in intervals { if end <= start { continue; } match current { None => current = Some((start, end)), Some((cs, ce)) => { if start <= ce { current = Some((cs, ce.max(end))); } else { total += ce - cs; current = Some((start, end)); } } } }
     if let Some((start, end)) = current { total += end - start; } total
 }
-fn validate_media_id(media_id: &str) -> Result<()> { if media_id.is_empty() || media_id.len() > 128 { Err(MediaError::invalid("mediaId must be a bounded non-empty string")) } else { Ok(()) } }
+fn validate_media_id(media_id: &str) -> Result<()> {
+    if media_id.is_empty() || media_id.len() > 128 { Err(MediaError::invalid("mediaId must be a bounded non-empty string")) }
+    else if !MediaCore::is_safe_cache_segment(media_id) { Err(MediaError::invalid("mediaId must be a single safe path segment")) }
+    else { Ok(()) }
+}
 fn resolve_range(range: Option<TimeRange>, duration_ms: i64) -> Result<TimeRange> {
     let range = match range { Some(range) => range, None => TimeRange { start_ms: 0, end_ms: duration_ms } };
     if range.start_ms < 0 || range.end_ms <= range.start_ms || range.end_ms > duration_ms { return Err(MediaError::invalid("range must be a half-open interval inside the media duration")); }

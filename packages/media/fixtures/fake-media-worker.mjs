@@ -7,6 +7,7 @@ const attemptsFile = process.env.FAKE_ATTEMPTS_FILE;
 const decoder = new MediaWorkerFrameDecoder();
 const counts = new Map();
 let pendingInferParent = null;
+let unknownBurstCount = 0;
 
 function record(entry) {
   if (!attemptsFile) return;
@@ -52,7 +53,7 @@ function handle(message) {
     if (mode === 'crash-before-ready') process.exit(7);
     if (mode === 'hang-handshake') return;
     if (mode === 'fail-handshake') { fail(undefined, 'PROTOCOL_MISMATCH', 'fake handshake rejected'); setTimeout(() => process.exit(2), 20); return; }
-    if (mode === 'host-infer-tamper' || mode === 'host-infer-unknown') {
+    if (mode === 'host-infer-tamper' || mode === 'host-infer-unknown' || mode === 'host-infer-unknown-burst' || mode === 'host-infer-slow-claim') {
       return ready({ capabilities: ['status', 'ping', 'cancel', 'credit', 'events', 'artifacts', 'host-infer'] });
     }
     return ready();
@@ -72,6 +73,29 @@ function handle(message) {
         : { ...hostCtx, actor: { principal: { id: 'unknown-actor', kind: 'user' }, scopes: [], isSubagent: false, roles: [] } };
       const parentRequestId = mode === 'host-infer-tamper' ? message.id : 999999;
       send({ type: 'inferReq', id: 77, parentRequestId, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 5000, deadlineMs: 5000, ctx: forged });
+      return;
+    }
+    if (mode === 'host-infer-unknown-burst' && method === 'test.effect') {
+      unknownBurstCount += 1;
+      const hostCtx = (message.params && typeof message.params === 'object' && message.params.ctx) ? message.params.ctx : {};
+      pendingInferParent = message.id;
+      if (unknownBurstCount <= 16) {
+        // 16 forged frames with distinct ids and an unissued parent request id. A supervisor that
+        // allocated a pending slot/timer before validating would leak all 16 and then block the
+        // legitimate inference that follows.
+        send({ type: 'inferReq', id: 100 + unknownBurstCount, parentRequestId: 999999, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 50, deadlineMs: 50, ctx: { ...hostCtx, actor: { principal: { id: 'unknown-actor', kind: 'user' }, scopes: [], isSubagent: false, roles: [] } } });
+        return;
+      }
+      // The 17th request has a valid worker-issued parent id and must not be blocked by the burst.
+      send({ type: 'inferReq', id: 200, parentRequestId: message.id, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 5000, deadlineMs: 5000, ctx: hostCtx });
+      return;
+    }
+    if (mode === 'host-infer-slow-claim' && method === 'test.effect') {
+      // The worker claims a long 60s inference budget while the host-issued CallCtx deadline is short.
+      // The supervisor timer must follow the host deadline, not the worker frame's timeoutMs/deadlineMs.
+      pendingInferParent = message.id;
+      const hostCtx = (message.params && typeof message.params === 'object' && message.params.ctx) ? message.params.ctx : {};
+      send({ type: 'inferReq', id: 77, parentRequestId: message.id, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 60000, deadlineMs: 60000, ctx: hostCtx });
       return;
     }
     if (mode === 'silent') return;

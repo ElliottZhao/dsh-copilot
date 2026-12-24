@@ -235,3 +235,66 @@ fn delete_media_cascade_removes_real_layered_cache_files_and_audits_counts_idemp
     drop(opened.core);
     let _ = fs::remove_dir_all(&opened.dir);
 }
+
+#[test]
+fn maintenance_delete_rejects_path_traversal_ids_without_touching_files_outside_the_artifact_root() {
+    let opened = open_fixture(|_| {});
+    // Create the artifact root and a sentinel sibling directory with real files outside it.
+    let artifact_root = opened.dir.join("media-worker-artifacts");
+    fs::create_dir_all(&artifact_root).unwrap();
+    let outside = opened.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let sentinel = outside.join("sentinel.txt");
+    fs::write(&sentinel, b"keep me").unwrap();
+    let absolute = outside.to_string_lossy().to_string();
+    let traversal_ids = ["../outside", "..", ".", "med_x/../../outside", "..\\outside", absolute.as_str(), "sub/child", "C:evil", "med_trailing."];
+    for id in traversal_ids {
+        for action in [MaintAction::Delete, MaintAction::Purge] {
+            let mut req = maintenance(action, None);
+            req.media_id = Some(id.to_string());
+            let error = opened.core.maintenance(&req).expect_err("path traversal mediaId must be rejected");
+            assert_eq!(error.code, DomainErrorCode::MediaInvalidInput, "id={id}");
+            assert!(sentinel.is_file(), "sentinel outside artifact_dir must survive id={id}");
+        }
+        let error = opened.core.delete_media(id).expect_err("delete_media also rejects unsafe ids");
+        assert_eq!(error.code, DomainErrorCode::MediaInvalidInput, "id={id}");
+    }
+    assert!(sentinel.is_file());
+    assert_eq!(fs::read(&sentinel).unwrap(), b"keep me");
+    // The legitimate asset is untouched by all rejected calls.
+    let count: i64 = rusqlite::Connection::open(&opened.db).unwrap().query_row("SELECT count(*) FROM media_assets WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn delete_media_only_cleans_cache_directly_beneath_the_artifact_root() {
+    // Nonexistent asset id: a leftover per-asset cache dir under the artifact root is still cleaned,
+    // and a symlink/junction escaping the artifact root is never followed or deleted.
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let core = MediaCore::open(&db).unwrap();
+    let root = dir.join("media-worker-artifacts");
+    let leftover = root.join("med_missing");
+    fs::create_dir_all(&leftover).unwrap();
+    fs::write(leftover.join("frame.jpg"), b"x").unwrap();
+    let outside = dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    let (existed, removed, bytes) = core.delete_media_with_trigger("med_missing", "delete").expect("safe nonexistent id");
+    assert!(!existed);
+    assert_eq!((removed, bytes), (1, 1));
+    assert!(!leftover.exists());
+    assert!(outside.join("keep.txt").is_file());
+    #[cfg(windows)] { let _ = std::os::windows::fs::symlink_dir(&outside, root.join("med_link")); }
+    #[cfg(unix)] { let _ = std::os::unix::fs::symlink(&outside, root.join("med_link")); }
+    let linked = root.join("med_link");
+    if linked.symlink_metadata().is_ok() {
+        let result = core.delete_media_with_trigger("med_link", "delete").expect("safe segment but escaping link");
+        assert_eq!(result, (false, 0, 0), "a symlink escaping artifact_dir must not be followed/deleted");
+        assert!(outside.join("keep.txt").is_file());
+    }
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
