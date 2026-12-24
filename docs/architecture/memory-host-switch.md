@@ -17,14 +17,14 @@
 | `adapters/napi-memory-module.ts` | `MemoryModule` 的 napi-rs 适配器（Clock/Ids/CallCtx/AbortSignal/错误解码） |
 | `adapters/memory-admin.ts` | `NapiMemoryAdministration`：`status/query/review/manageSkills/manageControl/inspectAudit` 映射到 `maintain/govern` 用例 |
 | `adapters/host-context.ts` | 仅从宿主实时 session/agent 派生 `Actor`/`CallCtx`、工作目录/git 项目 id、任务谱系；`scope` 工具参数只能收窄 |
-| `adapters/memory-tools.ts` | 12 个工具名的参数校验、CallCtx 生成、`MemoryModule` 调用与输出渲染（其中 6 个显式 `MEMORY_UNSUPPORTED`，见 §4） |
+| `adapters/memory-tools.ts` | 12 个工具名的参数校验、CallCtx 生成、`MemoryModule`/`MemoryDerivedModule` 调用与输出渲染（其中 2 个显式 `MEMORY_UNSUPPORTED`，见 §4；反思与 observations/pages 已接 Rust derived 领域，见 [spec-67-followup-memory-derived.md](../acceptance/spec-67-followup-memory-derived.md)） |
 | `adapters/memory-lifecycle.ts` | `session/event` 捕获、`agent/pre-step` 召回注入、`subagent/start|end` 任务经验；全部 fail-open |
 | `adapters/memory-host-service.ts` | 设置页 `copilotMemory` 对象：保留旧 remote 方法名，纯转换到 `MemoryAdministration/MemoryModule`；旧视图不支持时返回空/显式 unsupported |
 | `adapters/background-host.ts` | 原有的 `PublicationGate` 与后台队列 host 执行器（保留） |
 
 ### 生产路径
 
-- **工具**：`memory_search` → `recall`；`memory_get` → `govern get`；`memory_remember` → `remember proposal`；`memory_correct` → `govern correct`；`memory_retract` → `govern retract`；`memory_forget` 是宿主授权拒绝（模型工具不携带 owner-console 角色，绝不删除）。`memory_reflect`、`memory_list_observations`、`memory_get_observation`、`memory_page`、`memory_list_entities`、`memory_forget_request` 仍按旧名称注册，但每次调用抛 `MemoryError('MEMORY_UNSUPPORTED')`（不伪造成功）。
+- **工具**：`memory_search` → `recall`；`memory_get` → `govern get`；`memory_remember` → `remember proposal`；`memory_correct` → `govern correct`；`memory_retract` → `govern retract`；`memory_forget` 是宿主授权拒绝（模型工具不携带 owner-console 角色，绝不删除）。`memory_reflect` → `derived reflect`（确定性本地综合，无模型端口时显式 `llm-runtime-unavailable`）；`memory_list_observations` → `derived list-observations`；`memory_get_observation` → `derived get-observation`；`memory_page` → `derived query-pages`（均为 Rust derived 领域）。`memory_list_entities`、`memory_forget_request` 仍按旧名称注册，但每次调用抛 `MemoryError('MEMORY_UNSUPPORTED')`（不伪造成功）。
 - **pre-step 召回**：读取当前用户消息作为 query，调用 `recall({statuses:['active'], includeHistory:false, deep:false, limit})`，带 `recallBudgetMs` 的 `AbortSignal` 与 `deadline`；同 session+turn 只注入一次；渲染内容以 `MEMORY_NOTICE` 开头并标明 `source.kind='copilot-memory'`。
 - **捕获**：`turn/end completed` 时把该 turn 的直接用户消息与最终 assistant 文本（不复制工具中间消息/含 tool-call 的消息）转换为确定性 `session_log` envelope，调用 `MemoryModule.ingest({action:'envelope'})`。**没有 TS LLM 抽取/巩固/反思编排**：捕获只落证据与信封，不自动生成承诺候选。
 - **子代理任务经验**：`subagent/start` 记录 live 父任务谱系；`subagent/end` 仅在同级父任务仍 live、`local:true` 时调用 `govern({action:'record-task-experience'})`，生成历史候选（不是 active 承诺）。
@@ -48,7 +48,7 @@
 
 ## 4. 未完成项与风险（诚实清单）
 
-1. **未迁入 Rust 的领域（已从 TS 删除，当前不可用）**：反思 episode、世界模型规则/预测/校准、observations/pages 治理、实体与冲突治理、评测/决策模型/召回信用、推广政策/自主预算/澄清门、宿主验证、团队 ACL、MediaRef、ops/webhooks/五视图/控制面。它们的工具（6 个）显式 `MEMORY_UNSUPPORTED`，设置页对应旧视图返回空/不可用或 unsupported。
+1. **未迁入 Rust 的领域（已从 TS 删除，当前不可用）**：世界模型规则/预测/校准、实体与冲突治理、评测/决策模型/召回信用、推广政策/自主预算/澄清门、宿主验证、团队 ACL、MediaRef、ops/webhooks/五视图/控制面；模型辅助反思/自动巩固后台与 page refresh 调度仍未迁入。它们的工具中的 `memory_list_entities`、`memory_forget_request` 显式 `MEMORY_UNSUPPORTED`，设置页对应旧视图返回空/不可用或 unsupported。**2026-12-24 跟进**：显式反思 episode 与 observations/pages 读写/重建已迁入 Rust derived 领域（见 [spec-67-followup-memory-derived.md](../acceptance/spec-67-followup-memory-derived.md)），不再是 unsupported。
 2. **`MemoryModels` 自动抽取编排未接默认宿主**：`NapiMemoryModule` 仍支持传入 `models/embedding/rerank`（#71 的端口与测试保留），但插件 `apply` 没有默认构造 SiliconFlow embedding/rerank/LLM 客户端，也没有把 turn 文本送 `extract_candidates`。因此默认运行是本地 FTS+graph 检索，没有自动候选抽取、自动巩固或自动反思；捕获只会产生 envelope/evidence。
 3. **`MemoryAdministration` 的部分动作**：`manageControl`（控制面）、`inspectAudit` 的 deletion/policy/control 类、`manageSkills forget` 返回 `UNSUPPORTED`；Rust 的 forget target `record`/`task-data` 仍 `UNSUPPORTED`（沿用 #70/#72 已知缺口）。`memory_forget_request` 无待处理请求存储；`memory_forget` 始终由宿主拒绝。
 4. **设置页**：`client.js` 仍是旧 UI；服务端 remote 方法名保持兼容，但旧页面的 learning feed、recall receipts、quality/control、memory detail 版本视图等无对应新领域数据（返回空/简化适配），未在真实 DSH Settings 页面人工验收。旧记录字段由 `legacyRecord` 做显示用近似映射，不是 v1 完整形状。

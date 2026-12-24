@@ -8,6 +8,7 @@ use crate::safety::{bounded_text, contains_secret_like_text};
 use crate::timeutil;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest, MemoryOutboxResult};
+use dsh_copilot_contracts::memory_derived::{MemoryDerivedRequest, MemoryDerivedResult};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
@@ -79,6 +80,7 @@ pub(crate) enum WriteCommand {
     TransferStream { request: MemoryTransferStreamRequest, ctx: CallCtx, runtime: CallRuntime },
     Background { request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime },
     Outbox { request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime },
+    Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
     ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
@@ -97,6 +99,7 @@ pub(crate) enum WriteReply {
     TransferStream(MemoryTransferStreamResult),
     Background(MemoryBackgroundResult),
     Outbox(MemoryOutboxResult),
+    Derived(MemoryDerivedResult),
     Vectors(VectorWriteReply),
 }
 
@@ -123,12 +126,14 @@ pub(crate) enum ReadCommand {
         mode: VectorPrepareMode,
     },
     VerifyMaintenanceIndex,
+    Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
 }
 
 pub(crate) enum ReadReply {
     Recall(MemoryRecallResult),
     Prepared(VectorPreparation),
     Index(MemoryIndexReport),
+    Derived(MemoryDerivedResult),
 }
 
 struct ReadJob {
@@ -542,6 +547,7 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 }
                 WriteCommand::Background { request, ctx, runtime } => crate::background::execute_background(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Background),
                 WriteCommand::Outbox { request, ctx, runtime } => crate::background::execute_outbox(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Outbox),
+                WriteCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived(&mut conn, request, &ctx, &runtime, &control).map(WriteReply::Derived),
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
                     control.checkpoint()?;
@@ -630,6 +636,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                         Ok(ReadReply::Prepared(VectorPreparation { active, items }))
                     }
                     ReadCommand::VerifyMaintenanceIndex => crate::maintenance::verify_index(&conn, &control).map(ReadReply::Index),
+                    ReadCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived_read(&conn, request, &ctx, &runtime, &control).map(ReadReply::Derived),
                 }
             },
         ));
@@ -1100,6 +1107,35 @@ impl MemoryEngine {
         let result = match reply? {
             WriteReply::Outbox(value) => value,
             _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    /// Derived memory use cases (reflection, observations, pages). Read-only requests use the bounded reader pool; every other request is serialized on the writer.
+    pub async fn derived(&self, request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryDerivedResult, DomainErrorInfo> {
+        self.derived_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn derived_with_token(&self, request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryDerivedResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let read_only = request.is_read_only();
+        let control = JobControl { cancel, deadline_at };
+        let result = if read_only {
+            match self.submit_read(ReadCommand::Derived { request, ctx, runtime }, control).await? {
+                ReadReply::Derived(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            match self.submit_write(WriteCommand::Derived { request, ctx, runtime }, control).await? {
+                WriteReply::Derived(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
         };
         drop(registration);
         drop(guard);

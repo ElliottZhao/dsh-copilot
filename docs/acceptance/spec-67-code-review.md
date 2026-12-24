@@ -17,7 +17,7 @@
 
 | ID | 严重度 | 状态 | 处置与证据 |
 | --- | --- | --- | --- |
-| C-01 | Critical | **未修复（blocker）** | 未迁入 Rust 的记忆领域仍从 TS 删除（反思 episode、世界模型、observations/pages、实体/冲突、评测/信用、推广政策、ACL、ops 控制面等）；相关模型工具仍注册但对未实现用例明确 `MEMORY_UNSUPPORTED`。没有恢复旧 TS 双实现/回退开关。需产品明确范围修订并另立补齐票。 |
+| C-01 | Critical | **未修复（blocker，部分补强）** | 未迁入 Rust 的记忆领域仍从 TS 删除（反思 episode、世界模型、observations/pages、实体/冲突、评测/信用、推广政策、ACL、ops 控制面等）；相关模型工具仍注册但对未实现用例明确 `MEMORY_UNSUPPORTED`。没有恢复旧 TS 双实现/回退开关。需产品明确范围修订并另立补齐票。**2026-12-24 跟进（g-memory-reflection）**：显式 `memory_reflect`（确定性本地综合）与 `memory_list_observations`/`memory_get_observation`/`memory_page` 已迁入 Rust derived 领域并经 napi 暴露为真实工具，见 [spec-67-followup-memory-derived.md](./spec-67-followup-memory-derived.md)；C-01 仍未完全修复（世界模型、实体/冲突、评测信用、ACL、ops、自动反思/模型综合等仍在）。 |
 | C-02 | Critical | **已修复** | `governance/skills.rs` 的 outbox publication 现在携带 Rust 拥有的 `modelInvocable`/`disableModelInvocation`（`SkillPublication` 的 TS/Rust 契约与 golden 同步）。`background-host.ts` 再不做硬编码：`modelInvocable: publication.modelInvocable === true`（缺字段/非布尔一律 false，fail-closed）。Rust 回归断言 confirm(approve=true/None/false)、set_model_invocable(false)、rollback 后 publication 载荷的 gate；memory-host-switch 测试在"最终 registerProvider 的 list/get"视图断言 approve=false 时模型不可调用、set_model_invocable(true) 后发布为 true、再撤销回到 false；outbox 记录先 false 后 true。 |
 | H-01 | High | **未修复（blocker）** | whisper.cpp/sherpa-onnx/ONNX 真实推理适配器、embedding/semantic 索引未迁入；worker 音频 inspect 仍 `audio_not_configured`，`MediaSearch` 仅 FTS/词法可用。 |
 | H-02 | High | **未修复（blocker）** | `MediaAdministration.index/analyze/music/inspectDelivery` 仍显式 `MEDIA_NOT_IMPLEMENTED`；维护一致修复仅从假成功改为显式 `MEDIA_NOT_IMPLEMENTED`（见 B9），不是实现了完整修复。 |
@@ -69,7 +69,7 @@
 
 **Spec 结构性 blocker（未修复）：**
 
-1. **C-01**：记忆领域缺失（反思/世界模型/observations/pages/实体冲突/评测信用/推广/ACL/ops 控制面）；工具可见但固定 unsupported。需要明确修订 Spec 范围并由后续票补 Rust 实现；不能恢复旧 TS 双实现。
+1. **C-01**：记忆领域缺失（反思/世界模型/observations/pages/实体冲突/评测信用/推广/ACL/ops 控制面）；工具可见但固定 unsupported。需要明确修订 Spec 范围并由后续票补 Rust 实现；不能恢复旧 TS 双实现。**跟进**：反思 episode（显式、确定性本地综合）与 observations/pages 已迁入 Rust（见 [spec-67-followup-memory-derived.md](./spec-67-followup-memory-derived.md)），其余仍缺失。
 2. **H-01 / H-02**：媒体真实推理运行时（whisper.cpp/sherpa-onnx/ONNX、GPU 监督的真实适配）与 `MediaAdministration.index/analyze/music/inspectDelivery` 未迁入；audio/inspect audio、完整 consistency repair 不可用，`maintenance` 部分动作显式不支持。
 3. **H-03**：默认 `MemoryModels` 抽取/embedding/rerank 编排、捕获/巩固/反思后台生产入队缺失。
 4. **H-05**：342 条旧测试未逐条等价迁移；媒体旧黄金、旧工具富输出/旧设置页差异未做；冻结记忆 golden 只覆盖部分召回/检索。

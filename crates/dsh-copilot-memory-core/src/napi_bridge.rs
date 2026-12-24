@@ -9,6 +9,7 @@ use dsh_copilot_contracts::memory::{
     MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryRecallRequest,
     MemoryRememberRequest, MemoryTransferRequest,
 };
+use dsh_copilot_contracts::memory_derived::MemoryDerivedRequest;
 use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::ports::{
     EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
@@ -174,6 +175,16 @@ impl JsMemoryCore {
             .ingest_with_token(request, ctx, runtime, cancel_token)
             .await
             .map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    /// One typed entrypoint for reflection episodes, observations and mental-model pages.
+    #[napi]
+    pub async fn derived(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryDerivedRequest = parse(&request_json, "invalid memory derived request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.derived_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 
