@@ -1,5 +1,6 @@
 /** Verification domain contracts (Spec #67 C-01 follow-up). Commands execute only through the host port. */
 import type { CallCtx, ScopeRef } from './core.ts';
+import type { VerificationCommands } from './ports.ts';
 import type { TaskOutcomeClass } from './memory-evaluation.ts';
 
 export type VerificationCommandKind = 'test' | 'build' | 'lint' | 'typecheck';
@@ -15,31 +16,9 @@ export interface HostVerificationCommandTemplate {
   readonly description?: string;
 }
 
-/** Request handed to the host VerificationCommands port. Rust never spawns a process. */
-export interface HostVerificationRunRequest {
-  readonly commandId: string;
-  readonly argv: readonly string[];
-  readonly cwd: string;
-  readonly timeoutMs: number;
-  readonly outputCap: number;
-}
-
-export interface HostVerificationRunResult {
-  readonly exitCode: number | null;
-  readonly startedAt: string;
-  readonly endedAt: string;
-  readonly output: string;
-  readonly outputHash?: string;
-  readonly workspaceFingerprint?: string;
-  readonly commit?: string;
-  readonly hostServiceVersion?: string;
-}
-
-/** Explicit host command port. The adapter only executes argv and reports observed facts. */
-export interface VerificationCommands {
-  run(request: HostVerificationRunRequest, ctx: CallCtx): Promise<HostVerificationRunResult>;
-}
-
+// Host command port types live in ports.ts (single source of truth for host ports, mirrored by
+// Rust ports.rs); re-exported here for callers that import the verification subpath.
+export type { HostVerificationRunRequest, HostVerificationRunResult, VerificationCommands } from './ports.ts';
 export type ValidationExpectedEffect = 'pass_supports_claim' | 'fail_refutes_claim';
 export type ValidationContractStatus = 'active' | 'suspended' | 'revoked';
 

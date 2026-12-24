@@ -45,6 +45,11 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
              completed_at TEXT
          );
          CREATE INDEX IF NOT EXISTS idx_memory_background_jobs_due ON memory_background_jobs(status, available_at);
+         CREATE TABLE IF NOT EXISTS consolidation_artifact_meta (
+             artifact_id TEXT PRIMARY KEY,
+             meta_json TEXT NOT NULL,
+             created_at TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS memory_outbox (
              id TEXT PRIMARY KEY,
              idempotency_key TEXT NOT NULL UNIQUE,

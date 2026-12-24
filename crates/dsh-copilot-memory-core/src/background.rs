@@ -62,7 +62,7 @@ fn validate_payload_size(payload: &Value) -> Result<(), DomainErrorInfo> {
     Ok(())
 }
 
-fn payload_scope_keys(payload: &Value) -> Vec<(String, String)> {
+pub(crate) fn payload_scope_keys(payload: &Value) -> Vec<(String, String)> {
     payload
         .get("scope")
         .cloned()

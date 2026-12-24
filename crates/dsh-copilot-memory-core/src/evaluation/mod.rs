@@ -185,7 +185,9 @@ use rusqlite::OptionalExtension;
 
 fn load_goal_checked(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<GoalSpec, DomainErrorInfo> {
     let goal = load_goal(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "goal spec is unavailable"))?;
-    if !task_authorized(conn, ctx, &goal.task_id) { return Err(error(DomainErrorCode::MemoryNotFound, "goal spec is unavailable")); }
+    if !task_authorized(conn, ctx, &goal.task_id) && !actor_can_read(conn, &ctx.actor, &goal.scope) {
+        return Err(error(DomainErrorCode::MemoryNotFound, "goal spec is unavailable"));
+    }
     Ok(goal)
 }
 
@@ -809,7 +811,7 @@ fn dispatch_evaluation(
         MemoryEvaluationRequest::ListGoalSpecs { task_id } => {
             if let Some(task) = task_id.as_deref() { authorize_task(conn, ctx, task)?; }
             let mut goals = list_goal_rows(conn, task_id.as_deref())?;
-            if task_id.is_none() { goals.retain(|goal| task_authorized(conn, ctx, &goal.task_id)); }
+            if task_id.is_none() { goals.retain(|goal| task_authorized(conn, ctx, &goal.task_id) || actor_can_read(conn, &ctx.actor, &goal.scope)); }
             out.goal_specs = Some(goals);
         }
         MemoryEvaluationRequest::RecordProgress { input } => out.progress_state = Some(record_progress(conn, input, ctx, &now, &mut ids)?),

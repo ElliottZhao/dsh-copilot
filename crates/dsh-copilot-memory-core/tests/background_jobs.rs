@@ -9,7 +9,7 @@ use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, Princi
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryGovernRequest, MemoryIngestRequest, MemoryKind,
-    MemoryMaintainAction, MemoryMaintainRequest, MemoryRememberRequest, MemoryStatus, RememberInput,
+    MemoryMaintainAction, MemoryMaintainRequest, MemoryPolicyRequest, MemoryRememberRequest, MemoryStatus, RememberInput,
 };
 use dsh_copilot_contracts::memory_derived::{MemoryReflectionOutcome, MemoryReflectionStatus};
 use dsh_copilot_contracts::ports::{
@@ -443,6 +443,97 @@ async fn background_retention_caps_pending_derived_jobs_prunes_terminal_rows_and
     let conn = Connection::open(&path).unwrap();
     let envelopes: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes", [], |row| row.get(0)).unwrap();
     assert_eq!(envelopes, 1);
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn set_learning_pause(engine: &MemoryEngine, paused: bool, id: &str) {
+    engine.policy(
+        MemoryPolicyRequest::ControlApply { kind: "learning".into(), paused, scope: None, ttl_ms: None },
+        ctx("learning-control"), rt("2026-12-24T10:01:01.000Z", &[id]),
+    ).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn learning_pause_is_rechecked_at_consolidate_and_reflect_commit() {
+    let (dir, _path, engine) = open("pause-commit").await;
+    let ingested = engine.ingest(envelope("sess-pause:turn:1", "Deployment uses Rust domain cores on Friday."), ctx("ingest"), rt("2026-12-24T10:00:00.000Z", &["env_pause", "ev_pause"])).await.unwrap();
+    remember_active(&engine, "Deployment uses Rust domain cores on Friday.", &ingested.evidence_ids[0], "mem_pause_1").await;
+    let now = "2026-12-24T10:01:00.000Z";
+
+    // The consolidate job is leased BEFORE learning is paused; the commit boundary must still refuse.
+    let consolidate_job = claim(&engine, "worker-a", MemoryBackgroundJobKind::Consolidate, now).await;
+    let request = run_request(&consolidate_job, "worker-a");
+    set_learning_pause(&engine, true, "mctl_pause_consolidate").await;
+    let blocked = engine.consolidate_background_local(request.clone(), ctx("consolidate-paused"), rt(now, &[]), None).await.unwrap_err();
+    assert_eq!(blocked.code, DomainErrorCode::MemoryInvalidTransition, "a leased consolidate cannot commit while learning is paused");
+    // Still no artifact: the second paused attempt is refused again rather than replaying a stored artifact.
+    let still_blocked = engine.consolidate_background_local(request.clone(), ctx("consolidate-paused-2"), rt(now, &[]), None).await.unwrap_err();
+    assert_eq!(still_blocked.code, DomainErrorCode::MemoryInvalidTransition, "no consolidation artifact was written while paused");
+    set_learning_pause(&engine, false, "mctl_resume_consolidate").await;
+    let committed = engine.consolidate_background_local(request.clone(), ctx("consolidate-resumed"), rt(now, &[]), None).await.unwrap();
+    assert!(committed.created, "after resume the leased job commits its artifact");
+    assert!(!committed.summary.is_empty());
+
+    let reflect_job = claim(&engine, "worker-a", MemoryBackgroundJobKind::Reflect, now).await;
+    let reflect_request = run_request(&reflect_job, "worker-a");
+    set_learning_pause(&engine, true, "mctl_pause_reflect").await;
+    let blocked_reflect = engine.reflect_background_local(reflect_request.clone(), ctx("reflect-paused"), rt(now, &[]), None).await.unwrap_err();
+    assert_eq!(blocked_reflect.code, DomainErrorCode::MemoryInvalidTransition, "a leased reflect cannot commit while learning is paused");
+    let still_blocked_reflect = engine.reflect_background_local(reflect_request.clone(), ctx("reflect-paused-2"), rt(now, &[]), None).await.unwrap_err();
+    assert_eq!(still_blocked_reflect.code, DomainErrorCode::MemoryInvalidTransition, "no reflection episode was written while paused");
+    set_learning_pause(&engine, false, "mctl_resume_reflect").await;
+    let reflected = engine.reflect_background_local(reflect_request, ctx("reflect-resumed"), rt(now, &[]), None).await.unwrap();
+    assert_eq!(reflected.status, MemoryReflectionStatus::Completed, "after resume the leased reflect commits its episode");
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consolidate_replay_reports_first_committed_metadata_not_the_replay_arguments() {
+    let (dir, _path, engine) = open("replay-meta").await;
+    let ingested = engine.ingest(envelope("sess-replay:turn:1", "Release windows are reviewed every Friday."), ctx("ingest"), rt("2026-12-24T10:00:00.000Z", &["env_replay", "ev_replay"])).await.unwrap();
+    remember_active(&engine, "Release windows are reviewed every Friday.", &ingested.evidence_ids[0], "mem_replay_1").await;
+    let now = "2026-12-24T10:01:00.000Z";
+    let job = claim(&engine, "worker-a", MemoryBackgroundJobKind::Consolidate, now).await;
+    let request = run_request(&job, "worker-a");
+
+    let first_models = FakeModels::success("Consolidated: weekly Friday release review, derived from mem_replay_1@mem_replay_1.");
+    let first = engine.consolidate_background_with_models(request.clone(), ctx("first"), rt(now, &[]), None, &first_models).await.unwrap();
+    assert!(first.created);
+    assert_eq!(first.llm_calls, 1);
+    assert_eq!(first.model.as_deref(), Some("fake-model"));
+    assert_eq!(first.provider.as_deref(), Some("fake-provider"));
+    assert_eq!(first.input_tokens, Some(12));
+    assert_eq!(first.output_tokens, Some(8));
+    assert_eq!(first.total_tokens, Some(20));
+    assert!(!first.degraded.iter().any(|reason| reason == "llm-runtime-unavailable"));
+
+    // Replaying through the no-model/local path has different call arguments (llmCalls=0,
+    // llm-runtime-unavailable). The replay must report the FIRST committed metadata.
+    let replay_local = engine.consolidate_background_local(request.clone(), ctx("replay-local"), rt(now, &[]), None).await.unwrap();
+    assert!(!replay_local.created);
+    assert_eq!(replay_local.artifact_id, first.artifact_id);
+    assert_eq!(replay_local.summary, first.summary, "replay reports the stored summary");
+    assert_eq!(replay_local.llm_calls, first.llm_calls, "replay reports the first llmCalls, not 0");
+    assert_eq!(replay_local.model, first.model);
+    assert_eq!(replay_local.provider, first.provider);
+    assert_eq!(replay_local.input_tokens, first.input_tokens);
+    assert_eq!(replay_local.output_tokens, first.output_tokens);
+    assert_eq!(replay_local.total_tokens, first.total_tokens);
+    assert_eq!(replay_local.degraded, first.degraded, "replay reports the first degraded list");
+    assert_eq!(replay_local.citations, first.citations);
+    assert_eq!(replay_local.input_refs, first.input_refs);
+
+    // Replaying with another model synthesis must neither replace the summary nor its metadata.
+    let other_models = FakeModels::success("Consolidated: a totally different replay synthesis for mem_replay_1@mem_replay_1.");
+    let replay_model = engine.consolidate_background_with_models(request, ctx("replay-model"), rt(now, &[]), None, &other_models).await.unwrap();
+    assert!(!replay_model.created);
+    assert_eq!(replay_model.summary, first.summary);
+    assert_eq!(replay_model.llm_calls, first.llm_calls);
+    assert_eq!(replay_model.model, first.model);
+
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
