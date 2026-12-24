@@ -480,3 +480,209 @@ export interface MemoryAdministration {
   manageControl(input: MemoryControlAdminRequest, ctx: CallCtx): Promise<MemoryControlAdminResult>;
   inspectAudit(input: MemoryAuditAdminRequest, ctx: CallCtx): Promise<MemoryAuditAdminResult>;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Policy / ACL / MediaRef / control-plane / quality-ops surface (Spec #67 C-01 follow-up).
+// All rules are evaluated by the Rust memory core; these DTOs only describe the wire shape.
+// ---------------------------------------------------------------------------------------------
+
+export const MEMORY_SPACE_TYPES = ['personal', 'project', 'team'] as const;
+export type MemorySpaceType = (typeof MEMORY_SPACE_TYPES)[number];
+export const MEMORY_SPACE_PRINCIPAL_TYPES = ['user', 'agent', 'role'] as const;
+export type MemorySpacePrincipalType = (typeof MEMORY_SPACE_PRINCIPAL_TYPES)[number];
+export const MEMORY_SPACE_ROLES = ['reader', 'writer', 'owner'] as const;
+export type MemorySpaceRole = (typeof MEMORY_SPACE_ROLES)[number];
+export const MEMORY_SPACE_POLICY_VERSION = 'memory-space-acl/v1' as const;
+
+export interface MemorySpace {
+  readonly id: string;
+  readonly type: MemorySpaceType;
+  readonly ownerId: string;
+  readonly name: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface MemorySpaceMember {
+  readonly spaceId: string;
+  readonly principalType: MemorySpacePrincipalType;
+  readonly principalId: string;
+  readonly role: MemorySpaceRole;
+  readonly createdAt: string;
+  readonly revokedAt: string | null;
+}
+
+export interface MemorySpaceCreateInput {
+  readonly id?: string;
+  readonly name: string;
+  readonly type?: MemorySpaceType;
+  readonly ownerId?: string;
+}
+
+export interface MemorySpaceMemberGrantInput {
+  readonly principalType: MemorySpacePrincipalType;
+  readonly principalId: string;
+  readonly role: MemorySpaceRole;
+}
+
+export interface MemorySpaceMemberTarget {
+  readonly principalType: MemorySpacePrincipalType;
+  readonly principalId: string;
+}
+
+export interface MemorySpaceAccess {
+  readonly space: MemorySpace;
+  readonly role: MemorySpaceRole;
+}
+
+export interface MemorySpaceAuditEntry {
+  readonly id: string;
+  readonly spaceId: string;
+  readonly actor: string;
+  readonly action: string;
+  readonly targetPrincipalType?: string;
+  readonly targetPrincipalId?: string;
+  readonly detail: Readonly<Record<string, JsonValue>>;
+  readonly createdAt: string;
+}
+
+export const MEMORY_MEDIA_REF_KINDS = ['image', 'audio', 'video', 'file'] as const;
+export type MemoryMediaRefKind = (typeof MEMORY_MEDIA_REF_KINDS)[number];
+export const MEMORY_MEDIA_REF_POLICY_VERSION = 'memory-media-ref/v1' as const;
+
+export interface MemoryMediaTimeRange {
+  readonly startMs?: number;
+  readonly endMs?: number;
+}
+
+export interface MemoryMediaRefInput {
+  readonly mediaId: string;
+  readonly kind: MemoryMediaRefKind;
+  readonly locator: string;
+  readonly contentHash: string;
+  readonly mime: string;
+  readonly language: string;
+  readonly timeRange?: MemoryMediaTimeRange | null;
+  readonly transcriptRef?: string;
+}
+
+export interface MemoryMediaRef {
+  readonly mediaId: string;
+  readonly kind: MemoryMediaRefKind;
+  readonly locator: string;
+  readonly contentHash: string;
+  readonly mime: string;
+  readonly language: string;
+  readonly timeRange: MemoryMediaTimeRange | null;
+  readonly transcriptRef?: string;
+  readonly evidenceId?: string;
+  readonly envelopeId?: string;
+  readonly scope?: ScopeRef;
+}
+
+export interface MemoryMediaRefSearchHit {
+  readonly mediaRef: MemoryMediaRef;
+  readonly evidenceId?: string;
+  readonly envelopeId?: string;
+}
+
+export interface MemoryMediaRefSearchResult {
+  readonly items: readonly MemoryMediaRefSearchHit[];
+  readonly total: number;
+  readonly truncated: boolean;
+}
+
+export const MEMORY_CONTROL_POLICY_VERSION = 'memory-control-policy/v1' as const;
+export const MEMORY_CONTROL_PAUSE_KINDS = ['learning', 'recall', 'prediction'] as const;
+export type MemoryControlPauseKind = (typeof MEMORY_CONTROL_PAUSE_KINDS)[number];
+export const MEMORY_QUALITY_OPS_POLICY_VERSION = 'memory-control-policy/v1' as const;
+
+export interface PausedMemoryControl {
+  readonly kind: string;
+  readonly paused: boolean;
+  readonly expiresAt: string | null;
+  readonly updatedAt: string | null;
+  readonly updatedBy: string | null;
+}
+
+export interface MemoryControlStateView {
+  readonly generatedAt: string;
+  readonly policyVersion: string;
+  readonly neverAsk: boolean;
+  readonly paused: Readonly<Record<string, boolean>>;
+  readonly pauseItems: readonly PausedMemoryControl[];
+  readonly pausedKinds: readonly string[];
+}
+
+export interface MemoryQualityAggregate {
+  readonly category: string;
+  readonly code: string;
+  readonly count: number;
+}
+
+export interface MemoryPolicyRejection {
+  readonly decisionCode: string;
+  readonly count: number;
+}
+
+export interface MemoryQualityOps {
+  readonly generatedAt: string;
+  readonly policyVersion: string;
+  readonly candidateCount: number;
+  readonly discardedAggregates: readonly MemoryQualityAggregate[];
+  readonly policyRejections: readonly MemoryPolicyRejection[];
+  readonly privacy: { readonly blocked: number; readonly redacted: number };
+  readonly jobs: { readonly pending: number; readonly failed: number; readonly completed: number; readonly timeout: number; readonly budgetSkipped: number };
+  readonly calibration: { readonly decisionStates: number; readonly decisionGateEligible: number; readonly worldStates: number; readonly worldGateEligible: number; readonly contaminatedExcluded: number };
+  readonly promotions: { readonly applied: number; readonly demoted: number; readonly rollbacks: number; readonly automaticPrecision: number | null; readonly rollbackRate: number | null };
+  readonly retained: { readonly records: number; readonly expired: number; readonly versions: number };
+}
+
+export type MemoryPolicyRequest =
+  | { readonly action: 'space-create'; readonly input: MemorySpaceCreateInput }
+  | { readonly action: 'space-get'; readonly spaceId: string }
+  | { readonly action: 'space-list' }
+  | { readonly action: 'space-grant'; readonly spaceId: string; readonly input: MemorySpaceMemberGrantInput }
+  | { readonly action: 'space-revoke'; readonly spaceId: string; readonly target: MemorySpaceMemberTarget }
+  | { readonly action: 'space-list-members'; readonly spaceId: string }
+  | { readonly action: 'space-list-audit'; readonly spaceId: string }
+  | { readonly action: 'space-access'; readonly spaceId: string }
+  | { readonly action: 'media-ref-register'; readonly input: MemoryMediaRefInput; readonly scope?: ScopeRef; readonly evidenceId?: string; readonly envelopeId?: string }
+  | { readonly action: 'media-ref-list'; readonly scopes?: readonly ScopeRef[]; readonly kind?: MemoryMediaRefKind; readonly limit?: number }
+  | { readonly action: 'media-ref-search'; readonly query: string; readonly scopes?: readonly ScopeRef[]; readonly kind?: MemoryMediaRefKind; readonly limit?: number }
+  | { readonly action: 'control-state'; readonly scope?: ScopeRef }
+  | { readonly action: 'control-apply'; readonly kind: string; readonly paused: boolean; readonly scope?: ScopeRef; readonly ttlMs?: number }
+  | { readonly action: 'control-audit'; readonly limit?: number }
+  | { readonly action: 'quality-ops' }
+  | { readonly action: 'audit-deletion'; readonly limit?: number }
+  | { readonly action: 'audit-policy'; readonly limit?: number };
+
+/**
+ * Result envelope shared by the policy use cases. Only the fields owned by the executed use case
+ * are present; "ok" is always the domain verdict and never a placeholder success.
+ */
+export interface MemoryPolicyResult {
+  readonly ok: boolean;
+  readonly space?: MemorySpace;
+  readonly spaces?: readonly MemorySpace[];
+  readonly member?: MemorySpaceMember;
+  readonly members?: readonly MemorySpaceMember[];
+  readonly access?: MemorySpaceAccess;
+  readonly mediaRef?: MemoryMediaRef;
+  readonly mediaRefs?: readonly MemoryMediaRef[];
+  readonly hits?: readonly MemoryMediaRefSearchHit[];
+  readonly total?: number;
+  readonly truncated?: boolean;
+  readonly state?: MemoryControlStateView;
+  readonly changed?: boolean;
+  readonly audit?: readonly JsonValue[];
+  readonly quality?: MemoryQualityOps;
+  readonly code?: string;
+  readonly reason?: string;
+}
+
+/** Host-only policy role over the native memory core. Never exposed to model tools. */
+export interface MemoryPolicyModule {
+  policy(input: MemoryPolicyRequest, ctx: CallCtx): Promise<MemoryPolicyResult>;
+}
+

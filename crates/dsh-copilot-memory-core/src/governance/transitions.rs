@@ -384,6 +384,12 @@ fn supersede(conn: &mut Connection, id: &str, content: &str, reason: &str, expec
 
 fn scrub_derived(conn: &Connection, commitment_id: &str, deleted_evidence: &[String], now: &str) -> Result<Value, DomainErrorInfo> {
     let is_deleted_evidence = |value: &str| deleted_evidence.iter().any(|id| id == value);
+    // MediaRef rows are metadata attached to evidence; they inherit deletion with their source evidence.
+    let mut media_refs = 0u64;
+    for evidence_id in deleted_evidence {
+        media_refs += conn.execute("DELETE FROM media_refs WHERE evidence_id = ?1", [evidence_id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    }
     let json_array_hits = |raw: &str| -> bool {
         serde_json::from_str::<Value>(raw).ok().and_then(|value| value.as_array().cloned()).is_some_and(|entries| entries.iter().any(|entry| entry.as_str().is_some_and(is_deleted_evidence)))
     };
@@ -466,7 +472,7 @@ fn scrub_derived(conn: &Connection, commitment_id: &str, deleted_evidence: &[Str
                 .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
         }
     }
-    Ok(json!({ "observationsStale": observations_stale, "pagesStale": pages_stale, "worldPredictions": world_predictions, "worldRules": world_rules }))
+    Ok(json!({ "observationsStale": observations_stale, "pagesStale": pages_stale, "worldPredictions": world_predictions, "worldRules": world_rules, "mediaRefs": media_refs }))
 }
 
 

@@ -17,6 +17,7 @@ export type StoreKind = (typeof STORE_KINDS)[number];
 export const ID_PREFIXES = [
   'request', 'recall', 'envelope', 'evidence', 'commitment', 'record', 'media',
   'job', 'artifact', 'audit', 'skill', 'attachment', 'snapshot',
+  'space', 'member', 'mref', 'control',
 ] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 

@@ -7,6 +7,7 @@ mod governance;
 pub mod maintenance;
 pub mod migrations;
 mod napi_bridge;
+pub mod policy;
 mod recall;
 pub mod retrieval;
 pub mod retention;

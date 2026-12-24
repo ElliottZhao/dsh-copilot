@@ -5,10 +5,10 @@
  * quality/control plane, deletion audit) return explicit empty/unavailable shapes or throw
  * MEMORY_UNSUPPORTED instead of fabricating domain state.
  */
-import { DomainError, type CallCtx, type JsonValue } from 'dsh-copilot-contracts';
+import { DomainError, type CallCtx, type JsonValue, type ScopeRef } from 'dsh-copilot-contracts';
 import type {
-  MemoryGovernResult, MemoryModule, MemoryRecord, MemorySkillAdminRequest, MemoryTransferDocument,
-  MemoryTransferRequest,
+  MemoryGovernResult, MemoryModule, MemoryPolicyModule, MemoryPolicyRequest, MemoryPolicyResult,
+  MemoryRecord, MemorySkillAdminRequest, MemoryTransferDocument, MemoryTransferRequest,
 } from 'dsh-copilot-contracts/memory';
 import { MEMORY_NOTICE, MemoryError, memoryErrorFromDomain, type ResolvedMemoryConfig } from '../contracts.ts';
 import { NapiMemoryAdministration } from './memory-admin.ts';
@@ -105,6 +105,16 @@ function legacySkill(value: unknown): Record<string, unknown> | undefined {
 
 function skillData(result: MemoryGovernResult): Record<string, unknown> {
   return isRecord(result.data) ? result.data : {};
+}
+
+/** Translate the legacy Settings scope shape ({type,id,label}) into the domain ScopeRef ({kind,id}). */
+function legacyScopeRef(value: unknown): ScopeRef | undefined {
+  if (!isRecord(value)) return undefined;
+  const kind = typeof value.kind === 'string' ? value.kind : typeof value.type === 'string' ? value.type : undefined;
+  const id = typeof value.id === 'string' && value.id.length > 0 ? value.id : undefined;
+  if (kind === undefined || id === undefined) return undefined;
+  if (kind !== 'user' && kind !== 'project' && kind !== 'session' && kind !== 'task' && kind !== 'team' && kind !== 'turn' && kind !== 'workspace') return undefined;
+  return { kind, id };
 }
 
 export class MemoryHostService {
@@ -300,8 +310,24 @@ export class MemoryHostService {
     });
   }
 
-  async listDeletionAuditForPage(_limit?: number): Promise<JsonValue[]> {
-    throw new MemoryError('MEMORY_UNSUPPORTED', 'deletion audit was not migrated to the Rust memory core', { retryable: false });
+  private async policy(input: MemoryPolicyRequest): Promise<MemoryPolicyResult> {
+    const module = this.module as MemoryModule & Partial<MemoryPolicyModule>;
+    if (typeof module.policy !== 'function') {
+      throw new MemoryError('MEMORY_UNSUPPORTED', 'the memory policy role is not available on this module', { retryable: false });
+    }
+    return module.policy(input, this.ctx());
+  }
+
+  async listDeletionAuditForPage(limit?: number): Promise<JsonValue[]> {
+    return this.call(async () => {
+      const result = await this.policy({ action: 'audit-deletion', ...(typeof limit === 'number' ? { limit } : {}) });
+      return (result.audit ?? []).map((entry) => {
+        if (!isRecord(entry) || !isRecord(entry.scope)) return entry;
+        const { kind, ...rest } = entry.scope;
+        if (typeof kind !== 'string') return entry;
+        return { ...entry, scope: { type: kind, ...rest } } as unknown as JsonValue;
+      });
+    });
   }
 
   async rebuildRetrievalIndexForPage(): Promise<Record<string, unknown>> {
@@ -346,13 +372,90 @@ export class MemoryHostService {
   async listRecallReceipts(_filter?: Record<string, unknown>): Promise<Record<string, unknown>[]> {
     throw new MemoryError('MEMORY_UNSUPPORTED', 'recall receipts were not migrated to the Rust memory core', { retryable: false });
   }
-  async getQualityOpsForPage(): Promise<Record<string, unknown>> { return { candidateCount: null, totalCount: null, degraded: ['quality-ops-not-migrated'] }; }
-  async getMemoryControlStateForPage(): Promise<Record<string, unknown>> { return { neverAsk: null, paused: null, pausedKinds: null, degraded: ['control-plane-not-migrated'] }; }
-  async listMemoryControlAuditForPage(_limit?: number): Promise<Record<string, unknown>[]> {
-    throw new MemoryError('MEMORY_UNSUPPORTED', 'the memory control audit was not migrated to the Rust memory core', { retryable: false });
+  async getQualityOpsForPage(): Promise<Record<string, unknown>> {
+    return this.call(async () => {
+      const result = await this.policy({ action: 'quality-ops' });
+      if (result.quality === undefined) throw new MemoryError('MEMORY_INTERNAL', 'memory core returned no quality report', { retryable: false });
+      // pendingApprovals is a fixed legacy page literal; the Rust ledger has no pending-approval store.
+      return { ...result.quality, pendingApprovals: 0, pendingApprovalItems: [] };
+    });
   }
-  async applyMemoryControlForPage(_input?: Record<string, unknown>): Promise<Record<string, unknown>> {
-    throw new MemoryError('MEMORY_UNSUPPORTED', 'the memory control plane is not implemented in the Rust memory core', { retryable: false });
+
+  async getMemoryControlStateForPage(): Promise<Record<string, unknown>> {
+    return this.call(async () => {
+      const result = await this.policy({ action: 'control-state' });
+      if (result.state === undefined) throw new MemoryError('MEMORY_INTERNAL', 'memory core returned no control state', { retryable: false });
+      return { ...result.state, neverAskConfigRef: 'memory-config.neverAsk' };
+    });
+  }
+
+  async listMemoryControlAuditForPage(limit?: number): Promise<Record<string, unknown>[]> {
+    return this.call(async () => {
+      const result = await this.policy({ action: 'control-audit', ...(typeof limit === 'number' ? { limit } : {}) });
+      return (result.audit ?? []) as unknown as Record<string, unknown>[];
+    });
+  }
+
+  /** Thin translation of the legacy Settings control inputs into Rust policy/administration use cases. */
+  async applyMemoryControlForPage(input?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.call(async () => {
+      const raw = isRecord(input) ? input : {};
+      const action = typeof raw.action === 'string' ? raw.action.trim().toLowerCase() : '';
+      const scope = legacyScopeRef(raw.scope);
+      const ttl = typeof raw.ttlMs === 'number' && Number.isFinite(raw.ttlMs) ? raw.ttlMs : typeof raw.ttl === 'number' && Number.isFinite(raw.ttl) ? raw.ttl : undefined;
+      const reason = typeof raw.reason === 'string' && raw.reason.trim().length > 0 ? raw.reason.trim() : 'control plane ' + (action || 'action');
+      if (raw.neverAsk !== undefined || action === 'never_ask' || action === 'neverask') {
+        if (typeof raw.neverAsk !== 'boolean') throw new MemoryError('MEMORY_INVALID_INPUT', 'neverAsk must be a boolean');
+        const result = await this.policy({ action: 'control-apply', kind: 'never_ask', paused: raw.neverAsk, ...(ttl === undefined ? {} : { ttlMs: ttl }) });
+        return { ok: true, action: 'never_ask', changed: result.changed === true, state: result.state, audit: result.audit?.[0] };
+      }
+      const directive = raw.pause !== undefined ? { value: raw.pause, impliedPause: true } : raw.resume !== undefined ? { value: raw.resume, impliedPause: false } : undefined;
+      if (action === 'pause' || action === 'resume' || (action === '' && directive !== undefined)) {
+        const value = action === 'pause' ? (raw.pause !== undefined ? raw.pause : raw.resume) : action === 'resume' ? (raw.resume !== undefined ? raw.resume : raw.pause) : directive!.value;
+        let kind: string;
+        let paused: boolean;
+        if (typeof value === 'boolean') {
+          kind = 'all';
+          paused = value;
+        } else if (typeof value === 'string' && value.trim().length > 0) {
+          kind = value.trim();
+          paused = action === 'resume' ? false : action === 'pause' ? true : directive!.impliedPause;
+        } else if (value === undefined) {
+          kind = 'all';
+          paused = action !== 'resume';
+        } else {
+          throw new MemoryError('MEMORY_INVALID_INPUT', 'pause/resume must be a pause kind, boolean or omitted');
+        }
+        const result = await this.policy({ action: 'control-apply', kind, paused, ...(scope === undefined ? {} : { scope }), ...(ttl === undefined ? {} : { ttlMs: ttl }) });
+        return { ok: true, action: paused ? 'pause' : 'resume', changed: result.changed === true, state: result.state, audit: result.audit?.[0] };
+      }
+      const ref = typeof raw.ref === 'string' ? raw.ref : typeof raw.id === 'string' ? raw.id : typeof raw.logicalId === 'string' ? raw.logicalId : '';
+      if (action === 'export') {
+        const result = await this.module.transfer({ action: 'export' }, this.ctx());
+        return { ...result, action: 'export' };
+      }
+      if (action === 'delete' || action === 'forget') {
+        if (ref.length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'a memory reference is required for delete');
+        const result = await this.admin.review({ action: 'forget', id: ref, reason }, this.ctx());
+        return { ...result, action: 'delete' };
+      }
+      if (action === 'retract') {
+        if (ref.length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'a memory reference is required for retract');
+        const result = await this.admin.review({ action: 'retract', id: ref, reason }, this.ctx());
+        return { ...result, action: 'retract' };
+      }
+      if (action === 'correct') {
+        if (ref.length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'a memory reference is required for correct');
+        const content = typeof raw.content === 'string' ? raw.content : typeof raw.claim === 'string' ? raw.claim : undefined;
+        if (content === undefined) throw new MemoryError('MEMORY_INVALID_INPUT', 'correct requires content');
+        const result = await this.admin.review({ action: 'correct', id: ref, content, reason }, this.ctx());
+        return { ...result, action: 'correct' };
+      }
+      if (action === 'rollback') {
+        throw new MemoryError('MEMORY_UNSUPPORTED', 'rollback through the legacy control plane was not migrated; use the versioned record APIs', { retryable: false });
+      }
+      throw new MemoryError('MEMORY_INVALID_INPUT', action.length === 0 ? 'an action, pause, resume or neverAsk value is required' : 'unsupported control action');
+    });
   }
 }
 

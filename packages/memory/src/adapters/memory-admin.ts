@@ -5,8 +5,9 @@
 import { DomainError, type CallCtx, type JsonValue } from 'dsh-copilot-contracts';
 import type {
   MemoryAdminQueryRequest, MemoryAdminQueryResult, MemoryAdminReviewRequest, MemoryAuditAdminRequest,
-  MemoryAuditAdminResult, MemoryControlAdminRequest, MemoryControlAdminResult, MemoryGovernResult,
-  MemoryModule, MemoryModuleStatus, MemorySkillAdminRequest, MemorySkillAdminResult, MemorySkillSummary,
+  MemoryAuditAdminResult, MemoryControlAdminRequest, MemoryControlAdminResult, MemoryControlState,
+  MemoryControlStateView, MemoryGovernResult, MemoryModule, MemoryModuleStatus, MemoryPolicyModule,
+  MemoryPolicyRequest, MemoryPolicyResult, MemorySkillAdminRequest, MemorySkillAdminResult, MemorySkillSummary,
 } from 'dsh-copilot-contracts/memory';
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -205,8 +206,49 @@ export class NapiMemoryAdministration {
     }
   }
 
-  async manageControl(_input: MemoryControlAdminRequest, _ctx: CallCtx): Promise<MemoryControlAdminResult> {
-    unsupported('the memory control plane is not implemented in the Rust core');
+  private async policy(input: MemoryPolicyRequest, ctx: CallCtx): Promise<MemoryPolicyResult> {
+    const module = this.module as MemoryModule & Partial<MemoryPolicyModule>;
+    if (typeof module.policy !== 'function') {
+      throw new DomainError('UNSUPPORTED', 'the memory policy role is not available on this module', { retryable: false });
+    }
+    return module.policy(input, ctx);
+  }
+
+  async manageControl(input: MemoryControlAdminRequest, ctx: CallCtx): Promise<MemoryControlAdminResult> {
+    const scope = input.scope;
+    const narrow = (view: MemoryControlStateView | undefined): MemoryControlState | undefined => {
+      if (view === undefined) return undefined;
+      const updatedAt = view.pauseItems.map((item) => item.updatedAt).filter((value): value is string => typeof value === 'string').sort().at(-1);
+      return { pausedKinds: view.pausedKinds, ...(updatedAt === undefined ? {} : { updatedAt }), ...(scope === undefined ? {} : { scope }) };
+    };
+    switch (input.action) {
+      case 'get': {
+        const result = await this.policy({ action: 'control-state', ...(scope === undefined ? {} : { scope }) }, ctx);
+        const state = narrow(result.state);
+        return { ...(state === undefined ? {} : { state }) };
+      }
+      case 'apply': {
+        if (typeof input.kind !== 'string' || input.kind.trim().length === 0) {
+          throw new DomainError('MEMORY_INVALID_INPUT', 'kind is required to apply a memory control', { retryable: false });
+        }
+        if (typeof input.paused !== 'boolean') {
+          throw new DomainError('MEMORY_INVALID_INPUT', 'paused must be a boolean', { retryable: false });
+        }
+        const result = await this.policy({ action: 'control-apply', kind: input.kind, paused: input.paused, ...(scope === undefined ? {} : { scope }) }, ctx);
+        const state = narrow(result.state);
+        return {
+          ...(state === undefined ? {} : { state }),
+          ...(result.changed === undefined ? {} : { changed: result.changed }),
+          ...(result.audit === undefined ? {} : { audit: result.audit }),
+        };
+      }
+      case 'audit': {
+        const result = await this.policy({ action: 'control-audit' }, ctx);
+        return { ...(result.audit === undefined ? {} : { audit: result.audit }) };
+      }
+      default:
+        return unsupported('unsupported memory control action');
+    }
   }
 
   async inspectAudit(input: MemoryAuditAdminRequest, ctx: CallCtx): Promise<MemoryAuditAdminResult> {
@@ -222,7 +264,19 @@ export class NapiMemoryAdministration {
       const audit = Array.isArray(skillData(result).audit) ? skillData(result).audit as readonly JsonValue[] : [];
       return { entries: audit.slice(0, limit) };
     }
-    return unsupported('only revision and skill audit entries are implemented in the Rust core');
+    if (input.kind === 'deletion') {
+      const result = await this.policy({ action: 'audit-deletion', limit }, ctx);
+      return { entries: (result.audit ?? []).slice(0, limit) };
+    }
+    if (input.kind === 'policy') {
+      const result = await this.policy({ action: 'audit-policy', limit }, ctx);
+      return { entries: (result.audit ?? []).slice(0, limit) };
+    }
+    if (input.kind === 'control') {
+      const result = await this.policy({ action: 'control-audit', limit }, ctx);
+      return { entries: (result.audit ?? []).slice(0, limit) };
+    }
+    return unsupported('unsupported memory audit kind');
   }
 }
 

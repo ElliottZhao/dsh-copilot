@@ -13,8 +13,9 @@ use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryGovernRequest, MemoryGovernResult, MemoryIndexReport, MemoryIngestRequest,
     MemoryIngestResult, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult,
-    MemoryRecallRequest, MemoryRecallResult, MemoryRecord, MemoryRememberRequest,
-    MemoryRememberResult, MemorySensitivity, MemoryTransferRequest, MemoryTransferResult,
+    MemoryPolicyRequest, MemoryPolicyResult, MemoryRecallRequest, MemoryRecallResult, MemoryRecord,
+    MemoryRememberRequest, MemoryRememberResult, MemorySensitivity, MemoryTransferRequest,
+    MemoryTransferResult,
 };
 use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
 use dsh_copilot_contracts::ports::{EmbedRequest, MemoryModels, RerankRequest};
@@ -79,6 +80,7 @@ pub(crate) enum WriteCommand {
     TransferStream { request: MemoryTransferStreamRequest, ctx: CallCtx, runtime: CallRuntime },
     Background { request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime },
     Outbox { request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime },
+    Policy { request: MemoryPolicyRequest, ctx: CallCtx, runtime: CallRuntime },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
     ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
@@ -97,6 +99,7 @@ pub(crate) enum WriteReply {
     TransferStream(MemoryTransferStreamResult),
     Background(MemoryBackgroundResult),
     Outbox(MemoryOutboxResult),
+    Policy(MemoryPolicyResult),
     Vectors(VectorWriteReply),
 }
 
@@ -542,6 +545,7 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 }
                 WriteCommand::Background { request, ctx, runtime } => crate::background::execute_background(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Background),
                 WriteCommand::Outbox { request, ctx, runtime } => crate::background::execute_outbox(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Outbox),
+                WriteCommand::Policy { request, ctx, runtime } => crate::policy::execute_policy(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Policy),
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
                     control.checkpoint()?;
@@ -999,6 +1003,31 @@ impl MemoryEngine {
         let reply = reply_rx.await.map_err(|_| error(DomainErrorCode::Internal, "memory core worker is unavailable"))?;
         let result = match reply? {
             WriteReply::Govern(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn policy(&self, request: MemoryPolicyRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryPolicyResult, DomainErrorInfo> {
+        self.policy_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn policy_with_token(&self, request: MemoryPolicyRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryPolicyResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let reply = self
+            .submit_write(
+                WriteCommand::Policy { request, ctx, runtime },
+                JobControl { cancel, deadline_at },
+            )
+            .await?;
+        let result = match reply {
+            WriteReply::Policy(value) => value,
             _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
         };
         drop(registration);
