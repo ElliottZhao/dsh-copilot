@@ -381,3 +381,59 @@ test('native world tie with an experiment writes two conflict decisions through 
     await h.cleanup();
   }
 });
+
+test('native worldExperimentRun executes the host template and recall dedups predictions per session across turns', async () => {
+  const h = await open('round4-world');
+  try {
+    await h.module.verification({ action: 'register-scope-root', input: { scope: h.project, rootDir: h.dir } }, h.call());
+    const template = { commandId: 'unit-tests', kind: 'test', argv: ['cargo', 'test'], timeoutMs: 5000, outputCap: 500 };
+    const created = await h.module.world({
+      action: 'create-experiment',
+      input: { scope: h.project, hypothesisRefs: ['missing-hypothesis-ref'], discriminatingTest: 'run unit tests', allowedCommandId: 'unit-tests', budget: { maxRuns: 1 } },
+    }, h.call());
+    let calls = 0;
+    const commands = { async run(request) {
+      calls += 1;
+      assert.equal(request.commandId, 'unit-tests');
+      return { exitCode: 0, startedAt: '2026-03-01T00:00:01.000Z', endedAt: '2026-03-01T00:00:02.000Z', output: 'ok', workspaceFingerprint: 'fp-js', commit: 'commit-js', hostServiceVersion: 'host-js' };
+    } };
+    const ran = await h.module.worldExperimentRun({ id: created.experiment.id, commands: [template] }, h.call(), commands);
+    assert.equal(ran.executed, true);
+    assert.equal(ran.passed, true);
+    assert.equal(ran.experiment.status, 'completed');
+    assert.equal(ran.experiment.runsUsed, 1);
+    assert.equal(ran.verificationEvidence.length, 0, 'non-memory hypothesis refs never fabricate evidence');
+    assert.equal(calls, 1);
+    const exhausted = await h.module.worldExperimentRun({ id: created.experiment.id, commands: [template] }, h.call(), commands);
+    assert.equal(exhausted.executed, false);
+    assert.equal(exhausted.reason, 'experiment_budget_exhausted');
+    assert.equal(calls, 1, 'the host command port is not called past the persisted budget');
+
+    for (const [index, [task, p, observed]] of [['task-a', 0.9, true], ['task-a', 0.9, true], ['task-b', 0.1, false], ['task-b', 0.1, false]].entries()) {
+      const registered = await h.module.world({
+        action: 'register-prediction',
+        input: { scope: h.project, taskId: task, statement: 'Widget deploy canary forecast ' + index, rawProbability: p, calibratedProbability: p, resolutionRule: 'unit tests pass', resolver: 'verification', deadline: '2026-03-10T00:00:00.000Z', questionKey: 'dedup_js', questionVersion: 'v1', modelVersion: 'm1' },
+      }, h.call());
+      await h.module.world({ action: 'settle-prediction', id: registered.prediction.id, input: { observedTrue: observed } }, h.call());
+    }
+    const openPrediction = (await h.module.world({
+      action: 'register-prediction',
+      input: { scope: h.project, taskId: 'task-c', statement: 'Widget deploy canary forecast this week', rawProbability: 0.7, calibratedProbability: 0.65, resolutionRule: 'unit tests pass', resolver: 'verification', deadline: '2026-03-10T00:00:00.000Z', questionKey: 'dedup_js', questionVersion: 'v1', modelVersion: 'm1' },
+    }, h.call())).prediction;
+    const request = (sessionId) => ({ query: 'widget deploy canary', scopes: [h.project], statuses: ['active'], includeHistory: false, deep: false, limit: 5, sessionId });
+    const first = await h.module.recall(request('sess-js-dedup'), h.call());
+    assert.equal(first.worldPredictions?.length, 1);
+    assert.equal(first.worldPredictions[0].predictionId, openPrediction.id);
+    const second = await h.module.recall(request('sess-js-dedup'), h.call());
+    assert.equal(second.worldPredictions, undefined, 'the same session never receives the same prediction on a later turn');
+    const other = await h.module.recall(request('sess-js-other'), h.call());
+    assert.equal(other.worldPredictions?.length, 1, 'another session still gets the prediction');
+    const select = await h.module.world({ action: 'select-injectable', options: { query: 'widget deploy canary', sessionId: 'sess-js-dedup' } }, h.call());
+    assert.equal(select.selection.predictions.length, 0, 'the persisted injection mark is also visible to selection');
+    assert.ok(select.selection.excluded.some((entry) => entry.predictionId === openPrediction.id && entry.reason === 'already-injected-session'));
+    const settled = await h.module.world({ action: 'settle-prediction', id: openPrediction.id, input: { observedTrue: true } }, h.call());
+    assert.deepEqual(settled.reflectionsScheduled, ['world_prediction:' + openPrediction.id + ':observed_true']);
+  } finally {
+    await h.cleanup();
+  }
+});
