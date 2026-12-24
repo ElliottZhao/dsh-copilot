@@ -5,7 +5,7 @@ use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, Princi
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::memory::{
     MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryForgetTarget, MemoryGovernRequest, MemoryIngestRequest,
-    MemoryKind, MemoryMaintainAction, MemoryMaintainRequest, MemoryRecallRequest, MemoryRememberRequest,
+    MemoryKind, MemoryMaintainAction, MemoryMaintainRequest, MemoryPolicyRequest, MemoryRecallRequest, MemoryRememberRequest,
     MemoryStatus, MemoryTransferRequest, RememberInput,
 };
 use dsh_copilot_memory_core::{CallRuntime, MemoryEngine, OpenOptions};
@@ -106,13 +106,11 @@ async fn govern_state_machine_correction_history_and_scope_checks() {
     let denied = engine.govern(MemoryGovernRequest::Get { id }, foreign_ctx, runtime("2026-12-23T10:11:00.000Z", &[])).await;
     assert_eq!(denied.unwrap_err().code, DomainErrorCode::MemoryNotFound);
 
+    let corrected_view = engine.govern(MemoryGovernRequest::Get { id: "rec_corr".to_string() }, ctx("audit-corr"), runtime("2026-12-23T10:12:00.000Z", &[])).await.unwrap();
+    assert_eq!(corrected_view.audit.unwrap_or_default().len(), 1, "correction creates a first active revision");
+    let old_view = engine.govern(MemoryGovernRequest::Get { id: "rec_2".to_string() }, ctx("audit-old"), runtime("2026-12-23T10:12:00.000Z", &[])).await.unwrap();
+    assert_eq!(old_view.audit.unwrap_or_default().len(), 2, "candidate creation plus superseded transition");
     engine.close().await.unwrap();
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    let revisions: i64 = conn.query_row("SELECT COUNT(*) FROM commitment_revisions WHERE commitment_id = 'rec_corr'", [], |row| row.get(0)).unwrap();
-    assert_eq!(revisions, 1, "correction creates a first active revision");
-    let old_revisions: i64 = conn.query_row("SELECT COUNT(*) FROM commitment_revisions WHERE commitment_id = 'rec_2'", [], |row| row.get(0)).unwrap();
-    assert_eq!(old_revisions, 2, "candidate creation plus superseded transition");
-    drop(conn);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -214,15 +212,23 @@ async fn retention_ttl_expires_candidates_evidence_envelopes_and_memory_records(
     let old_rec = engine.govern(MemoryGovernRequest::Get { id: "rec_old".to_string() }, ctx("g2"), runtime(ran_at, &[])).await.unwrap().record.unwrap();
     assert!(old_rec.flags.stale);
     engine.close().await.unwrap();
+    // Public projections cover the expired record flag, the cleared envelope and the expired counters.
+    let reopened = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    let expired_rec = reopened.govern(MemoryGovernRequest::Get { id: "rec_old".to_string() }, ctx("g3"), runtime(ran_at, &[])).await.unwrap().record.unwrap();
+    assert!(expired_rec.flags.expired, "expired candidate is reported through the public record flags");
+    assert!(expired_rec.flags.stale);
+    let envelope = reopened.govern(MemoryGovernRequest::GetEnvelope { id: "env_old".to_string() }, ctx("g4"), runtime(ran_at, &[])).await.unwrap();
+    let envelope = envelope.data.unwrap();
+    assert_eq!(envelope.pointer("/envelope/retentionStatus").and_then(|value| value.as_str()), Some("expired"));
+    let blocks = envelope.pointer("/envelope/blocks").and_then(|value| value.as_array()).unwrap();
+    assert!(!blocks.is_empty());
+    assert!(blocks.iter().all(|block| block["content"] == ""), "envelope block content is cleared by TTL");
+    let quality = reopened.policy(MemoryPolicyRequest::QualityOps, ctx("quality-after-retention"), runtime(ran_at, &[])).await.unwrap().quality.unwrap();
+    assert_eq!(quality.retained.expired, 1);
+    reopened.close().await.unwrap();
+    // Storage-layer exception: legacy memory_record_versions / memory_task_states rows written by
+    // pre-Rust ledgers have no public read projection; their TTL cleanup is asserted directly.
     let conn = rusqlite::Connection::open(&path).unwrap();
-    let candidates: i64 = conn.query_row("SELECT COUNT(*) FROM commitments WHERE id = 'rec_old' AND retention_status = 'expired'", [], |row| row.get(0)).unwrap();
-    assert_eq!(candidates, 1);
-    let env_content: String = conn.query_row("SELECT content FROM memory_envelopes WHERE id = 'env_old'", [], |row| row.get(0)).map_err(|_| "missing").unwrap_or_else(|_| { let c: String = conn.query_row("SELECT group_concat(content) FROM memory_envelope_blocks WHERE envelope_id = 'env_old'", [], |r| r.get(0)).unwrap_or_default(); c });
-    let _ = env_content;
-    let expired_env: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes WHERE id = 'env_old' AND retention_status = 'expired'", [], |row| row.get(0)).unwrap();
-    assert_eq!(expired_env, 1);
-    let old_blocks: String = conn.query_row("SELECT group_concat(content) FROM memory_envelope_blocks WHERE envelope_id = 'env_old'", [], |row| row.get::<_, Option<String>>(0)).unwrap().unwrap_or_default();
-    assert_eq!(old_blocks, "", "envelope block content is cleared by TTL");
     let record_status: String = conn.query_row("SELECT retention_status FROM memory_record_versions WHERE version_id = 'ver_old'", [], |row| row.get(0)).unwrap();
     assert_ne!(record_status, "active");
     let task_left: i64 = conn.query_row("SELECT COUNT(*) FROM memory_task_states WHERE id = 'task_old'", [], |row| row.get(0)).unwrap();

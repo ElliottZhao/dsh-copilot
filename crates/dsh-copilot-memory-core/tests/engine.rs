@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::DomainErrorCode;
-use dsh_copilot_contracts::memory::{MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryIngestRequest, MemoryKind, MemoryRecallRequest, MemoryRememberRequest, RememberInput};
+use dsh_copilot_contracts::memory::{MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryGovernRequest, MemoryIngestRequest, MemoryKind, MemoryRecallRequest, MemoryRememberRequest, MemoryTransferRequest, RememberInput};
 use dsh_copilot_memory_core::{CallRuntime, MemoryEngine, OpenOptions};
 
 pub fn temp_dir(label: &str) -> PathBuf {
@@ -220,11 +220,12 @@ async fn rejects_empty_unauthorized_budget_and_after_close_inputs_with_stable_co
     assert_eq!(closed.code, DomainErrorCode::MemoryLedgerUnavailable);
     assert!(!closed.retryable);
     assert!(!closed.message.contains("memory.sqlite"));
-    // No failed/cancelled ingest may leave a partial envelope behind.
-    let check = rusqlite::Connection::open(&path).unwrap();
-    let envelopes: i64 = check.query_row("SELECT COUNT(*) FROM memory_envelopes", [], |row| row.get(0)).unwrap();
-    assert_eq!(envelopes, 0);
-    drop(check);
+    // No failed/cancelled ingest may leave a partial envelope behind: a reopened public export is empty.
+    let reopened = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    let exported = reopened.transfer(MemoryTransferRequest::Export, ctx("req-export-after-fail"), runtime("2026-12-23T10:00:01.000Z", &[])).await.unwrap().document.unwrap();
+    assert_eq!(exported.data["evidence"].as_array().unwrap().len(), 0);
+    assert_eq!(exported.data["commitments"].as_array().unwrap().len(), 0);
+    reopened.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -359,12 +360,12 @@ async fn legacy_v10_ledger_recall_matches_frozen_old_ts_results() {
     assert_eq!(reused.accepted_blocks, 1);
     engine.close().await.unwrap();
 
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    let envelopes: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes WHERE id = 'env_fixture_old'", [], |row| row.get(0)).unwrap();
-    assert_eq!(envelopes, 1);
-    let evidence: i64 = conn.query_row("SELECT COUNT(*) FROM evidence WHERE id = 'ev_fixture_env'", [], |row| row.get(0)).unwrap();
-    assert_eq!(evidence, 1);
-    drop(conn);
+    let reopened = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    let envelope = reopened.govern(MemoryGovernRequest::GetEnvelope { id: "env_fixture_old".into() }, ctx("reopen-envelope"), runtime("2026-12-23T11:00:01.000Z", &[])).await.unwrap();
+    assert_eq!(envelope.data.unwrap().pointer("/envelope/blocks").and_then(|value| value.as_array()).map(|blocks| blocks.len()), Some(1));
+    let exported = reopened.transfer(MemoryTransferRequest::Export, ctx("reopen-export"), runtime("2026-12-23T11:00:02.000Z", &[])).await.unwrap().document.unwrap();
+    assert_eq!(exported.data["evidence"].as_array().unwrap().iter().filter(|entry| entry["id"] == "ev_fixture_env").count(), 1);
+    reopened.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -390,6 +391,7 @@ async fn legacy_v9_ledger_migrates_in_place_and_keeps_golden_results() {
     assert_eq!(reused.envelope_id.as_deref(), Some("env_fixture_old"));
     engine.close().await.unwrap();
 
+    // Storage-layer exception: the physical schema version/catalog has no public DTO; inspect it directly.
     let conn = rusqlite::Connection::open(&path).unwrap();
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
     assert_eq!(version, 10);
@@ -399,9 +401,11 @@ async fn legacy_v9_ledger_migrates_in_place_and_keeps_golden_results() {
     assert!(tables >= 84, "all legacy and v10 tables exist after migration (found {tables})");
     let missing_columns: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('memory_record_versions') WHERE name IN ('space_id', 'origin_ref')", [], |row| row.get(0)).unwrap();
     assert_eq!(missing_columns, 2);
-    let memory: i64 = conn.query_row("SELECT COUNT(*) FROM commitments", [], |row| row.get(0)).unwrap();
-    assert_eq!(memory, 5, "legacy commitments survive migration");
     drop(conn);
+    let reopened = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    let exported = reopened.transfer(MemoryTransferRequest::Export, ctx("v9-export"), runtime("2026-12-23T11:00:00.000Z", &[])).await.unwrap().document.unwrap();
+    assert_eq!(exported.data["commitments"].as_array().unwrap().len(), 5, "legacy commitments survive migration");
+    reopened.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -434,11 +438,11 @@ async fn concurrent_duplicate_ingests_serialize_into_one_envelope() {
     }
     assert_eq!(results.iter().filter(|result| result.reused).count(), 7);
     engine.close().await.unwrap();
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    let envelopes: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes", [], |row| row.get(0)).unwrap();
-    let evidence: i64 = conn.query_row("SELECT COUNT(*) FROM evidence", [], |row| row.get(0)).unwrap();
-    let blocks: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelope_blocks", [], |row| row.get(0)).unwrap();
-    assert_eq!((envelopes, evidence, blocks), (1, 1, 1), "serialization yields one idempotent envelope/evidence/block set");
-    drop(conn);
+    let reopened = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    let envelope = reopened.govern(MemoryGovernRequest::GetEnvelope { id: winner.envelope_id.clone().unwrap() }, ctx("race-envelope"), runtime("2026-12-23T10:00:03.000Z", &[])).await.unwrap();
+    assert_eq!(envelope.data.unwrap().pointer("/envelope/blocks").and_then(|value| value.as_array()).map(|blocks| blocks.len()), Some(1), "serialization yields one idempotent envelope block set");
+    let exported = reopened.transfer(MemoryTransferRequest::Export, ctx("race-export"), runtime("2026-12-23T10:00:03.000Z", &[])).await.unwrap().document.unwrap();
+    assert_eq!(exported.data["evidence"].as_array().unwrap().len(), 1, "serialization yields one idempotent evidence row");
+    reopened.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

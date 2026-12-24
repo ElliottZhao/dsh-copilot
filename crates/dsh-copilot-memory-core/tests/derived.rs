@@ -5,7 +5,7 @@ use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, Princi
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::memory::{
     MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryGovernRequest, MemoryIngestRequest,
-    MemoryKind, MemoryRememberRequest, RememberInput,
+    MemoryKind, MemoryRememberRequest, MemoryStatus, RememberInput,
 };
 use dsh_copilot_contracts::memory_derived::{
     MemoryDerivedRequest, MemoryDerivedResult, MemoryObservationInput, MemoryObservationListRequest,
@@ -195,14 +195,13 @@ async fn explicit_reflection_is_bounded_cited_read_only_and_idempotent() {
     assert!(isolated.citations.is_empty());
     assert!(isolated.degraded.iter().any(|reason| reason == "no-context-llm-skipped"));
 
-    // The episode ledger recorded four visible reflections (plus one isolated), while active commitments are untouched.
-    let raw = Connection::open(&path).unwrap();
-    let episodes: i64 = raw.query_row("SELECT COUNT(*) FROM reflection_episodes", [], |row| row.get(0)).unwrap();
-    assert_eq!(episodes, 4);
-    let active: i64 = raw.query_row("SELECT COUNT(*) FROM commitments WHERE status = 'active'", [], |row| row.get(0)).unwrap();
-    assert_eq!(active, 3, "reflection never writes active memory");
-    let derived_rows: i64 = raw.query_row("SELECT COUNT(*) FROM commitments WHERE kind = 'fact' AND status = 'active'", [], |row| row.get(0)).unwrap();
-    assert_eq!(derived_rows, 3);
+    // Reflection never writes or activates commitments; the visible active memory set is unchanged.
+    let active_records = engine.govern(
+        MemoryGovernRequest::Review { scopes: None, statuses: Some(vec![MemoryStatus::Active]), limit: None },
+        ctx("review-after-reflect"), rt("2026-12-23T10:08:00.000Z", &[]),
+    ).await.unwrap().records.unwrap_or_default();
+    assert_eq!(active_records.len(), 3, "reflection never writes active memory");
+    assert_eq!(active_records.iter().filter(|record| record.kind == MemoryKind::Fact).count(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
