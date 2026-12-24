@@ -70,6 +70,7 @@ async fn seed_memory(engine: &MemoryEngine, label: &str) -> String {
             content: "The release checklist requires running the Rust memory suite before merge.".into(),
             locator: Some("message:0".into()),
             occurred_at: None,
+            media_ref: None,
         }],
     };
     let ingested = engine.ingest(MemoryIngestRequest::Envelope { envelope }, ctx(), rt(T0, &[&format!("env_credit_{label}"), &format!("ev_credit_{label}")])).await.unwrap();
