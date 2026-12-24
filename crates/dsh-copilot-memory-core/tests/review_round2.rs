@@ -238,12 +238,13 @@ async fn live_team_acl_covers_decision_credit_evaluation_and_verification() {
     assert!(visible.receipt_view.is_some(), "live team reader can read the receipt view");
     let hidden = engine.credit(MemoryCreditRequest::GetReceipt { recall_event_id: "receipt_team_1".into() }, ctx_for(&stranger, "stranger-receipt"), rt(T0, &[])).await.unwrap();
     assert!(hidden.receipt_view.is_none(), "non-member cannot read the team receipt");
+    // S-R4-05: a receipt records an exposure the reader actually observed, so read ACL suffices.
     let reader_write = engine.credit(
         MemoryCreditRequest::RecordReceipt { input: receipt_input(team("team_alpha")) },
         ctx_for(&reader_c, "reader-receipt-write"),
-        rt(T0, &["receipt_reader_denied"]),
-    ).await.unwrap_err();
-    assert_eq!(reader_write.code, DomainErrorCode::Forbidden, "a live team reader cannot write receipts");
+        rt(T0, &["receipt_reader_allowed"]),
+    ).await.unwrap();
+    assert!(reader_write.receipt.is_some(), "a live team reader can record an exposure receipt for what it reads");
     revoke(&engine, "team_alpha", "reader-c", &["spaud_rc_revoke"]).await;
     let hidden_after = engine.credit(MemoryCreditRequest::GetReceipt { recall_event_id: "receipt_team_1".into() }, ctx_for(&reader_c, "reader-receipt-after"), rt(T0, &[])).await.unwrap();
     assert!(hidden_after.receipt_view.is_none(), "revoked reader loses credit visibility immediately");
@@ -329,7 +330,8 @@ async fn decision_ordinal_answers_are_integer_levels_and_failure_metadata_is_hon
     let ctx = ctx_for(&actor, "f08");
     // The runtime decision cache is enabled by default; this test must exercise each model answer,
     // including invalid ones, with the same question key, so turn the cache off first.
-    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, ..Default::default() } }, ctx.clone(), rt(T0, &[])).await.unwrap();
+    let mut policy_ctx = ctx.clone(); policy_ctx.actor.roles = vec!["owner-console".into()];
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, ..Default::default() } }, policy_ctx, rt(T0, &[])).await.unwrap();
 
     // A fractional ordinal level index is rejected as an invalid model response (honest failure run).
     let fractional = engine.decision_with_models(MemoryDecisionRequest::Judge { input: ordinal_input() }, ctx.clone(), rt(T0, &["decision_frac"]), None, &FixedModel(ordinal_model(1.5))).await.unwrap().result.unwrap();
