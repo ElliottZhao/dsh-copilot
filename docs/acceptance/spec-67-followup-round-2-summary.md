@@ -1,5 +1,7 @@
 # Spec #67 补齐轮 2 验收汇总（#80–#86）
 
+> **补齐轮 3 之后**：本文件保留补齐轮 2 时点的记录；#87–#93 与 round-3 review-fixes 已完成，最新状态见 [spec-67-followup-round-3-summary.md](./spec-67-followup-round-3-summary.md) 与 [spec-67-code-review-round-3.md](./spec-67-code-review-round-3.md)。
+
 - 日期：2026-12-24（Asia/Shanghai）。
 - 基线：`integration/spec-67-rust-core` tip `326b9dc`（补齐轮 1 验收之后的 tip）；本轮功能/评审合入 tip `5ef9c32`（其后仅文档/证据提交）。
 - 本轮子票：跟踪 #80；实现子票 #81–#86（已关闭，见各票交付 comment）。

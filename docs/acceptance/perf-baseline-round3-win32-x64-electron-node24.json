@@ -1,0 +1,120 @@
+{
+  "generatedAt": "2026-12-24T14:22:20.330Z",
+  "kind": "post-migration-baseline",
+  "runtime": {
+    "node": "24.22.3",
+    "electron": "44.11.5",
+    "napi": "10",
+    "platform": "win32",
+    "arch": "x64",
+    "cpus": 24
+  },
+  "note": "Migration-after timings only; there is no recorded same-machine pre-migration baseline in this repository. Budgets: auto recall 800ms, deep recall 3000ms (docs/architecture/memory-retrieval-rust.md). Media numbers use the tiny-2s.mkv fixture, fake host attachments/LLM, real ffprobe/ffmpeg sidecars and the real Rust worker.",
+  "memory": {
+    "count": 160,
+    "iterations": 60,
+    "deepIterations": 30,
+    "metrics": {
+      "ingest": {
+        "n": 60,
+        "minMs": 0.661,
+        "p50Ms": 0.855,
+        "p95Ms": 8.265,
+        "maxMs": 15.769,
+        "meanMs": 1.649
+      },
+      "rememberCandidate": {
+        "n": 160,
+        "minMs": 1.42,
+        "p50Ms": 3.289,
+        "p95Ms": 10.054,
+        "maxMs": 14.815,
+        "meanMs": 3.772
+      },
+      "governConfirm": {
+        "n": 160,
+        "minMs": 1.28,
+        "p50Ms": 23.211,
+        "p95Ms": 43.232,
+        "maxMs": 51.273,
+        "meanMs": 23.981
+      },
+      "recallAuto": {
+        "n": 60,
+        "minMs": 2.871,
+        "p50Ms": 3.389,
+        "p95Ms": 6.055,
+        "maxMs": 6.701,
+        "meanMs": 3.896
+      },
+      "recallDeepRerank": {
+        "n": 30,
+        "minMs": 3.569,
+        "p50Ms": 5.757,
+        "p95Ms": 7.382,
+        "maxMs": 7.39,
+        "meanMs": 5.58
+      }
+    },
+    "checks": {
+      "autoRecallWithin800ms": true,
+      "deepRecallWithin3000ms": true,
+      "rerankCalls": 30,
+      "deepChecked": 30,
+      "autoBudgetMs": 800,
+      "deepBudgetMs": 3000
+    }
+  },
+  "media": {
+    "iterations": 15,
+    "metrics": {
+      "openExisting": {
+        "n": 15,
+        "minMs": 0.855,
+        "p50Ms": 1,
+        "p95Ms": 1.459,
+        "maxMs": 1.459,
+        "meanMs": 1.066
+      },
+      "overview": {
+        "n": 15,
+        "minMs": 0.732,
+        "p50Ms": 1.114,
+        "p95Ms": 1.438,
+        "maxMs": 1.438,
+        "meanMs": 1.093
+      },
+      "read": {
+        "n": 15,
+        "minMs": 0.848,
+        "p50Ms": 1.105,
+        "p95Ms": 1.445,
+        "maxMs": 1.445,
+        "meanMs": 1.177
+      },
+      "searchLexical": {
+        "n": 15,
+        "minMs": 0.786,
+        "p50Ms": 0.943,
+        "p95Ms": 1.72,
+        "maxMs": 1.72,
+        "meanMs": 1.021
+      },
+      "inspectFrames": {
+        "n": 15,
+        "minMs": 1.425,
+        "p50Ms": 2,
+        "p95Ms": 87.813,
+        "maxMs": 87.813,
+        "meanMs": 7.635
+      }
+    },
+    "checks": {
+      "allSamplesOk": true,
+      "savedImages": 0
+    },
+    "coldOpen": 245.427,
+    "workerSpawnIncludedInColdOpen": true,
+    "imageDelivery": "text_degraded"
+  }
+}
