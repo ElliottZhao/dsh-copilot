@@ -57,7 +57,7 @@ TypeScript contracts / thin adapters / tests：
 
 ## 3. 实跑测试（在本 worktree）
 
-环境：Windows win32-x64 / Niubash；Node 26.14.0；pnpm 12.25.1；Rust stable 1.100.1；`CARGO_BUILD_JOBS=2`、`RUST_MIN_STACK=33554432`。以下为最终树实跑结果：
+环境：Windows win32-x64 / Niubash；Node 26.14.0；pnpm 12.25.1；Rust stable 1.100.1；`CARGO_BUILD_JOBS=2`、`RUST_MIN_STACK=33554432`。以下为**合并前本分支最终树（7146f4a）**实跑结果；合并 integration 后复跑见 §6：
 
 | 命令 | 结果 |
 | --- | --- |
@@ -95,4 +95,10 @@ TypeScript contracts / thin adapters / tests：
 
 ## 6. 合并与复跑
 
-TBD
+- 实现提交：`7146f4a feat(memory): team-shared task experiences and Rust-owned task lineage (#90)`（父 `e501f89`）。
+- 合并 `integration/spec-67-rust-core` 最新 tip `d6434b6`（`Merge branch 'g3-host-auth-repro' into integration/spec-67-rust-core`，含 #93 的 media host path 归一化、测试与验收文档）；`git merge` 无冲突，合并提交 **`0b9cc35`**（`Merge branch 'integration/spec-67-rust-core' into g3-task-lineage`）。本分支未 push、未合并回 integration、未关闭 issue/改标签。
+- 合并后复跑（同一 worktree，最终 `0b9cc35` 树）：
+  - `pnpm typecheck`：exit 0。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；Node 条目 **116 pass / 0 fail**：contracts 11、architecture-boundaries 11、memory 38、media 56（合入 #93 后 media 由 51 增至 56；新增 5 条均通过）。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；**39 个 test-result 块合计 174 passed / 0 failed / 0 ignored**（合并只带 TS media/文档变更，Rust 结果与合并前一致）。
+- 验收文档随后的小提交仅改本文件；不改源码/测试。最终 HEAD 为该文档提交（父 `0b9cc35`）。
