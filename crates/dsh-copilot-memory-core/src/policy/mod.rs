@@ -41,6 +41,7 @@ pub(crate) fn execute_policy(
         MemoryPolicyRequest::QualityOps => ops::quality_ops(conn, ctx, runtime)?,
         MemoryPolicyRequest::AuditDeletion { limit } => ops::audit_deletion(conn, limit, ctx, runtime)?,
         MemoryPolicyRequest::AuditPolicy { limit } => ops::audit_policy(conn, limit, ctx, runtime)?,
+        MemoryPolicyRequest::OpsExport { section } => ops::ops_export(conn, &section, ctx)?,
     };
     control.checkpoint()?;
     Ok(result)

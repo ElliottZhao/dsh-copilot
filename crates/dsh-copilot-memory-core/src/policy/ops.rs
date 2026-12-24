@@ -283,3 +283,57 @@ pub(crate) fn audit_policy(conn: &mut Connection, limit: Option<u32>, ctx: &Call
     }
     Ok(MemoryPolicyResult { audit: Some(entries), ..MemoryPolicyResult::ok() })
 }
+
+/// Migrated legacy ops-CLI exports, read-only over the Rust ledger and ACL-filtered per actor.
+/// Sections: metrics (ledger counts), viewer (visible records), webhooks, webhook-deliveries, pages.
+pub(crate) fn ops_export(conn: &Connection, section: &str, ctx: &CallCtx) -> Result<dsh_copilot_contracts::memory::MemoryPolicyResult, DomainErrorInfo> {
+    use dsh_copilot_contracts::memory::MemoryPolicyResult;
+    let norm = section.trim().to_lowercase();
+    let count = |table: &str| -> i64 { conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap_or(0) };
+    let data = match norm.as_str() {
+        "metrics" => serde_json::json!({
+            "commitments": count("commitments"), "evidence": count("evidence"), "recallEvents": count("recall_events"),
+            "credits": count("memory_credit"), "observations": count("observations"), "pages": count("pages"),
+            "mediaRefs": count("media_refs"), "evalJobs": count("eval_jobs"), "webhooks": count("memory_webhooks"),
+            "webhookDeliveries": count("memory_webhook_deliveries"), "forgetRequests": count("memory_forget_requests"),
+        }),
+        "viewer" => {
+            let mut stmt = conn.prepare("SELECT id, kind, status, scope_type, scope_id, substr(content,1,240), updated_at FROM commitments ORDER BY updated_at DESC, rowid DESC LIMIT 500").map_err(crate::evaluation::db_read)?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?, row.get::<_, String>(6)?))).map_err(crate::evaluation::db_read)?;
+            let mut items = Vec::new();
+            for row in rows {
+                let (id, kind, status, scope_type, scope_id, content, updated_at) = row.map_err(crate::evaluation::db_read)?;
+                let scope = crate::world::scope_from_row(&scope_type, &scope_id);
+                if !crate::scopes::actor_can_read(conn, &ctx.actor, &scope) { continue; }
+                items.push(serde_json::json!({"id": id, "kind": kind, "status": status, "scope": scope, "content": content, "updatedAt": updated_at}));
+            }
+            serde_json::Value::Array(items)
+        }
+        "webhooks" => {
+            let mut stmt = conn.prepare("SELECT id, url, events_json, active, created_by, created_at, updated_at FROM memory_webhooks ORDER BY created_at ASC LIMIT 500").map_err(crate::evaluation::db_read)?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?, row.get::<_, String>(6)?))).map_err(crate::evaluation::db_read)?;
+            let mut items = Vec::new();
+            for row in rows { let (id, url, events, active, created_by, created_at, updated_at) = row.map_err(crate::evaluation::db_read)?;
+                items.push(serde_json::json!({"id": id, "url": url, "events": serde_json::from_str::<serde_json::Value>(&events).unwrap_or(serde_json::json!([])), "active": active != 0, "createdBy": created_by, "createdAt": created_at, "updatedAt": updated_at})); }
+            serde_json::Value::Array(items)
+        }
+        "webhook-deliveries" => {
+            let mut stmt = conn.prepare("SELECT id, webhook_id, event_type, status, attempts, last_status_code, error_code, created_at, delivered_at FROM memory_webhook_deliveries ORDER BY created_at ASC LIMIT 500").map_err(crate::evaluation::db_read)?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, i64>(4)?, row.get::<_, Option<i64>>(5)?, row.get::<_, Option<String>>(6)?, row.get::<_, String>(7)?, row.get::<_, Option<String>>(8)?))).map_err(crate::evaluation::db_read)?;
+            let mut items = Vec::new();
+            for row in rows { let (id, webhook_id, event_type, status, attempts, last_status_code, error_code, created_at, delivered_at) = row.map_err(crate::evaluation::db_read)?;
+                items.push(serde_json::json!({"id": id, "webhookId": webhook_id, "eventType": event_type, "status": status, "attempts": attempts, "lastStatusCode": last_status_code, "errorCode": error_code, "createdAt": created_at, "deliveredAt": delivered_at})); }
+            serde_json::Value::Array(items)
+        }
+        "pages" => {
+            let mut stmt = conn.prepare("SELECT id, name, question, scope_type, scope_id, version, stale, refreshed_at FROM pages ORDER BY created_at ASC LIMIT 500").map_err(crate::evaluation::db_read)?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, i64>(5)?, row.get::<_, i64>(6)?, row.get::<_, Option<String>>(7)?))).map_err(crate::evaluation::db_read)?;
+            let mut items = Vec::new();
+            for row in rows { let (id, name, question, scope_type, scope_id, version, stale, refreshed_at) = row.map_err(crate::evaluation::db_read)?;
+                items.push(serde_json::json!({"id": id, "name": name, "question": question, "scope": crate::world::scope_from_row(&scope_type, &scope_id), "version": version, "stale": stale != 0, "refreshedAt": refreshed_at})); }
+            serde_json::Value::Array(items)
+        }
+        _ => return Err(crate::error::invalid("opsExport section must be one of metrics, viewer, webhooks, webhook-deliveries, pages")),
+    };
+    Ok(MemoryPolicyResult { ok: true, ops: Some(data), ..MemoryPolicyResult::default() })
+}

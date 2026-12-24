@@ -134,3 +134,20 @@ ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/media
 ## 7. 最终 main CI（lead 合并后回填）
 
 integration 上的最终 CI run [51616881912](https://github.com/ElliottZhao/dsh-copilot/actions/runs/51616881912)（`eae9348`）**7/7 jobs 全绿**（见 §1）。最终 `main` 的合并与 push 由 lead 执行；main 上的 CI run 由 lead 回填在本节，校验的树与本分支 `9c8ea7f` 的差异仅为本验收文档。
+
+## 8. 追加修复：Strategy Lab 合入后的 Windows DuckDB 并发构建（issue #110 后续）
+
+- 触发：W5 在 Strategy Lab 合入后复现：Windows 上 `CARGO_BUILD_JOBS=2 pnpm build` 在 `libduckdb-sys` bundled 源码并发解包时 `PermissionDenied`；`CARGO_BUILD_JOBS=1 node packages/strategy/scripts/build-strategy-worker.mjs --release` 可成功。
+- 原因：原脚本 `CARGO_BUILD_JOBS ?? '1'` 只补默认值，CI 顶层 env（2）或调用方显式 2 仍会并行；strategy crate 的 `cargo test` 也直接继承该 env。
+- 修复 commit `962d478`（基于合并后的 integration `59986cb`）：新增 `packages/strategy/scripts/cargo-job-policy.mjs`（win32 恒 jobs=1 并追加 `-j 1`，忽略 `CARGO_BUILD_JOBS`；非 Windows 保留调用方覆盖、默认 1）；`build-strategy-worker.mjs` 使用该 policy 并支持 `--print-plan`；新增 `packages/strategy/scripts/strategy-cargo.mjs` 作为 strategy crate 的 `cargo test` 包装（同一 policy，尊重 `DSH_STRATEGY_CARGO_TARGET_DIR`）；根 `package.json` 的 `test:cargo` / `test:cargo:strategy` 改走 wrapper、`test` 增加 `test/strategy-build.test.mjs`；`packages/strategy/README.md` 更正 Windows 覆盖说明。
+- 本地证据（Windows win32-x64 / Node 26.14.0 / commit `962d478`）：
+  - `CARGO_BUILD_JOBS=2 node packages/strategy/scripts/build-strategy-worker.mjs --release --print-plan` → args 末尾 `-j 1`、env `CARGO_BUILD_JOBS=1`、`forcedSingleJob=true`；`CARGO_BUILD_JOBS=2 node packages/strategy/scripts/strategy-cargo.mjs --offline --print-plan` → 同。
+  - `DSH_STRATEGY_CARGO_TARGET_DIR=D:/t-strategy CARGO_BUILD_JOBS=2 node packages/strategy/scripts/build-strategy-worker.mjs --release` → exit 0，产出 release worker 44,665,344 bytes。
+  - 同 env：`node packages/strategy/scripts/strategy-cargo.mjs --offline` → **15 passed / 0 failed**；`pnpm --filter dsh-copilot-strategy test` → **4 passed / 0 failed**。
+  - `node --test test/architecture-boundaries.test.mjs test/release-ci.test.mjs test/release-signing.test.mjs test/strategy-build.test.mjs` → **20 passed / 0 failed**；合并树 `pnpm typecheck` exit 0。
+  - 本地全量（merged tree `2e220c9` = integration `59986cb` + `962d478`/`b70d346`/`2e220c9`；`DSH_STRATEGY_CARGO_TARGET_DIR=D:/t-strategy` 复用 W5 已编译的 DuckDB target，`CARGO_BUILD_JOBS=2`）：`pnpm typecheck` exit 0；`pnpm build` exit 0；`pnpm test` exit 0 = **152 passed / 0 failed**（contracts 16、root 20 = architecture-boundaries 11 + release-ci 1 + release-signing 4 + strategy-build 4、memory 48、media 64、strategy 4）；`pnpm test:cargo` exit 0 = **51 个 test-result 块，246 passed / 0 failed / 0 ignored**（contracts 13 / 4 块、memory-core 119 / 28 块、media-worker 99 / 16 块、strategy-worker 15 / 3 块）；`pnpm verify:package` exit 0（ok:true；contracts 63 / memory 43 / media 49 / strategy 20 / root 9；含 `strategyWorker`）。
+- 合并树上的其它 CI 失败（launch tree @@cf2d482@@ / @@4fad4c0@@ / @@bae4347@@）：
+  - @@b70d346@@：fresh checkout 上 @@pnpm typecheck@@ 失败于 strategy @@memory-bridge.ts@@ 找不到 @@dsh-copilot-memory@@ 的 dist 类型（memory typecheck 是 @@--noEmit@@）。新增 @@packages/memory@@ 的 @@build:types@@（@@tsc -p tsconfig.json@@），root @@typecheck@@ 在 strategy typecheck 前先 emit；@@test/strategy-build.test.mjs@@ 断言顺序。
+  - @@2e220c9@@：W2 合并遗留 @@round4_golden.rs@@ 重复 match arm（@@MemoryBackgroundJobTombstone@@ / @@MemoryBackgroundTombstoneReport@@ / @@MemoryMaintainResult.background-tombstones@@；asserted 606 vs golden 603）。删去重复三元组后 @@cargo test --test round4_golden@@ **2 passed / 0 failed**。
+- CI：CI_RUN_PLACEHOLDER
+

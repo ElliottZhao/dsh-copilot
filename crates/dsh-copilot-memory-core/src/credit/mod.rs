@@ -127,7 +127,7 @@ fn insert_recall_receipt(conn: &Connection, receipt: &RecallReceipt) -> Result<(
     Ok(())
 }
 
-fn record_receipt(conn: &Connection, input: &RecallReceiptInput, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<RecallReceipt, DomainErrorInfo> {
+pub(crate) fn record_receipt(conn: &Connection, input: &RecallReceiptInput, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<RecallReceipt, DomainErrorInfo> {
     control.checkpoint()?;
     if input.injected.len() > MAX_INJECTED_ITEMS {
         return Err(invalid("injected has too many items"));

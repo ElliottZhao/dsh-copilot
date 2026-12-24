@@ -311,6 +311,21 @@ pub enum MemoryGovernRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_rev: Option<u32>,
     },
+    /// Restore a historical revision as a NEW immutable revision (never rewrite history).
+    Rollback {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_id: Option<String>,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_rev: Option<u32>,
+    },
+    RequestForget { logical_id: String, reason: String, #[serde(default, skip_serializing_if = "Option::is_none")] target_version_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] task_id: Option<String> },
+    ListForgetRequests { #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    GetForgetRequest { id: String },
+    ResolveForgetRequest { id: String, approve: bool, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String> },
     RecordTaskExperience { input: TaskExperienceInput },
     /// Raw local/external activation facts. Rust derives both outcome and lineage.
     RecordTaskRun { input: TaskRunInput },
@@ -333,6 +348,9 @@ pub enum MemoryGovernRequest {
     GetSkill { id_or_name: String },
     ListSkillOutbox { #[serde(default, skip_serializing_if = "Option::is_none")] status: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     AcknowledgeSkillOutbox { outbox_id: String, status: String, #[serde(default, skip_serializing_if = "Option::is_none")] receipt: Option<Value> },
+    /// Host-only skill recall surface: search visible skill records and record a real `skill`
+    /// recall receipt (one injected item per returned skill version).
+    RecallSkills { query: String, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<ScopeRef>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     GetEnvelope { id: String },
     ListEnvelopes { #[serde(default, skip_serializing_if = "Option::is_none")] scopes: Option<Vec<ScopeRef>>, #[serde(default, skip_serializing_if = "Option::is_none")] source_kind: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     MarkEnvelopeStale { id: String, reason: String },
@@ -347,7 +365,30 @@ pub enum MemoryForgetTarget {
     TaskData,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgetRequest {
+    pub id: String,
+    pub logical_id: String,
+    pub target_version_id: Option<String>,
+    pub reason: String,
+    pub requested_by: String,
+    pub status: String,
+    pub decision_code: Option<String>,
+    pub decision_reason: Option<String>,
+    pub released_by: Option<String>,
+    pub released_at: Option<String>,
+    pub result_counts: Option<Value>,
+    pub policy_version: String,
+    pub scope: ScopeRef,
+    pub task_id: Option<String>,
+    pub sensitivity: String,
+    pub retention_policy: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryGovernResult {
     pub ok: bool,
@@ -1333,6 +1374,8 @@ pub enum MemoryPolicyRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    /// Migrated legacy ops-CLI exports: metrics | viewer | webhooks | webhook-deliveries | pages.
+    OpsExport { section: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -1367,6 +1410,8 @@ pub struct MemoryPolicyResult {
     pub audit: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<MemoryQualityOps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

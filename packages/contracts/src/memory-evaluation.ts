@@ -694,6 +694,23 @@ export interface MemoryEvaluationResult {
   readonly stepAssessments?: readonly StepAssessment[];
 }
 
+
+export interface EvaluatorModelRequest {
+  readonly taskId: string;
+  readonly goalSpecId?: string;
+  readonly goalSpecVersion?: number;
+  readonly criteria: readonly GoalCriterion[];
+  readonly observations: readonly CriterionObservation[];
+  readonly statement?: string;
+}
+export interface EvaluatorModelResult {
+  readonly observations: readonly CriterionObservation[];
+  readonly model?: string;
+  readonly provider?: string;
+  readonly usage?: TokenUsage;
+  readonly rationale?: string;
+}
+
 export interface MemoryEvaluationModule {
   evaluation(input: MemoryEvaluationRequest, ctx: import('./core.ts').CallCtx): Promise<MemoryEvaluationResult>;
 }
