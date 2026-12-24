@@ -200,6 +200,10 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
           items: { type: 'array', items: RECORD_SCHEMA },
           reranked: { type: 'boolean' },
           degraded: { type: 'array', items: { type: 'string' } },
+          // DSH validates the returned object against this schema with additionalProperties:false.
+          // The host-requested receipt id and the calibrated world predictions are real recall fields.
+          recallEventId: { type: 'string' },
+          worldPredictions: { type: 'array', items: { type: 'object', additionalProperties: true } },
           budget: {
             type: 'object', additionalProperties: false,
             properties: { maxChars: { type: 'integer' }, maxTokens: { type: 'integer' }, usedChars: { type: 'integer' }, usedTokens: { type: 'integer' } },
@@ -871,7 +875,8 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
       aliases: { type: 'array', items: { type: 'string' } },
       evidenceIds: { type: 'array', items: { type: 'string' } },
       mentionCount: { type: 'integer' },
-      mergedIntoEntityId: { type: ['string', 'null'] }, mergedAt: { type: ['string', 'null'] },
+      // DSH validates output schemas against its strict JSON Schema subset, which rejects type arrays.
+      mergedIntoEntityId: { oneOf: [{ type: 'string' }, { type: 'null' }] }, mergedAt: { oneOf: [{ type: 'string' }, { type: 'null' }] },
       createdAt: { type: 'string' }, updatedAt: { type: 'string' },
     },
     required: ['id', 'scope', 'canonicalName', 'entityType', 'language', 'aliases', 'evidenceIds', 'mentionCount', 'mergedIntoEntityId', 'mergedAt', 'createdAt', 'updatedAt'],
