@@ -4,6 +4,8 @@
 - 对应 issue：#88（C-01 补齐轮 3 的推广政策/自主预算/澄清门）。不关闭 issue，不 push，不合并 integration。
 - 结论：**C-01 的部分补齐**。推广证据与阶梯、PolicyDecision 审计、自主预算状态与窗口、澄清门生命周期与自动推广强制点、legacy 审计迁移，均以真实 Rust 领域 + 持久化 + 契约 + napi + 薄 TS 转发交付，并有 Rust 集成测试与真实 napi 往返测试。**C-01 仍是 blocker**；§5 精确列出未迁清单与风险。没有恢复旧 TS 领域、没有双写、没有生产回退开关、没有预置或伪造任何证据/决策/预算数据。
 
+> **Round-3 review-fixes 注记（更新于 `g3-review-fixes`）**：本文若干行为描述已被后续修复取代——evidence tier 晋升不再把未确认 `candidate` 自动写成 `active/actionable`（必须显式 `govern confirm`）；autonomy window 的 unknown 计数改为真实统计；legacy migration 不再预分配 32 个 pdec（Rust 按行确定性派生）；clarification gate 只由有效窗口内的 pending/unconfirmed 阻断，expired/closed/blocked 为终态且可重开，`task_tree_limit` 只计仍占用预算的活门/confirmed 门；`MEMORY_CONTRACT_VERSION` bump 为 2。`SPEC-R3-02`（真实 verify/credit/evaluation → promotion evidence 的生产接线）与 `R3-S05`（golden/enum 覆盖）仍 deferred。逐项证据与命令结果见 `docs/acceptance/spec-67-code-review-round-3.md`。
+
 ## 1. 已交付的真实能力
 
 ### 1.1 推广证据、阶梯与 PolicyDecision（`crates/dsh-copilot-memory-core/src/promotion/mod.rs`）
