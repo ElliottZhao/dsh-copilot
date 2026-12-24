@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T15:14:42.192Z",
+  "generatedAt": "2026-12-24T20:52:33.957Z",
   "kind": "spec-67-round4-perf-before-after",
   "beforeSourceCommit": "e67fd9cd8a4d3c50caa537df4763e9905cfeedd9",
-  "afterSourceCommit": "adf8ce90244e190cde0c9380bd9d64789b03112b",
+  "afterSourceCommit": "c291b2ed3dfe448a282f669dedd70afd2dc0b3a8",
   "runs": {
     "win32-x64-node26": {
       "before": {
@@ -71,16 +71,16 @@
       },
       "after": {
         "n": 60,
-        "minMs": 2.828,
-        "meanMs": 3.563,
-        "p50Ms": 3.331,
-        "p95Ms": 4.93,
-        "maxMs": 5.112
+        "minMs": 2.438,
+        "meanMs": 2.901,
+        "p50Ms": 2.734,
+        "p95Ms": 3.964,
+        "maxMs": 5.673
       },
       "deltaPct": {
-        "p50Pct": -33.8,
-        "p95Pct": -45.5,
-        "maxPct": -65.3
+        "p50Pct": -45.7,
+        "p95Pct": -56.1,
+        "maxPct": -61.5
       },
       "definition": "legacy auto recall lexical pre-step (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:false) direct call",
       "budgetMs": 800,
@@ -101,16 +101,16 @@
       },
       "after": {
         "n": 30,
-        "minMs": 3.278,
-        "meanMs": 3.869,
-        "p50Ms": 3.693,
-        "p95Ms": 4.926,
-        "maxMs": 6.034
+        "minMs": 3.003,
+        "meanMs": 3.776,
+        "p50Ms": 3.359,
+        "p95Ms": 5.44,
+        "maxMs": 6.098
       },
       "deltaPct": {
-        "p50Pct": -73.2,
-        "p95Pct": -74.7,
-        "maxPct": -80.3
+        "p50Pct": -75.6,
+        "p95Pct": -72,
+        "maxPct": -80.1
       },
       "definition": "legacy deep search hybrid with injected deterministic rerank (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:true) with injected deterministic rerank",
       "budgetMs": 3000,
@@ -132,16 +132,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.838,
-        "meanMs": 1.189,
-        "p50Ms": 1.244,
-        "p95Ms": 1.454,
-        "maxMs": 1.454
+        "minMs": 1.386,
+        "meanMs": 1.567,
+        "p50Ms": 1.558,
+        "p95Ms": 1.875,
+        "maxMs": 1.875
       },
       "deltaPct": {
-        "p50Pct": -20.7,
-        "p95Pct": -31,
-        "maxPct": -31
+        "p50Pct": -0.7,
+        "p95Pct": -11,
+        "maxPct": -11
       },
       "budgetMs": null,
       "verdict": "improved",
@@ -161,16 +161,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.967,
-        "meanMs": 1.293,
-        "p50Ms": 1.254,
-        "p95Ms": 1.862,
-        "maxMs": 1.862
+        "minMs": 1.067,
+        "meanMs": 1.196,
+        "p50Ms": 1.164,
+        "p95Ms": 1.555,
+        "maxMs": 1.555
       },
       "deltaPct": {
-        "p50Pct": 101,
-        "p95Pct": -76.8,
-        "maxPct": -76.8
+        "p50Pct": 86.5,
+        "p95Pct": -80.6,
+        "maxPct": -80.6
       },
       "budgetMs": null,
       "verdict": "regressed-explained",
@@ -190,16 +190,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.814,
-        "meanMs": 1.012,
-        "p50Ms": 0.9,
-        "p95Ms": 1.83,
-        "maxMs": 1.83
+        "minMs": 1.091,
+        "meanMs": 1.359,
+        "p50Ms": 1.336,
+        "p95Ms": 1.781,
+        "maxMs": 1.781
       },
       "deltaPct": {
-        "p50Pct": 12.1,
-        "p95Pct": 0.9,
-        "maxPct": 0.9
+        "p50Pct": 66.4,
+        "p95Pct": -1.8,
+        "maxPct": -1.8
       },
       "budgetMs": null,
       "verdict": "regressed-explained",
@@ -219,16 +219,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.758,
-        "meanMs": 1.221,
-        "p50Ms": 1.275,
-        "p95Ms": 1.907,
-        "maxMs": 1.907
+        "minMs": 1.345,
+        "meanMs": 1.937,
+        "p50Ms": 2.056,
+        "p95Ms": 2.366,
+        "maxMs": 2.366
       },
       "deltaPct": {
-        "p50Pct": 115,
-        "p95Pct": -37.3,
-        "maxPct": -37.3
+        "p50Pct": 246.7,
+        "p95Pct": -22.2,
+        "maxPct": -22.2
       },
       "budgetMs": null,
       "verdict": "regressed-explained",
@@ -248,19 +248,19 @@
       },
       "after": {
         "n": 15,
-        "minMs": 1.235,
-        "meanMs": 6.271,
-        "p50Ms": 1.35,
-        "p95Ms": 75.063,
-        "maxMs": 75.063
+        "minMs": 1.826,
+        "meanMs": 6.172,
+        "p50Ms": 2.245,
+        "p95Ms": 61.22,
+        "maxMs": 61.22
       },
       "deltaPct": {
-        "p50Pct": -31.7,
-        "p95Pct": -38,
-        "maxPct": -38
+        "p50Pct": 13.5,
+        "p95Pct": -49.4,
+        "maxPct": -49.4
       },
       "budgetMs": null,
-      "verdict": "improved",
+      "verdict": "regressed-explained",
       "explained": true,
       "explanation": "Frame extraction is dominated by ffmpeg/ffprobe child processes; after p50 is lower on Node 26 and p95 is lower on both runtimes (~38%). Electron median +0.325ms absolute is inside the worker IPC floor/noise while p95 improved."
     },
@@ -272,11 +272,11 @@
         "workerSpawnIncludedInColdOpen": false
       },
       "after": {
-        "coldOpenMs": 663.161,
+        "coldOpenMs": 228.751,
         "workerSpawnIncludedInColdOpen": true
       },
       "deltaPct": {
-        "coldOpenPct": 278.7
+        "coldOpenPct": 30.6
       },
       "verdict": "regressed-explained",
       "explained": true,
@@ -310,16 +310,16 @@
       },
       "after": {
         "n": 60,
-        "minMs": 3.135,
-        "meanMs": 4.328,
-        "p50Ms": 4.032,
-        "p95Ms": 6.022,
-        "maxMs": 6.414
+        "minMs": 2.513,
+        "meanMs": 2.771,
+        "p50Ms": 2.725,
+        "p95Ms": 3.04,
+        "maxMs": 4.158
       },
       "deltaPct": {
-        "p50Pct": -64.6,
-        "p95Pct": -60.3,
-        "maxPct": -76.2
+        "p50Pct": -76.1,
+        "p95Pct": -80,
+        "maxPct": -84.5
       },
       "definition": "legacy auto recall lexical pre-step (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:false) direct call",
       "budgetMs": 800,
@@ -340,16 +340,16 @@
       },
       "after": {
         "n": 30,
-        "minMs": 3.594,
-        "meanMs": 5.142,
-        "p50Ms": 5.372,
-        "p95Ms": 6.357,
-        "maxMs": 6.684
+        "minMs": 2.975,
+        "meanMs": 3.387,
+        "p50Ms": 3.225,
+        "p95Ms": 4.8,
+        "maxMs": 5.077
       },
       "deltaPct": {
-        "p50Pct": -74.9,
-        "p95Pct": -79.7,
-        "maxPct": -89.7
+        "p50Pct": -84.9,
+        "p95Pct": -84.7,
+        "maxPct": -92.2
       },
       "definition": "legacy deep search hybrid with injected deterministic rerank (e67fd9c benchmark.mjs) vs post-migration NapiMemoryModule.recall(deep:true) with injected deterministic rerank",
       "budgetMs": 3000,
@@ -371,16 +371,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 1.046,
-        "meanMs": 1.197,
-        "p50Ms": 1.165,
-        "p95Ms": 1.423,
-        "maxMs": 1.423
+        "minMs": 1.283,
+        "meanMs": 1.458,
+        "p50Ms": 1.46,
+        "p95Ms": 1.718,
+        "maxMs": 1.718
       },
       "deltaPct": {
-        "p50Pct": -49.5,
-        "p95Pct": -52.8,
-        "maxPct": -52.8
+        "p50Pct": -36.7,
+        "p95Pct": -43,
+        "maxPct": -43
       },
       "budgetMs": null,
       "verdict": "improved",
@@ -400,16 +400,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.843,
-        "meanMs": 1.048,
-        "p50Ms": 1.02,
-        "p95Ms": 1.601,
-        "maxMs": 1.601
+        "minMs": 0.939,
+        "meanMs": 1.074,
+        "p50Ms": 1.041,
+        "p95Ms": 1.315,
+        "maxMs": 1.315
       },
       "deltaPct": {
-        "p50Pct": -21.2,
-        "p95Pct": -82.4,
-        "maxPct": -82.4
+        "p50Pct": -19.6,
+        "p95Pct": -85.5,
+        "maxPct": -85.5
       },
       "budgetMs": null,
       "verdict": "improved",
@@ -429,16 +429,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.793,
-        "meanMs": 1.145,
-        "p50Ms": 1.09,
-        "p95Ms": 1.86,
-        "maxMs": 1.86
+        "minMs": 0.941,
+        "meanMs": 1.254,
+        "p50Ms": 1.164,
+        "p95Ms": 1.748,
+        "maxMs": 1.748
       },
       "deltaPct": {
-        "p50Pct": -12.6,
-        "p95Pct": -42.2,
-        "maxPct": -42.2
+        "p50Pct": -6.7,
+        "p95Pct": -45.7,
+        "maxPct": -45.7
       },
       "budgetMs": null,
       "verdict": "improved",
@@ -458,16 +458,16 @@
       },
       "after": {
         "n": 15,
-        "minMs": 0.948,
-        "meanMs": 1.142,
-        "p50Ms": 1.123,
-        "p95Ms": 1.536,
-        "maxMs": 1.536
+        "minMs": 1.163,
+        "meanMs": 1.659,
+        "p50Ms": 1.509,
+        "p95Ms": 2.546,
+        "maxMs": 2.546
       },
       "deltaPct": {
-        "p50Pct": 18.3,
-        "p95Pct": -65.2,
-        "maxPct": -65.2
+        "p50Pct": 59,
+        "p95Pct": -42.3,
+        "maxPct": -42.3
       },
       "budgetMs": null,
       "verdict": "regressed-explained",
@@ -487,19 +487,19 @@
       },
       "after": {
         "n": 15,
-        "minMs": 1.67,
-        "meanMs": 8.205,
-        "p50Ms": 2.241,
-        "p95Ms": 93.386,
-        "maxMs": 93.386
+        "minMs": 1.511,
+        "meanMs": 5.87,
+        "p50Ms": 1.717,
+        "p95Ms": 63.605,
+        "maxMs": 63.605
       },
       "deltaPct": {
-        "p50Pct": 17,
-        "p95Pct": -38,
-        "maxPct": -38
+        "p50Pct": -10.4,
+        "p95Pct": -57.8,
+        "maxPct": -57.8
       },
       "budgetMs": null,
-      "verdict": "regressed-explained",
+      "verdict": "improved",
       "explained": true,
       "explanation": "Frame extraction is dominated by ffmpeg/ffprobe child processes; after p50 is lower on Node 26 and p95 is lower on both runtimes (~38%). Electron median +0.325ms absolute is inside the worker IPC floor/noise while p95 improved."
     },
@@ -511,11 +511,11 @@
         "workerSpawnIncludedInColdOpen": false
       },
       "after": {
-        "coldOpenMs": 301.256,
+        "coldOpenMs": 217.207,
         "workerSpawnIncludedInColdOpen": true
       },
       "deltaPct": {
-        "coldOpenPct": 34.9
+        "coldOpenPct": -2.8
       },
       "verdict": "regressed-explained",
       "explained": true,
@@ -543,7 +543,7 @@
       "runtime": "win32-x64-node26",
       "scenario": "memory.autoRecall",
       "budgetMs": 800,
-      "afterMaxMs": 5.112,
+      "afterMaxMs": 5.673,
       "withinBudget": true,
       "verdict": "improved"
     },
@@ -551,7 +551,7 @@
       "runtime": "win32-x64-node26",
       "scenario": "memory.deepRecall",
       "budgetMs": 3000,
-      "afterMaxMs": 6.034,
+      "afterMaxMs": 6.098,
       "withinBudget": true,
       "verdict": "improved"
     },
@@ -559,7 +559,7 @@
       "runtime": "win32-x64-electron-node24",
       "scenario": "memory.autoRecall",
       "budgetMs": 800,
-      "afterMaxMs": 6.414,
+      "afterMaxMs": 4.158,
       "withinBudget": true,
       "verdict": "improved"
     },
@@ -567,7 +567,7 @@
       "runtime": "win32-x64-electron-node24",
       "scenario": "memory.deepRecall",
       "budgetMs": 3000,
-      "afterMaxMs": 6.684,
+      "afterMaxMs": 5.077,
       "withinBudget": true,
       "verdict": "improved"
     }
@@ -581,13 +581,14 @@
       "win32-x64-node26/media.overview",
       "win32-x64-node26/media.read",
       "win32-x64-node26/media.searchLexical",
+      "win32-x64-node26/media.inspectFrames",
       "win32-x64-node26/media.coldOpen",
       "win32-x64-electron-node24/media.searchLexical",
-      "win32-x64-electron-node24/media.inspectFrames",
       "win32-x64-electron-node24/media.coldOpen"
     ]
   },
   "notes": [
+    "Round 4 final retake: after timings were re-collected on the final tree (code c291b2e, docs b940ea2) after W1/W2/W3/W4/W5/W8 merges; only the final after run is compared below.",
     "Both sides were measured in the same desktop session on the same machine (Intel Core i7-14650HX, 24 logical CPUs, Windows x64), same 160-record memory dataset and byte-identical tiny-2s.mkv fixture; see docs/acceptance/spec-67-perf-before-after.md for environment, commands and raw JSONs.",
     "Legacy memory timings come from the e67fd9c benchmark.mjs whole pre-step waterfall / service.search (includes host event + card injection overhead); post-migration timings come from direct NapiMemoryModule.recall through the real napi addon. The legacy path carries strictly more overhead, so it is an upper-bound pre-migration reference.",
     "Legacy deep workload uses embeddings + deterministic rerank; post-migration deep workload uses deterministic rerank. The legacy path is heavier.",

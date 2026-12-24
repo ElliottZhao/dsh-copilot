@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-24T15:12:36.561Z",
+  "generatedAt": "2026-12-24T20:51:07.008Z",
   "kind": "post-migration-baseline",
   "runtime": {
     "node": "26.14.0",
@@ -17,43 +17,43 @@
     "metrics": {
       "ingest": {
         "n": 60,
-        "minMs": 0.313,
-        "p50Ms": 0.585,
-        "p95Ms": 7.274,
-        "maxMs": 13.983,
-        "meanMs": 1.318
+        "minMs": 0.247,
+        "p50Ms": 0.365,
+        "p95Ms": 3.024,
+        "maxMs": 6.994,
+        "meanMs": 0.72
       },
       "rememberCandidate": {
         "n": 160,
-        "minMs": 0.826,
-        "p50Ms": 2.114,
-        "p95Ms": 8.714,
-        "maxMs": 13.587,
-        "meanMs": 2.741
+        "minMs": 0.606,
+        "p50Ms": 1.944,
+        "p95Ms": 9.204,
+        "maxMs": 12.19,
+        "meanMs": 2.508
       },
       "governConfirm": {
         "n": 160,
-        "minMs": 1.096,
-        "p50Ms": 16.381,
-        "p95Ms": 38.043,
-        "maxMs": 43.461,
-        "meanMs": 19.407
+        "minMs": 0.772,
+        "p50Ms": 18.383,
+        "p95Ms": 41.131,
+        "maxMs": 52.643,
+        "meanMs": 20.811
       },
       "recallAuto": {
         "n": 60,
-        "minMs": 2.828,
-        "p50Ms": 3.331,
-        "p95Ms": 4.93,
-        "maxMs": 5.112,
-        "meanMs": 3.563
+        "minMs": 2.438,
+        "p50Ms": 2.734,
+        "p95Ms": 3.964,
+        "maxMs": 5.673,
+        "meanMs": 2.901
       },
       "recallDeepRerank": {
         "n": 30,
-        "minMs": 3.278,
-        "p50Ms": 3.693,
-        "p95Ms": 4.926,
-        "maxMs": 6.034,
-        "meanMs": 3.869
+        "minMs": 3.003,
+        "p50Ms": 3.359,
+        "p95Ms": 5.44,
+        "maxMs": 6.098,
+        "meanMs": 3.776
       }
     },
     "checks": {
@@ -70,50 +70,50 @@
     "metrics": {
       "openExisting": {
         "n": 15,
-        "minMs": 0.838,
-        "p50Ms": 1.244,
-        "p95Ms": 1.454,
-        "maxMs": 1.454,
-        "meanMs": 1.189
+        "minMs": 1.386,
+        "p50Ms": 1.558,
+        "p95Ms": 1.875,
+        "maxMs": 1.875,
+        "meanMs": 1.567
       },
       "overview": {
         "n": 15,
-        "minMs": 0.967,
-        "p50Ms": 1.254,
-        "p95Ms": 1.862,
-        "maxMs": 1.862,
-        "meanMs": 1.293
+        "minMs": 1.067,
+        "p50Ms": 1.164,
+        "p95Ms": 1.555,
+        "maxMs": 1.555,
+        "meanMs": 1.196
       },
       "read": {
         "n": 15,
-        "minMs": 0.814,
-        "p50Ms": 0.9,
-        "p95Ms": 1.83,
-        "maxMs": 1.83,
-        "meanMs": 1.012
+        "minMs": 1.091,
+        "p50Ms": 1.336,
+        "p95Ms": 1.781,
+        "maxMs": 1.781,
+        "meanMs": 1.359
       },
       "searchLexical": {
         "n": 15,
-        "minMs": 0.758,
-        "p50Ms": 1.275,
-        "p95Ms": 1.907,
-        "maxMs": 1.907,
-        "meanMs": 1.221
+        "minMs": 1.345,
+        "p50Ms": 2.056,
+        "p95Ms": 2.366,
+        "maxMs": 2.366,
+        "meanMs": 1.937
       },
       "inspectFrames": {
         "n": 15,
-        "minMs": 1.235,
-        "p50Ms": 1.35,
-        "p95Ms": 75.063,
-        "maxMs": 75.063,
-        "meanMs": 6.271
+        "minMs": 1.826,
+        "p50Ms": 2.245,
+        "p95Ms": 61.22,
+        "maxMs": 61.22,
+        "meanMs": 6.172
       }
     },
     "checks": {
       "allSamplesOk": true,
       "savedImages": 0
     },
-    "coldOpen": 663.161,
+    "coldOpen": 228.751,
     "workerSpawnIncludedInColdOpen": true,
     "imageDelivery": "text_degraded"
   }

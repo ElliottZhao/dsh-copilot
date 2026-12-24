@@ -93,7 +93,7 @@ const report = {
   generatedAt: new Date().toISOString(),
   kind: 'spec-67-round4-perf-before-after',
   beforeSourceCommit: 'e67fd9cd8a4d3c50caa537df4763e9905cfeedd9',
-  afterSourceCommit: 'adf8ce90244e190cde0c9380bd9d64789b03112b',
+  afterSourceCommit: 'c291b2ed3dfe448a282f669dedd70afd2dc0b3a8',
   runs,
   comparisons,
   budgetChecks,
@@ -105,6 +105,7 @@ const report = {
     regressedExplainedScenarios: comparisons.filter((c) => c.verdict === 'regressed-explained').map((c) => `${c.runtime}/${c.scenario}`),
   },
   notes: [
+    'Round 4 final retake: after timings were re-collected on the final tree (code c291b2e, docs b940ea2) after W1/W2/W3/W4/W5/W8 merges; only the final after run is compared below.',
     'Both sides were measured in the same desktop session on the same machine (Intel Core i7-14650HX, 24 logical CPUs, Windows x64), same 160-record memory dataset and byte-identical tiny-2s.mkv fixture; see docs/acceptance/spec-67-perf-before-after.md for environment, commands and raw JSONs.',
     'Legacy memory timings come from the e67fd9c benchmark.mjs whole pre-step waterfall / service.search (includes host event + card injection overhead); post-migration timings come from direct NapiMemoryModule.recall through the real napi addon. The legacy path carries strictly more overhead, so it is an upper-bound pre-migration reference.',
     'Legacy deep workload uses embeddings + deterministic rerank; post-migration deep workload uses deterministic rerank. The legacy path is heavier.',

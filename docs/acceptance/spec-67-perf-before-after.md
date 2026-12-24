@@ -1,5 +1,8 @@
 # Spec #67 W6 / H-07：同机迁移前后性能基线与对比
 
+
+> **Round 4 最终复测（覆盖下方 §1/§3 中最早 `adf8ce9` after 数据的采集时间与数字）**：W1–W8 全部合并后，2026-12-25 在最终代码树 `c291b2e`（docs `b940ea2`）重采 Node26 / Electron24 after 基线并重跑 `compare-perf-round4.mjs`；`perf-comparison-round4.json.afterSourceCommit=c291b2e...`，`allAfterBudgetsMet=true`，`unexplainedRegressionCount=0`。Node26 autoRecall p50/p95/max = 2.734/3.964/5.673ms，deepRecall = 3.359/5.440/6.098ms；Electron autoRecall = 2.725/3.040/4.158ms，deepRecall = 3.225/4.800/5.077ms。四项预算场景均低于 800/3000ms，p50/p95/max 全部低于旧 TS。
+
 - 日期：2026-12-24（Asia/Shanghai）。
 - 迁移前 commit：`e67fd9cd8a4d3c50caa537df4763e9905cfeedd9`（旧 TypeScript `MemoryService` / `MediaService`，独立 git worktree `r4-w6-perf-before`，detached）。
 - 迁移后 commit：`adf8ce90244e190cde0c9380bd9d64789b03112b`（本轮起点 `main` = `origin/main` = `integration/spec-67-rust-core`；最终 Rust 域核 + napi addon + stdio media worker）。

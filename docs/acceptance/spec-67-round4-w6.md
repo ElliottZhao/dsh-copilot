@@ -1,5 +1,8 @@
 # Spec #67 Round 4 W6（H-07）：同机迁移前性能基线与对比 — 交付记录
 
+
+> **最终复测（lead，2026-12-25）**：本文件历史数据采集于 `adf8ce9`；Round 4 全部合并后已在最终代码树 `c291b2e`（docs `b940ea2`）重采 Node26/Electron24 after 基线并重算 comparison：`allAfterBudgetsMet=true`、`unexplainedRegressionCount=0`。最终预算数字见 [spec-67-perf-before-after.md](./spec-67-perf-before-after.md) 顶部 addendum；下方旧数字保留为历史记录。
+
 - Issue：#109（Spec #67 最终清零轮 Round 4，计划 §3 W6 / 遗留账本 F1/H-07）。
 - Tree / task：`tree-6883bd5484f59a94` / `w6`，r4-w6 implementer。
 - Worktree：`.agents/worktrees/r4-w6-perf-baseline`；分支：`r4-w6-perf-baseline`；起点 `adf8ce90244e190cde0c9380bd9d64789b03112b`（当时的 `main` = `origin/main` = `integration/spec-67-rust-core`）。
