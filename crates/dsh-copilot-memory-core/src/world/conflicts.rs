@@ -1050,6 +1050,17 @@ fn prepare_experiment_run_inner(conn: &Connection, id: &str, input: &WorldExperi
 /// matching predictions and persists automatic reflections), update the experiment budget/
 /// result, and write hard promotion evidence for the experiment's current hypothesis commitments.
 pub(crate) fn record_experiment_run(conn: &mut Connection, prepared: PreparedExperimentRun, outcome: crate::verification::VerificationOutcome, ctx: &CallCtx, runtime: CallRuntime, now: &str) -> Result<WorldExperimentRunResult, DomainErrorInfo> {
+    let lease_id = prepared.prepared.as_ref().map(|verification| verification.lease_id.clone());
+    let result = record_experiment_run_inner(conn, prepared, outcome, ctx, runtime, now);
+    if result.is_err() {
+        // The verification lease is released inside the experiment transaction; a rolled-back
+        // experiment run must still free the template's concurrency slot.
+        if let Some(lease_id) = lease_id.as_deref() { let _ = crate::verification::release_lease(conn, lease_id); }
+    }
+    result
+}
+
+fn record_experiment_run_inner(conn: &mut Connection, prepared: PreparedExperimentRun, outcome: crate::verification::VerificationOutcome, ctx: &CallCtx, runtime: CallRuntime, now: &str) -> Result<WorldExperimentRunResult, DomainErrorInfo> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
     let experiment = match load_experiment(&tx, &prepared.id)? {
         Some(experiment) if is_visible(&tx, ctx, &experiment.scope) => experiment,
