@@ -250,6 +250,9 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
         const deep = optionalBoolean(raw.deep, 'deep');
         const ctx = makeContext(runtime, exec);
         const scopes = requestedScope === undefined ? undefined : narrowScopes(ctx.actor, requestedScope);
+        const taskScope = ctx.actor.scopes.find((scope) => scope.kind === 'task');
+        const sessionScope = ctx.actor.scopes.find((scope) => scope.kind === 'session');
+        const receiptScope = taskScope ?? sessionScope ?? ctx.actor.scopes.find((scope) => scope.kind === 'project') ?? ctx.actor.scopes[0];
         const result = await module.recall({
           query,
           ...(scopes === undefined ? {} : { scopes }),
@@ -259,6 +262,11 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & P
           ...(limit === undefined ? {} : { limit }),
           ...(asOf === undefined ? {} : { asOf }),
           ...(deep === undefined ? {} : { deep }),
+          ...(receiptScope === undefined ? {} : { receipt: {
+            surface: 'memory_search' as const, scope: receiptScope,
+            ...(taskScope === undefined ? {} : { taskId: taskScope.id }),
+            ...(sessionScope === undefined ? {} : { sessionId: sessionScope.id }),
+          } }),
         }, ctx);
         return { ...result, notice: result.notice || MEMORY_NOTICE };
       } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }

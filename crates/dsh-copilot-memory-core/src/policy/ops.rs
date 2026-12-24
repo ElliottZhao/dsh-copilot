@@ -6,7 +6,8 @@ use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryPolicyResult, MemoryPolicyRejection, MemoryQualityAggregate, MemoryQualityCalibration,
-    MemoryQualityJobs, MemoryQualityOps, MemoryQualityPrivacy, MemoryQualityPromotions, MemoryQualityRetained,
+    MemoryQualityCredit, MemoryQualityDecisions, MemoryQualityJobs, MemoryQualityOps, MemoryQualityPrivacy,
+    MemoryQualityPromotions, MemoryQualityRetained,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::Connection;
@@ -181,6 +182,20 @@ pub(crate) fn quality_ops(conn: &mut Connection, ctx: &CallCtx, runtime: CallRun
         calibration.contaminated_excluded += contaminated.max(0) as u32;
     }
 
+    let decisions = MemoryQualityDecisions {
+        runs: count(conn, "SELECT COUNT(*) FROM decision_runs")?,
+        with_outcome: count(conn, "SELECT COUNT(*) FROM decision_runs WHERE observed_label_json IS NOT NULL")?,
+        gate_eligible: count(conn, "SELECT COUNT(*) FROM decision_runs WHERE gate_eligible = 1")?,
+        applied: count(conn, "SELECT COUNT(*) FROM decision_runs WHERE applied = 1")?,
+    };
+    let credit = MemoryQualityCredit {
+        recall_events: count(conn, "SELECT COUNT(*) FROM recall_events")?,
+        uses: count(conn, "SELECT COUNT(*) FROM memory_use")?,
+        attributions: count(conn, "SELECT COUNT(*) FROM recall_attributions")?,
+        credits: count(conn, "SELECT COUNT(*) FROM memory_credit")?,
+        counterfactual_runs: count(conn, "SELECT COUNT(*) FROM counterfactual_runs")?,
+    };
+
     Ok(MemoryPolicyResult {
         quality: Some(MemoryQualityOps {
             generated_at: now,
@@ -193,6 +208,8 @@ pub(crate) fn quality_ops(conn: &mut Connection, ctx: &CallCtx, runtime: CallRun
             calibration,
             promotions: MemoryQualityPromotions { applied, demoted, rollbacks, automatic_precision, rollback_rate },
             retained: MemoryQualityRetained { records: retained_records, expired: retained_expired, versions: retained_versions },
+            decisions,
+            credit,
         }),
         ..MemoryPolicyResult::ok()
     })

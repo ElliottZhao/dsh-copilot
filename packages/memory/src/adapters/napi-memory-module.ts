@@ -11,8 +11,10 @@ import { DomainError, isDomainErrorCode, type CallCtx, type Clock, type Ids, typ
 import type { EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
 import type {
   MemoryCaptureRequest, MemoryCaptureResult, MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
+  MemoryCreditModule, MemoryCreditRequest, MemoryCreditResult, MemoryDecisionModel, MemoryDecisionModule, MemoryDecisionRequest, MemoryDecisionResult,
   MemoryMaintainResult, MemoryModelOrchestration, MemoryModule, MemoryPolicyModule, MemoryPolicyRequest, MemoryPolicyResult,
-  MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
+  DecisionModelRequest, MemoryRecallRequest, MemoryRecallRequestWithReceipt, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
+  RecallReceiptContext,
 } from 'dsh-copilot-contracts/memory';
 import type {
   MemoryWorldModule, MemoryWorldRequest, MemoryWorldResult,
@@ -33,8 +35,8 @@ import type {
 
 interface NativeMemoryCore {
   ingest(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
-  recall(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
-  recallWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  recall(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, receiptJson?: string): Promise<string>;
+  recallWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>, receiptJson?: string): Promise<string>;
   extractCandidates(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   capture(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   remember(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
@@ -46,6 +48,9 @@ interface NativeMemoryCore {
   background(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   outbox(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   policy(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  decision(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  decisionWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  credit(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   derived(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   world(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   close(): Promise<void>;
@@ -72,6 +77,8 @@ export interface NapiMemoryModuleOptions {
   readonly sqliteVecPath?: string;
   /** Host-owned model port. Rust decides when to call it and validates every returned vector/order. */
   readonly models?: MemoryModels;
+  /** Explicit host decision-model port. Credentials and transports stay in the host implementation. */
+  readonly decisionModel?: MemoryDecisionModel;
   /** Embedding space metadata for the active vector index. Requires `models`. */
   readonly embedding?: { readonly model: string; readonly dimension: number; readonly textVersion?: string };
   /** Deep reranking configuration. Credentials stay in the host MemoryModels implementation. */
@@ -141,13 +148,14 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'derived' | 'world';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'derived' | 'world';
 
-export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryWorldModule {
+export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryDecisionModule, MemoryCreditModule, MemoryWorldModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
   private readonly models: MemoryModels | undefined;
+  private readonly decisionModel: MemoryDecisionModel | undefined;
   private readonly embedding: NapiMemoryModuleOptions['embedding'];
   private readonly rerank: NapiMemoryModuleOptions['rerank'];
   private nextCancelToken = 1;
@@ -158,6 +166,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     this.clock = clock;
     this.ids = ids;
     this.models = options.models;
+    this.decisionModel = options.decisionModel;
     this.embedding = options.embedding;
     this.rerank = options.rerank;
   }
@@ -207,9 +216,14 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
   }
 
   private async hostModels(operationJson: string, ctx: CallCtx): Promise<string> {
+    const parsed = JSON.parse(operationJson) as { operation?: unknown; request?: unknown };
+    if (parsed.operation === 'judge') {
+      if (this.decisionModel === undefined) throw new Error('memory decision model port is unavailable');
+      if (parsed.request === undefined || parsed.request === null) throw new Error('memory decision request is unavailable');
+      return JSON.stringify(await this.decisionModel.judge(parsed.request as DecisionModelRequest, ctx));
+    }
     const models = this.models;
     if (models === undefined) throw new Error('memory model port is unavailable');
-    const parsed = JSON.parse(operationJson) as { operation?: unknown; request?: unknown };
     if (parsed.operation === 'embed' && parsed.request !== undefined && parsed.request !== null) {
       return JSON.stringify(await models.embed(parsed.request as unknown as EmbedRequest, ctx));
     }
@@ -301,6 +315,35 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     return JSON.stringify({ now: this.clock.now(), ...(ids.length === 0 ? {} : { ids }) });
   }
 
+  private runtimeForDecision(request: MemoryDecisionRequest): string {
+    if (request.action === 'judge') {
+      return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('decision')] });
+    }
+    return this.runtimeJsonForNow();
+  }
+
+  private runtimeForCredit(request: MemoryCreditRequest): string {
+    const now = this.clock.now();
+    switch (request.action) {
+      case 'record-receipt':
+        return JSON.stringify({ now, ids: [this.ids.next('recall')] });
+      case 'record-use':
+        return JSON.stringify({ now, ids: [this.ids.next('use')] });
+      case 'record-attribution':
+        return JSON.stringify({ now, ids: [this.ids.next('attr')] });
+      case 'record-counterfactual-run':
+        return JSON.stringify({ now, ids: [this.ids.next('cf')] });
+      default:
+        return JSON.stringify({ now });
+    }
+  }
+
+  private recallRuntime(withModels: boolean, hasReceipt: boolean): string {
+    const parsed = JSON.parse(withModels ? this.runtimeJsonForRetrieval() : this.runtimeJsonForNow()) as Record<string, unknown>;
+    if (hasReceipt) parsed.ids = [this.ids.next('recall')];
+    return JSON.stringify(parsed);
+  }
+
   private runtimeForWorld(request: MemoryWorldRequest): string {
     const now = this.clock.now();
     switch (request.action) {
@@ -329,7 +372,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     }
   }
 
-  private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string, withModels = false): Promise<T> {
+  private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string, withModels = false, receiptJson?: string): Promise<T> {
     if (this.closed) throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core is closed', { retryable: false });
     if (isAborted(ctx)) throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
     const token = this.nextCancelToken++;
@@ -344,11 +387,15 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       let resultJson: string;
       if (withModels) {
         const nativeName = method === 'recall' || method === 'maintain' ? method + 'WithModels' : method;
-        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture'];
-        resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx));
+        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture' | 'decisionWithModels'];
+        resultJson = receiptJson === undefined
+          ? await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx))
+          : await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx), receiptJson);
       } else {
-        const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined) => Promise<string>;
-        resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token);
+        const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined, receiptJson?: string) => Promise<string>;
+        resultJson = receiptJson === undefined
+          ? await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token)
+          : await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, receiptJson);
       }
       return JSON.parse(resultJson) as T;
     } catch (error) {
@@ -362,9 +409,11 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     return this.invoke<MemoryIngestResult>('ingest', input, ctx, this.runtimeForIngest(input));
   }
 
-  async recall(input: MemoryRecallRequest, ctx: CallCtx): Promise<MemoryRecallResult> {
+  async recall(input: MemoryRecallRequestWithReceipt, ctx: CallCtx): Promise<MemoryRecallResult> {
     const withModels = this.models !== undefined;
-    return this.invoke<MemoryRecallResult>('recall', input, ctx, withModels ? this.runtimeJsonForRetrieval() : this.runtimeJsonForNow(), withModels);
+    const { receipt, ...request } = input;
+    const receiptJson = receipt === undefined ? undefined : JSON.stringify(receipt);
+    return this.invoke<MemoryRecallResult>('recall', request, ctx, this.recallRuntime(withModels, receipt !== undefined), withModels, receiptJson);
   }
 
   async remember(input: MemoryRememberRequest, ctx: CallCtx): Promise<MemoryRememberResult> {
@@ -453,6 +502,15 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
 
   policy(input: MemoryPolicyRequest, ctx: CallCtx): Promise<MemoryPolicyResult> {
     return this.invoke<MemoryPolicyResult>('policy', input, ctx, this.runtimeForPolicy(input));
+  }
+
+  decision(input: MemoryDecisionRequest, ctx: CallCtx): Promise<MemoryDecisionResult> {
+    const withModel = input.action === 'judge' && this.decisionModel !== undefined;
+    return this.invoke<MemoryDecisionResult>(withModel ? 'decisionWithModels' : 'decision', input, ctx, this.runtimeForDecision(input), withModel);
+  }
+
+  credit(input: MemoryCreditRequest, ctx: CallCtx): Promise<MemoryCreditResult> {
+    return this.invoke<MemoryCreditResult>('credit', input, ctx, this.runtimeForCredit(input));
   }
 
   private runtimeForDerived(request: MemoryDerivedRequest): string {

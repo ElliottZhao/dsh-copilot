@@ -10,6 +10,7 @@ use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::MemoryGovernResult;
+use dsh_copilot_contracts::memory_credit::SkillCascadeEntry;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
@@ -552,4 +553,81 @@ pub(crate) fn execute_skill(conn: &mut Connection, action: &str, args: &Value, c
         "acknowledge-skill-outbox" => acknowledge_outbox(conn, args["outboxId"].as_str().unwrap_or(""), args["status"].as_str().unwrap_or(""), args.get("receipt"), ctx, &runtime, control),
         _ => Err(error(DomainErrorCode::Internal, "memory skill action is unavailable")),
     }
+}
+
+/// Negative recall credit cascades to skills explicitly linked to the rule. The downgrade is
+/// deterministic: trust lifecycle becomes suspended, model invocation is disabled, the skill
+/// record returns to candidate when it was active, an audit row records the reason, and an active
+/// publication is queued for withdrawal. Already suspended/revoked skills are left untouched.
+pub(crate) fn cascade_negative_credit(
+    conn: &Connection,
+    logical_id: &str,
+    credit_id: &str,
+    outcome_ref: &str,
+    now: &str,
+) -> Result<Vec<SkillCascadeEntry>, DomainErrorInfo> {
+    let reason = format!("negative_memory_credit:{credit_id}:{outcome_ref}");
+    let reason = reason.chars().take(240).collect::<String>();
+    let mut skill_ids: Vec<String> = Vec::new();
+    {
+        let mut statement = conn.prepare("SELECT skill_id FROM memory_skill_trust WHERE rule_logical_id = ?1 AND lifecycle NOT IN ('revoked','suspended') ORDER BY skill_id ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        let rows = statement.query_map([logical_id], |row| row.get::<_, String>(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        for row in rows {
+            let id = row.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+            if !skill_ids.contains(&id) { skill_ids.push(id); }
+        }
+    }
+    {
+        let mut statement = conn.prepare("SELECT skill_id FROM verification_skill_dependencies WHERE logical_id = ?1 AND status = 'active' ORDER BY skill_id ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        let rows = statement.query_map([logical_id], |row| row.get::<_, String>(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        for row in rows {
+            let id = row.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+            if !skill_ids.contains(&id) { skill_ids.push(id); }
+        }
+    }
+    let mut entries = Vec::new();
+    for skill_id in skill_ids {
+        let Some(row) = load_by_id(conn, &skill_id)? else { continue; };
+        let trust = load_trust(conn, &row)?;
+        if trust.lifecycle == "revoked" || trust.lifecycle == "suspended" { continue; }
+        let previous_lifecycle = trust.lifecycle.clone();
+        conn.execute(
+            "UPDATE memory_skill_trust SET trust_tier = 'draft', lifecycle = 'suspended', model_gate_verified = 0, suspended_at = ?1, suspended_reason = ?2, updated_at = ?1 WHERE skill_id = ?3",
+            params![now, reason, row.id],
+        ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let next_status = if row.status == "active" { "candidate" } else { row.status.as_str() };
+        conn.execute(
+            "UPDATE memory_skill_records SET status = ?1, revision = ?2, disable_model_invocation = 1, file_path = NULL, updated_at = ?3, reason = ?4 WHERE id = ?5",
+            params![next_status, row.revision + 1, now, reason, row.id],
+        ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        conn.execute(
+            "UPDATE verification_skill_dependencies SET status = 'suspended', suspended_at = ?1, suspension_reason = ?2, updated_at = ?1 WHERE logical_id = ?3 AND skill_id = ?4",
+            params![now, reason, logical_id, row.id],
+        ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+        let mut next = load_by_id(conn, &row.id)?.unwrap_or(row.clone());
+        next.status = next_status.to_string();
+        next.revision = row.revision + 1;
+        next.reason = Some(reason.clone());
+        append_audit(conn, &next, "auto_suspended", Some(&row.status), "system", &reason, now)?;
+        let outbox_action = if row.status == "active" {
+            let publication = enqueue_outbox(conn, &next, "withdraw", now)?;
+            let _ = publication;
+            Some("withdraw".to_string())
+        } else {
+            None
+        };
+        entries.push(SkillCascadeEntry {
+            skill_id: row.id,
+            rule_logical_id: logical_id.to_string(),
+            previous_lifecycle,
+            lifecycle: "suspended".to_string(),
+            reason: reason.clone(),
+            outbox_action,
+        });
+    }
+    Ok(entries)
 }

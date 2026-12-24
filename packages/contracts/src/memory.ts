@@ -3,6 +3,7 @@ import type { CallCtx, ScopeRef } from './core.ts';
 import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
 import type { ExtractedCandidate, MemoryExtractionRequest, MemoryExtractionResult } from './ports.ts';
+import type { RecallReceiptContext } from './memory-credit.ts';
 import { MEMORY_CONTRACT_VERSION } from './versions.ts';
 
 export { MEMORY_CONTRACT_VERSION };
@@ -113,6 +114,11 @@ export interface MemoryRecallRequest {
   readonly asOf?: string;
 }
 
+/** Adapter-level recall request: the receipt context is stripped before the Rust recall request. */
+export interface MemoryRecallRequestWithReceipt extends MemoryRecallRequest {
+  readonly receipt?: RecallReceiptContext;
+}
+
 export interface MemoryRecallBudget {
   readonly maxChars: number;
   readonly maxTokens: number;
@@ -128,6 +134,8 @@ export interface MemoryRecallResult {
   readonly budget?: MemoryRecallBudget;
   readonly reranked?: boolean;
   readonly degraded?: readonly string[];
+  /** Present only when the call requested a receipt and the Rust core recorded one. */
+  readonly recallEventId?: string;
 }
 
 export interface RememberInput {
@@ -420,7 +428,7 @@ export interface MemoryMaintainResult {
 /** Common model/tool use-case surface. This is deliberately not a single execute(command) union. */
 export interface MemoryModule {
   ingest(input: MemoryIngestRequest, ctx: CallCtx): Promise<MemoryIngestResult>;
-  recall(input: MemoryRecallRequest, ctx: CallCtx): Promise<MemoryRecallResult>;
+  recall(input: MemoryRecallRequestWithReceipt, ctx: CallCtx): Promise<MemoryRecallResult>;
   remember(input: MemoryRememberRequest, ctx: CallCtx): Promise<MemoryRememberResult>;
   govern(input: MemoryGovernRequest, ctx: CallCtx): Promise<MemoryGovernResult>;
   transfer(input: MemoryTransferRequest, ctx: CallCtx): Promise<MemoryTransferResult>;
@@ -679,6 +687,8 @@ export interface MemoryQualityOps {
   readonly calibration: { readonly decisionStates: number; readonly decisionGateEligible: number; readonly worldStates: number; readonly worldGateEligible: number; readonly contaminatedExcluded: number };
   readonly promotions: { readonly applied: number; readonly demoted: number; readonly rollbacks: number; readonly automaticPrecision: number | null; readonly rollbackRate: number | null };
   readonly retained: { readonly records: number; readonly expired: number; readonly versions: number };
+  readonly decisions: { readonly runs: number; readonly withOutcome: number; readonly gateEligible: number; readonly applied: number };
+  readonly credit: { readonly recallEvents: number; readonly uses: number; readonly attributions: number; readonly credits: number; readonly counterfactualRuns: number };
 }
 
 export type MemoryPolicyRequest =
@@ -730,3 +740,5 @@ export interface MemoryPolicyModule {
 }
 
 export * from './memory-world.ts';
+export * from './memory-credit.ts';
+export * from './memory-decision.ts';

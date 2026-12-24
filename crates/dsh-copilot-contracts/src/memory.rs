@@ -192,6 +192,8 @@ pub struct MemoryRecallResult {
     pub reranked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub degraded: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_event_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1040,6 +1042,27 @@ pub struct MemoryQualityOps {
     pub calibration: MemoryQualityCalibration,
     pub promotions: MemoryQualityPromotions,
     pub retained: MemoryQualityRetained,
+    pub decisions: MemoryQualityDecisions,
+    pub credit: MemoryQualityCredit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityDecisions {
+    pub runs: u32,
+    pub with_outcome: u32,
+    pub gate_eligible: u32,
+    pub applied: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityCredit {
+    pub recall_events: u32,
+    pub uses: u32,
+    pub attributions: u32,
+    pub credits: u32,
+    pub counterfactual_runs: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

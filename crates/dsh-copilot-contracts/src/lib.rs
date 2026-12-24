@@ -6,6 +6,8 @@ pub mod error;
 pub mod manifest;
 pub mod media;
 pub mod memory;
+pub mod memory_credit;
+pub mod memory_decision;
 pub mod memory_derived;
 pub mod memory_world;
 pub mod ports;

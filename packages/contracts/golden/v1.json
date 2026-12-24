@@ -46,7 +46,8 @@
   "runtimeOnlyFields": {
     "CallCtx": ["signal"],
     "MediaCallCtx": ["signal"],
-    "MediaRuntimeStatus": ["detail"]
+    "MediaRuntimeStatus": ["detail"],
+    "MemoryRecallResult": ["recallEventId"]
   },
   "samples": {
     "Principal": { "id": "owner", "kind": "owner" },

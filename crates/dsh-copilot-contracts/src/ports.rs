@@ -49,6 +49,11 @@ pub enum IdPrefix {
     Skill,
     Attachment,
     Snapshot,
+    Decision,
+    Use,
+    Attr,
+    Credit,
+    Cf,
 }
 
 pub trait Clock {

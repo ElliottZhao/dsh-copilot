@@ -19,6 +19,8 @@ use dsh_copilot_contracts::memory::{
     MemoryTransferResult,
 };
 use dsh_copilot_contracts::memory_world::{MemoryWorldRequest, MemoryWorldResult};
+use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, MemoryCreditResult, RecallReceiptContext};
+use dsh_copilot_contracts::memory_decision::{MemoryDecisionModel, MemoryDecisionRequest, MemoryDecisionResult};
 use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
 use dsh_copilot_contracts::ports::{EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, RerankRequest};
 use fs2::FileExt;
@@ -83,6 +85,23 @@ pub(crate) enum WriteCommand {
     Background { request: MemoryBackgroundRequest, ctx: CallCtx, runtime: CallRuntime },
     Outbox { request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime },
     Policy { request: MemoryPolicyRequest, ctx: CallCtx, runtime: CallRuntime },
+    Decision { request: MemoryDecisionRequest, ctx: CallCtx, runtime: CallRuntime },
+    DecisionJudge {
+        prepared: crate::decision::PreparedDecision,
+        model_outcome: Result<dsh_copilot_contracts::memory_decision::DecisionModelResult, DomainErrorInfo>,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+    },
+    Credit { request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime },
+    RecallReceipt {
+        context: RecallReceiptContext,
+        items: Vec<MemoryRecord>,
+        query: String,
+        rendered_chars: u32,
+        budget_chars: Option<u32>,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+    },
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     World { request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
@@ -104,6 +123,9 @@ pub(crate) enum WriteReply {
     Background(MemoryBackgroundResult),
     Outbox(MemoryOutboxResult),
     Policy(MemoryPolicyResult),
+    Decision(MemoryDecisionResult),
+    Credit(MemoryCreditResult),
+    Receipt(String),
     Derived(MemoryDerivedResult),
     World(MemoryWorldResult),
     Vectors(VectorWriteReply),
@@ -554,6 +576,13 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::Background { request, ctx, runtime } => crate::background::execute_background(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Background),
                 WriteCommand::Outbox { request, ctx, runtime } => crate::background::execute_outbox(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Outbox),
                 WriteCommand::Policy { request, ctx, runtime } => crate::policy::execute_policy(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Policy),
+                WriteCommand::Decision { request, ctx, runtime } => crate::decision::execute_decision(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Decision),
+                WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime } => crate::decision::execute_judge_with_model_result(&mut conn, prepared, model_outcome, &ctx, runtime, &control).map(WriteReply::Decision),
+                WriteCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Credit),
+                WriteCommand::RecallReceipt { context, items, query, rendered_chars, budget_chars, ctx, runtime } => {
+                    let receipt = crate::credit::record_recall_receipt_from_items(&conn, &context, &items, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
+                    Ok(WriteReply::Receipt(receipt.recall_event_id))
+                }
                 WriteCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived(&mut conn, request, &ctx, &runtime, &control).map(WriteReply::Derived),
                 WriteCommand::World { request, ctx, runtime } => {
                     let value = crate::world::execute_world(&mut conn, request, &ctx, runtime)?;
@@ -1050,6 +1079,93 @@ impl MemoryEngine {
         Ok(result)
     }
 
+    pub async fn decision(&self, request: MemoryDecisionRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryDecisionResult, DomainErrorInfo> {
+        self.decision_with_token(request, ctx, runtime, None).await
+    }
+
+    /// Decision use cases without a host model port. A judge call records an honest
+    /// decision-provider-unavailable run (with fallback when supplied) instead of fabricating a
+    /// prediction.
+    pub async fn decision_with_token(&self, request: MemoryDecisionRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryDecisionResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let reply = self
+            .submit_write(
+                WriteCommand::Decision { request, ctx, runtime },
+                JobControl { cancel, deadline_at },
+            )
+            .await?;
+        let result = match reply {
+            WriteReply::Decision(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    /// Judge a closed decision question through the explicit host MemoryDecisionModel port. Rust
+    /// normalizes the input, validates every returned answer and owns persistence/calibration/gating.
+    pub async fn decision_with_models<M: MemoryDecisionModel + Send + Sync>(
+        &self,
+        request: MemoryDecisionRequest,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+        token: Option<u32>,
+        model: &M,
+    ) -> Result<MemoryDecisionResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let command = match request {
+            MemoryDecisionRequest::Judge { input } => {
+                let prepared = crate::decision::prepare_decision_input(&input, &ctx)?;
+                let model_request = crate::decision::model_request_for(&prepared);
+                let model_outcome = model.judge(model_request, ctx.clone()).await;
+                WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime }
+            }
+            other => WriteCommand::Decision { request: other, ctx, runtime },
+        };
+        let reply = self.submit_write(command, JobControl { cancel, deadline_at }).await?;
+        let result = match reply {
+            WriteReply::Decision(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    pub async fn credit(&self, request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryCreditResult, DomainErrorInfo> {
+        self.credit_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn credit_with_token(&self, request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryCreditResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let reply = self
+            .submit_write(
+                WriteCommand::Credit { request, ctx, runtime },
+                JobControl { cancel, deadline_at },
+            )
+            .await?;
+        let result = match reply {
+            WriteReply::Credit(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
     pub async fn transfer(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryTransferResult, DomainErrorInfo> {
         self.transfer_with_token(request, ctx, runtime, None).await
     }
@@ -1215,11 +1331,37 @@ impl MemoryEngine {
         runtime: CallRuntime,
         token: Option<u32>,
     ) -> Result<MemoryRecallResult, DomainErrorInfo> {
+        self.recall_with_token_and_receipt(request, None, ctx, runtime, token).await
+    }
+
+    pub async fn recall_with_receipt(
+        &self,
+        request: MemoryRecallRequest,
+        receipt: Option<RecallReceiptContext>,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+    ) -> Result<MemoryRecallResult, DomainErrorInfo> {
+        self.recall_with_token_and_receipt(request, receipt, ctx, runtime, None).await
+    }
+
+    /// Recall with an optional receipt context. The receipt is written only after a successful real
+    /// recall and records exactly the returned items (with their latest revision version ids).
+    pub async fn recall_with_token_and_receipt(
+        &self,
+        request: MemoryRecallRequest,
+        receipt: Option<RecallReceiptContext>,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+        token: Option<u32>,
+    ) -> Result<MemoryRecallResult, DomainErrorInfo> {
         validate_ctx(&ctx)?;
         let deadline_at = deadline_from_ctx(&ctx)?;
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
+        let receipt_query = request.query.clone();
+        let receipt_runtime = runtime.clone();
+        let receipt_ctx = ctx.clone();
         let reply = self
             .submit_read(
                 ReadCommand::Recall {
@@ -1229,12 +1371,12 @@ impl MemoryEngine {
                     query_vector: None,
                 },
                 JobControl {
-                    cancel,
+                    cancel: cancel.clone(),
                     deadline_at,
                 },
             )
             .await?;
-        let result = match reply {
+        let mut result = match reply {
             ReadReply::Recall(value) => value,
             _ => {
                 return Err(error(
@@ -1243,9 +1385,45 @@ impl MemoryEngine {
                 ));
             }
         };
+        self.attach_recall_receipt(&mut result, receipt, &receipt_query, &receipt_ctx, receipt_runtime, JobControl { cancel, deadline_at }).await?;
         drop(registration);
         drop(guard);
         Ok(result)
+    }
+
+    async fn attach_recall_receipt(
+        &self,
+        result: &mut MemoryRecallResult,
+        receipt: Option<RecallReceiptContext>,
+        query: &str,
+        ctx: &CallCtx,
+        runtime: CallRuntime,
+        control: JobControl,
+    ) -> Result<(), DomainErrorInfo> {
+        let Some(context) = receipt else { return Ok(()); };
+        let rendered_chars = result.budget.as_ref().map(|budget| budget.used_chars).unwrap_or(0);
+        let budget_chars = result.budget.as_ref().map(|budget| budget.max_chars);
+        let reply = self
+            .submit_write(
+                WriteCommand::RecallReceipt {
+                    context,
+                    items: result.items.clone(),
+                    query: query.to_string(),
+                    rendered_chars,
+                    budget_chars,
+                    ctx: ctx.clone(),
+                    runtime,
+                },
+                control,
+            )
+            .await?;
+        match reply {
+            WriteReply::Receipt(id) => {
+                result.recall_event_id = Some(id);
+                Ok(())
+            }
+            _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        }
     }
 
     /// Recall with explicit host MemoryModels port. Embedding/rerank results are validated here and only their vectors/order enter the derived indexes.
@@ -1257,12 +1435,27 @@ impl MemoryEngine {
         token: Option<u32>,
         models: &M,
     ) -> Result<MemoryRecallResult, DomainErrorInfo> {
+        self.recall_with_models_and_receipt(request, None, ctx, runtime, token, models).await
+    }
+
+    pub async fn recall_with_models_and_receipt<M: MemoryModels + Send + Sync>(
+        &self,
+        request: MemoryRecallRequest,
+        receipt: Option<RecallReceiptContext>,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+        token: Option<u32>,
+        models: &M,
+    ) -> Result<MemoryRecallResult, DomainErrorInfo> {
         validate_ctx(&ctx)?;
         let hard_deadline = deadline_from_ctx(&ctx)?;
         let (original_limit, original_max_chars) = original_recall_budget(&request)?;
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
+        let receipt_query = request.query.clone();
+        let receipt_runtime = runtime.clone();
+        let receipt_ctx = ctx.clone();
         let deep = request.deep.unwrap_or(false);
         let budget_ms = if deep { 3000i64 } else { 800i64 };
         let soft_deadline = Utc::now() + ChronoDuration::milliseconds(budget_ms);
@@ -1505,6 +1698,7 @@ impl MemoryEngine {
                 base_result.degraded.unwrap_or_default(),
                 &degrade_extra,
             ));
+            self.attach_recall_receipt(&mut base_result, receipt, &receipt_query, &receipt_ctx, receipt_runtime, JobControl { cancel: cancel.clone(), deadline_at: hard_deadline }).await?;
             drop(registration);
             drop(guard);
             return Ok(base_result);
@@ -1589,7 +1783,7 @@ impl MemoryEngine {
             }
         }
         let merged = merge_degraded(base_result.degraded.unwrap_or_default(), &degrade_extra);
-        let final_result = crate::recall::finalize_recall(
+        let mut final_result = crate::recall::finalize_recall(
             final_records,
             base_result.total,
             original_limit,
@@ -1597,6 +1791,7 @@ impl MemoryEngine {
             merged,
             reranked,
         );
+        self.attach_recall_receipt(&mut final_result, receipt, &receipt_query, &receipt_ctx, receipt_runtime, JobControl { cancel: cancel.clone(), deadline_at: hard_deadline }).await?;
         drop(registration);
         drop(guard);
         Ok(final_result)
