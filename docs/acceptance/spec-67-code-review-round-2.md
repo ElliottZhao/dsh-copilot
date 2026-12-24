@@ -41,8 +41,9 @@
 
 ## 3. 实际验证（真实运行）
 
-- `pnpm typecheck`：本轮修改后 exit 0。
-- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：结果见提交/最终报告（运行后回填，未运行不写通过）。
-- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：结果见提交/最终报告（运行后回填）。
+- `pnpm typecheck`：修改后 exit 0（contracts build+typecheck、root tsconfig、memory/media typecheck 全部通过）。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0。Node 测试 **109 pass / 0 fail**（contracts 11 + architecture-boundaries 11 + memory 36 + media 51；memory 的 `pnpm build` 以 release profile 真实编译 napi addon 成功，media 的 `pnpm build:worker` 成功）。
+  - 本轮新增的 JS 断言：`packages/memory/test/memory-eval-verify.test.mjs` 增加 leaseOwner/leaseToken 回传校验与“缺 token 的 fail-eval-job 被拒”断言；`packages/media/test/operator-outbound-policy.test.mjs` 新增 1 条默认 stderr 审计 sink 的 allow/deny 断言。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0。汇总 38 个 test-result 块 **170 passed / 0 failed / 0 ignored**（contracts 含 equivalence 7；memory-core 含新增 `review_round2` 3、`review_round2_runtime` 5、`background_jobs` 6、`evaluation` 7 等；media-worker 全量）。
 - 已定向运行并通过：`cargo test --test evaluation eval_job`（lease/reclaim/跨 scope jobKey，3 passed）；`cargo test --test review_round2`（3 passed）；`cargo test --test review_round2_runtime`（5 passed）；`cargo test --test background_jobs`（6 passed，含 F-05/F-07 新测试）；`cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --test equivalence`（7 passed）；`node --test packages/contracts/test/schema.test.mjs`（1 passed）。
 - 注：根 `pnpm test` / `pnpm test:cargo` 的最后一次完整计数由交付时实际运行补充；若某项失败，最终报告会如实列出未修。
