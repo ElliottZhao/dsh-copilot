@@ -23,7 +23,11 @@ export type ValidationExpectedEffect = 'pass_supports_claim' | 'fail_refutes_cla
 export type ValidationContractStatus = 'active' | 'suspended' | 'revoked';
 
 export interface VerificationScopeRootInput { readonly scope: ScopeRef; readonly rootDir: string }
-export interface VerificationScopeRoot { readonly scope: ScopeRef; readonly rootDir: string; readonly createdAt: string }
+export interface VerificationScopeRoot {
+  readonly scope: ScopeRef;
+  readonly rootDir: string;
+  readonly createdAt: string;
+}
 
 export interface ValidationContractInput {
   readonly memoryVersionId: string;
@@ -156,7 +160,10 @@ export interface VerificationRevalidationFilter {
 }
 
 export type VerificationSkillDependencyStatus = 'active' | 'suspended';
-export interface VerificationSkillDependencyInput { readonly memoryVersionId: string; readonly skillId: string }
+export interface VerificationSkillDependencyInput {
+  readonly memoryVersionId: string;
+  readonly skillId: string;
+}
 export interface VerificationSkillDependency {
   readonly id: string;
   readonly logicalId: string;

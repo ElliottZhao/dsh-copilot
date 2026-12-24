@@ -2397,11 +2397,6 @@ impl MemoryEngine {
         }
     }
 }
-#[allow(dead_code)]
-fn _unused(err: DomainErrorInfo) -> Result<(), DomainErrorInfo> {
-    engine_read_failure(err)
-}
-
 struct NoModels;
 impl MemoryModels for NoModels {
     async fn extract_candidates(

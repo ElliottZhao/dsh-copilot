@@ -1,6 +1,6 @@
 //! napi-rs bridge. All domain methods stay async; the payloads are the versioned JSON DTOs from the contracts crate.
 use crate::engine::MemoryEngine;
-use crate::error::{self, encode_native_error, error};
+use crate::error::{encode_native_error, error};
 use crate::runtime::{CallRuntime, OpenOptions};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -512,8 +512,4 @@ impl JsMemoryCore {
         let result = self.inner.verification_run(request, ctx, runtime, cancel_token, Some(&port)).await.map_err(to_napi)?;
         encode_result(&result)
     }
-}
-#[allow(dead_code)]
-fn _keep_error_helper_linked() -> DomainErrorInfo {
-    error::invalid("unused")
 }

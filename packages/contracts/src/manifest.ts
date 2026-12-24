@@ -22,6 +22,11 @@ export interface ContractManifest {
     readonly MemoryAdministration: readonly string[];
     readonly MediaAdministration: readonly string[];
     readonly Reconnaissance: readonly string[];
+    /** Host-only Spec #67 follow-up use-case roles (one named deep-module method per domain). */
+    readonly MemoryDecisionModule: readonly string[];
+    readonly MemoryCreditModule: readonly string[];
+    readonly MemoryEvaluationModule: readonly string[];
+    readonly MemoryVerificationModule: readonly string[];
   };
   readonly errorCodes: {
     readonly core: readonly string[];
@@ -46,6 +51,10 @@ export function contractManifest(): ContractManifest {
       MemoryAdministration: [...MEMORY_ADMINISTRATION_METHODS],
       MediaAdministration: ['runtime', 'index', 'analyze', 'maintain', 'music', 'inspectDelivery'],
       Reconnaissance: ['ensure', 'snapshot', 'cancel'],
+      MemoryDecisionModule: ['decision'],
+      MemoryCreditModule: ['credit'],
+      MemoryEvaluationModule: ['evaluation'],
+      MemoryVerificationModule: ['verification', 'verificationRun'],
     },
     errorCodes: {
       core: [...CORE_DOMAIN_ERROR_CODES],

@@ -9,7 +9,7 @@ use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::DomainErrorInfo;
 use dsh_copilot_contracts::memory_evaluation::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 fn estimator_str(value: StrategyEstimator) -> &'static str {
     match value {
@@ -145,5 +145,3 @@ pub(crate) fn load_strategy_by_batch(conn: &Connection, batch_id: &str) -> Resul
     conn.query_row("SELECT * FROM strategy_assessments WHERE batch_id = ?1 ORDER BY rowid DESC LIMIT 1", [batch_id], strategy_from_row).optional().map_err(db_read)
 }
 
-#[allow(dead_code)]
-fn _keep_json_import() -> Value { json!(null) }
