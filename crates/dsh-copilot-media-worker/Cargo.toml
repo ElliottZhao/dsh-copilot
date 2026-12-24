@@ -25,7 +25,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 hex = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1.26"
 unicode-script = "0.5.9"
 unicode-general-category = "1.1.0"
