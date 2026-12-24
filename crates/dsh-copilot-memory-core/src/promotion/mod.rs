@@ -201,6 +201,66 @@ fn load_commitment_info(conn: &Connection, id: &str) -> Result<Option<Commitment
     .map_err(|err| db_read(&err))
 }
 
+/// Result of resolving a caller-supplied memory version reference.
+enum VersionRefResolution {
+    /// No commitment (or no revision) exists for the reference.
+    Missing,
+    /// The referenced revision exists but is not the latest one.
+    Stale(String),
+    /// The reference names the latest revision; carries the canonical commitment id.
+    Current(String),
+}
+
+/// Policy decisions expose version refs as `<commitmentId>@r<revision>`. Inputs accept that
+/// form alongside the bare commitment id; a revision suffix must name a real revision of the
+/// commitment and is only current while it is the latest stored revision.
+fn resolve_version_ref(conn: &Connection, raw: &str) -> Result<VersionRefResolution, DomainErrorInfo> {
+    let parsed = match raw.rsplit_once("@r") {
+        Some((id, revision))
+            if !id.trim().is_empty() && !revision.is_empty() && revision.chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            revision.parse::<u32>().ok().filter(|value| *value > 0).map(|revision| (id, revision))
+        }
+        _ => None,
+    };
+    match parsed {
+        None => Ok(match load_commitment_info(conn, raw)? {
+            Some(info) => VersionRefResolution::Current(info.id),
+            None => VersionRefResolution::Missing,
+        }),
+        Some((id, revision)) => {
+            let Some(info) = load_commitment_info(conn, id)? else { return Ok(VersionRefResolution::Missing); };
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(1) FROM commitment_revisions WHERE commitment_id = ?1 AND revision = ?2",
+                    params![info.id, revision],
+                    |row| row.get(0),
+                )
+                .map_err(|err| db_read(&err))?;
+            if exists == 0 {
+                return Ok(VersionRefResolution::Missing);
+            }
+            let latest = crate::governance::store::latest_rev(conn, &info.id)?;
+            if revision != latest {
+                return Ok(VersionRefResolution::Stale(info.id));
+            }
+            Ok(VersionRefResolution::Current(info.id))
+        }
+    }
+}
+
+/// Filters compare against the stored canonical (bare) commitment id.
+fn strip_version_ref(raw: &str) -> &str {
+    match raw.rsplit_once("@r") {
+        Some((id, revision))
+            if !id.trim().is_empty() && !revision.is_empty() && revision.chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            id
+        }
+        _ => raw,
+    }
+}
+
 /// Initial ladder state for a commitment that has never passed through the policy engine.
 fn derive_state(status: &str) -> PolicyStateRow {
     match status {
@@ -423,7 +483,18 @@ fn version_ref_for(id: &str, revision: u32) -> String {
 }
 
 fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceInput, ctx: &CallCtx, now_dt: chrono::DateTime<Utc>, now: &str) -> Result<PromotionEvidenceResult, DomainErrorInfo> {
-    let memory_version_id = bounded(&input.memory_version_id, "memoryVersionId")?;
+    let raw_memory_version_id = bounded(&input.memory_version_id, "memoryVersionId")?;
+    let mut stale_revision = false;
+    let info = match resolve_version_ref(conn, &raw_memory_version_id)? {
+        VersionRefResolution::Missing => return Err(error(DomainErrorCode::MemoryNotFound, "memory record version not found")),
+        VersionRefResolution::Stale(id) => {
+            stale_revision = true;
+            load_commitment_info(conn, &id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?
+        }
+        VersionRefResolution::Current(id) => load_commitment_info(conn, &id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?,
+    };
+    // Stored evidence and decisions use the canonical commitment id; the `@rN` form is input-only.
+    let memory_version_id = info.id.clone();
     let independence_key = bounded(&input.independence_key, "independenceKey")?;
     let coverage_path = optional_bounded(input.coverage_path.as_deref(), "coveragePath")?.unwrap_or_else(|| independence_key.clone());
     let source_ref = optional_bounded(input.source_ref.as_deref(), "sourceRef")?;
@@ -436,7 +507,6 @@ fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceI
     let hard_verified = input.hard_verified.unwrap_or(false);
     let kind = input.kind;
 
-    let info = load_commitment_info(conn, &memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
     if !actor_can_write(conn, &ctx.actor, &info.scope) {
         return Err(forbidden("memory record scope is not authorized"));
     }
@@ -481,6 +551,12 @@ fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceI
             evidence: existing_evidence, decision: decision.clone(), record: before_record,
             applied: false, weak_update_only: false, pinned_protected: decision.pinned_protected, autonomy_denied: false, duplicate: true,
         });
+    }
+
+    // A stale `@rN` ref is only tolerated when it is an idempotent replay of already recorded
+    // evidence; new evidence must target the latest revision.
+    if stale_revision {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, "verification evidence must target the latest record version"));
     }
 
     let evidence_id = ids.next()?;
@@ -1543,7 +1619,10 @@ fn policy_state_for(conn: &Connection, memory_version_id: &str, ctx: &CallCtx) -
     if memory_version_id.trim().is_empty() {
         return Ok(None);
     }
-    let Some(info) = load_commitment_info(conn, memory_version_id)? else {
+    let Some(info) = (match resolve_version_ref(conn, memory_version_id)? {
+        VersionRefResolution::Current(id) | VersionRefResolution::Stale(id) => load_commitment_info(conn, &id)?,
+        VersionRefResolution::Missing => None,
+    }) else {
         return Ok(None);
     };
     if !actor_can_read(conn, &ctx.actor, &info.scope) {
@@ -1575,7 +1654,7 @@ fn list_evidence(conn: &Connection, filter: &PolicyEvidenceFilter, ctx: &CallCtx
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(memory_version_id) = &filter.memory_version_id {
         clauses.push("memory_version_id = ?");
-        values.push(rusqlite::types::Value::Text(memory_version_id.clone()));
+        values.push(rusqlite::types::Value::Text(strip_version_ref(memory_version_id).to_string()));
     }
     if let Some(logical_id) = &filter.logical_id {
         clauses.push("logical_id = ?");
@@ -1615,7 +1694,7 @@ fn list_decisions(conn: &Connection, filter: &PolicyDecisionFilter, ctx: &CallCt
     }
     if let Some(memory_version_id) = &filter.memory_version_id {
         clauses.push("memory_version_id = ?");
-        values.push(rusqlite::types::Value::Text(memory_version_id.clone()));
+        values.push(rusqlite::types::Value::Text(strip_version_ref(memory_version_id).to_string()));
     }
     if let Some(trigger_kind) = &filter.trigger_kind {
         clauses.push("trigger_kind = ?");
