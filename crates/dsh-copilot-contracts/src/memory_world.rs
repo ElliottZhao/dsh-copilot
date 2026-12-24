@@ -994,7 +994,7 @@ pub enum MemoryWorldRequest {
 }
 
 /// One result envelope for the whole world/entities domain. Only the fields relevant to the
-/// requested action are populated (all others are omitted). This keeps the napi boundary a single
+/// requested action are populated (all others are omitted). This keeps the native boundary a single
 /// versioned JSON DTO while still giving TypeScript a typed view of every result kind.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
