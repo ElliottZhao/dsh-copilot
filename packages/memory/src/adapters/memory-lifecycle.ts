@@ -37,6 +37,7 @@ interface TrackedRun {
   readonly local: boolean;
   readonly taskId: string | undefined;
   readonly startedAt: string;
+  readonly startPromise: Promise<boolean>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -60,6 +61,55 @@ function scopeFor(actor: CallCtx['actor'], taskId: string | undefined, sessionId
 
 function recordLine(record: MemoryRecord): string {
   return `- [${record.status}/${record.kind}] ${record.excerpt} (id ${record.id}; scope ${record.scope.kind}:${record.scope.id})`;
+}
+
+function isoFromTime(time: unknown): string | undefined {
+  if (typeof time !== 'number' || !Number.isFinite(time)) return undefined;
+  const date = new Date(time);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/** Slice the buffered events of one completed turn (translation only, no interpretation). */
+function turnSlice(events: readonly SessionEventLike[], turn: number, endSeq: number): readonly SessionEventLike[] {
+  let startIndex = -1;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event === undefined) continue;
+    if (event.seq === endSeq) { startIndex = index - 1; break; }
+  }
+  if (startIndex < 0) startIndex = 0;
+  let turnStart = -1;
+  for (let index = startIndex; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event !== undefined && event.type === 'turn/start' && asRecord(event.data)?.turn === turn) { turnStart = index; break; }
+  }
+  const endIndex = events.findIndex((entry) => entry.seq === endSeq);
+  return events.slice(turnStart < 0 ? 0 : turnStart, endIndex + 1);
+}
+
+function directUserText(slice: readonly SessionEventLike[]): string {
+  for (const event of slice) {
+    if (event.type !== 'user/message') continue;
+    const data = asRecord(event.data);
+    if (data === undefined || data.role !== undefined && data.role !== 'user') continue;
+    if (asRecord(data.source)?.kind !== 'user') continue;
+    const text = stripAgentPrefix(textFromContent(data.content).replace(/\s+/gu, ' ').trim());
+    if (text.length > 0) return text;
+  }
+  return '';
+}
+
+function lastAssistantText(slice: readonly SessionEventLike[]): string {
+  for (let index = slice.length - 1; index >= 0; index -= 1) {
+    const event = slice[index];
+    if (event === undefined || event.type !== 'assistant/message') continue;
+    const data = asRecord(event.data);
+    if (data === undefined) continue;
+    const message = asRecord(data.message) ?? data;
+    const text = messageText(message).replace(/\s+/gu, ' ').trim();
+    if (text.length > 0) return text;
+  }
+  return '';
 }
 
 /** Collect the directly capturable text of one completed turn (no inference, no LLM). */
@@ -139,19 +189,7 @@ export function attachMemoryLifecycle(
     if (isSubagentSession(session)) return;
     const sessionId = session.id;
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    let startIndex = -1;
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index];
-      if (event === undefined) continue;
-      if (event.seq === endSeq) { startIndex = index - 1; break; }
-    }
-    if (startIndex < 0) startIndex = 0;
-    let turnStart = -1;
-    for (let index = startIndex; index >= 0; index -= 1) {
-      const event = events[index];
-      if (event !== undefined && event.type === 'turn/start' && asRecord(event.data)?.turn === turn) { turnStart = index; break; }
-    }
-    const slice = events.slice(turnStart < 0 ? 0 : turnStart, events.findIndex((entry) => entry.seq === endSeq) + 1);
+    const slice = turnSlice(events, turn, endSeq);
     const blocks = collectTurnBlocks(slice);
     if (blocks.length === 0) return;
     track((async () => {
@@ -177,6 +215,33 @@ export function attachMemoryLifecycle(
     })());
   };
 
+  const recordMainAgentTurn = (session: SessionLike, turn: number, endSeq: number, events: readonly SessionEventLike[], stopReason: string): void => {
+    if (!config.captureEnabled || isSubagentSession(session)) return;
+    const sessionId = session.id;
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    const slice = turnSlice(events, turn, endSeq);
+    const intent = directUserText(slice);
+    if (intent.length === 0) return;
+    const taskId = runtime.taskIdForTurn(sessionId, turn);
+    const actor = runtime.actorForSession(session, turn);
+    const project = actor.scopes.find((scope) => scope.kind === 'project');
+    const startedAt = isoFromTime(slice[0]?.time) ?? runtime.now();
+    const endedAt = runtime.now();
+    const input: TaskRunInput = {
+      taskId, parentSessionId: sessionId, childSessionId: sessionId, runId: '',
+      provider: 'main-agent', local: false, origin: 'main_agent',
+      stopReason, resultSummary: lastAssistantText(slice), intent,
+      ...(project === undefined ? {} : { projectId: project.id }),
+      startedAt, endedAt, recordedAt: endedAt,
+    };
+    track((async () => {
+      if (disposed) return;
+      try {
+        await module.govern({ action: 'record-task-run', input }, runtime.callCtx(actor, 'capture'));
+      } catch { /* main-agent capture is fail-open */ }
+    })());
+  };
+
   const onSessionEvent = (session: SessionLike | undefined, event: SessionEventLike | undefined): void => {
     try {
       if (disposed || session === undefined || typeof session.id !== 'string' || event === undefined) return;
@@ -195,6 +260,7 @@ export function attachMemoryLifecycle(
       if (event.type === 'turn/end' && typeof data?.turn === 'number') {
         const reason = asRecord(data.reason);
         if (reason?.kind === 'completed') captureTurn(session, data.turn, event.seq, events);
+        recordMainAgentTurn(session, data.turn, event.seq, events, typeof reason?.kind === 'string' && reason.kind.length > 0 ? reason.kind : 'unknown');
       }
     } catch { /* host listeners never propagate */ }
   };
@@ -251,7 +317,7 @@ export function attachMemoryLifecycle(
   };
 
   const recordTaskExperience = (run: TrackedRun, info: { readonly stopReason?: string; readonly lastAssistantMessage?: unknown }): void => {
-    if (!config.captureEnabled || !run.local || run.taskId === undefined) return;
+    if (!config.captureEnabled || run.taskId === undefined) return;
     const stopReason = typeof info.stopReason === 'string' && info.stopReason.length > 0 ? info.stopReason : 'unknown';
     const endedAt = runtime.now();
     const summarySource = messageText(info.lastAssistantMessage).replace(/\s+/gu, ' ').trim();
@@ -260,9 +326,12 @@ export function attachMemoryLifecycle(
     const input: TaskRunInput = {
       taskId: run.taskId, parentSessionId: run.parentSessionId,
       childSessionId: run.childSessionId, runId: run.runId, provider: run.provider, local: run.local,
+      origin: run.local ? 'local_subagent' : 'external_agent',
       stopReason, resultSummary: summarySource, startedAt: run.startedAt, endedAt, recordedAt: endedAt,
     };
     track((async () => {
+      if (disposed) return;
+      await run.startPromise.catch(() => false);
       if (disposed) return;
       const session = { id: run.childSessionId };
       try {
@@ -279,10 +348,29 @@ export function attachMemoryLifecycle(
       const parent = info.parentSessionId;
       if (typeof child !== 'string' || child.length === 0 || typeof parent !== 'string' || parent.length === 0) return;
       runtime.noteSubagentStart(info);
+      const parentRun = [...runs.values()].find((entry) => entry.childSessionId === parent);
+      const taskId = runtime.taskIdForSession(parent) ?? parentRun?.taskId;
+      const startedAt = runtime.now();
+      const provider = typeof info.provider === 'string' ? info.provider : '';
+      const origin = info.local === true ? 'local_subagent' : 'external_agent';
+      let startPromise: Promise<boolean> = Promise.resolve(false);
+      if (taskId !== undefined) {
+        const startInput: TaskRunInput = {
+          taskId, parentSessionId: parent, childSessionId: child, runId: info.runId,
+          provider, local: info.local === true, origin, phase: 'started', startedAt,
+          ...(parentRun === undefined ? {} : { parentRunId: parentRun.runId }),
+        };
+        startPromise = (async () => {
+          try {
+            await module.govern({ action: 'record-task-run', input: startInput }, runtime.callCtx(runtime.actorForSession({ id: child }), 'capture'));
+            return true;
+          } catch { return false; }
+        })();
+        track(startPromise.then(() => {}));
+      }
       runs.set(info.runId, {
         runId: info.runId, childSessionId: child, parentSessionId: parent,
-        provider: typeof info.provider === 'string' ? info.provider : '',
-        local: info.local === true, taskId: runtime.taskIdForSession(parent), startedAt: runtime.now(),
+        provider, local: info.local === true, taskId, startedAt, startPromise,
       });
     } catch { /* fail-open */ }
   };

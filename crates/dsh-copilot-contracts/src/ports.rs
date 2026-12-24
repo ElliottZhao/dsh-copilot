@@ -68,6 +68,9 @@ pub enum IdPrefix {
     VDep,
     VRun,
     VReval,
+    Pev,
+    Pdec,
+    Cgate,
 }
 
 pub trait Clock {

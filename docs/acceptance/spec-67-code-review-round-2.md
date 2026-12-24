@@ -1,5 +1,7 @@
 # Spec #67 补齐轮 2 — 双轴 code review 整改（review-fixes）
 
+> 补齐轮 3 状态：本文件中 H-1/F-10 的后续处置（四个新域 golden 全量覆盖、枚举/richer samples、三文件私有表断言清理）见 [spec-67-followup-g3-golden-hygiene.md](./spec-67-followup-g3-golden-hygiene.md)。本文件以下保留 round-2 当时的历史快照，未逐字改写。
+
 - 分支：`g2-review-fixes`；worktree：`.agents/worktrees/g2-review-fixes`；基线 `integration/spec-67-rust-core @ 32b1942`。
 - 范围：只处理 `review-standards.md` / `review-spec.md` 的 findings；未恢复旧 TS 领域实现，未新增 double-write/回退开关，TS 仍只做参数翻译与宿主端口。
 - 本文件逐项记录真实处置；标注 **partial** / **deferred** 的项没有完成，不能按“全部关闭”理解。

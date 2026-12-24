@@ -258,6 +258,8 @@ export interface TaskExperienceInput {
   readonly lineage: TaskExperienceLineage;
   readonly taskId: string;
   readonly projectId?: string;
+  /** Explicit ownership/sharing scope; Rust defaults to project (when present) or the task scope. */
+  readonly scope?: ScopeRef;
   readonly childSessionId: string;
   readonly runId: string;
   readonly provider: string;
@@ -277,6 +279,9 @@ export interface TaskExperienceInput {
   readonly verificationRunIds?: readonly string[];
 }
 
+export type TaskRunOrigin = 'main_agent' | 'local_subagent' | 'external_agent';
+export type TaskRunPhase = 'started' | 'ended';
+
 /** Raw facts observed by the host; Rust derives outcome classification and lineage. */
 export interface TaskRunInput {
   readonly taskId: string;
@@ -295,6 +300,19 @@ export interface TaskRunInput {
   readonly startedAt: string;
   readonly endedAt?: string;
   readonly recordedAt?: string;
+  /** Observed activity origin; omitted keeps the legacy local/external derivation. */
+  readonly origin?: TaskRunOrigin;
+  /** Defaults to 'ended'. 'started' registers only raw lineage facts for later ends. */
+  readonly phase?: TaskRunPhase;
+  /** Observed parent activation run id for nested subagents; Rust derives depth and ancestors. */
+  readonly parentRunId?: string;
+  /** Explicit raw root facts for external/non-turn-form tasks; Rust still validates them. */
+  readonly rootSessionId?: string;
+  readonly rootTurn?: number;
+  /** Optional ownership/sharing scope (team scopes require a live writer). */
+  readonly scope?: ScopeRef;
+  readonly verificationRunIds?: readonly string[];
+  readonly intent?: string;
 }
 
 export interface TaskExperienceRecord {
@@ -305,6 +323,8 @@ export interface TaskExperienceRecord {
   readonly status: 'candidate' | 'promoted' | 'rejected';
   readonly outcome: 'success' | 'negative_candidate';
   readonly taskScope: ScopeRef;
+  /** Rust-owned ownership/sharing scope of this experience (backfilled for legacy rows). */
+  readonly scope: ScopeRef;
   readonly taskId: string;
   readonly projectId?: string;
   readonly lineage: TaskExperienceLineage;
@@ -340,7 +360,7 @@ export interface TaskExperiencePromotionInput {
   readonly id: string;
   readonly kind: MemoryKind;
   readonly content?: string;
-  readonly scope?: 'project' | 'task';
+  readonly scope?: 'project' | 'task' | 'team' | `team:${string}`;
   readonly userConfirmed?: boolean;
   readonly rule?: TaskExperienceRule;
 }
@@ -659,6 +679,8 @@ export interface MemoryMediaRef {
   readonly evidenceId?: string;
   readonly envelopeId?: string;
   readonly scope?: ScopeRef;
+  /** Inherited sensitivity of the owning evidence/envelope. */
+  readonly sensitivity?: MemorySensitivity;
 }
 
 export interface MemoryMediaRefSearchHit {
@@ -777,3 +799,4 @@ export * from './memory-credit.ts';
 export * from './memory-decision.ts';
 export * from './memory-evaluation.ts';
 export * from './memory-verification.ts';
+export * from './memory-promotion.ts';

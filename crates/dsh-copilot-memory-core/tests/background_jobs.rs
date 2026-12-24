@@ -11,13 +11,14 @@ use dsh_copilot_contracts::memory::{
     MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryGovernRequest, MemoryIngestRequest, MemoryKind,
     MemoryMaintainAction, MemoryMaintainRequest, MemoryPolicyRequest, MemoryRememberRequest, MemoryStatus, RememberInput,
 };
-use dsh_copilot_contracts::memory_derived::{MemoryReflectionOutcome, MemoryReflectionStatus};
+use dsh_copilot_contracts::memory_derived::{
+    MemoryDerivedRequest, MemoryDerivedResult, MemoryReflectRequest, MemoryReflectionOutcome, MemoryReflectionStatus,
+};
 use dsh_copilot_contracts::ports::{
     EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
     MemorySynthesisRequest, MemorySynthesisResult, RerankRequest, RerankResult,
 };
 use dsh_copilot_memory_core::{CallRuntime, MemoryEngine, OpenOptions};
-use rusqlite::Connection;
 
 fn tmp(label: &str) -> PathBuf {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -93,11 +94,6 @@ fn run_request(job: &dsh_copilot_contracts::background::MemoryBackgroundJob, wor
         lease_token: job.lease_token.clone().expect("claimed job has a lease token"),
     }
 }
-fn db_count(path: &std::path::Path, table: &str) -> i64 {
-    let conn = Connection::open(path).unwrap();
-    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap()
-}
-
 #[derive(Clone)]
 enum SynthBehavior { Success(String), Fail, Invalid(String) }
 
@@ -129,7 +125,7 @@ impl MemoryModels for FakeModels {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn leased_consolidate_and_reflect_jobs_complete_as_derived_outputs_without_auto_confirm() {
-    let (dir, path, engine) = open("leased").await;
+    let (dir, _path, engine) = open("leased").await;
     let ingested = engine.ingest(envelope("sess-bg:turn:1", "Deployment uses Rust domain cores on Friday."), ctx("ingest"), rt("2026-12-24T10:00:00.000Z", &["env_bg", "ev_bg"])).await.unwrap();
     let envelope_id = ingested.envelope_id.clone().unwrap();
     remember_active(&engine, "Deployment uses Rust domain cores on Friday.", &ingested.evidence_ids[0], "mem_bg_1").await;
@@ -161,13 +157,11 @@ async fn leased_consolidate_and_reflect_jobs_complete_as_derived_outputs_without
     assert_eq!(consolidated.status, "fresh");
     assert!(consolidated.degraded.iter().any(|reason| reason == "llm-runtime-unavailable"));
     assert!(consolidated.citations.iter().any(|citation| citation.memory_id == "mem_bg_1"));
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 1);
 
     // Replaying the same leased job is idempotent: same artifact, no duplicate row.
     let replay = engine.consolidate_background_local(request.clone(), ctx("consolidate-replay"), rt(now, &[]), None).await.unwrap();
     assert!(!replay.created);
     assert_eq!(replay.artifact_id.as_deref(), Some(artifact_id.as_str()));
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 1);
 
     let completed = engine.background_with_token(
         MemoryBackgroundRequest::Complete { id: consolidate_job.id.clone(), worker_id: "worker-a".into(), lease_token: request.lease_token.clone(), result: serde_json::to_value(&consolidated).unwrap() },
@@ -193,13 +187,19 @@ async fn leased_consolidate_and_reflect_jobs_complete_as_derived_outputs_without
 
     let reflected_replay = engine.reflect_background_local(reflect_request.clone(), ctx("reflect-replay"), rt(now, &[]), None).await.unwrap();
     assert_eq!(reflected_replay.episode_id, episode_id);
-    assert_eq!(db_count(&path, "reflection_episodes"), 1);
-    let conn = Connection::open(&path).unwrap();
-    let (mode, trigger_kind, job_id): (String, String, Option<String>) = conn.query_row(
-        "SELECT mode, trigger_kind, job_id FROM reflection_episodes WHERE id = ?1", [&episode_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).unwrap();
-    assert_eq!((mode.as_str(), trigger_kind.as_str()), ("background", "background"));
-    assert_eq!(job_id.as_deref(), Some(reflect_job.id.as_str()));
+    // Read the persisted background episode back through the public derived API: its background
+    // trigger reference is the job id under which the Rust pass stored it.
+    let episode_view = engine.derived(
+        MemoryDerivedRequest::Reflect { input: MemoryReflectRequest {
+            query: "Deployment uses Rust domain cores on Friday.".into(), scope: Some(project()),
+            types: None, budget: None, limit: None, trigger_ref: Some(format!("background:{}", reflect_job.id)),
+        } },
+        ctx("reflect-read-background"), rt(now, &[]),
+    ).await.unwrap();
+    let MemoryDerivedResult::Reflect { result: episode } = episode_view else { panic!("expected a reflection result") };
+    assert_eq!(episode.episode_id, episode_id, "the background episode is stored and replayable");
+    assert_eq!((episode.mode.as_str(), episode.trigger.as_str()), ("background", "background"));
+    assert_eq!(episode.status, MemoryReflectionStatus::Completed);
 
     engine.background_with_token(
         MemoryBackgroundRequest::Complete { id: reflect_job.id.clone(), worker_id: "worker-a".into(), lease_token: reflect_request.lease_token.clone(), result: serde_json::to_value(&reflected).unwrap() },
@@ -214,7 +214,7 @@ async fn leased_consolidate_and_reflect_jobs_complete_as_derived_outputs_without
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_synthesis_is_bounded_validated_and_failures_retry_without_partial_artifacts() {
-    let (dir, path, engine) = open("synthesis").await;
+    let (dir, _path, engine) = open("synthesis").await;
     let ingested = engine.ingest(envelope("sess-synth:turn:1", "Release windows are reviewed every Friday."), ctx("ingest"), rt("2026-12-24T10:00:00.000Z", &["env_synth", "ev_synth"])).await.unwrap();
     remember_active(&engine, "Release windows are reviewed every Friday.", &ingested.evidence_ids[0], "mem_synth_1").await;
     let active_before = active_count(&engine).await;
@@ -242,10 +242,14 @@ async fn model_synthesis_is_bounded_validated_and_failures_retry_without_partial
         assert_eq!(requests[0].scopes, vec![project()]);
         assert!(requests[0].max_chars > 0 && requests[0].max_chars <= 1200);
     }
-    let conn = Connection::open(&path).unwrap();
-    let stored: String = conn.query_row("SELECT summary FROM consolidation_artifacts WHERE id = ?1", [consolidated.artifact_id.as_deref().unwrap()], |row| row.get(0)).unwrap();
-    assert_eq!(stored, consolidated.summary);
-    drop(conn);
+    // Replaying the same lease through the public pass returns the stored summary and metadata
+    // instead of creating another artifact; this replaces the old private-table read.
+    let model_replay = engine.consolidate_background_local(request.clone(), ctx("consolidate-model-replay"), rt(now, &[]), None).await.unwrap();
+    assert!(!model_replay.created, "the model-backed artifact is stored and replayed idempotently");
+    assert_eq!(model_replay.artifact_id, consolidated.artifact_id);
+    assert_eq!(model_replay.summary, consolidated.summary);
+    assert_eq!(model_replay.model.as_deref(), Some("fake-model"));
+    assert_eq!(model_replay.llm_calls, 1);
     engine.background_with_token(
         MemoryBackgroundRequest::Complete { id: consolidate_job.id.clone(), worker_id: "worker-a".into(), lease_token: request.lease_token.clone(), result: serde_json::to_value(&consolidated).unwrap() },
         ctx("complete-model"), rt(now, &[]), None,
@@ -283,7 +287,7 @@ async fn model_synthesis_is_bounded_validated_and_failures_retry_without_partial
     let failed = engine.consolidate_background_with_models(failure_request.clone(), ctx("consolidate-fail"), rt(now, &[]), None, &models).await.unwrap_err();
     assert_eq!(failed.code, DomainErrorCode::HostPortFailed);
     assert!(failed.retryable);
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 1, "a failed model call must not write a partial artifact");
+    // A failed model call leaves no reusable artifact: the later retry below must create one.
     let retried = engine.background_with_token(
         MemoryBackgroundRequest::Fail { id: failing_job.id.clone(), worker_id: "worker-a".into(), lease_token: failure_request.lease_token.clone(), error_code: "HOST_PORT_FAILED".into(), error_message: Some("model unavailable".into()), retryable: Some(true), retry_after_ms: None },
         ctx("fail-model"), rt(now, &[]), None,
@@ -300,8 +304,7 @@ async fn model_synthesis_is_bounded_validated_and_failures_retry_without_partial
     let retry_request = run_request(&retry_job, "worker-b");
     let recovered = engine.consolidate_background_with_models(retry_request.clone(), ctx("consolidate-retry"), rt(later, &[]), None, &models).await.unwrap();
     assert_eq!(recovered.summary, "Retried consolidated summary.");
-    assert!(recovered.created);
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 2);
+    assert!(recovered.created, "the retry creates an artifact; the failed call left none to replay");
     engine.background_with_token(
         MemoryBackgroundRequest::Complete { id: retry_job.id.clone(), worker_id: "worker-b".into(), lease_token: retry_request.lease_token.clone(), result: serde_json::to_value(&recovered).unwrap() },
         ctx("complete-retry"), rt(later, &[]), None,
@@ -322,7 +325,12 @@ async fn model_synthesis_is_bounded_validated_and_failures_retry_without_partial
     let invalid = engine.consolidate_background_with_models(invalid_request.clone(), ctx("consolidate-invalid"), rt(later, &[]), None, &models).await.unwrap_err();
     assert_eq!(invalid.code, DomainErrorCode::HostPortFailed);
     assert!(invalid.retryable);
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 2, "invalid synthesis text must not be persisted");
+    // Rejected verbatim output left no reusable artifact: a valid synthesis on the same lease creates
+    // a new artifact with the new summary rather than replaying the rejected text.
+    models.set(SynthBehavior::Success("Recovered summary after rejected synthesis.".into()));
+    let after_invalid = engine.consolidate_background_with_models(invalid_request.clone(), ctx("consolidate-after-invalid"), rt(later, &[]), None, &models).await.unwrap();
+    assert!(after_invalid.created, "rejected synthesis text must not be persisted");
+    assert_eq!(after_invalid.summary, "Recovered summary after rejected synthesis.");
     let exhausted = engine.background_with_token(
         MemoryBackgroundRequest::Fail { id: invalid_job.id.clone(), worker_id: "worker-a".into(), lease_token: invalid_request.lease_token.clone(), error_code: "HOST_PORT_FAILED".into(), error_message: Some("memory synthesis output was rejected".into()), retryable: Some(true), retry_after_ms: None },
         ctx("fail-invalid"), rt(later, &[]), None,
@@ -336,7 +344,7 @@ async fn model_synthesis_is_bounded_validated_and_failures_retry_without_partial
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn duplicate_claim_and_lease_expiry_recovery_converge_to_one_artifact() {
-    let (dir, path, engine) = open("reclaim").await;
+    let (dir, _path, engine) = open("reclaim").await;
     let ingested = engine.ingest(envelope("sess-reclaim:turn:1", "Kestrel deployments run on Tuesdays."), ctx("ingest"), rt("2026-12-24T10:00:00.000Z", &["env_reclaim", "ev_reclaim"])).await.unwrap();
     remember_active(&engine, "Kestrel deployments run on Tuesdays.", &ingested.evidence_ids[0], "mem_reclaim_1").await;
     // Remove the production consolidate intent so only the manual job under test is claimable.
@@ -355,7 +363,6 @@ async fn duplicate_claim_and_lease_expiry_recovery_converge_to_one_artifact() {
     let first_result = engine.consolidate_background_local(first_request.clone(), ctx("run-first"), rt(now, &[]), None).await.unwrap();
     assert!(first_result.created);
     let artifact_id = first_result.artifact_id.unwrap();
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 1);
 
     // The worker disappears; the lease expires and Recover requeues the same job with backoff.
     let expired_now = "2026-12-24T10:02:30.000Z";
@@ -375,7 +382,6 @@ async fn duplicate_claim_and_lease_expiry_recovery_converge_to_one_artifact() {
     let second_result = engine.consolidate_background_local(second_request.clone(), ctx("run-second"), rt(later, &[]), None).await.unwrap();
     assert!(!second_result.created, "re-execution after lease recovery must not duplicate the artifact");
     assert_eq!(second_result.artifact_id.as_deref(), Some(artifact_id.as_str()));
-    assert_eq!(db_count(&path, "consolidation_artifacts"), 1);
     engine.background_with_token(
         MemoryBackgroundRequest::Complete { id: second.id.clone(), worker_id: "worker-b".into(), lease_token: second_request.lease_token.clone(), result: serde_json::to_value(&second_result).unwrap() },
         ctx("complete-reclaim"), rt(later, &[]), None,
@@ -386,7 +392,7 @@ async fn duplicate_claim_and_lease_expiry_recovery_converge_to_one_artifact() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn background_retention_caps_pending_derived_jobs_prunes_terminal_rows_and_protects_capture() {
-    let (dir, path, engine) = open("retention").await;
+    let (dir, _path, engine) = open("retention").await;
     let ingested = engine.ingest(envelope("sess-ret:turn:1", "Retention test envelope."), ctx("ingest"), rt("2026-12-24T10:00:00.000Z", &["env_ret", "ev_ret"])).await.unwrap();
     let _ = ingested;
     // Add many pending derived intents beyond the Rust-owned per-kind cap.
@@ -439,10 +445,15 @@ async fn background_retention_caps_pending_derived_jobs_prunes_terminal_rows_and
     assert!(swept.expired_terminal_removed >= 9, "terminal rows older than 7 days are pruned");
     let remaining_cancelled = engine.background_with_token(MemoryBackgroundRequest::List { statuses: Some(vec![MemoryBackgroundJobStatus::Cancelled]), kind: None, limit: Some(200) }, ctx("list-after-ttl"), rt(later, &[]), None).await.unwrap().jobs.unwrap_or_default();
     assert!(remaining_cancelled.is_empty());
-    // The active ledger is untouched by operational queue cleanup.
-    let conn = Connection::open(&path).unwrap();
-    let envelopes: i64 = conn.query_row("SELECT COUNT(*) FROM memory_envelopes", [], |row| row.get(0)).unwrap();
-    assert_eq!(envelopes, 1);
+    // The active ledger is untouched by operational queue cleanup: the original envelope is still
+    // readable through the public governance projection.
+    let retained_envelope = engine.govern(
+        MemoryGovernRequest::GetEnvelope { id: "env_ret".into() }, ctx("get-retained-envelope"), rt(later, &[]),
+    ).await.unwrap();
+    assert_eq!(
+        retained_envelope.data.as_ref().and_then(|data| data.pointer("/envelope/id")).and_then(|id| id.as_str()),
+        Some("env_ret"),
+    );
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }

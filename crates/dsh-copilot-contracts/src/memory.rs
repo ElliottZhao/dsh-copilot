@@ -396,6 +396,10 @@ pub struct TaskExperienceInput {
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// Optional explicit ownership/sharing scope. When omitted Rust owns the default (project when
+    /// a projectId is present, otherwise the line's task scope). Team scopes require a live writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
     pub child_session_id: String,
     pub run_id: String,
     pub provider: String,
@@ -418,6 +422,23 @@ pub struct TaskExperienceInput {
     pub outcome_class: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_run_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskRunOrigin {
+    MainAgent,
+    LocalSubagent,
+    ExternalAgent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskRunPhase {
+    /// Observed activation start: only raw lineage facts are registered, never a finished experience.
+    Started,
+    /// Observed activation end (default when omitted): Rust derives and records the experience.
+    Ended,
 }
 
 /// Host-observed activation facts. Classification and lineage are domain responsibilities, so the
@@ -451,6 +472,27 @@ pub struct TaskRunInput {
     pub ended_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at: Option<String>,
+    /// Observed origin. Omitted keeps the legacy derivation from `local` (local subagent vs external).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<TaskRunOrigin>,
+    /// Defaults to Ended. Started registers only Rust-derived raw lineage for later ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<TaskRunPhase>,
+    /// Observed parent activation run id (nested subagents). Rust derives depth/ancestors from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_run_id: Option<String>,
+    /// Explicit raw root facts for external/non-turn-form tasks. Rust still validates and resolves them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_turn: Option<i64>,
+    /// Optional ownership/sharing scope for the recorded experience (team writer required).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_run_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,6 +505,8 @@ pub struct TaskExperienceRecord {
     pub status: String,
     pub outcome: String,
     pub task_scope: ScopeRef,
+    /// Rust-owned ownership/sharing scope of this experience (backfilled for legacy rows).
+    pub scope: ScopeRef,
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
@@ -1023,6 +1067,9 @@ pub struct MemoryMediaRef {
     pub envelope_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<ScopeRef>,
+    /// Inherited sensitivity of the owning evidence/envelope, exposed in the public projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<MemorySensitivity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

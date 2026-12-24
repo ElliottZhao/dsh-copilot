@@ -43,6 +43,8 @@ pub struct ContractMethods {
     pub memory_evaluation_module: Vec<String>,
     #[serde(rename = "MemoryVerificationModule")]
     pub memory_verification_module: Vec<String>,
+    #[serde(rename = "MemoryPromotionModule")]
+    pub memory_promotion_module: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +92,7 @@ pub fn contract_manifest() -> ContractManifest {
             memory_credit_module: names(&["credit"]),
             memory_evaluation_module: names(&["evaluation"]),
             memory_verification_module: names(&["verification", "verificationRun"]),
+            memory_promotion_module: names(&["promotion"]),
         },
         error_codes: ContractErrorCodes {
             core: CORE_DOMAIN_ERROR_CODES.to_vec(),
