@@ -563,6 +563,38 @@ fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal)
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
         }
+        "media.admin.index" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaIndexAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin index input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.index_admin(&input) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.admin.analyze" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaAnalysisAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin analyze input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.analyze_admin(&input, &ctx) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.admin.music" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaMusicAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin music input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.music_admin(&input) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.admin.inspectDelivery" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaInspectDeliveryAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin inspectDelivery input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.inspect_delivery_admin(&input) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
         _ => finish_request_failure(shared, req.id, DomainErrorCode::Unsupported, "unknown media admin worker method"),
     }
 }
@@ -579,7 +611,7 @@ fn media_finish_serialized<T: serde::Serialize>(shared: &Shared, req_id: ReqId, 
 }
 
 fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
-    use dsh_copilot_contracts::media::{MediaInspectRequest, MediaIndexAdminAction, MediaIndexAdminRequest, MediaIndexAdminResult, MediaIndexKind, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSearchRequest};
+    use dsh_copilot_contracts::media::{MediaIndexAdminRequest, MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSearchRequest};
     let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
         return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media method params must contain input and ctx");
     };
@@ -652,18 +684,7 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
         }
         "media.search.index" => {
             let Some(input) = media_decode_failure::<MediaIndexAdminRequest>(shared, req, serde_json::from_value(input_value.clone()), "media search index input is invalid") else { return; };
-            let media_id = input.media_id.clone();
-            let index = input.index;
-            let action = input.action;
-            let result: Result<MediaIndexAdminResult, crate::media::MediaError> = match (index, action) {
-                (MediaIndexKind::Search, MediaIndexAdminAction::Status) => core.search_index_status(&input.media_id).map(|status| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: status.state, rebuilt: false, dropped: false, message: None }),
-                (MediaIndexKind::Search, MediaIndexAdminAction::Rebuild) => core.rebuild_search_index(&input.media_id).map(|status| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: status.state, rebuilt: true, dropped: false, message: None }),
-                (MediaIndexKind::Search, MediaIndexAdminAction::Drop) => core.drop_search_index(&input.media_id).map(|dropped| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: if dropped { "missing".into() } else { "ready".into() }, rebuilt: false, dropped, message: None }),
-                (MediaIndexKind::Embedding, MediaIndexAdminAction::Status) => Ok(MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: "unconfigured".into(), rebuilt: false, dropped: false, message: Some("embedding index status requires the host embedding identity".into()) }),
-                (MediaIndexKind::Embedding, MediaIndexAdminAction::Rebuild) => core.search_index_status(&input.media_id).map(|_| MediaIndexAdminResult { ok: false, media_id: media_id.clone(), index, action, state: "unconfigured".into(), rebuilt: false, dropped: false, message: Some("embedding rebuild requires a configured local embedding adapter".into()) }),
-                (MediaIndexKind::Embedding, MediaIndexAdminAction::Drop) => core.drop_embedding_index(&input.media_id).map(|dropped| MediaIndexAdminResult { ok: true, media_id: media_id.clone(), index, action, state: "missing".into(), rebuilt: false, dropped, message: None }),
-            };
-            match result { Ok(value) => media_finish_serialized(shared, req.id, &value), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+            match core.index_admin(&input) { Ok(value) => media_finish_serialized(shared, req.id, &value), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
         }
         "media.search.consistency" => {
             let Some(request) = media_decode_failure::<crate::media::search::SearchConsistencyRequest>(shared, req, serde_json::from_value(input_value), "media search consistency input is invalid") else { return; };
