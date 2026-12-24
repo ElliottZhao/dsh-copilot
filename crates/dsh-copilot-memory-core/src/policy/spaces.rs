@@ -531,7 +531,7 @@ pub(crate) fn list_audit(conn: &mut Connection, space_id: &str, ctx: &CallCtx) -
         return Err(error(DomainErrorCode::MemoryScopeUnavailable, "memory space is unavailable"));
     }
     let mut statement = conn
-        .prepare("SELECT id, space_id, actor, action, target_principal_type, target_principal_id, detail_json, created_at FROM memory_space_audit WHERE space_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 500")
+        .prepare("SELECT id, space_id, actor, action, target_principal_type, target_principal_id, detail_json, created_at FROM memory_space_audit WHERE space_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 500")
         .map_err(|err| read_failure(&err))?;
     let rows = statement
         .query_map(params![space_id], |row| {
