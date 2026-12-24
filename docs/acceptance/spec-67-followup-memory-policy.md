@@ -62,9 +62,9 @@ TS 薄适配器接线：
 ## 4. 验证命令（最终合并后在本 worktree 的实际结果）
 
 - `CARGO_BUILD_JOBS=2 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test policy`：5 passed / 0 failed。
-- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory test`：构建 napi addon（release）+ 23 条 memory TS 测试全部 pass（含新增 2 条 policy-switch；此前 21 条保持通过）。
-- 合并：`git merge integration/spec-67-rust-core` 无冲突，合入 tip `d1c297b`（g-media-infer）；合并提交 `b22e88f`（本文件随后的小提交记录本节数字：以最终 HEAD 为准）。
+- 合并：先后两次 `git merge integration/spec-67-rust-core`：首次合入 `d1c297b`（g-media-infer，无冲突，合并提交 `b22e88f`）；随后集成前进到 `bd57dc8`（g-memory-models），再次合并并在 `engine.rs`/`napi_bridge.rs`/`napi-memory-module.ts` 解决追加冲突（两边新增都保留：`MemoryPolicy` 与 MemoryModels 的 `capture`/`extractCandidates`、`MemoryModelOrchestration`），合并提交 `584b174`。最终 HEAD 为本文件随后的小提交（其父为 `584b174`），集成 tip `bd57dc8` 已是 HEAD 祖先。
 - 合并后 `CARGO_BUILD_JOBS=2 pnpm typecheck`：exit 0。
-- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 23、media 40，全部 pass、0 fail。
-- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；23 个 test-result 块合计 **103 passed / 0 failed**（含 memory-core 的 policy 5 条）。
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory test`：构建 napi addon（release）+ **24 条** memory TS 测试全部 pass（policy-switch 2 条 + 其它包合入的 tests；0 fail）。
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 24、media 40，合计 86 条全部 pass、0 fail。（第一次合并后重跑曾因并行 cargo 构建被中断在 memory build 阶段；释放构建竞争并重跑 addon 后，再完整重跑 `pnpm test` 通过。）
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；27 个 test-result 块合计 **118 passed / 0 failed**（含 memory-core 的 policy 5 条）。
 
