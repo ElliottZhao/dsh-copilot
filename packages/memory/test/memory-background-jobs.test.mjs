@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Context } from '@deepseek-ai/cordis';
 import * as plugin from '../dist/index.js';
 import { NapiMemoryModule } from '../dist/adapters/napi-memory-module.js';
@@ -99,15 +98,22 @@ test('default plugin drains consolidate and reflect locally without models, hone
     const candidates = await module.govern({ action: 'review', statuses: ['candidate'] }, ownerCtx());
     assert.equal((candidates.records ?? []).length, 0);
 
-    const db = new DatabaseSync(join(home, 'data', 'dsh-copilot-memory', 'memory.sqlite'), { readOnly: true });
-    try {
-      const episodes = db.prepare('SELECT COUNT(*) AS n FROM reflection_episodes').get().n;
-      const artifacts = db.prepare('SELECT COUNT(*) AS n FROM consolidation_artifacts').get().n;
-      assert.equal(episodes, 1, 'one background reflection episode is persisted');
-      assert.equal(artifacts, 1, 'one derived consolidation artifact is persisted');
-      const episode = db.prepare('SELECT mode, trigger_kind FROM reflection_episodes').get();
-      assert.deepEqual({ ...episode }, { mode: 'background', trigger_kind: 'background' });
-    } finally { db.close(); }
+    // Read the persisted background episode back through the public derived projection. The
+    // background trigger reference is derived from the job id by the Rust domain pass.
+    const reread = await module.reflect({
+      query: 'Background local consolidation should cite Rust owned memory.',
+      scope: taskScope,
+      triggerRef: 'background:' + reflect.id,
+    }, ownerCtx());
+    assert.equal(reread.episodeId, reflect.result.episodeId, 'one background reflection episode is persisted and readable');
+    assert.equal(reread.mode, 'background');
+    assert.equal(reread.trigger, 'background');
+    assert.equal(reread.status, 'completed');
+    assert.equal(reread.derived, true);
+    assert.equal(reread.evidence, false);
+    assert.equal(reread.active, false);
+    assert.ok(consolidate.result.artifactId, 'the completed background job projection carries the persisted artifact id');
+    assert.equal(consolidate.result.created, true, 'the completed job reports the first persisted consolidation artifact');
   } finally {
     await fiber.dispose();
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;

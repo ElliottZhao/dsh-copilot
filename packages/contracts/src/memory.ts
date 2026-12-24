@@ -645,6 +645,8 @@ export interface MemoryMediaRef {
   readonly evidenceId?: string;
   readonly envelopeId?: string;
   readonly scope?: ScopeRef;
+  /** Inherited sensitivity of the owning evidence/envelope. */
+  readonly sensitivity?: MemorySensitivity;
 }
 
 export interface MemoryMediaRefSearchHit {

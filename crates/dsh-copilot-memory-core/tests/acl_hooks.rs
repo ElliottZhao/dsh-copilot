@@ -374,7 +374,7 @@ fn media_envelope(source_id: &str, recorded_at: &str, sensitivity: Option<Memory
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn media_ref_ingest_auto_registers_validates_looks_up_by_record_and_cascades() {
-    let (dir, engine) = open("media-ingest").await;
+    let (_dir, engine) = open("media-ingest").await;
     let media_block = MemoryEnvelopeBlockInput { ordinal: 0, content: "The flow diagram shows cobalt ingress at attachment://team/flow.png".to_string(), locator: Some("message:0".to_string()), occurred_at: None, media_ref: Some(media_input("media_ingest_1")) };
     let plain_block = MemoryEnvelopeBlockInput { ordinal: 1, content: "Second plain block for the same envelope".to_string(), locator: Some("message:1".to_string()), occurred_at: None, media_ref: None };
     let ingested = engine.ingest(media_envelope("media-turn-1", "2026-12-24T09:00:00.000Z", Some(MemorySensitivity::Private), vec![media_block, plain_block]), ctx("ingest-media"), rt("2026-12-24T09:00:00.000Z", &["env_media_1", "ev_media_1", "ev_media_2", "mref_ingest_1"])).await.unwrap();
@@ -386,10 +386,7 @@ async fn media_ref_ingest_auto_registers_validates_looks_up_by_record_and_cascad
     assert_eq!(media_ref.evidence_id.as_deref(), Some("ev_media_1"));
     assert_eq!(media_ref.envelope_id.as_deref(), Some("env_media_1"));
     assert_eq!(media_ref.scope.as_ref().map(|scope| (scope.kind, scope.id.as_str())), Some((ScopeKind::Project, "proj-alpha")));
-    let conn = rusqlite::Connection::open(dir.join("memory.sqlite")).unwrap();
-    let sensitivity: String = conn.query_row("SELECT sensitivity FROM media_refs WHERE media_id = 'media_ingest_1'", [], |row| row.get(0)).unwrap();
-    assert_eq!(sensitivity, "private", "MediaRef inherits envelope sensitivity");
-    drop(conn);
+    assert_eq!(media_ref.sensitivity, Some(MemorySensitivity::Private), "MediaRef inherits envelope sensitivity through the public projection");
 
     // A bad MediaRef aborts the whole ingest transaction: no envelope, evidence or media ref remains.
     let mut bad_media = media_input("media_bad_ingest");

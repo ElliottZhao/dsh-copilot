@@ -32,6 +32,10 @@ export const RECALL_EXECUTION_CONTEXTS = ['online', 'offline'] as const;
 export type RecallExecutionContext = (typeof RECALL_EXECUTION_CONTEXTS)[number];
 export const RECALL_VERIFICATION_SOURCES = ['hard_verification', 'judge', 'soft', 'observational'] as const;
 export type RecallVerificationSource = (typeof RECALL_VERIFICATION_SOURCES)[number];
+/** Observed use strength; none_observed is a first-class value, not a missing MemoryUseKind. */
+export type RecallUseEvidence = 'none_observed' | MemoryUseKind;
+export type CounterfactualEffectEvidence = RecallEffectEvidenceLevel | 'observational';
+export interface CounterfactualCi { readonly low: number; readonly high: number; readonly level: number | null; }
 export const MEMORY_CREDIT_METHODS = ['interventional-target', 'interventional-coalition', 'use-anchors'] as const;
 export type MemoryCreditMethod = (typeof MEMORY_CREDIT_METHODS)[number];
 export const MEMORY_CREDIT_SIGNALS = ['supported', 'misled_memory_defect'] as const;
@@ -133,7 +137,7 @@ export interface RecallReceiptItemView extends RecallInjectedItem {
   readonly readExpanded: boolean;
   readonly cited: boolean;
   readonly applied: boolean;
-  readonly observedUse: 'none_observed' | MemoryUseKind;
+  readonly observedUse: RecallUseEvidence;
   readonly whySelected: string;
   readonly uses: readonly MemoryUseRecord[];
   readonly lastOutcome: RecallReceiptOutcomeSummary | null;
@@ -206,8 +210,9 @@ export interface MemoryUseFilter {
   readonly limit?: number;
 }
 
-export interface RecallCredibleInterval { readonly low: number; readonly high: number; readonly level?: number | null }
-export type RecallCredibleIntervalInput = readonly [number, number] | RecallCredibleInterval;
+export interface RecallCredibleInterval { readonly low: number; readonly high: number }
+/** Accepted inputs also carry an optional level; the normalized output interval above never does. */
+export type RecallCredibleIntervalInput = readonly [number, number] | { readonly low: number; readonly high: number; readonly level?: number | null };
 
 export interface RecallEffectInput {
   readonly estimand?: RecallEstimand | null;
@@ -289,7 +294,7 @@ export interface RecallAttributionInput {
 }
 
 export interface RecallUseSummary {
-  readonly useEvidence: 'none_observed' | MemoryUseKind;
+  readonly useEvidence: RecallUseEvidence;
   readonly observedUse: boolean;
   readonly useRefs: readonly string[];
   readonly anchors: readonly string[];
@@ -457,6 +462,13 @@ export interface MemoryTrialDetail {
   readonly weak: boolean;
 }
 
+export interface MemoryValuePosteriorThresholds {
+  readonly minIndependentTrialsForPromotion: number;
+  readonly promotionConfidenceThreshold: number;
+  readonly degradationMisledLowerBound: number;
+  readonly lowerQuantile: number;
+}
+
 export interface MemoryValuePosterior {
   readonly memoryVersionId: string;
   readonly counts: MemoryTrialCounts;
@@ -471,12 +483,7 @@ export interface MemoryValuePosterior {
   readonly nEff: number;
   readonly priorOnly: boolean;
   readonly includeOffline: boolean;
-  readonly thresholds: {
-    readonly minIndependentTrialsForPromotion: number;
-    readonly promotionConfidenceThreshold: number;
-    readonly degradationMisledLowerBound: number;
-    readonly lowerQuantile: number;
-  };
+  readonly thresholds: MemoryValuePosteriorThresholds;
   readonly promotionEligible: boolean;
   readonly degradationEligible: boolean;
   readonly establishedEligible: boolean;
@@ -507,7 +514,7 @@ export interface CounterfactualRunInput {
   readonly writeFrozen?: boolean | null;
   readonly estimand?: RecallEstimand | null;
   readonly design?: RecallEffectDesign | null;
-  readonly effectEvidence?: RecallEffectEvidenceLevel | 'observational' | null;
+  readonly effectEvidence?: CounterfactualEffectEvidence | null;
   readonly irreversibleActions?: number | null;
   readonly replayAttempted?: boolean | null;
   readonly snapshotRestored?: boolean | null;
@@ -533,11 +540,11 @@ export interface CounterfactualRun {
   readonly taskSnapshotHash: string;
   readonly memorySnapshotHash: string;
   readonly outcomeDiff: number | null;
-  readonly ci: { readonly low: number; readonly high: number; readonly level: number | null } | null;
+  readonly ci: CounterfactualCi | null;
   readonly writeFrozen: boolean;
   readonly estimand: RecallEstimand;
   readonly design: RecallEffectDesign;
-  readonly effectEvidence: RecallEffectEvidenceLevel | 'observational';
+  readonly effectEvidence: CounterfactualEffectEvidence;
   readonly causal: boolean;
   readonly onlineUse: string;
   readonly irreversibleActions: number;
