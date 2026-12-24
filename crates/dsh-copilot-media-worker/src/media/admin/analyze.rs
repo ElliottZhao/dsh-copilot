@@ -11,14 +11,18 @@ use dsh_copilot_contracts::media::{
     MediaAnalysisAdminAction as Action, MediaAnalysisAdminRequest, MediaAnalysisAdminResult,
     MediaAnalysisTarget as Target, MediaCallCtx, MediaImageCapability, MediaTaskSummary,
 };
+use dsh_copilot_contracts::ports::HostInferOperation;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::super::types::{NewCoverage, NewEvidence, StoredStream};
-use super::super::{hash_text, MediaCore, MediaError, MediaResult};
+use super::super::{hash_text, HostInferCall, MediaCore, MediaError, MediaResult};
+use super::tags::{validate_tag_output, TagAnalyzerIdentity};
 
 const LIGHT_TASK_KIND: &str = "light_analysis";
 const SPEECH_TASK_KIND: &str = "speech_analysis";
+const TAG_TASK_KIND: &str = "tag_analysis";
+const TAG_INFER_TIMEOUT_MS: u64 = 120_000;
 
 /// Honest stage progress emitted over the existing worker job event channel when the host supplied
 /// a jobId with its request. It reports only real stage boundaries, not fabricated model progress.
@@ -57,7 +61,7 @@ fn task_summary(conn: &Connection, task_id: &str) -> MediaResult<Option<MediaTas
 fn terminal_status(status: &str) -> bool { matches!(status, "complete" | "partial" | "failed" | "cancelled") }
 
 fn task_kind_for(target: Target) -> Option<&'static str> {
-    match target { Target::Light => Some(LIGHT_TASK_KIND), Target::Speech => Some(SPEECH_TASK_KIND), _ => None }
+    match target { Target::Light => Some(LIGHT_TASK_KIND), Target::Speech => Some(SPEECH_TASK_KIND), Target::Tags => Some(TAG_TASK_KIND), _ => None }
 }
 
 fn result_from_task(media_id: &str, task: MediaTaskSummary) -> MediaAnalysisAdminResult {
@@ -137,6 +141,7 @@ impl MediaCore {
         match input.target {
             Target::Light => self.run_light_task(media_id, ctx, &task_id, true, progress),
             Target::Speech => self.run_speech_task(media_id, ctx, &task_id, true, input.input.as_ref(), progress),
+            Target::Tags => self.run_tag_task(media_id, ctx, &task_id, true, input.input.as_ref(), progress),
             _ => Err(MediaError::new(DomainErrorCode::MediaNotImplemented, "media analysis target is not configured in this worker")),
         }
     }
@@ -184,6 +189,7 @@ impl MediaCore {
         match input.target {
             Target::Light => self.run_light_task(&media_id, ctx, job_id, false, progress),
             Target::Speech => self.run_speech_task(&media_id, ctx, job_id, false, input.input.as_ref(), progress),
+            Target::Tags => self.run_tag_task(&media_id, ctx, job_id, false, input.input.as_ref(), progress),
             _ => Err(MediaError::new(DomainErrorCode::MediaNotImplemented, "resume requires an analysis executor for this target")),
         }
     }
@@ -423,4 +429,177 @@ impl MediaCore {
         }
         result
     }
+
+    fn finish_tag_task(&self, media_id: &str, task_id: &str, message: Option<&'static str>, progress: Option<&dyn Fn(AnalysisProgress)>) -> MediaResult<MediaAnalysisAdminResult> {
+        let task = {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            conn.execute("UPDATE media_tasks SET status='complete', progress=1, diagnostic_code=NULL, updated_at=?1 WHERE task_id=?2 AND status='analyzing'", params![self.now(), task_id]).map_err(|_| MediaError::write_failed())?;
+            task_summary(&conn, task_id)?.ok_or_else(|| MediaError::new(DomainErrorCode::MediaNotFound, "analysis task was not found"))?
+        };
+        if task.status == "cancelled" { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+        report(progress, task_id, TAG_TASK_KIND, "complete", 1.0, "complete");
+        Ok(MediaAnalysisAdminResult { ok: true, media_id: Some(media_id.to_string()), job_id: Some(task_id.to_string()), status: Some(task.status.clone()), task: Some(task), message: message.map(str::to_string) })
+    }
+
+    /// Real tag target: prepares bounded input, delegates the classifier to the explicit host
+    /// inference port, validates its identity/labels, and commits immutable evidence/coverage/run.
+    /// No host port means an explicit failure, never fabricated labels. A completed identical run
+    /// (same media content, stream, range and host analyzer identity) is reused without re-running
+    /// the port; the host analyzer identity is expected to stay stable for one worker session.
+    fn run_tag_task(&self, media_id: &str, call_ctx: &CallCtx, task_id: &str, create: bool, input: Option<&Value>, progress: Option<&dyn Fn(AnalysisProgress)>) -> MediaResult<MediaAnalysisAdminResult> {
+        let media_ctx = media_call_ctx(call_ctx);
+        self.check_call(&media_ctx)?;
+        let now = self.now();
+        let duration_ms = {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            self.get_asset(&conn, media_id)?.duration_ms
+        };
+        let range = analysis_range(input, duration_ms)?;
+        let spec_hash = hash_text(&json!({ "kind": TAG_TASK_KIND, "mediaId": media_id, "range": range }).to_string());
+        {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            if create {
+                insert_queued_task(&conn, task_id, media_id, TAG_TASK_KIND, &spec_hash, &format!("tag_analysis:{task_id}"), &now)?;
+            } else if !reset_task_for_retry(&conn, task_id, &now)? {
+                let task = task_summary(&conn, task_id)?.ok_or_else(|| MediaError::new(DomainErrorCode::MediaNotFound, "analysis task was not found"))?;
+                return Ok(result_from_task(media_id, task));
+            }
+        }
+        let own = CancelSignal::new();
+        self.active_analyses.lock().map_err(|_| MediaError::storage())?.insert(task_id.to_string(), own.clone());
+        let _guard = ActiveAnalysisGuard { core: self, task_id: task_id.to_string() };
+        let mut task_call = call_ctx.clone();
+        task_call.signal = Some(match call_ctx.signal.as_ref() { Some(parent) => CancelSignal::any_of([parent.clone(), own.clone()]), None => own.clone() });
+        let media_ctx = media_call_ctx(&task_call);
+        {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            if !begin_task_running(&conn, task_id, &self.now())? {
+                if task_is_cancelled(&conn, task_id)? { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+                let task = task_summary(&conn, task_id)?.ok_or_else(|| MediaError::new(DomainErrorCode::MediaNotFound, "analysis task was not found"))?;
+                return Ok(result_from_task(media_id, task));
+            }
+        }
+        report(progress, task_id, TAG_TASK_KIND, "analyzing", 0.05, "analyzing");
+        let result = (|| -> MediaResult<MediaAnalysisAdminResult> {
+            let (asset, stream, source) = {
+                let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+                let asset = self.get_asset(&conn, media_id)?;
+                let streams = self.load_streams(&conn, media_id)?;
+                let Some(stream) = select_audio_stream(&streams) else { return Err(MediaError::new(DomainErrorCode::MediaUnavailable, "media has no audio stream to analyze")); };
+                let source: Option<String> = conn.query_row("SELECT locator FROM media_sources WHERE media_id=?1 AND availability='available' ORDER BY last_seen_at DESC LIMIT 1", [media_id], |row| row.get(0)).optional().map_err(|_| MediaError::storage())?;
+                let Some(source) = source else { return Err(MediaError::new(DomainErrorCode::MediaSourceNotFile, "original media source is unavailable")); };
+                (asset, stream, source)
+            };
+            // Warm reuse: the analyzer identity observed from this host port earlier in the session
+            // yields the same cache key before paying for another inference.
+            let known = self.host_tag_identity.lock().map_err(|_| MediaError::storage())?.clone();
+            if let Some(identity) = known {
+                let (_, run_id) = tag_cache_keys(&asset.media_id, &asset.content_hash, &stream.stream_id, range, &identity);
+                let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+                if completed_tag_run(&conn, media_id, &run_id)? {
+                    drop(conn);
+                    return self.finish_tag_task(media_id, task_id, Some("reused completed tag analysis"), progress);
+                }
+            }
+            let port = self.host_infer.clone().filter(|port| port.supports(HostInferOperation::Classify)).ok_or_else(|| MediaError::new(DomainErrorCode::MediaNotInstalled, "host inference port is not configured for tag analysis"))?;
+            self.check_call(&media_ctx)?;
+            let infer_input = json!({
+                "task": "media_tag", "schemaVersion": 1,
+                "mediaId": asset.media_id, "contentHash": asset.content_hash,
+                "hostPath": source, "streamIndex": stream.stream_index, "range": range,
+            });
+            let output = port.infer(HostInferCall { operation: HostInferOperation::Classify, input: infer_input, timeout_ms: Some(TAG_INFER_TIMEOUT_MS) }, &task_call)?;
+            self.check_call(&media_ctx)?;
+            let (identity, observations) = validate_tag_output(&output, range)?;
+            {
+                let mut memo = self.host_tag_identity.lock().map_err(|_| MediaError::storage())?;
+                if memo.is_none() { *memo = Some(identity.clone()); }
+            }
+            let (params_hash, run_id) = tag_cache_keys(&asset.media_id, &asset.content_hash, &stream.stream_id, range, &identity);
+            {
+                let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+                if completed_tag_run(&conn, media_id, &run_id)? {
+                    drop(conn);
+                    return self.finish_tag_task(media_id, task_id, Some("reused completed tag analysis"), progress);
+                }
+            }
+            self.check_call(&media_ctx)?;
+            self.update_task_progress(task_id, 0.9);
+            report(progress, task_id, TAG_TASK_KIND, "analyzing", 0.9, "commit");
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            if completed_tag_run(&conn, media_id, &run_id)? {
+                drop(conn);
+                return self.finish_tag_task(media_id, task_id, Some("reused completed tag analysis"), progress);
+            }
+            let tx = conn.unchecked_transaction().map_err(|_| MediaError::write_failed())?;
+            if task_is_cancelled(&tx, task_id)? { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+            let commit_now = self.now();
+            let mut modality_ids: std::collections::BTreeMap<&'static str, Vec<String>> = std::collections::BTreeMap::new();
+            for observation in &observations {
+                let evidence_id = self.next_id("evd");
+                let payload = json!({
+                    "rawLabel": observation.label, "label": observation.label, "score": observation.score,
+                    "confidenceCalibrated": false,
+                    "analyzer": { "id": identity.id, "version": identity.version, "model": identity.model },
+                    "window": { "startMs": range.start_ms, "endMs": range.end_ms },
+                });
+                let evidence = NewEvidence {
+                    evidence_id: evidence_id.clone(), media_id: asset.media_id.clone(), stream_id: stream.stream_id.clone(),
+                    modality: observation.modality.to_string(), kind: observation.kind.to_string(), timing_kind: "interval".into(),
+                    at_ms: None, at_pts: None, at_frame_index: None, start_ms: Some(observation.start_ms), end_ms: Some(observation.end_ms),
+                    tolerance_ms: None, payload, confidence: observation.score, basis: "inferred".into(),
+                    analyzer_id: identity.id.clone(), analyzer_version: identity.version.clone(), analyzer_model: Some(identity.model.clone()),
+                    run_id: run_id.clone(), params_hash: params_hash.clone(), created_at: commit_now.clone(),
+                };
+                self.insert_evidence_tx(&tx, &evidence)?;
+                modality_ids.entry(observation.modality).or_default().push(evidence_id);
+            }
+            let strategy = format!("tag_window_sampled:host-infer-classifier@{}:model={}", identity.version, identity.model);
+            for modality in ["audio_event", "music"] {
+                let ids = modality_ids.get(modality).cloned().unwrap_or_default();
+                let coverage = NewCoverage {
+                    coverage_id: self.next_id("cov"), media_id: asset.media_id.clone(), stream_id: stream.stream_id.clone(),
+                    coverage_kind: "sampled".into(), modality: modality.to_string(), start_ms: range.start_ms, end_ms: range.end_ms,
+                    strategy: strategy.clone(), analyzer_id: identity.id.clone(), analyzer_version: identity.version.clone(),
+                    evidence_ids: ids, updated_at: commit_now.clone(),
+                };
+                self.insert_coverage_tx(&tx, &coverage)?;
+            }
+            tx.execute("INSERT INTO media_analysis_runs(run_id,media_id,analyzer_id,analyzer_version,tier,status,evidence_count,error_code,params_hash,created_at) VALUES (?1,?2,?3,?4,'balanced','completed',?5,NULL,?6,?7)", params![run_id, asset.media_id, identity.id, identity.version, observations.len() as i64, params_hash, commit_now]).map_err(|_| MediaError::write_failed())?;
+            tx.execute("UPDATE media_tasks SET status='complete', progress=1, diagnostic_code=NULL, updated_at=?1 WHERE task_id=?2 AND status='analyzing'", params![self.now(), task_id]).map_err(|_| MediaError::write_failed())?;
+            tx.commit().map_err(|_| MediaError::write_failed())?;
+            Ok(MediaAnalysisAdminResult { ok: true, media_id: Some(media_id.to_string()), job_id: Some(task_id.to_string()), status: Some("complete".into()), task: Some(MediaTaskSummary { job_id: task_id.to_string(), kind: TAG_TASK_KIND.into(), status: "complete".into(), progress: Some(1.0) }), message: None })
+        })();
+        match &result {
+            Ok(_) => { report(progress, task_id, TAG_TASK_KIND, "complete", 1.0, "complete"); }
+            Err(error) => {
+                if let Ok(conn) = self.conn.lock() {
+                    let _ = mark_task_failed(&conn, task_id, error, &self.now());
+                    if let Ok(Some(task)) = task_summary(&conn, task_id) {
+                        let status = if task.status == "cancelled" { "cancelled" } else { "failed" };
+                        report(progress, task_id, TAG_TASK_KIND, status, task.progress.unwrap_or(0.05), "terminal");
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+
+const TAG_CACHE_SCHEMA_VERSION: u32 = 1;
+
+fn tag_cache_keys(media_id: &str, content_hash: &str, stream_id: &str, range: TimeRange, identity: &TagAnalyzerIdentity) -> (String, String) {
+    let cache_params = json!({
+        "schemaVersion": TAG_CACHE_SCHEMA_VERSION, "kind": TAG_TASK_KIND, "mediaId": media_id, "contentHash": content_hash,
+        "streamId": stream_id, "range": range,
+        "analyzerId": identity.id, "analyzerVersion": identity.version, "model": identity.model,
+    });
+    let params_hash = hash_text(&cache_params.to_string());
+    let run_id = format!("run_{}", &params_hash[..32]);
+    (params_hash, run_id)
+}
+
+fn completed_tag_run(conn: &Connection, media_id: &str, run_id: &str) -> MediaResult<bool> {
+    let status: Option<String> = conn.query_row("SELECT status FROM media_analysis_runs WHERE run_id=?1 AND media_id=?2", params![run_id, media_id], |row| row.get(0)).optional().map_err(|_| MediaError::storage())?;
+    Ok(status.as_deref() == Some("completed"))
 }

@@ -18,6 +18,7 @@ import { createOperatorOutboundPolicy, type OperatorOutboundPolicyAuditEvent } f
 import { RustMediaModule } from './adapters/rust-media-module.ts';
 import { RustMediaAdministration } from './adapters/rust-media-administration.ts';
 import { MediaWorkerSupervisor } from './infrastructure/media-worker/index.ts';
+import type { MediaWorkerHostInferConfig } from './infrastructure/media-worker/index.ts';
 
 export const name = 'dsh-copilot-media';
 
@@ -69,6 +70,8 @@ export interface MediaRuntimeOptions {
   readonly outboundPolicy?: OutboundPolicy;
   /** Host audit sink for config-driven operator outbound policy decisions (allow and deny). Never receives frame bytes. */
   readonly outboundPolicyAudit?: (event: OperatorOutboundPolicyAuditEvent) => void;
+  /** Explicit host-owned reverse inference port (tags + embedding generation). Absent keeps both unconfigured. */
+  readonly hostInfer?: MediaWorkerHostInferConfig;
 }
 
 function expandHome(path: string): string {
@@ -146,7 +149,10 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
 
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
   // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
-  const mediaWorker = new MediaWorkerSupervisor({ env: workerEnvironment(dataDir, resolvedConfig.sourceMaxBytes, runtimeOptions.workerEnvironment ?? {}) });
+  const mediaWorker = new MediaWorkerSupervisor({
+    env: workerEnvironment(dataDir, resolvedConfig.sourceMaxBytes, runtimeOptions.workerEnvironment ?? {}),
+    ...(runtimeOptions.hostInfer === undefined ? {} : { hostInfer: runtimeOptions.hostInfer }),
+  });
   const mediaModule = new RustMediaModule(mediaWorker);
   const mediaAdministration = new RustMediaAdministration(mediaWorker);
   const service = new MediaService({ administration: mediaAdministration, toolTimeoutMs: resolvedConfig.toolTimeoutMs });
@@ -221,3 +227,4 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
 
 export { MediaWorkerSupervisor, defaultMediaWorkerBinaryPath, methodPolicy, MediaWorkerFrameDecoder, encodeMessage, decodeMessage, encodeCbor, decodeCbor, encodeRawFrame, killProcessTree } from './infrastructure/media-worker/index.ts';
 export type { MediaWorkerSupervisorOptions } from './infrastructure/media-worker/supervisor.ts';
+export type { MediaWorkerHostInferConfig } from './infrastructure/media-worker/supervisor.ts';

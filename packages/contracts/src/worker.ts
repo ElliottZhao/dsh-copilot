@@ -13,7 +13,7 @@ export const MEDIA_WORKER_MAX_FRAME_BYTES = 1024 * 1024;
 export const MEDIA_WORKER_MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 export const MEDIA_WORKER_DEFAULT_PULL_MAX_BYTES = 256 * 1024;
 export const MEDIA_WORKER_CAPABILITIES = [
-  'status', 'ping', 'cancel', 'credit', 'events', 'artifacts', 'media',
+  'status', 'ping', 'cancel', 'credit', 'events', 'artifacts', 'media', 'host-infer', 'host-infer.classify', 'host-infer.embed',
 ] as const;
 export const MEDIA_WORKER_REQUIRED_CAPABILITIES = ['status', 'ping'] as const;
 

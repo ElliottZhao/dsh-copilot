@@ -22,6 +22,6 @@
 
 ## 当前边界
 
-- 查询 embedding 的生产供应（host.infer/本地推理）未迁入；默认 hybrid 在无 embedding 时诚实降级 lexical。
+- 补齐轮 3（#92）：宿主显式配置 `MediaRuntimeOptions.hostInfer = { port, target }` 并协商 `host-infer` 能力后，worker 经反向 `host.infer` 的 `embed` 操作生成 embedding 文档向量（`media.admin.index index:embedding action:rebuild`，全部向量/identity 校验后写入派生索引）与 `media.search` 的 hybrid/semantic 查询向量；无端口时 rebuild 返回 `ok:false` 且默认 hybrid 仍诚实降级 lexical（`embedding_not_configured`）。仓库仍**不内置**本地 CLAP/ONNX embedding provider，也不持有模型/凭据；宿主端口失败/非法输出不写半成品索引并返回诚实错误码。
 - 旧 TS 的 eager 增量索引不再存在；Rust 按需重建并在结果中报告 rebuilt/reason。
 - 仅搜索已有权威证据；转写/标签/embedding 分析器本身尚未迁移，因此当前真实数据主要来自结构证据/已存证据。

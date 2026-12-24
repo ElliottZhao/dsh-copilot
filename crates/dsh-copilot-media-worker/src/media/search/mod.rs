@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::*;
+use dsh_copilot_contracts::ports::HostInferOperation;
 use rusqlite::Connection;
 use serde_json::Value;
 
@@ -784,5 +785,32 @@ impl MediaCore {
         let vectors = conn.execute("DELETE FROM media_embedding_vectors WHERE media_id=?1", [media_id]).map_err(|_| MediaError::storage())?;
         let meta = conn.execute("DELETE FROM media_embedding_index_meta WHERE media_id=?1", [media_id]).map_err(|_| MediaError::storage())?;
         Ok(vectors > 0 || meta > 0)
+    }
+}
+
+/// Sorted (evidence_id, text) embedding documents for one asset. The embedding index is derived
+/// and never touches authoritative evidence.
+pub(crate) fn expected_embedding_texts(conn: &Connection, media_id: &str) -> MediaResult<Vec<(String, String)>> {
+    let rows = index::load_search_evidence(conn, media_id)?;
+    let mut docs: Vec<(String, String)> = rows.iter().filter_map(|row| embedding_doc_from_evidence(row).map(|doc| (doc.evidence_id, doc.text))).collect();
+    docs.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(docs)
+}
+
+impl MediaCore {
+    /// Hybrid/semantic search with a host-generated query embedding when an explicit host inference
+    /// port is configured. No port leaves the existing lexical degradation unchanged; a configured
+    /// port that fails or returns an invalid embedding fails explicitly instead of pretending success.
+    pub fn search_with_host_embedding(&self, input: MediaSearchRequest, ctx: MediaCallCtx) -> MediaResult<MediaSearchResult> {
+        self.check_call(&ctx)?;
+        let requested_mode = input.mode.unwrap_or(MediaSearchMode::Hybrid);
+        if requested_mode == MediaSearchMode::Lexical { return self.search_with_embedding(input, ctx, None); }
+        let Some(port) = self.host_infer.clone().filter(|port| port.supports(HostInferOperation::Embed)) else { return self.search_with_embedding(input, ctx, None); };
+        if input.query.is_empty() || input.query.len() > 500 { return self.search_with_embedding(input, ctx, None); }
+        let texts = vec![input.query.clone()];
+        let (model, mut vectors) = crate::media::host_embedding::request_host_embedding(port.as_ref(), "media_query_embedding", Some(&input.media_id), &texts, &ctx.call)?;
+        let Some(query_vector) = vectors.pop() else { return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "host embedding returned no query vector")); };
+        let embedding = SearchEmbeddingQuery { model, query_vector };
+        self.search_with_embedding(input, ctx, Some(&embedding))
     }
 }

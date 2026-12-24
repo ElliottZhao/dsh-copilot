@@ -8,6 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use dsh_copilot_contracts::error::DomainErrorCode;
+use dsh_copilot_contracts::core::CallPurpose;
+use dsh_copilot_contracts::ports::{HostInferOperation, HostInferResult, HostInferUsage};
 use dsh_copilot_media_worker::protocol::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,6 +20,9 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 struct Harness { child: Child, stdin: ChildStdin, frames: Receiver<Frame> }
 impl Harness {
     fn spawn(db: &Path) -> Self {
+        Self::spawn_with_capabilities(db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events"])
+    }
+    fn spawn_with_capabilities(db: &Path, capabilities: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_dsh-copilot-media-worker"))
             .env("DSH_MEDIA_WORKER_TOKEN", TOKEN).env("DSH_MEDIA_WORKER_TEST_HOOKS", "0").env("DSH_MEDIA_DB_PATH", db)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn worker");
@@ -25,9 +30,25 @@ impl Harness {
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || { let mut reader = BufReader::new(stdout); while let Ok(Some(frame)) = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES) { if tx.send(frame).is_err() { break; } } });
         let mut harness = Self { child, stdin, frames: rx };
-        harness.send(&WireMessage::Hello(Hello { token: TOKEN.into(), protocol_min: 1, protocol_max: 1, schema_version: SCHEMA_VERSION, capabilities: vec!["status".into(),"ping".into(),"media".into(),"credit".into(),"artifacts".into()], required_capabilities: vec!["status".into(),"ping".into()], client: None }));
+        harness.send(&WireMessage::Hello(Hello { token: TOKEN.into(), protocol_min: 1, protocol_max: 1, schema_version: SCHEMA_VERSION, capabilities: capabilities.iter().map(|value| value.to_string()).collect(), required_capabilities: vec!["status".into(), "ping".into()], client: None }));
         match harness.message() { WireMessage::Ready(ready) => assert!(ready.capabilities.contains(&"media".to_string())), other => panic!("expected ready: {other:?}") }
         harness
+    }
+    fn send_req_and_serve_infer(&mut self, request: Req, mut handler: impl FnMut(&InferReq) -> Result<dsh_copilot_contracts::ports::HostInferResult, dsh_copilot_contracts::error::DomainErrorInfo>) -> WireMessage {
+        self.send(&WireMessage::Req(request));
+        loop {
+            match self.message() {
+                WireMessage::InferReq(infer) => {
+                    match handler(&infer) {
+                        Ok(result) => self.send(&WireMessage::InferRes(InferRes { id: infer.id, result })),
+                        Err(error) => self.send(&WireMessage::InferFail(InferFail { id: infer.id, error })),
+                    }
+                }
+                WireMessage::Event(_) => continue,
+                terminal @ (WireMessage::Done(_) | WireMessage::Fail(_)) => return terminal,
+                other => panic!("unexpected worker frame while serving host infer: {other:?}"),
+            }
+        }
     }
     fn send(&mut self, message: &WireMessage) { let bytes = encode_message(message, DEFAULT_MAX_FRAME_BYTES).unwrap(); self.stdin.write_all(&bytes).unwrap(); self.stdin.flush().unwrap(); }
     fn message(&self) -> WireMessage { let frame = self.frames.recv_timeout(Duration::from_secs(10)).expect("worker frame"); decode_cbor(&frame.payload).expect("decode") }
@@ -226,5 +247,220 @@ fn media_admin_analyze_emits_credited_progress_events_when_the_host_supplies_a_j
     assert_eq!(final_event.data["status"], "complete");
     assert_eq!(final_event.data["progress"].as_f64(), Some(1.0));
     assert_eq!(result["status"], "complete");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
+fn admin_rpc_ctx(request_id: &str) -> Value {
+    json!({ "actor": { "principal": { "id": "owner", "kind": "owner" }, "scopes": [{"kind":"session","id":"session-1"}], "isSubagent": false, "roles": ["media-admin"] }, "purpose": "admin", "requestId": request_id })
+}
+
+fn embedding_model_json() -> Value {
+    let mut model: dsh_copilot_contracts::media::MediaEmbeddingModelInfo = serde_json::from_value(json!({
+        "id": "rpc-fake-embed", "version": "1", "model": "fixture-embed", "modelVersion": "v1", "modelSha256": null,
+        "dimension": 4, "textVersion": "test-text-v1", "dtype": "f32", "provider": "fake-host", "backend": "cpu",
+        "batchSize": 4, "embeddingKey": ""
+    })).unwrap();
+    model.embedding_key = dsh_copilot_media_worker::media::search::embedding::media_embedding_identity_key(&model);
+    serde_json::to_value(&model).unwrap()
+}
+
+fn tag_output_json() -> Value {
+    json!({"analyzer": {"id": "rpc-fake-tagger", "version": "1", "model": "fixture-tagger"}, "labels": [
+        {"label": "Music", "score": 0.9, "startMs": 0, "endMs": 1000},
+        {"label": "Dog", "score": 0.3, "startMs": 500, "endMs": 1500}
+    ]})
+}
+
+fn vector_for_label(text: &str) -> Value {
+    if text.to_lowercase().contains("music") { json!([1.0, 0.0, 0.0, 0.0]) } else { json!([0.0, 1.0, 0.0, 0.0]) }
+}
+
+#[test]
+fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through_the_real_worker() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify", "host-infer.embed"]);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-host-infer-open")), None, Some("idem-host-infer-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let status = harness.done(req(2, "media.admin.runtime", media_params(json!({"action":"status"}), admin_rpc_ctx("runtime-1")), None, Some("idem-runtime-1"), None));
+    assert_eq!(status["tagAvailable"], true);
+    assert_eq!(status["semanticSearchAvailable"], true);
+    assert_eq!(status["detail"]["capabilities"]["semanticSearch"], true);
+    assert_eq!(status["detail"]["capabilities"]["soundMusicLabels"], true);
+    assert_eq!(status["detail"]["tag"]["configured"], true);
+    assert_eq!(status["detail"]["diarization"]["configured"], false, "diarization is still not wired");
+
+    let mut infer_count = 0u64;
+    let response = harness.send_req_and_serve_infer(
+        req(3, "media.admin.analyze", media_params(json!({"action":"rerun","target":"tags","mediaId":media_id}), admin_rpc_ctx("rpc-tags-analyze")), None, Some("idem-tags-analyze"), None),
+        |infer| {
+            infer_count += 1;
+            assert_eq!(infer.operation, HostInferOperation::Classify);
+            assert_eq!(infer.input["task"], "media_tag");
+            assert_eq!(infer.input["schemaVersion"], 1);
+            assert_eq!(infer.ctx.purpose, CallPurpose::Admin);
+            assert_eq!(infer.ctx.actor.principal.id, "owner");
+            assert!(infer.deadline_ms.unwrap() > 0 && infer.timeout_ms.unwrap() > 0);
+            assert!(infer.input.get("hostPath").and_then(Value::as_str).is_some_and(|path| path.ends_with("tiny.mkv")));
+            Ok(HostInferResult { output: tag_output_json(), usage: Some(HostInferUsage { input_tokens: Some(12), output_tokens: Some(7) }) })
+        },
+    );
+    let result = match response { WireMessage::Done(done) => done.result, other => panic!("analyze tags failed: {other:?}") };
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["status"], "complete");
+    assert_eq!(result["task"]["kind"], "tag_analysis");
+    assert_eq!(infer_count, 1);
+    let read = harness.done(req(4, "media.read", media_params(json!({"mediaId":media_id,"modalities":["audio_event","music"],"limit":10}), ctx(None, "rpc-tags-read")), None, Some("idem-tags-read"), None));
+    let label_items: Vec<&Value> = read["items"].as_array().unwrap().iter().filter(|item| matches!(item["kind"].as_str(), Some("sound_label") | Some("music_label"))).collect();
+    assert_eq!(label_items.len(), 2);
+    assert!(label_items.iter().any(|item| item["kind"] == "music_label" && item["text"].as_str().unwrap().contains("Music")));
+
+    let model_json = embedding_model_json();
+    let model_for_rebuild = model_json.clone();
+    let media_id_for_rebuild = media_id.clone();
+    let response = harness.send_req_and_serve_infer(
+        req(5, "media.admin.index", media_params(json!({"mediaId": media_id, "index": "embedding", "action": "rebuild"}), admin_rpc_ctx("rpc-embed-rebuild")), None, Some("idem-embed-rebuild"), None),
+        move |infer| {
+            assert_eq!(infer.operation, HostInferOperation::Embed);
+            assert_eq!(infer.input["task"], "media_embedding");
+            assert_eq!(infer.input["mediaId"], media_id_for_rebuild);
+            let texts: Vec<String> = infer.input["texts"].as_array().unwrap().iter().map(|value| value.as_str().unwrap().to_string()).collect();
+            assert_eq!(texts.len(), 2);
+            assert!(texts.contains(&"Music".to_string()) && texts.contains(&"Dog".to_string()));
+            let vectors: Vec<Value> = texts.iter().map(|text| vector_for_label(text)).collect();
+            Ok(HostInferResult { output: json!({"model": model_for_rebuild, "vectors": vectors}), usage: None })
+        },
+    );
+    let rebuilt = match response { WireMessage::Done(done) => done.result, other => panic!("embedding rebuild failed: {other:?}") };
+    assert_eq!(rebuilt["ok"], true, "rebuilt={rebuilt}");
+    assert_eq!(rebuilt["state"], "ready");
+    assert_eq!(rebuilt["rebuilt"], true);
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let meta: i64 = conn.query_row("SELECT count(*) FROM media_embedding_index_meta WHERE media_id=?1", [&media_id], |row| row.get(0)).unwrap();
+        let vectors: i64 = conn.query_row("SELECT count(*) FROM media_embedding_vectors WHERE media_id=?1", [&media_id], |row| row.get(0)).unwrap();
+        assert_eq!((meta, vectors), (1, 2));
+    }
+
+    let model_for_search = model_json.clone();
+    let response = harness.send_req_and_serve_infer(
+        req(6, "media.search", media_params(json!({"mediaId": media_id, "query": "Music", "mode": "hybrid"}), ctx(None, "rpc-host-search")), None, None, None),
+        move |infer| {
+            assert_eq!(infer.operation, HostInferOperation::Embed);
+            assert_eq!(infer.input["task"], "media_query_embedding");
+            assert_eq!(infer.input["texts"], json!(["Music"]));
+            Ok(HostInferResult { output: json!({"model": model_for_search, "vectors": [[1.0, 0.0, 0.0, 0.0]]}), usage: None })
+        },
+    );
+    let search = match response { WireMessage::Done(done) => done.result, other => panic!("hybrid search failed: {other:?}") };
+    assert_eq!(search["retrieval"]["effectiveMode"], "hybrid", "search={search}");
+    assert_eq!(search["retrieval"]["queryEmbedded"], true);
+    assert_eq!(search["retrieval"]["semanticCandidates"], 1);
+    assert!(search["degraded"].as_array().unwrap().is_empty());
+    assert_eq!(search["embeddingIndex"]["state"], "ready");
+    assert_eq!(search["hits"][0]["text"], "Music");
+    assert_eq!(search["hits"][0]["semanticCosine"], 1.0);
+    assert!(search["hits"][0]["matchReason"].as_str().unwrap().contains("hybrid"));
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_without_host_infer_capability_reports_unavailable_and_refuses_tags_and_embedding_rebuild() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-no-host-open")), None, Some("idem-no-host-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let status = harness.done(req(2, "media.admin.runtime", media_params(json!({"action":"status"}), admin_rpc_ctx("runtime-no-host")), None, Some("idem-runtime-no-host"), None));
+    assert_eq!(status["tagAvailable"], false);
+    assert_eq!(status["semanticSearchAvailable"], false);
+    assert_eq!(status["detail"]["capabilities"]["semanticSearch"], false);
+    assert_eq!(status["detail"]["tag"]["configured"], false);
+
+    let tags = harness.fail(req(3, "media.admin.analyze", media_params(json!({"action":"rerun","target":"tags","mediaId":media_id}), admin_rpc_ctx("tags-no-host")), None, Some("idem-tags-no-host"), None));
+    assert_eq!(tags.code, DomainErrorCode::MediaNotInstalled);
+    let rebuild = harness.done(req(4, "media.admin.index", media_params(json!({"mediaId": media_id, "index": "embedding", "action": "rebuild"}), admin_rpc_ctx("embed-no-host")), None, Some("idem-embed-no-host"), None));
+    assert_eq!(rebuild["ok"], false);
+    assert_eq!(rebuild["state"], "missing");
+    assert_eq!(rebuild["rebuilt"], false);
+    assert!(rebuild["message"].as_str().unwrap().contains("host inference port"));
+    let search = harness.done(req(5, "media.search", media_params(json!({"mediaId": media_id, "query": "needle", "mode": "hybrid"}), ctx(None, "search-no-host")), None, None, None));
+    assert_eq!(search["retrieval"]["effectiveMode"], "lexical");
+    assert_eq!(search["retrieval"]["degradedReasons"][0], "embedding_not_configured");
+    let pong = harness.done(req(6, "ping", json!({"echo":"alive"}), None, None, None));
+    assert_eq!(pong["echo"], "alive");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn host_infer_cancellation_and_deadline_send_infer_cancel_and_fail_honestly() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify", "host-infer.embed"]);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-cancel-host-open")), None, Some("idem-cancel-host-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+
+    // Host cancellation of the originating analyze request must cancel the worker's outstanding host inference.
+    harness.send(&WireMessage::Req(req(2, "media.admin.analyze", media_params(json!({"action":"rerun","target":"tags","mediaId":media_id}), admin_rpc_ctx("tags-cancel")), None, Some("idem-tags-cancel"), None)));
+    let infer = loop {
+        match harness.message() {
+            WireMessage::InferReq(infer) => break infer,
+            WireMessage::Event(_) => continue,
+            other => panic!("expected host infer request, got {other:?}"),
+        }
+    };
+    assert_eq!(infer.operation, HostInferOperation::Classify);
+    harness.send(&WireMessage::Cancel(Cancel { id: Some(2), job_id: None, reason: Some("test".into()) }));
+    let mut saw_infer_cancel = false;
+    let mut failure = None;
+    loop {
+        match harness.message() {
+            WireMessage::InferCancel(cancel) => { assert_eq!(cancel.id, infer.id); assert_eq!(cancel.reason.as_deref(), Some("cancelled")); saw_infer_cancel = true; }
+            WireMessage::Fail(fail) => { failure = Some(fail); break; }
+            WireMessage::Done(_) => panic!("a cancelled tag analysis must not complete"),
+            WireMessage::Event(_) => continue,
+            other => panic!("unexpected frame while cancelling host infer: {other:?}"),
+        }
+    }
+    assert!(saw_infer_cancel, "worker must send inferCancel when the enclosing request is cancelled");
+    let failure = failure.unwrap();
+    assert_eq!(failure.id, Some(2));
+    assert!(matches!(failure.error.code, DomainErrorCode::MediaCancelled | DomainErrorCode::Cancelled), "cancel code: {:?}", failure.error.code);
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='tag_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!((status.as_str(), code.as_deref()), ("cancelled", Some("MEDIA_CANCELLED")));
+        let labels: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&media_id], |row| row.get(0)).unwrap();
+        assert_eq!(labels, 0, "cancelled inference commits no tag evidence");
+    }
+
+    // Worker-side deadline expiry without a host response also sends inferCancel and fails as a timeout.
+    harness.send(&WireMessage::Req(req(3, "media.admin.analyze", media_params(json!({"action":"rerun","target":"tags","mediaId":media_id}), admin_rpc_ctx("tags-deadline")), None, Some("idem-tags-deadline"), Some(150))));
+    let deadline_infer = loop {
+        match harness.message() {
+            WireMessage::InferReq(infer) => break infer,
+            WireMessage::Event(_) => continue,
+            other => panic!("expected host infer request, got {other:?}"),
+        }
+    };
+    let mut saw_deadline_cancel = false;
+    let mut deadline_failure = None;
+    loop {
+        match harness.message() {
+            WireMessage::InferCancel(cancel) => { assert_eq!(cancel.id, deadline_infer.id); assert_eq!(cancel.reason.as_deref(), Some("deadline")); saw_deadline_cancel = true; }
+            WireMessage::Fail(fail) => { deadline_failure = Some(fail); break; }
+            WireMessage::Done(_) => panic!("a timed out tag analysis must not complete"),
+            WireMessage::Event(_) => continue,
+            other => panic!("unexpected frame while awaiting host infer deadline: {other:?}"),
+        }
+    }
+    assert!(saw_deadline_cancel, "worker must send inferCancel on inference deadline");
+    let deadline_failure = deadline_failure.unwrap();
+    assert_eq!(deadline_failure.id, Some(3));
+    assert!(matches!(deadline_failure.error.code, DomainErrorCode::MediaTimeout | DomainErrorCode::DeadlineExceeded), "deadline code: {:?}", deadline_failure.error.code);
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='tag_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!((status.as_str(), code.as_deref()), ("failed", Some("MEDIA_TIMEOUT")));
+    }
+    let pong = harness.done(req(4, "ping", json!({"echo":"alive-after-infer-cancel"}), None, None, None));
+    assert_eq!(pong["echo"], "alive-after-infer-cancel");
     harness.close(); let _ = fs::remove_dir_all(&dir);
 }

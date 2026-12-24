@@ -5,3 +5,5 @@ pub use analyze::AnalysisProgress;
 mod delivery;
 mod index;
 mod music;
+mod tags;
+pub use tags::TagAnalyzerIdentity;

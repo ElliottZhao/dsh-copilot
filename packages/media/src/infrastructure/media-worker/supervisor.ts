@@ -9,20 +9,30 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from 'dsh-copilot-contracts';
 import type {
-  ArtifactRef, DomainErrorInfo, JsonValue, MediaWorker, MediaWorkerCancelTarget, MediaWorkerCredit,
+  ArtifactRef, CallCtx, DomainErrorInfo, HostInfer, HostInferOperation, HostInferRequest, HostInferResult, JsonValue,
+  MediaWorker, MediaWorkerCancelTarget, MediaWorkerCredit,
   MediaWorkerExitInfo, MediaWorkerJobEvent, MediaWorkerPullOptions, MediaWorkerReady,
-  MediaWorkerRequestOptions, MediaWorkerSnapshot, MediaWorkerState,
+  MediaWorkerRequestOptions, MediaWorkerSnapshot, MediaWorkerState, ModelTarget,
 } from 'dsh-copilot-contracts';
 import { cborByteLength } from './cbor.ts';
 import type { CborValue } from './cbor.ts';
 import {
-  FLAG_CONTROL, MEDIA_WORKER_CAPABILITIES, MEDIA_WORKER_DEFAULT_PULL_MAX_BYTES,
+  FLAG_CONTROL, MEDIA_WORKER_CAPABILITIES, MEDIA_WORKER_DEFAULT_HOST_INFER_TIMEOUT_MS, MEDIA_WORKER_DEFAULT_PULL_MAX_BYTES,
+  MEDIA_WORKER_MAX_HOST_INFER_RESPONSE_BYTES, MEDIA_WORKER_MAX_HOST_INFER_TIMEOUT_MS,
   MEDIA_WORKER_MAX_ARTIFACT_BYTES, MEDIA_WORKER_MAX_FRAME_BYTES, MEDIA_WORKER_MAX_PROTOCOL_VERSION,
   MEDIA_WORKER_MIN_PROTOCOL_VERSION, MEDIA_WORKER_PROTOCOL_VERSION, MEDIA_WORKER_REQUIRED_CAPABILITIES,
   MEDIA_WORKER_SCHEMA_VERSION, MediaWorkerFrameDecoder, encodeMessage, protocolMismatch,
 } from './protocol.ts';
-import type { HelloMessage, WireMessage } from './protocol.ts';
+import type { HelloMessage, InferReqMessage, WireMessage } from './protocol.ts';
 import { killProcessTree } from './process-tree.ts';
+
+/** Explicit host-owned reverse inference endpoint. The host chooses provider/model/credentials. */
+export interface MediaWorkerHostInferConfig {
+  readonly port: HostInfer;
+  readonly target: ModelTarget;
+  /** Operations this port declares; omitted means classify + embed. Availability is negotiated per operation. */
+  readonly operations?: readonly HostInferOperation[];
+}
 
 export interface MediaWorkerSupervisorOptions {
   /** Defaults to the fixed packaged binary under packages/media/bin/<platform>-<arch>/. */
@@ -38,6 +48,8 @@ export interface MediaWorkerSupervisorOptions {
   readonly maxArtifactBytes?: number;
   /** Extra environment for fault-injection test hooks; production passes none. */
   readonly env?: Readonly<Record<string, string>>;
+  /** Explicit `HostInfer` port + logical target; absent means the host-infer capability is not offered. */
+  readonly hostInfer?: MediaWorkerHostInferConfig;
 }
 
 interface PendingBase {
@@ -101,6 +113,14 @@ interface HandshakeSettler {
   readonly resolve: (value: MediaWorkerReady) => void;
   readonly reject: (error: unknown) => void;
 }
+
+interface PendingHostInfer {
+  settled: boolean;
+  readonly controller: AbortController;
+  timer?: NodeJS.Timeout | undefined;
+}
+
+const MAX_PENDING_HOST_INFERS = 16;
 
 const MAX_PULL_CHUNK_BYTES = 512 * 1024;
 const MAX_EVENT_WINDOW = 1_000_000;
@@ -189,6 +209,8 @@ export class MediaWorkerSupervisor implements MediaWorker {
   private readonly maxFrameBytes: number;
   private readonly maxArtifactBytes: number;
   private readonly extraEnv: Readonly<Record<string, string>>;
+  private readonly hostInfer: MediaWorkerHostInferConfig | undefined;
+  private readonly pendingInfers = new Map<number, PendingHostInfer>();
 
   constructor(options: MediaWorkerSupervisorOptions = {}) {
     this.binaryPath = options.binaryPath ?? defaultMediaWorkerBinaryPath();
@@ -201,6 +223,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
     this.maxFrameBytes = options.maxFrameBytes ?? MEDIA_WORKER_MAX_FRAME_BYTES;
     this.maxArtifactBytes = options.maxArtifactBytes ?? MEDIA_WORKER_MAX_ARTIFACT_BYTES;
     this.extraEnv = options.env ?? {};
+    this.hostInfer = options.hostInfer;
   }
 
   get state(): MediaWorkerState { return this.stateValue; }
@@ -235,6 +258,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
 
   private spawnAndHandshake(): Promise<MediaWorkerReady> {
     this.clearIdleTimer();
+    this.abortAllHostInfers();
     if (this.stateValue === 'crashed') this.restartCount += 1;
     this.stateValue = 'starting';
     this.expectedExit = false;
@@ -280,7 +304,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
         type: 'hello', token,
         protocolMin: MEDIA_WORKER_MIN_PROTOCOL_VERSION, protocolMax: MEDIA_WORKER_MAX_PROTOCOL_VERSION,
         schemaVersion: MEDIA_WORKER_SCHEMA_VERSION,
-        capabilities: [...MEDIA_WORKER_CAPABILITIES],
+        capabilities: [...MEDIA_WORKER_CAPABILITIES].filter((capability) => this.advertisesCapability(capability)),
         requiredCapabilities: [...MEDIA_WORKER_REQUIRED_CAPABILITIES],
         client: { name: 'dsh-copilot-media', version: '0.0.0' },
       };
@@ -432,6 +456,18 @@ export class MediaWorkerSupervisor implements MediaWorker {
         this.settleRequestSuccess(pending, message.result);
         return;
       }
+      case 'inferReq': {
+        this.handleInferRequest(message);
+        return;
+      }
+      case 'inferCancel': {
+        this.handleInferCancel(message.id);
+        return;
+      }
+      case 'inferRes':
+      case 'inferFail': {
+        throw protocolMismatch('media worker sent a host-only message type');
+      }
       case 'hello':
       case 'req':
       case 'credit':
@@ -443,6 +479,152 @@ export class MediaWorkerSupervisor implements MediaWorker {
         throw protocolMismatch('media worker sent an invalid message type');
       }
     }
+  }
+
+  private advertisesCapability(capability: string): boolean {
+    if (!capability.startsWith('host-infer')) return true;
+    const config = this.hostInfer;
+    if (config === undefined) return false;
+    if (capability === 'host-infer') return true;
+    const operations = config.operations;
+    if (capability === 'host-infer.classify') return operations === undefined || operations.includes('classify');
+    if (capability === 'host-infer.embed') return operations === undefined || operations.includes('embed');
+    return false;
+  }
+
+  private handleInferRequest(message: InferReqMessage): void {
+    const config = this.hostInfer;
+    if (config === undefined || this.handshakeInfo === null || !this.handshakeInfo.capabilities.includes('host-infer')) {
+      throw protocolMismatch('media worker requested host inference without a negotiated capability');
+    }
+    if (config.operations !== undefined && !config.operations.includes(message.operation)) {
+      this.writeInferFail(message.id, new DomainError('UNSUPPORTED', 'host inference operation is not configured'));
+      return;
+    }
+    if (this.pendingInfers.has(message.id)) throw protocolMismatch('media worker reused an outstanding inference request id');
+    if (this.pendingInfers.size >= MAX_PENDING_HOST_INFERS) {
+      this.writeInferFail(message.id, new DomainError('BUSY', 'host inference is busy', { retryable: true }));
+      return;
+    }
+    const budgetMs = this.inferBudgetMs(message);
+    const controller = new AbortController();
+    const entry: PendingHostInfer = { settled: false, controller };
+    this.pendingInfers.set(message.id, entry);
+    entry.timer = setTimeout(() => {
+      this.finishInferFailure(message.id, new DomainError('DEADLINE_EXCEEDED', 'host inference exceeded its deadline', { retryable: true }));
+    }, budgetMs);
+    entry.timer.unref?.();
+    const raw = message.ctx as { readonly [key: string]: JsonValue };
+    const ctx: CallCtx = {
+      actor: raw['actor'] as unknown as CallCtx['actor'],
+      purpose: raw['purpose'] as CallCtx['purpose'],
+      requestId: raw['requestId'] as string,
+      ...(typeof raw['deadline'] === 'string' ? { deadline: raw['deadline'] } : {}),
+      signal: controller.signal,
+    };
+    const request: HostInferRequest = {
+      operation: message.operation,
+      target: config.target,
+      input: message.input,
+      ...(message.timeoutMs === undefined ? {} : { timeoutMs: message.timeoutMs }),
+    };
+    let promise: Promise<HostInferResult>;
+    try {
+      promise = Promise.resolve(config.port.infer(request, ctx));
+    } catch (error) {
+      this.finishInferFailure(message.id, this.hostInferFailure(error));
+      return;
+    }
+    promise.then(
+      (result) => { this.finishInferSuccess(message.id, result); },
+      (error) => { this.finishInferFailure(message.id, this.hostInferFailure(error)); },
+    );
+  }
+
+  private inferBudgetMs(message: InferReqMessage): number {
+    if (message.timeoutMs === undefined && message.deadlineMs === undefined) return MEDIA_WORKER_DEFAULT_HOST_INFER_TIMEOUT_MS;
+    const candidates: number[] = [MEDIA_WORKER_MAX_HOST_INFER_TIMEOUT_MS];
+    if (message.timeoutMs !== undefined && message.timeoutMs > 0) candidates.push(message.timeoutMs);
+    if (message.deadlineMs !== undefined && message.deadlineMs > 0) candidates.push(message.deadlineMs);
+    return Math.max(0, Math.min(...candidates));
+  }
+
+  private hostInferFailure(error: unknown): DomainError {
+    if (error instanceof DomainError) return error;
+    return new DomainError('HOST_PORT_FAILED', 'host inference port failed', { retryable: true });
+  }
+
+  private handleInferCancel(id: number): void {
+    const entry = this.pendingInfers.get(id);
+    if (entry === undefined || entry.settled) return;
+    entry.settled = true;
+    if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined; }
+    this.pendingInfers.delete(id);
+    try { entry.controller.abort(); } catch { /* abort listeners must not break the protocol reader */ }
+  }
+
+  private writeInferFail(id: number, error: DomainError): void {
+    // Diagnostics from a provider may carry content; only the stable code and retryability cross the wire.
+    try {
+      this.writeMessage({
+        type: 'inferFail', id,
+        error: { code: error.code, message: 'host inference port failed', retryable: error.retryable },
+      });
+    } catch { /* the worker may already be gone; never retry */ }
+  }
+
+  private finishInferFailure(id: number, error: DomainError): void {
+    const entry = this.pendingInfers.get(id);
+    if (entry === undefined || entry.settled) return;
+    entry.settled = true;
+    if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined; }
+    this.pendingInfers.delete(id);
+    try { entry.controller.abort(); } catch { /* abort listeners must not break protocol failure handling */ }
+    this.writeInferFail(id, error);
+  }
+
+  private finishInferSuccess(id: number, result: HostInferResult): void {
+    const entry = this.pendingInfers.get(id);
+    if (entry === undefined || entry.settled) return;
+    entry.settled = true;
+    if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined; }
+    this.pendingInfers.delete(id);
+    if (result === null || typeof result !== 'object' || !('output' in result)) {
+      this.writeInferFail(id, new DomainError('HOST_PORT_FAILED', 'host inference port failed'));
+      return;
+    }
+    let encodedBytes: number;
+    try { encodedBytes = cborByteLength(result.output as CborValue); } catch {
+      this.writeInferFail(id, new DomainError('HOST_PORT_FAILED', 'host inference port failed'));
+      return;
+    }
+    if (encodedBytes > MEDIA_WORKER_MAX_HOST_INFER_RESPONSE_BYTES) {
+      this.writeInferFail(id, new DomainError('MEDIA_BUDGET_EXCEEDED', 'host inference result exceeded the size budget'));
+      return;
+    }
+    let usage: { inputTokens?: number; outputTokens?: number } | undefined;
+    const rawUsage = result.usage;
+    if (rawUsage !== undefined && rawUsage !== null && typeof rawUsage === 'object') {
+      const inputTokens = rawUsage.inputTokens;
+      const outputTokens = rawUsage.outputTokens;
+      const candidate: { inputTokens?: number; outputTokens?: number } = {};
+      if (isNonNegativeSafeInt(inputTokens)) candidate.inputTokens = inputTokens;
+      if (isNonNegativeSafeInt(outputTokens)) candidate.outputTokens = outputTokens;
+      if (candidate.inputTokens !== undefined || candidate.outputTokens !== undefined) usage = candidate;
+    }
+    try {
+      this.writeMessage({ type: 'inferRes', id, result: { output: result.output, ...(usage === undefined ? {} : { usage }) } });
+    } catch { /* worker gone or unencodable result: never fake success */ }
+  }
+
+  /** Abort every outstanding host inference call (worker exit, protocol violation, drain, close). */
+  private abortAllHostInfers(): void {
+    for (const entry of this.pendingInfers.values()) {
+      entry.settled = true;
+      if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined; }
+      try { entry.controller.abort(); } catch { /* abort listeners must not break cleanup */ }
+    }
+    this.pendingInfers.clear();
   }
 
   private handleReady(ready: MediaWorkerReady): void {
@@ -505,6 +687,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
 
   private onExit(generation: number, child: ChildProcessWithoutNullStreams, code: number | null, signal: NodeJS.Signals | null): void {
     if (generation !== this.generation || child !== this.child) return;
+    this.abortAllHostInfers();
     this.child = null;
     this.decoder = null;
     this.handshakeInfo = null;
@@ -527,6 +710,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
   }
 
   private failAllPending(error: unknown): void {
+    this.abortAllHostInfers();
     if (this.pending.size === 0) {
       this.jobs.clear();
       return;
@@ -1004,6 +1188,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
     if (this.draining) return;
     this.draining = true;
     this.clearIdleTimer();
+    this.abortAllHostInfers();
     try {
       if (this.startPromise !== null) {
         try { await this.startPromise; } catch { /* a failed start has no worker to drain */ }
@@ -1025,6 +1210,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
     if (this.closePromise !== null) return this.closePromise;
     this.closed = true;
     this.clearIdleTimer();
+    this.abortAllHostInfers();
     this.closePromise = (async () => {
       try {
         if (this.child !== null) {

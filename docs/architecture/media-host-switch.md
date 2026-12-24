@@ -34,8 +34,8 @@
 
 ## 诚实未完成
 
-- whisper.cpp 已迁入并由真实 worker 验收：`media.inspect` audio 与 `MediaAdministration.analyze target:speech` 都真实转写并共享不可变 transcript run；sherpa-onnx/ONNX 推理适配器、speaker/diarization、tags、embedding/query embedding 仍未迁入。详见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md) 与 [g2-media-speech-admin](../acceptance/spec-67-followup-g2-media-speech-admin.md)。
-- `MediaAdministration.index/music/inspectDelivery` 已实现；`analyze` 的 light 与配置后的 speech 真实执行，speakers/tags/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`。未配置 Whisper 时 speech 返回 `MEDIA_NOT_INSTALLED`；同步 RPC 的进度事件仅在宿主给 analyze 传 `jobId`+授信（TS 适配器通过可选 `onProgress`）时发送。
+- whisper.cpp 已迁入并由真实 worker 验收：`media.inspect` audio 与 `MediaAdministration.analyze target:speech` 都真实转写并共享不可变 transcript run。补齐轮 3（#92）新增显式反向 `host.infer` 通道与 TS `HostInfer` 端口（`MediaRuntimeOptions.hostInfer = { port, target }`）：`analyze target:tags` 经 worker→host `classify` 真实执行（不可变标签证据/覆盖/run/task、复用、取消、失败码），embedding 索引 rebuild 与 hybrid/semantic 查询 embedding 经由同一端口的 `embed` 生成；仅当宿主提供端口并在握手中协商 `host-infer` 才报告 `tagAvailable/semanticSearchAvailable=true`。**仍没有内置 provider/本地 ONNX tags/CLAP/query embedding、sherpa-onnx speakers/diarization**；无端口时 tags 返回 `MEDIA_NOT_INSTALLED`、embedding rebuild `ok:false`、搜索诚实降级 lexical，speakers/diarization 仍 `MEDIA_NOT_IMPLEMENTED`。详见 [g3-media-host-infer](../acceptance/spec-67-followup-g3-media-host-infer.md)、[g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md) 与 [g2-media-speech-admin](../acceptance/spec-67-followup-g2-media-speech-admin.md)。
+- `MediaAdministration.index/music/inspectDelivery` 已实现；`analyze` 的 light、配置后的 speech 与配置 host.infer 端口后的 tags 真实执行；未配置 host.infer 时 tags 显式 `MEDIA_NOT_INSTALLED`，speakers/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`。未配置 Whisper 时 speech 返回 `MEDIA_NOT_INSTALLED`；同步 RPC 的进度事件仅在宿主给 analyze 传 `jobId`+授信（TS 适配器通过可选 `onProgress`）时发送。
 - 完整旧 maintenance/retention/一致性修复/framecache 回收、下载进度事件。
 - 上述富工具展示字段兼容投影。
 - 未执行真实 DSH clean-profile 验收；未声称旧 124/150 条逐条等价迁移，旧测试随旧实现删除，改由 Rust 领域/RPC 测试 + TS 真实 worker 适配器/宿主接线契约测试覆盖当前能力。

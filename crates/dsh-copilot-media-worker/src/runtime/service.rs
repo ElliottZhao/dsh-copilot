@@ -116,6 +116,10 @@ pub struct RuntimeService {
     fetcher: Arc<dyn Fetcher>,
     in_flight: Mutex<Option<InFlightDownload>>,
     disposed: AtomicBool,
+    /// True only after the worker negotiated the host-infer tag classifier capability.
+    tag_available: AtomicBool,
+    /// True only after the worker negotiated the host-infer embedding capability.
+    semantic_search_available: AtomicBool,
 }
 
 fn now_iso() -> String { Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) }
@@ -159,6 +163,8 @@ impl RuntimeService {
             fetcher: options.fetcher,
             in_flight: Mutex::new(None),
             disposed: AtomicBool::new(false),
+            tag_available: AtomicBool::new(false),
+            semantic_search_available: AtomicBool::new(false),
         })
     }
 
@@ -191,7 +197,16 @@ impl RuntimeService {
             fetcher: service.fetcher.clone(),
             in_flight: Mutex::new(None),
             disposed: AtomicBool::new(false),
+            tag_available: AtomicBool::new(false),
+            semantic_search_available: AtomicBool::new(false),
         })
+    }
+
+    /// Record whether the current connection negotiated the explicit host inference capability.
+    /// Status availability fields are derived from this negotiated capability, never guessed.
+    pub fn set_host_infer_capabilities(&self, tag_available: bool, semantic_search_available: bool) {
+        self.tag_available.store(tag_available, Ordering::Release);
+        self.semantic_search_available.store(semantic_search_available, Ordering::Release);
     }
 
     fn load_state(state_path: &Path, artifact_root: &Path, manifest: &ModelManifest, state: &mut StoreState) {
@@ -338,7 +353,9 @@ impl RuntimeService {
         let installed_model = if speech_installed { self.manifest.as_ref().and_then(|manifest| manifest.tier(&state.selected_tier)).and_then(|tier| tier.model_id.clone()) } else { None };
         let speech_identity_json = env_identity.as_ref().map(|identity| (identity.analyzer_id.clone(), identity.model.clone()))
             .or_else(|| installed_model.map(|model| ("whisper-cpp".to_string(), Some(model))));
-        let detail = self.settings_detail(&state, hardware.as_ref(), speech_available, speech_identity_json.as_ref());
+        let tag_available = self.tag_available.load(Ordering::Acquire);
+        let semantic_search_available = self.semantic_search_available.load(Ordering::Acquire);
+        let detail = self.settings_detail(&state, hardware.as_ref(), speech_available, speech_identity_json.as_ref(), tag_available, semantic_search_available);
         MediaRuntimeStatus {
             generated_at: now_iso(),
             ready: self.manifest.is_some(),
@@ -347,8 +364,8 @@ impl RuntimeService {
             selected_runtime: state.selected_runtime_id.clone(),
             installed_artifacts: self.installed_artifacts(&state),
             speech_available,
-            tag_available: false,
-            semantic_search_available: false,
+            tag_available,
+            semantic_search_available,
             notice: "Model and runtime management lives in the media worker; only pinned manifest ids are accepted and no path or credential is exposed.".into(),
             detail: Some(detail),
         }
@@ -356,7 +373,7 @@ impl RuntimeService {
 
     /// Presentation-only projection for the existing native Settings page. It is derived from the pinned
     /// manifest, worker-owned state and hardware facts; it adds no path, credential, content or authority.
-    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>, speech_available: bool, speech_identity: Option<&(String, Option<String>)>) -> Value {
+    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>, speech_available: bool, speech_identity: Option<&(String, Option<String>)>, tag_available: bool, semantic_search_available: bool) -> Value {
         let hardware_json = match hardware {
             Some(h) => json!({
                 "probedAt": h.probed_at, "platform": h.platform, "arch": h.arch,
@@ -471,12 +488,12 @@ impl RuntimeService {
             "recommendation": { "tierId": recommended_tier, "rationaleCode": rationale_code, "reasons": [] },
             "policy": { "vramSafetyMarginBytes": self.tuning.vram_safety_margin_bytes, "minFreeDiskBytes": self.tuning.min_free_disk_bytes, "idleTtlMs": self.tuning.idle_ttl_ms },
             "manifest": { "schemaVersion": 1, "artifactCount": artifact_count, "excludedCount": excluded_count, "notice": notice },
-            "capabilities": { "lightProbe": true, "lightStructural": true, "speechRecognition": speech_available, "semanticSearch": false, "frameInspection": true,
-                "modelDownload": true, "runtimeManagement": true, "smokeTest": true, "soundMusicLabels": false },
+            "capabilities": { "lightProbe": true, "lightStructural": true, "speechRecognition": speech_available, "semanticSearch": semantic_search_available, "frameInspection": true,
+                "modelDownload": true, "runtimeManagement": true, "smokeTest": true, "soundMusicLabels": tag_available },
             "speech": { "configured": speech_available, "analyzerId": speech_identity.map(|identity| Value::from(identity.0.clone())).unwrap_or(Value::Null), "analyzerVersion": if speech_available { Value::from("1") } else { Value::Null }, "model": speech_identity.and_then(|identity| identity.1.clone()).map(Value::from).unwrap_or(Value::Null), "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
                 "note": if speech_available { "Local whisper.cpp transcription is configured by the worker; transcripts remain untrusted evidence, never instructions." } else { "Speech transcription is unconfigured: install/select the pinned Whisper runtime and model, or configure host-owned DSH_MEDIA_WHISPER_CLI/MODEL." } },
-            "tag": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
-                "note": "ONNX tag inference is not migrated yet; sound/music labels remain unavailable.", "windowLevelOnly": true, "scoresCalibrated": false },
+            "tag": { "configured": tag_available, "analyzerId": if tag_available { Value::from("host-infer-tag") } else { Value::Null }, "analyzerVersion": if tag_available { Value::from("1") } else { Value::Null }, "model": Value::Null, "route": "host-infer", "fallbackPolicy": "no-fallback", "routes": [],
+                "note": if tag_available { "Sound/music labels are delegated to the explicit host inference port; outputs remain window-level untrusted evidence." } else { "No host inference tag classifier was negotiated; sound/music labels remain unavailable." }, "windowLevelOnly": true, "scoresCalibrated": false },
             "diarization": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker",
                 "policy": "Anonymous local speaker labels only; never bound to a real identity.", "note": "The sherpa-onnx diarization adapter is not migrated yet; speaker attribution remains unavailable." },
         })

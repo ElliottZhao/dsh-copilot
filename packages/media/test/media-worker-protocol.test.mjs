@@ -20,6 +20,10 @@ function messageFor(name) {
     case 'blob': return { type: 'blob', id: 8, artifactId: 'artifact-golden-1', offset: 0, totalBytes: 4, data: new Uint8Array([0, 1, 2, 255]), eof: true };
     case 'done': return { type: 'done', id: 7, jobId: 'job-golden-1', result: { artifactId: 'artifact-golden-1', bytes: 4 } };
     case 'fail': return { type: 'fail', id: 7, jobId: 'job-golden-1', error: { code: 'CANCELLED', message: 'request cancelled', retryable: false } };
+    case 'inferReq': return { type: 'inferReq', id: 9, operation: 'classify', input: { task: 'media_tag', schemaVersion: 1, range: { startMs: 0, endMs: 1000 } }, timeoutMs: 120000, deadlineMs: 60000, ctx: { actor: { principal: { id: 'owner', kind: 'owner' }, scopes: [{ kind: 'session', id: 'session-1' }], isSubagent: false, roles: ['media-admin'] }, purpose: 'admin', requestId: 'golden-infer-1' } };
+    case 'inferRes': return { type: 'inferRes', id: 9, result: { output: { labels: [] } } };
+    case 'inferFail': return { type: 'inferFail', id: 9, error: { code: 'HOST_PORT_FAILED', message: 'host inference port failed', retryable: true } };
+    case 'inferCancel': return { type: 'inferCancel', id: 9, reason: 'cancelled' };
     default: throw new Error('unknown fixture ' + name);
   }
 }
@@ -28,7 +32,7 @@ test('TS protocol encodes and decodes the shared golden frames byte-for-byte', (
   assert.equal(golden.protocolVersion, 1);
   assert.equal(golden.schemaVersion, 1);
   assert.equal(golden.maxFrameBytes, MEDIA_WORKER_MAX_FRAME_BYTES);
-  assert.equal(golden.frames.length, 11);
+  assert.equal(golden.frames.length, 15);
   for (const entry of golden.frames) {
     const message = messageFor(entry.name);
     const encoded = encodeMessage(message);
@@ -62,6 +66,14 @@ test('malformed frames and unknown fields fail closed with PROTOCOL_MISMATCH', (
   assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'fail', error: { code: 'NOT_A_REAL_CODE', message: 'x', retryable: false } }))), true);
   assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'blob', id: 1, artifactId: 'a', offset: 0, totalBytes: 1, data: 'not-bytes', eof: true }))), true);
   assert.equal(codeIs(() => decodeMessage(new Uint8Array([0xff]))), true);
+  const validCtx = { actor: {}, purpose: 'admin', requestId: 'r1' };
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferReq', id: 1, operation: 'bogus', input: {}, ctx: validCtx }))), true);
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferReq', id: 1, operation: 'classify', input: {}, ctx: { purpose: 'admin', requestId: 'r1' } }))), true);
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferReq', id: 1, operation: 'classify', input: {}, ctx: validCtx, extra: true }))), true);
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferRes', id: 1, result: {} }))), true);
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferFail', id: 1, error: { code: 'NOPE', message: 'x', retryable: false } }))), true);
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferCancel', id: 1, reason: 'x' }))), false);
+  assert.equal(codeIs(() => decodeMessage(encodeCbor({ type: 'inferRes', id: 1, result: { output: null } }))), false);
   assert.equal(codeIs(() => { const d = new MediaWorkerFrameDecoder(); d.push(Buffer.from([0, 0, 0, 0])); }), true);
   assert.equal(codeIs(() => { const d = new MediaWorkerFrameDecoder(); d.push(Buffer.from([0x00, 0x10, 0x00, 0x01])); }), true);
   assert.equal(codeIs(() => { const d = new MediaWorkerFrameDecoder(); d.push(Buffer.from([0x00, 0x00, 0x00, 0x02, 0x80, 0xa0])); }), true);
