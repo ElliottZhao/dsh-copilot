@@ -34,6 +34,7 @@ pub(crate) fn execute_policy(
         }
         MemoryPolicyRequest::MediaRefList { scopes, kind, limit } => media_refs::list(conn, scopes.as_deref(), kind, limit, ctx)?,
         MemoryPolicyRequest::MediaRefSearch { query, scopes, kind, limit } => media_refs::search(conn, &query, scopes.as_deref(), kind, limit, ctx)?,
+        MemoryPolicyRequest::MediaRefRecord { record_id, record_version, kind, limit } => media_refs::list_for_record(conn, &record_id, record_version, kind, limit, ctx)?,
         MemoryPolicyRequest::ControlState { scope } => control::state(conn, scope.as_ref(), ctx, runtime)?,
         MemoryPolicyRequest::ControlApply { kind, paused, scope, ttl_ms } => control::apply(conn, &kind, paused, scope.as_ref(), ttl_ms, ctx, runtime)?,
         MemoryPolicyRequest::ControlAudit { limit } => control::list_audit(conn, limit, ctx, runtime)?,

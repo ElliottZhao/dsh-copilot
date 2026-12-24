@@ -109,6 +109,7 @@ fn envelope() -> MemoryEnvelopeInput {
             content: "The project   uses Rust domain cores.".to_string(),
             locator: Some("message:7".to_string()),
             occurred_at: Some("2026-12-23T10:00:00.000Z".to_string()),
+            media_ref: None,
         }],
     }
 }

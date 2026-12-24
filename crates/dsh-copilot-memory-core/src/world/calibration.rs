@@ -234,11 +234,11 @@ pub(crate) fn rebuild_calibration(conn: &Connection, env: &WorldEnv<'_>) -> Resu
 }
 
 pub(crate) fn list_calibration(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldCalibrationFilter) -> Result<Vec<WorldCalibrationState>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 500, 500);
     let mut out = Vec::new();
     for state in read_all_calibration(conn)? {
-        if !is_visible(env.ctx, &state.scope) { continue; }
+        if !is_visible(conn, env.ctx, &state.scope) { continue; }
         if let Some(scope) = &scope_filter {
             if state.scope.kind != scope.kind || state.scope.id != scope.id { continue; }
         }
@@ -328,7 +328,7 @@ pub(crate) fn select_injectable(conn: &Connection, env: &WorldEnv<'_>, options: 
     let mut candidates = 0u32;
     let mut qualified: Vec<(u32, WorldPrediction)> = Vec::new();
     for prediction in predictions {
-        if prediction.status != WorldPredictionStatus::Open || !is_visible(env.ctx, &prediction.scope) { continue; }
+        if prediction.status != WorldPredictionStatus::Open || !is_visible(conn, env.ctx, &prediction.scope) { continue; }
         candidates += 1;
         if prediction.deadline.as_str() <= env.now {
             excluded.push(WorldPredictionExclusion { prediction_id: prediction.id, reason: "expired".into() });
@@ -405,7 +405,7 @@ pub(crate) fn state_card(conn: &Connection, env: &WorldEnv<'_>, options: &WorldS
         let scope_type: String = row.get("scope_type").map_err(db_failure)?;
         let scope_id: String = row.get("scope_id").map_err(db_failure)?;
         let scope = scope_from_row(&scope_type, &scope_id);
-        if !is_visible(env.ctx, &scope) { continue; }
+        if !is_visible(conn, env.ctx, &scope) { continue; }
         items.push(WorldStateCardItem {
             page_id: row.get("id").map_err(db_failure)?,
             name: row.get("name").map_err(db_failure)?,
@@ -524,14 +524,14 @@ pub(crate) fn rebuild_meta(conn: &Connection, env: &WorldEnv<'_>) -> Result<Vec<
 }
 
 pub(crate) fn list_meta(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldMetaFilter) -> Result<Vec<MemoryMetaEntry>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 500, 500);
     let mut stmt = conn.prepare("SELECT id, kind, scope_type, scope_id, meta_key, label, n, n_eff, reliability, calibrated, calibration_status, brier, ece, drift, status, details_json, updated_at FROM memory_meta ORDER BY rowid ASC").map_err(db_failure)?;
     let mut rows = stmt.query([]).map_err(db_failure)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().map_err(db_failure)? {
         let entry = row_to_meta(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &entry.scope) { continue; }
+        if !is_visible(conn, env.ctx, &entry.scope) { continue; }
         if let Some(kind) = &filter.kind { if &entry.kind != kind { continue; } }
         if let Some(key) = &filter.key { if &entry.key != key { continue; } }
         if let Some(scope) = &scope_filter { if entry.scope.kind != scope.kind || entry.scope.id != scope.id { continue; } }
@@ -553,7 +553,7 @@ pub(crate) fn experiment_signals(conn: &Connection, env: &WorldEnv<'_>, options:
         signals.push(WorldExperimentSignal { hypothesis_ref: rule.logical_id.clone(), kind: "world_rule".into(), scope: rule.scope.clone(), uncertainty, value, score, reason: "unverified world rule uncertainty x value".into(), signal: WorldExperimentSignalValue { uncertainty, value }, derived: true });
     }
     for prediction in all_predictions(conn)? {
-        if prediction.status != WorldPredictionStatus::Open || !is_visible(env.ctx, &prediction.scope) { continue; }
+        if prediction.status != WorldPredictionStatus::Open || !is_visible(conn, env.ctx, &prediction.scope) { continue; }
         if prediction.deadline.as_str() <= env.now { continue; }
         let probability = prediction.calibrated_probability.unwrap_or(prediction.raw_probability);
         let uncertainty = (1.0 - (2.0 * probability - 1.0).abs()).clamp(0.0, 1.0);

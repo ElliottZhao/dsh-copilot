@@ -238,6 +238,10 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     const blocks = Array.isArray(request.envelope.blocks) ? request.envelope.blocks.length : 0;
     const ids: string[] = [this.ids.next('envelope')];
     for (let index = 0; index < Math.min(blocks, 32); index += 1) ids.push(this.ids.next('evidence'));
+    // Ingest registers each block mediaRef inside the same transaction; its ids follow evidence ids.
+    for (let index = 0; index < Math.min(blocks, 32); index += 1) {
+      if (request.envelope.blocks[index]?.mediaRef !== undefined) ids.push(this.ids.next('mref'));
+    }
     return JSON.stringify({ now: this.clock.now(), ids });
   }
 

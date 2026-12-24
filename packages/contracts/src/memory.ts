@@ -25,6 +25,8 @@ export interface MemoryEnvelopeBlockInput {
   readonly content: string;
   readonly locator?: string;
   readonly occurredAt?: string;
+  /** Metadata-only MediaRef carried by this evidence block; Rust validates and registers it in the ingest transaction. */
+  readonly mediaRef?: MemoryMediaRefInput;
 }
 
 export interface MemoryEnvelopeInput {
@@ -627,6 +629,8 @@ export interface MemoryMediaRefSearchHit {
   readonly mediaRef: MemoryMediaRef;
   readonly evidenceId?: string;
   readonly envelopeId?: string;
+  /** Active memory record ids whose evidence links to this MediaRef. */
+  readonly recordRefs?: readonly string[];
 }
 
 export interface MemoryMediaRefSearchResult {
@@ -693,6 +697,7 @@ export type MemoryPolicyRequest =
   | { readonly action: 'media-ref-register'; readonly input: MemoryMediaRefInput; readonly scope?: ScopeRef; readonly evidenceId?: string; readonly envelopeId?: string }
   | { readonly action: 'media-ref-list'; readonly scopes?: readonly ScopeRef[]; readonly kind?: MemoryMediaRefKind; readonly limit?: number }
   | { readonly action: 'media-ref-search'; readonly query: string; readonly scopes?: readonly ScopeRef[]; readonly kind?: MemoryMediaRefKind; readonly limit?: number }
+  | { readonly action: 'media-ref-record'; readonly recordId: string; readonly recordVersion?: number; readonly kind?: MemoryMediaRefKind; readonly limit?: number }
   | { readonly action: 'control-state'; readonly scope?: ScopeRef }
   | { readonly action: 'control-apply'; readonly kind: string; readonly paused: boolean; readonly scope?: ScopeRef; readonly ttlMs?: number }
   | { readonly action: 'control-audit'; readonly limit?: number }

@@ -5,7 +5,7 @@ use crate::governance::store::{normalize_reason, parse_timestamp};
 use crate::governance::tasks::load_experience_record;
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{bounded_text, contains_secret_like_text};
-use crate::scopes::{actor_authorizes, parse_scope_kind, scope_kind_str};
+use crate::scopes::{actor_can_read, actor_can_write, parse_scope_kind, scope_kind_str};
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -74,10 +74,16 @@ fn load_trust(conn: &Connection, row: &SkillRow) -> Result<TrustRow, DomainError
 }
 
 fn scope_of(row: &SkillRow) -> ScopeRef { ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() } }
-fn visible(row: &SkillRow, ctx: &CallCtx) -> bool { actor_authorizes(&ctx.actor, &scope_of(row)) }
+fn visible(conn: &Connection, row: &SkillRow, ctx: &CallCtx) -> bool { actor_can_read(conn, &ctx.actor, &scope_of(row)) }
 fn skill_or_hidden(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<SkillRow, DomainErrorInfo> {
     let row = load_by_accessor(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory skill not found"))?;
-    if !visible(&row, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "memory skill not found")); }
+    if !visible(conn, &row, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "memory skill not found")); }
+    Ok(row)
+}
+
+fn skill_or_hidden_for_write(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<SkillRow, DomainErrorInfo> {
+    let row = load_by_accessor(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory skill not found"))?;
+    if !actor_can_write(conn, &ctx.actor, &scope_of(&row)) { return Err(error(DomainErrorCode::MemoryNotFound, "memory skill not found")); }
     Ok(row)
 }
 
@@ -227,15 +233,17 @@ fn draft_skill(conn: &mut Connection, task_experience_id: &str, name: Option<&st
     if experience.outcome != "success" { return Err(error(DomainErrorCode::MemoryInvalidTransition, "only a successful task experience can seed a procedural skill")); }
     let scope_type = match scope {
         Some("user") | Some("project") | Some("task") => scope.unwrap(),
-        Some(_) => return Err(error(DomainErrorCode::MemorySkillInvalid, "scope must be one of user, project, task")),
+        Some(value) if value.starts_with("team:") => value,
+        Some(_) => return Err(error(DomainErrorCode::MemorySkillInvalid, "scope must be one of user, project, task or team:<spaceId>")),
         None => if experience.project_id.is_some() { "project" } else { "task" },
     };
     let target_scope = match scope_type {
         "user" => ScopeRef { kind: ScopeKind::User, id: "owner".into() },
         "project" => ScopeRef { kind: ScopeKind::Project, id: experience.project_id.clone().ok_or_else(|| error(DomainErrorCode::MemoryScopeUnavailable, "task experience has no project scope"))? },
-        _ => ScopeRef { kind: ScopeKind::Task, id: experience.task_id.clone() },
+        "task" => ScopeRef { kind: ScopeKind::Task, id: experience.task_id.clone() },
+        value => ScopeRef { kind: ScopeKind::Team, id: value.trim_start_matches("team:").to_string() },
     };
-    if !actor_authorizes(&ctx.actor, &target_scope) { return Err(error(DomainErrorCode::MemoryScopeUnavailable, "skill scope is unavailable to the caller")); }
+    if !actor_can_write(conn, &ctx.actor, &target_scope) { return Err(error(DomainErrorCode::MemoryScopeUnavailable, "skill scope is unavailable to the caller")); }
     let suffix: String = experience.id.trim_start_matches("texp_").chars().filter(|ch| ch.is_ascii_alphanumeric()).take(8).collect::<String>().to_lowercase();
     let base_name = format!("task-{}-playbook", if suffix.is_empty() { "local" } else { &suffix });
     let requested_name = name.map(str::trim).filter(|value| !value.is_empty());
@@ -296,7 +304,7 @@ fn confirm_skill(conn: &mut Connection, id: &str, reason: Option<&str>, approve:
     let now = timeutil::format_iso(runtime.clock_now()?);
     let reason_text = safe_reason(reason, "confirmed_by_user")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = skill_or_hidden(&tx, id, ctx)?;
+    let row = skill_or_hidden_for_write(&tx, id, ctx)?;
     if expected_rev.is_some_and(|expected| expected != row.revision) { return Err(error(DomainErrorCode::Conflict, "memory skill revision conflict")); }
     if row.status == "active" {
         let data = json!({ "skill": skill_view(&tx, &row)? });
@@ -325,7 +333,7 @@ fn update_skill(conn: &mut Connection, id: &str, description: Option<&str>, cont
     let now = timeutil::format_iso(runtime.clock_now()?);
     let reason_text = safe_reason(reason, "updated_by_user")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = skill_or_hidden(&tx, id, ctx)?;
+    let row = skill_or_hidden_for_write(&tx, id, ctx)?;
     if expected_rev.is_some_and(|expected| expected != row.revision) { return Err(error(DomainErrorCode::Conflict, "memory skill revision conflict")); }
     if row.status != "candidate" && row.status != "active" { return Err(error(DomainErrorCode::MemoryInvalidTransition, "only a candidate or active memory skill can be updated")); }
     let description_text = description.map(str::trim).unwrap_or(&row.description).to_string();
@@ -357,7 +365,7 @@ fn reject_skill(conn: &mut Connection, id: &str, reason: Option<&str>, expected_
     let now = timeutil::format_iso(runtime.clock_now()?);
     let reason_text = safe_reason(reason, "rejected_by_user")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = skill_or_hidden(&tx, id, ctx)?;
+    let row = skill_or_hidden_for_write(&tx, id, ctx)?;
     if expected_rev.is_some_and(|expected| expected != row.revision) { return Err(error(DomainErrorCode::Conflict, "memory skill revision conflict")); }
     if row.status == "rejected" {
         let data = json!({ "skill": skill_view(&tx, &row)? });
@@ -381,7 +389,7 @@ fn withdraw_skill(conn: &mut Connection, id: &str, reason: Option<&str>, expecte
     let fallback = if revoked { "auto_revoked" } else { "retracted_by_user" };
     let reason_text = safe_reason(reason, fallback)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = skill_or_hidden(&tx, id, ctx)?;
+    let row = skill_or_hidden_for_write(&tx, id, ctx)?;
     if expected_rev.is_some_and(|expected| expected != row.revision) { return Err(error(DomainErrorCode::Conflict, "memory skill revision conflict")); }
     if row.status == "retracted" {
         let data = json!({ "skill": skill_view(&tx, &row)? });
@@ -408,7 +416,7 @@ fn set_model_invocable(conn: &mut Connection, id: &str, allowed: bool, reason: O
     let now = timeutil::format_iso(runtime.clock_now()?);
     let reason_text = safe_reason(reason, if allowed { "model_invocation_approved_by_user" } else { "model_invocation_revoked_by_user" })?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = skill_or_hidden(&tx, id, ctx)?;
+    let row = skill_or_hidden_for_write(&tx, id, ctx)?;
     if expected_rev.is_some_and(|expected| expected != row.revision) { return Err(error(DomainErrorCode::Conflict, "memory skill revision conflict")); }
     if row.status != "active" { return Err(error(DomainErrorCode::MemoryInvalidTransition, "only an active memory skill can change model invocation")); }
     let disable = if allowed { 0 } else { 1 };
@@ -435,7 +443,7 @@ fn rollback_skill(conn: &mut Connection, id: &str, version: u32, reason: Option<
     let fallback = format!("rolled_back_to_version_{version}");
     let reason_text = safe_reason(reason, &fallback)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = skill_or_hidden(&tx, id, ctx)?;
+    let row = skill_or_hidden_for_write(&tx, id, ctx)?;
     if expected_rev.is_some_and(|expected| expected != row.revision) { return Err(error(DomainErrorCode::Conflict, "memory skill revision conflict")); }
     if row.status != "active" { return Err(error(DomainErrorCode::MemoryInvalidTransition, "only an active memory skill can be rolled back")); }
     let snapshot: Option<VersionRow> = tx.query_row("SELECT version, revision, description, content, model_invocable, trust_tier, lifecycle, reason, created_by, source_task_experience_id, created_at FROM memory_skill_versions WHERE skill_id = ?1 AND version = ?2", params![row.id, version], |r| Ok(VersionRow { version: r.get(0)?, revision: r.get(1)?, description: r.get(2)?, content: r.get(3)?, model_invocable: r.get(4)?, trust_tier: r.get(5)?, lifecycle: r.get(6)?, reason: r.get(7)?, created_by: r.get(8)?, source_task_experience_id: r.get(9)?, created_at: r.get(10)? })).optional()
@@ -469,7 +477,7 @@ fn list_skills(conn: &Connection, query: Option<&str>, status: Option<&str>, lim
         scanned += 1;
         if scanned % 64 == 0 { control.checkpoint()?; }
         let row = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
-        if !visible(&row, ctx) { continue; }
+        if !visible(conn, &row, ctx) { continue; }
         if !status_filter.is_empty() && row.status != status_filter { continue; }
         if !query_filter.is_empty() {
             let haystack = format!("{} {} {}", row.name, row.description, row.content).to_lowercase();
@@ -501,7 +509,7 @@ fn list_outbox(conn: &Connection, status: Option<&str>, limit: Option<u32>, ctx:
     for entry in rows {
         let (skill_id, value) = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
         let Some(skill) = load_by_id(conn, &skill_id)? else { continue; };
-        if !visible(&skill, ctx) { continue; }
+        if !visible(conn, &skill, ctx) { continue; }
         if !status_filter.is_empty() && value["status"].as_str() != Some(status_filter) { continue; }
         all.push(value);
     }
@@ -520,7 +528,7 @@ fn acknowledge_outbox(conn: &mut Connection, outbox_id: &str, status: &str, rece
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
     let Some((skill_id, action, current_status)) = found else { return Err(error(DomainErrorCode::MemoryNotFound, "memory publication is unavailable")); };
     let skill = load_by_id(&tx, &skill_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory publication is unavailable"))?;
-    if !visible(&skill, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "memory publication is unavailable")); }
+    if !actor_can_write(&tx, &ctx.actor, &scope_of(&skill)) { return Err(error(DomainErrorCode::MemoryNotFound, "memory publication is unavailable")); }
     if (action == "withdraw") != (status == "withdrawn") {
         return Err(error(DomainErrorCode::MemoryInvalidTransition, "publication receipt action does not match the outbox intent"));
     }

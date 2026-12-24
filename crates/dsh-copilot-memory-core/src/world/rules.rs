@@ -101,13 +101,13 @@ fn require_visible(conn: &Connection, env: &WorldEnv<'_>, id: &str) -> Result<Wo
         return Err(not_found("world rule not found"));
     }
     match load(conn, id)? {
-        Some(rule) if is_visible(env.ctx, &rule.scope) => Ok(rule),
+        Some(rule) if is_visible(conn, env.ctx, &rule.scope) => Ok(rule),
         _ => Err(not_found("world rule not found")),
     }
 }
 
 pub(crate) fn create_rule(conn: &Connection, env: &mut WorldEnv<'_>, input: &WorldRuleInput) -> Result<WorldRule, DomainErrorInfo> {
-    let scope = resolve_write_scope(input.scope.as_ref(), env.ctx)?;
+    let scope = resolve_write_scope(conn, input.scope.as_ref(), env.ctx)?;
     let content = required_text(&input.content, "content", MAX_TEXT)?;
     let kind = input.rule_kind.unwrap_or(WorldRuleKind::Factual);
     let confidence = match input.confidence { Some(value) => Some(unit_probability(value, "confidence")?), None => None };
@@ -155,7 +155,7 @@ pub(crate) fn get_rule(conn: &Connection, env: &WorldEnv<'_>, id: &str) -> Resul
 }
 
 pub(crate) fn list_rules(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldRuleListFilter) -> Result<Vec<WorldRule>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 100, 500);
     let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY rowid DESC")).map_err(db_failure)?;
     let mut rows = stmt.query([]).map_err(db_failure)?;
@@ -163,7 +163,7 @@ pub(crate) fn list_rules(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldRu
     let mut seen_logical: Vec<String> = Vec::new();
     while let Some(row) = rows.next().map_err(db_failure)? {
         let rule = row_to_rule(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &rule.scope) { continue; }
+        if !is_visible(conn, env.ctx, &rule.scope) { continue; }
         if let Some(scope) = &scope_filter {
             if rule.scope.kind != scope.kind || rule.scope.id != scope.id { continue; }
         }

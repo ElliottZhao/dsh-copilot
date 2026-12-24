@@ -139,7 +139,7 @@ pub(crate) fn require_visible_prediction(conn: &Connection, env: &WorldEnv<'_>, 
         return Err(not_found("world prediction not found"));
     }
     match load_prediction(conn, id)? {
-        Some(prediction) if is_visible(env.ctx, &prediction.scope) => Ok(prediction),
+        Some(prediction) if is_visible(conn, env.ctx, &prediction.scope) => Ok(prediction),
         _ => Err(not_found("world prediction not found")),
     }
 }
@@ -155,7 +155,10 @@ pub(crate) fn all_predictions(conn: &Connection) -> Result<Vec<WorldPrediction>,
 }
 
 pub(crate) fn register_prediction(conn: &Connection, env: &mut WorldEnv<'_>, input: &WorldPredictionInput) -> Result<WorldPrediction, DomainErrorInfo> {
-    let scope = resolve_write_scope(input.scope.as_ref(), env.ctx)?;
+    let scope = resolve_write_scope(conn, input.scope.as_ref(), env.ctx)?;
+    if prediction_paused(conn, env, &scope) {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, "prediction is paused for this scope"));
+    }
     let statement = required_text(&input.statement, "statement", MAX_TEXT)?;
     let raw_probability = unit_probability(input.raw_probability, "rawProbability")?;
     let calibrated_probability = match input.calibrated_probability { Some(value) => Some(unit_probability(value, "calibratedProbability")?), None => None };
@@ -188,14 +191,14 @@ pub(crate) fn get_prediction(conn: &Connection, env: &WorldEnv<'_>, id: &str) ->
 }
 
 pub(crate) fn list_predictions(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldPredictionListFilter) -> Result<Vec<WorldPrediction>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 100, 500);
     let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY deadline ASC, rowid ASC")).map_err(db_failure)?;
     let mut rows = stmt.query([]).map_err(db_failure)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().map_err(db_failure)? {
         let prediction = row_to_prediction(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &prediction.scope) { continue; }
+        if !is_visible(conn, env.ctx, &prediction.scope) { continue; }
         if let Some(scope) = &scope_filter {
             if prediction.scope.kind != scope.kind || prediction.scope.id != scope.id { continue; }
         }
@@ -213,6 +216,9 @@ pub(crate) fn list_predictions(conn: &Connection, env: &WorldEnv<'_>, filter: &W
 
 pub(crate) fn settle_prediction(conn: &Connection, env: &mut WorldEnv<'_>, id: &str, input: &WorldPredictionSettlement) -> Result<WorldPrediction, DomainErrorInfo> {
     let prediction = require_visible_prediction(conn, env, id)?;
+    if prediction_paused(conn, env, &prediction.scope) {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, "prediction is paused for this scope"));
+    }
     if prediction.status != WorldPredictionStatus::Open {
         return Err(invalid_transition("only an open prediction can be settled"));
     }
@@ -256,7 +262,8 @@ pub(crate) fn process_predictions(conn: &Connection, env: &WorldEnv<'_>, options
     for prediction in open {
         if report.expired.len() >= limit { break; }
         if prediction.status != WorldPredictionStatus::Open { continue; }
-        if !is_visible(env.ctx, &prediction.scope) { continue; }
+        if !is_visible(conn, env.ctx, &prediction.scope) { continue; }
+        if prediction_paused(conn, env, &prediction.scope) { continue; }
         if prediction.deadline.as_str() > env.now { continue; }
         let changed = conn.execute(
             "UPDATE world_predictions SET status = 'expired', outcome = 'expired', settled_at = ?1, updated_at = ?1 WHERE id = ?2 AND status = 'open'",

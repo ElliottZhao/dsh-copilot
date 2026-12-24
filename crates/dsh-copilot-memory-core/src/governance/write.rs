@@ -15,7 +15,7 @@ use crate::governance::store::{
 use crate::recall::{kind_text, CommitmentRowData};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{bounded_text, contains_secret_like_text, hash_text};
-use crate::scopes::{actor_authorizes, parse_scope_kind, resolve_mutations_scope, scope_kind_str};
+use crate::scopes::{actor_can_read, parse_scope_kind, resolve_mutations_scope, scope_kind_str};
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -74,7 +74,7 @@ fn candidate_evidence_refs(conn: &Connection, refs: &[String], ctx: &CallCtx) ->
         let Some(info) = load_evidence_info(conn, reference)? else {
             return Err(error::invalid("an evidence reference is unavailable in the caller scope"));
         };
-        if !actor_authorizes(&ctx.actor, &info.scope) || info.sensitivity == "secret" || contains_secret_like_text(&info.excerpt) {
+        if !actor_can_read(conn, &ctx.actor, &info.scope) || info.sensitivity == "secret" || contains_secret_like_text(&info.excerpt) {
             return Err(error::invalid("an evidence reference is unavailable in the caller scope"));
         }
         out.push(info);
@@ -145,6 +145,7 @@ struct AdjudicateInput<'a> {
     user_reason: Option<&'a str>,
     default_reason: &'a str,
     allow_authoritative_update: bool,
+    never_ask: bool,
 }
 
 fn incoming<'a>(input: &'a AdjudicateInput<'a>, status: &'a str) -> IncomingParty<'a> {
@@ -233,10 +234,17 @@ fn adjudicate_write(input: &AdjudicateInput<'_>, actor: &dsh_copilot_contracts::
         let active_existing: Vec<&CommitmentRowData> = same_scope.iter().filter(|row| row.status == "active").collect();
         let incoming_class = classify_source_class(input.source_trust, Some(input.origin));
         let same_priority = incoming_class != "low_trust" || active_existing.iter().any(|row| classify_source_class(&row.source_trust, None) == incoming_class);
-        let clarification_requested = same_priority;
-        let reason = if clarification_requested { "same_priority_conflict_requires_clarification" } else { "low_trust_conflict_disputed" };
+        let clarification_requested = same_priority && !input.never_ask;
+        let reason = if clarification_requested {
+            "same_priority_conflict_requires_clarification"
+        } else if same_priority {
+            "same_priority_conflict_disputed_without_asking"
+        } else {
+            "low_trust_conflict_disputed"
+        };
         if decision.activated {
             if clarification_requested { blocked(&mut decision, "same_priority_conflict", "a conflicting current commitment exists; clarification is required instead of latest-wins", input.predicate, input.policy); }
+            else if same_priority { blocked(&mut decision, "same_priority_conflict_never_ask", "a conflicting current commitment exists; never-ask is active, so the claim stays disputed without asking", input.predicate, input.policy); }
             else { blocked(&mut decision, "low_trust_conflict", "a low-trust claim conflicts with a current commitment and stays disputed", input.predicate, input.policy); }
         }
         let adj_id = adjudication_id(input.now, "system", if clarification_requested { "clarification_requested" } else { "dispute" }, input.record_id, &same_scope[0].id);
@@ -379,7 +387,7 @@ fn execute_candidate(conn: &mut Connection, input: &RememberInput, ctx: &CallCtx
     if let Some(confidence) = input.confidence {
         if !(0.0..=1.0).contains(&confidence) { return Err(error::invalid("confidence must be a number between 0 and 1")); }
     }
-    let scope = resolve_mutations_scope(&input.scope, &ctx.actor)?;
+    let scope = resolve_mutations_scope(conn, &input.scope, &ctx.actor)?;
     let predicate = match input.predicate.as_deref().map(str::trim) {
         Some(value) if value.is_empty() => None,
         Some(value) => {
@@ -407,6 +415,7 @@ fn execute_candidate(conn: &mut Connection, input: &RememberInput, ctx: &CallCtx
         evidence_trusts: &candidate_trusts, evidence_count: 1, sensitivity: MemorySensitivity::Normal,
         decision: ActivationDecision::not_requested(), valid_from: Some(&now), valid_to: None, asserted_at: &now,
         now: &now, user_reason: None, default_reason: "remember_candidate", allow_authoritative_update: false,
+        never_ask: crate::policy::control::never_ask_active(&tx, now_dt.timestamp_millis()),
     };
     let decision = adjudicate_write(&adjudication_input, &ctx.actor)?;
     let source_ref = format!("manual:{}#{}", session_or_principal(ctx), evidence_id);
@@ -467,7 +476,7 @@ fn execute_proposal(conn: &mut Connection, input: &MemoryProposalInput, ctx: &Ca
     if let (Some(from), Some(to)) = (valid_from.as_deref(), valid_to.as_deref()) {
         if timeutil::parse_iso(from) > timeutil::parse_iso(to) { return Err(error::invalid("validFrom must not be after validTo")); }
     }
-    let scope = resolve_mutations_scope(&input.scope, &ctx.actor)?;
+    let scope = resolve_mutations_scope(conn, &input.scope, &ctx.actor)?;
     let predicate = match input.predicate.as_deref().map(str::trim) {
         Some(value) if value.is_empty() => None,
         Some(value) => {
@@ -529,6 +538,7 @@ fn execute_proposal(conn: &mut Connection, input: &MemoryProposalInput, ctx: &Ca
         evidence_trusts: &evidence_trusts, evidence_count: refs.len(), sensitivity, decision,
         valid_from: Some(&effective_valid_from), valid_to: valid_to.as_deref(), asserted_at: &asserted_at, now: &now,
         user_reason: user_reason.as_deref(), default_reason: "proposal_candidate", allow_authoritative_update: true,
+        never_ask: crate::policy::control::never_ask_active(&tx, now_dt.timestamp_millis()),
     };
     let decision = adjudicate_write(&adjudication_input, &ctx.actor)?;
     let mut evidence_ids: Vec<String> = refs.iter().map(|entry| entry.id.clone()).collect();
