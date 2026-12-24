@@ -154,6 +154,12 @@ impl RuntimeSupervisor {
     fn spawn_child(&self, spec: &RuntimeLaunchSpec) -> Result<ChildState, MediaError> {
         let mut command = Command::new(&spec.executable_path);
         command.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Own process group: kill_tree(-pid) reaches shell wrappers and their children on Unix too.
+            command.process_group(0);
+        }
         let mut child = command.spawn().map_err(|_| { if let Ok(mut inner) = self.inner.lock() { inner.state = "error".into(); inner.last_error_code = Some("MEDIA_RUNTIME_FAILED".into()); } MediaError::new(DomainErrorCode::MediaRuntimeFailed, "runtime process could not be started") })?;
         let pid = child.id();
         let (stdout, _stdout_thread) = spawn_tail_reader(child.stdout.take().expect("piped stdout"));
