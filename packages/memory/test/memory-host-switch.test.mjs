@@ -149,7 +149,10 @@ test('memory tools translate arguments into MemoryModule use cases and errors ke
     await assert.rejects(search.execute({ query: 'x', scope: 'project' }, { agent: { id: 'a', session: { id: 's2', header: {} } } }), (error) => error.code === 'MEMORY_SCOPE_UNAVAILABLE');
     const forgetResult = await mounted.tools.get('memory_forget').execute({ id, reason: 'test' }, exec);
     assert.equal(forgetResult.denied, true);
-    await assert.rejects(mounted.tools.get('memory_list_entities').execute({}, exec), (error) => error.code === 'MEMORY_UNSUPPORTED');
+    // The world follow-up migrated this tool to the real Rust entity index. A fresh host has no entities yet.
+    const listedEntities = await mounted.tools.get('memory_list_entities').execute({}, exec);
+    assert.equal(listedEntities.total, 0);
+    assert.deepEqual(listedEntities.entities, []);
     await mounted.fiber.dispose();
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;

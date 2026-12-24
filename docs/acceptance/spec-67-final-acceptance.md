@@ -1,22 +1,23 @@
 # Spec #67 / Issue #79 最终验收报告
 
 - 日期：2026-12-24（Asia/Shanghai）
-- 验收分支：`t79-final-acceptance`，从 `integration/spec-67-rust-core` tip `43b1341` 切出
-- 结论：**架构骨架迁移已落地，但双轴代码审查发现的安全门、超时与假成功数据缺陷需先修复；Issue #79 的 5 个验收 checkbox 并非全部达成。** 本报告逐项标注达成/未达成与证据，不用替代验证或新基线冒充未做的验收。
-- 代码审查跟进：[Spec #67 双轴代码审查与处置记录](./spec-67-code-review.md)（`review-fixes` 分支逐项列出已修复、未修复的 blocker 与剩余风险）。
+- 初版验收分支：`t79-final-acceptance`，从 `integration/spec-67-rust-core` tip `43b1341` 切出（历史基线；§2–§7 的初版实测与建议保留为当时记录）。
+- 补齐轮修订：验收分支 `g-acceptance`，从已合入六个 follow-up（g-media-infer、g-memory-models、g-memory-policy、g-memory-reflection、g-memory-world、g-media-admin）的 `integration/spec-67-rust-core` tip `157b043` 切出。顶部结论、§1 判定/计数与 §9 按补齐轮实际复验结果更新；原始审查勘误仍保留在 §8。
+- 结论（补齐轮复验后）：**架构骨架迁移已落地，`review-fixes` 修复了独立可修的安全/正确性/假数据缺陷；补齐轮又把模型编排、反思/观察/页、世界模型/实体冲突、policy/ACL/控制面、Whisper.cpp speech 与 MediaAdministration 多数剩余动作迁入 Rust 并有本机实测。但 C-01/H-01/H-02/H-03/H-04/M-01 均只是“部分修复（见 followup）”，评测/决策/信用/推广/验证/ACL 执行接线、sherpa/ONNX 等推理面、真实 DSH 重验、测试等价迁移、跨平台/签名仍未达成；Issue #79 的 5 个验收 checkbox 仍非全部达成，不能关闭 #67/#79。** 本报告逐项标注达成/未达成与证据，不用替代验证或新基线冒充未做的验收。
+- 代码审查跟进：[Spec #67 双轴代码审查与处置记录](./spec-67-code-review.md)（逐项状态已按补齐轮修订）；补齐轮能力与遗留总表：[spec-67-followup-summary.md](./spec-67-followup-summary.md)；补齐轮最终实跑证据见本文 §9。
 - 上位决策：[ADR-0015](../adr/0015-host-agnostic-domain-seams-and-rust-core.md)；当前接口/协议：[docs/architecture/](../architecture/)。
 
 ## 1. 验收 checkbox 逐项判定
 
 | # | Issue #79 验收项 | 判定 | 已达成证据 | 未达成 / 未验证 |
 | --- | --- | --- | --- | --- |
-| 1 | 仓库中不再存在旧 TS 领域实现或其依赖；架构边界测试与 CI 全绿。 | **部分达成（CI 未实际运行）** | 旧 `MemoryService`/旧媒体领域文件/旧测试与依赖已删除；新增最终清理审计测试通过；`pnpm-lock.yaml` 无 `better-sqlite3`/`node-sqlite3-wasm`；运行时 TS 无 JS SQLite 驱动导入/无 LEGACY/FALLBACK 环境开关；一次性 `node:sqlite` 原型已删除；实际 tarball 校验通过。 | GitHub Actions workflow 已新增但**未在 GitHub 上执行**，本机也无法证明远端“CI 全绿”；旧测试是删除而非等价迁移；`packages/memory/test*` 仍只在测试中导入 `node:sqlite` 读取 fixture/验证向量元数据（非运行时依赖，审计测试明确放行）。 |
-| 2 | 记忆 218 与媒体 124 条测试的接缝版全绿；黄金对照与迁移升级通过。 | **未达成** | 当前接缝测试全绿（见 §2）；冻结旧记忆账本 v9/v10 的原地迁移、黄金召回与检索黄金测试保留并通过；记忆 napi / 媒体 worker RPC 的真实二进制测试通过。 | 旧 218/124 条没有逐条迁移：当前是 contracts 8 条具名测试（Node `--test` 另把 3 个类型探针文件计为条目，输出 11）、architecture 11、memory 21、media 34、cargo 100。媒体旧黄金对照/旧测试随旧实现删除；没有旧/新实现逐字段差异对照，也没有旧媒体库升级黄金测试之外的完整行为等价证明。 |
-| 3 | 真实 DSH 洁净 profile 全链路验收通过；性能不回退到无法满足既有预算。 | **部分达成** | 在隔离临时 `DSH_HOME` 下用真实 DSH 0.3.0-rc.5（Electron Node 24.22.3）新建 headless profile，安装实际打包产物后实测：插件加载、记忆 turn 捕获落库、预置 active 记忆经 pre-step 注入并让模型答出 `ORBIT-KESTREL`、五个媒体工具均 ok、`copilotMedia.status()` 返回 `degraded: []`（§3）；迁移后 auto recall / deep rerank 延迟远低于 800ms/3000ms 预算（§4）。 | 不是“完整全链路”：真实设置页 UI 未人工验收；真实宿主级热重载/卸载/崩溃恢复/取消/错误码故障注入未做（现有覆盖为 Cordis/协议测试）；媒体无真实推理适配器，`media_inspect` audio 仍 `audio_not_configured`；**仓库中没有迁移前同机性能基线**，因此无法证明“不回退”，只能证明当前预算满足。 |
-| 4 | 打包产物在 Electron Node 24 与 Node ≥22.18 可加载；跨平台矩阵/签名验证。 | **部分达成（跨平台/签名/Node 22.18 未做）** | win32-x64：Node 26.14.0 与 DSH Electron 44.11.5 / Node 24.22.3 下真实加载 addon 完成 open/ingest/remember/recall，并驱动真实 Rust worker 完成 status/ping；发现并修复 `packages/memory/native/.gitignore` 导致 addon/sqlite-vec 从 tarball 消失的打包 bug；`pnpm verify:package` 实际打包断言通过。 | 本机未运行 Node 22.18.0；Linux/macOS、arm64 未运行；CI 三平台 + Node 22.18/24/26 矩阵仅配置未执行；**没有任何代码签名**（无证书、无签名步骤、未发布）；DSH Electron 的真实 GUI 安装/插件管理器加载未做。 |
-| 5 | ADR/文档与实现一致；Spec #55 解除阻塞并可由其子票在新架构上实现。 | **部分达成（#55 未正式解除）** | README、AGENTS、两个子包 README 重写/更新；架构文档加 #79 修订说明；实现/设计/研究历史文档全部标注为迁移前历史资料；ADR-0015 增补最终验收状态；ADR-0002 去掉已删原型死链；#79 报告如实列出能力缺口。新接口/Rust worker/Spec #55 的 `Reconnaissance` 接缝已存在。 | 旧记忆能力子集与媒体推理/admin 能力未迁入，Spec #55 子票能否直接产出完整预期行为仍依赖补齐这些缺口；是否正式解除 #55 阻塞应由 lead/维护者根据本报告决定（本票未改 #67/#55 issue 状态，也未关 issue）。 |
+| 1 | 仓库中不再存在旧 TS 领域实现或其依赖；架构边界测试与 CI 全绿。 | **部分达成（CI 未实际运行）** | 旧 `MemoryService`/旧媒体领域文件/旧测试与依赖已删除；补齐轮新增的 memory policy/world/derived/models、media speech/admin 等也只落 Rust 与薄 TS 适配，未恢复旧双实现/回退开关；新增最终清理审计测试通过；`pnpm-lock.yaml` 无 `better-sqlite3`/`node-sqlite3-wasm`；运行时 TS 无 JS SQLite 驱动导入/无 LEGACY/FALLBACK 环境开关；一次性 `node:sqlite` 原型已删除；初版实际 tarball 校验通过；补齐轮本机架构边界测试 11/11 通过。 | GitHub Actions workflow 已新增但**仍未在 GitHub 上实际执行**，本机无法证明远端“CI 全绿”；旧测试是删除而非等价迁移；`packages/memory/test*` 仍只在测试中导入 `node:sqlite` 读取 fixture/验证向量元数据（非运行时依赖，审计测试明确放行）。 |
+| 2 | 记忆 218 与媒体 124 条测试的接缝版全绿；黄金对照与迁移升级通过。 | **未达成（当前测试全绿，但旧测试等价迁移/完整黄金对照未达成）** | 补齐轮最终集成复验（§9）：`pnpm typecheck`、`pnpm test`、`pnpm test:cargo` 全部 exit 0；Node 报告 contracts 11（8 条具名测试 + 3 个类型探针）、architecture 11、memory 29、media 41 = **89 条具名 JS 测试 / 92 个 Node 条目**；Rust **130 passed / 0 failed**（contracts 6、memory-core 54、media-worker 70）。冻结旧记忆账本 v9/v10 的原地迁移、黄金召回与检索黄金测试保留并通过；记忆 napi / 媒体 worker RPC 的真实二进制测试、补齐的模型编排/reflection/world/policy/speech/admin 回归均通过。 | 旧 218/124 条没有逐条迁移：当前计数是新增后的总和，不等于 218 与 124 的等价接缝版；媒体旧黄金对照/旧测试随旧实现删除，没有旧/新实现逐字段差异对照，也没有旧媒体库升级黄金测试之外的完整行为等价证明；记忆冻结 golden 只覆盖部分召回/检索，补齐域的旧 world/model 等测试未逐条迁移。 |
+| 3 | 真实 DSH 洁净 profile 全链路验收通过；性能不回退到无法满足既有预算。 | **部分达成（补齐轮未重验真实 DSH；新能力/推理链路未在真实 DSH 实测）** | 初版验收曾在隔离临时 `DSH_HOME` 用真实 DSH 0.3.0-rc.5（Electron Node 24.22.3）headless profile 安装初版 tarball，实测插件加载、记忆 turn 捕获落库、active 记忆 pre-step 注入并让模型答出 `ORBIT-KESTREL`、五个媒体工具 ok、`copilotMedia.status()` 返回 `degraded: []`（§3）；当时 auto recall / deep rerank 延迟低于 800ms/3000ms 预算（§4）。补齐轮只在本机 win32-x64 Node 26.14.0 跑类型检查、Cordis/真实 napi addon/真实 worker 测试（§9），未重跑 DSH clean-profile 或性能基准。 | 初版证据早于 `review-fixes` 与补齐轮，不证明当前默认链路：默认未注入 `OutboundPolicy` 时 `media_inspect` 不上传帧，真实 DSH 图像链路需提供允许策略后重跑；真实设置页 UI 未人工验收；真实宿主级热重载/卸载/崩溃恢复/取消/错误码故障注入未做（现有覆盖为 Cordis/协议测试）；补齐的 Whisper.cpp speech 只有可选本机 smoke（真实 worker+whisper-cli，不在默认测试/CI，且 g-media-infer 文档中的真实 smoke 由该分支自报；最终集成复验未重跑模型推理），当前默认无模型时仍诚实 `audio_not_configured`（未在真实 DSH 重验），sherpa/ONNX/embedding 生产适配未迁入；consolidate/reflect 后台无消费者；真实 DSH 模型 provider 抽取/回顾/媒体管理/导入流程均未实测；**仓库中没有迁移前同机性能基线**，无法证明“不回退”，且补齐轮未重跑基准。 |
+| 4 | 打包产物在 Electron Node 24 与 Node ≥22.18 可加载；跨平台矩阵/签名验证。 | **部分达成（跨平台/签名/Node 22.18 未做）** | 初版验收在 win32-x64 的 Node 26.14.0 与 DSH Electron 44.11.5 / Node 24.22.3 下真实加载 addon 完成 open/ingest/remember/recall，并驱动真实 Rust worker 完成 status/ping；修复 `packages/memory/native/.gitignore` 导致 addon/sqlite-vec 从 tarball 消失的打包 bug；初版 `pnpm verify:package` 通过。补齐轮在本机 Node 26.14.0 实际复跑 `pnpm build` exit 0（host/contracts/memory/media TS 通过，memory release addon 已是最新，media-worker release 重新编译成功），`pnpm verify:package` exit 0：`ok:true`、`failures:[]`，contracts 48 / memory 40 / media 46 / root 9 个文件，均含 addon、sqlite-vec `vec0.dll`、worker exe。 | 本机未运行 Node 22.18.0；Linux/macOS、arm64 未运行；Electron 24 加载证据仅来自初版验收，补齐轮未重验；CI 三平台 + Node 22.18/24/26 矩阵仅配置未执行；**没有任何代码签名**（无证书、无签名步骤、未发布）；DSH Electron 的真实 GUI 安装/插件管理器加载未做；打包校验脚本 stderr 有 Node `DEP0190` 弃用警告但 exit 0。 |
+| 5 | ADR/文档与实现一致；Spec #55 解除阻塞并可由其子票在新架构上实现。 | **部分达成（#55 未正式解除）** | README、AGENTS、两个子包 README 重写/更新；架构文档加 #79 修订说明；实现/设计/研究历史文档全部标注为迁移前历史资料；ADR-0015 增补最终验收状态；ADR-0002 去掉已删原型死链；#79 报告如实列出能力缺口。补齐轮新增 6 份 follow-up 记录、[补齐轮验收汇总](./spec-67-followup-summary.md)，并更新本报告与审查处置记录，明确区分已落地与部分修复。新接口/Rust worker/Spec #55 的 `Reconnaissance` 接缝已存在且补齐了更多真实领域能力。 | 补齐轮仅消除部分缺口：评测/决策/信用/推广/验证/ACL 执行接线、sherpa/ONNX 等仍缺，不能把 partial 当 fully fixed；Spec #55 子票能否直接产出完整预期行为仍受这些缺口约束。是否正式解除 #55 阻塞应由 lead/维护者根据本报告决定（本轮未改 #67/#55 issue 状态，也未关 issue）。 |
 
-## 2. 本机实际运行回归（win32-x64）
+## 2. 初版验收时本机实际运行回归（win32-x64，t79 时点，历史）
 
 运行环境：Windows，Niubash；Node `v26.14.0`；DSH Electron `44.11.5` 内置 Node `24.22.3`；pnpm `12.25.1`；cargo/rustc `1.100.1`；24 个逻辑 CPU；ffmpeg/ffprobe 在 PATH。
 
@@ -129,7 +130,7 @@ summary mediaId=med_f77372ecfbcc405e6acbb9c59b9e5233 open=ok overview=ok search=
 6. **文档**：重写根 `README.md`（去掉旧 eval/benchmark/better-sqlite3 段落）；更新 `AGENTS.md`、`packages/memory/README.md`、`packages/media/README.md`；所有 `docs/architecture/*.md` 顶部加 #79 修订说明；所有 `docs/implementation/`、`docs/design/`、`docs/research/` Markdown 顶部加“历史资料（迁移前 TS 架构）”提示；ADR-0015 增补最终验收状态；ADR-0002/设计文档去除已删原型链接；本报告。
 7. 未关闭任何 issue、未 push、未改动源 checkout/集成分支与用户 profile（只读查看过用户 profile 的模型配置用于构造临时 overlay，未复制凭据）。
 
-## 6. 最终提交前复跑记录
+## 6. 初版验收提交前复跑记录（t79 时点，历史）
 
 - `pnpm typecheck`：exit 0（contracts + root + memory + media）。
 - `pnpm test`：exit 0；contracts 8/8 条具名测试（Node 报告 11 条目，另 3 个是 `test/types/*.ts` 编译探针）、architecture 11/11、memory 21/21、media 34/34（共 **74 条 JS 具名测试**，0 fail；Node 条目数 77 是含 3 个类型探针的计数）。这是验收提交时点的数字，`review-fixes` 之后的新增测试与最终计数见代码审查记录。
@@ -137,7 +138,7 @@ summary mediaId=med_f77372ecfbcc405e6acbb9c59b9e5233 open=ok overview=ok search=
 - `node --no-deprecation scripts/acceptance/verify-package-contents.mjs`（等价 `pnpm verify:package`）：exit 0；contracts 42 / memory 37 / media 43 / root 9 个打包文件，原生 addon、sqlite-vec 与 worker 均在 tarball 中。
 - 真实 addon/worker 冒烟（Node 26.14 与 Electron Node 24.22.3）在本轮改动前后均 exit 0；本轮后续改动只涉及文档、.gitignore、测试与验收脚本，未改 Rust/TS 运行时实现。
 
-## 7. 对关闭 #67 与后续工作的建议
+## 7. 初版验收对关闭 #67 与后续工作的建议（t79 时点历史；补齐轮后当前状态与剩余清单见 §9）
 
 1. **不要现在把 #79 标记为全部完成/关闭 #67**：checkbox 2 明确未达成，1/3/4/5 均仅部分达成。建议 lead 在 #79 记录本报告、承认工程收口与真实 DSH 最小链路已通过，同时保留或拆分未完成项为子票：
    - 旧 342 条测试/黄金行为的逐条等价迁移与差异对照（尤其媒体旧黄金、旧工具富输出、旧设置页）；
@@ -149,7 +150,7 @@ summary mediaId=med_f77372ecfbcc405e6acbb9c59b9e5233 open=ok overview=ok search=
 2. **Spec #55**：架构接口、worker 隔离、`Reconnaissance` 接缝与 clean profile 插件化安装已具备，可作为子票实现的基础；但若“解除阻塞”意味着旧功能完整验收，则尚未满足。建议明确把 #55 的阻塞条件改为“仅架构阻塞已解除；旧能力迁移缺口另列”，并由 lead 更新 #55/子票标签与依赖，而不是以 #79 全绿为前提。
 3. **收口提交顺序**：先提交打包修复与验证/审计测试/CI/基准脚本/文档（本分支），合并 `integration/spec-67-rust-core`；在 PR/issue 中引用本报告；#67 的最终关闭由维护者根据“旧 342 条等价迁移/完整全链路/签名跨平台”的取舍决定——不要把本报告当作全部通过。
 
-## 8. 代码审查勘误与 `review-fixes` 补充（2026-12-24）
+## 8. 代码审查勘误与 `review-fixes` 补充（2026-12-24，review-fixes 时点历史；补齐轮修订见 §9）
 
 双轴代码审查（Spec 15 条、Standards 27 条）在 b8d4499 上完成，完整处置见 [Spec #67 双轴代码审查与处置记录](./spec-67-code-review.md)。本报告需要更正的声明：
 
@@ -157,3 +158,39 @@ summary mediaId=med_f77372ecfbcc405e6acbb9c59b9e5233 open=ok overview=ok search=
 - **健康/状态字段（H2/H3/H4）**：原报告没有指出设置/健康视图的硬编码假成功数据。`review-fixes` 已把记忆 `status()` 改为只投影 Rust 返回的 ledger 总数与真实配置，其余计数/队列/检索统计显式为 `null` + degraded 原因；`rebuild/verify` 返回 Rust 的真实 FTS 报表并把账本/图/向量一致性标为未报告（`null`），不再声称 `ledgerIntact: true`；媒体 `getStatus()` 不再在未接触 worker 时报 ready/counts/features。
 - **图像出站许可（H-04）**：§3.3 的真实 DSH 运行记录发生在旧行为（只要模型支持 image 就 `saveImages`）下。`review-fixes` 在 TS 工具/宿主入口接入了 `OutboundPolicy.check`：`MediaRuntimeOptions.outboundPolicy` 未注入、抛错或 `allowed !== true` 时**不拉帧、不 `saveImages`**，`imageDelivery` 为 `text_degraded`。默认插件没有内置操作者策略，因此按新代码，未显式提供策略的宿主里真实 `media_inspect` 不会上传帧；§3.3 的 `imageDelivery: images` 证据不适用于新默认，需要宿主提供许可策略后重跑真实 DSH 图像链路。
 - **做题范围**：上述修复不改变 §1 的最终判定。C-01、H-01、H-02（index/analyze/music/inspectDelivery 仍未实现）、H-03、H-05、H-06、H-07、M-01、L-01 以及 S2/S3/S6 等结构/测试/跨平台缺口仍在代码审查记录中列为 blockers/后续票。
+
+## 9. 补齐轮最终复验与修订（g-acceptance，2026-12-24）
+
+> 本节是当前集成分支的最终验收更新。`review-fixes` 之后又合入六个 follow-up（g-media-infer、g-memory-models、g-memory-policy、g-memory-reflection、g-memory-world、g-media-admin）；能力与逐项遗留总表见 [spec-67-followup-summary.md](./spec-67-followup-summary.md)，审查状态见 [spec-67-code-review.md](./spec-67-code-review.md)。§2–§8 的初版/review-fixes 证据保留为历史，不当作补齐轮复验。
+
+### 9.1 本轮实际运行（隔离 worktree `g-acceptance`，基线 tip `157b043`）
+
+环境：Windows win32-x64，Niubash；Node v26.14.0；pnpm 12.25.1；cargo/rustc 1.100.1；`CARGO_BUILD_JOBS=2`、`RUST_MIN_STACK=33554432`。未改源 checkout/集成分支，未碰 `.local/`。
+
+| 命令 | 实际结果 |
+| --- | --- |
+| `pnpm install --frozen-lockfile --offline --store-dir C:\Users\ellio\.dsh\pnpm-store\v11` | exit 0；26 个包 100% 从离线 store 复用，lockfile 未改。 |
+| `pnpm typecheck` | exit 0；contracts/root/memory/media 全通过。 |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`（首次） | exit 1；memory 28/29，唯一失败 `packages/memory/test/memory-host-switch.test.mjs:152` 的 `Missing expected rejection`：测试仍要求 `memory_list_entities` 抛 `MEMORY_UNSUPPORTED`，但 g-memory-world 已将其接成真实 Rust 实体工具。 |
+| 同一命令（仅修正该过时断言后复跑） | exit 0；Node 条目 contracts 11（8 条具名测试 + 3 个类型探针）、architecture 11、memory 29、media 41，全部 pass / 0 fail；合计 **89 条具名 JS 测试、92 个 Node 条目**。 |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；30 个 test-result 块（含空 lib/doc harness）合计 **130 passed / 0 failed / 0 ignored**：contracts 6、memory-core 54、media-worker 70。 |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm build` | exit 0；contracts/root/memory/media TS build/tsc 通过；memory release addon 已是最新，media-worker release 重新编译成功（1m52s），生成 `packages/media/bin/win32-x64/dsh-copilot-media-worker.exe`；仅 Rust dead-code/unused 警告。 |
+| `pnpm verify:package` | exit 0；`ok:true`、`failures:[]`；tarball 文件数 contracts 48、memory 40、media 46、root 9；含 `package/native/dsh_copilot_memory_core.node`、`package/native/sqlite-vec/vec0.dll`、`package/bin/win32-x64/dsh-copilot-media-worker.exe`。脚本 stderr 有 Node `DEP0190` 弃用警告但不影响通过。 |
+
+**唯一代码改动与归因**：将上述测试旧断言改成调用 `memory_list_entities` 并断言真实空结果 `{ total: 0, entities: [] }`（新隔离账本尚无实体）。这是 follow-up 已迁移能力的回归契约同步，不是生产运行时回归；未改生产代码、未放宽业务校验、未恢复 TS 回退。其余新增回归（模型编排、reflection/observations/pages、world/entities/conflicts、policy/ACL/audit、Whisper audio、media admin/maintenance 等）在本轮全量测试中通过；它们是新增覆盖，不是旧 342 条的等价替换。
+
+### 9.2 本轮文档与判定
+
+- 新增 [补齐轮验收汇总](./spec-67-followup-summary.md)：逐域记录模型编排、反思/观察/页、世界模型/实体冲突、policy/ACL/控制面、Whisper.cpp speech、MediaAdministration 剩余动作的已落地能力、各自遗留与最终实跑结果。
+- 更新 [代码审查与处置记录](./spec-67-code-review.md)：C-01、H-01、H-02、H-03、H-04、M-01 标为“部分修复（见 followup）”，均仍列阻塞；H-05/H-06/H-07/L-01 保持未修复；B9 注明已由真实修复增强；S2/S3/S6 仍在。
+- 更新本报告顶部结论、§1 判定/计数并增加本节；[g-memory-world 记录](./spec-67-followup-g-memory-world.md) §5 与 [media-admin 记录](./spec-67-followup-media-admin.md) §4 的最终复验占位指向本轮实际结果。
+- **当前判定**：Issue #79 的 checkbox 1/3/4/5 仍为部分达成，checkbox 2 仍未达成（测试全绿≠旧测试等价迁移）；C-01/H-01/H-02/H-03/H-04/M-01 部分修复不足关闭；H-05/H-06/H-07/L-01 以及 S2/S3/S6 仍在。**不关闭 #67/#79/#55，不把 partial 写成 fully fixed。**
+
+### 9.3 仍未重新验证/未达成（不得省略）
+
+1. **评测/决策/召回信用/推广/验证/ACL 执行接线仍未迁**：包括 goal/eval jobs/cost、judge/decide/outcome、信用后验结算、promotion/autonomy/clarify、verification runs；团队 ACL 尚未接入 commitments/seed/recall/govern/skills，控制面 pause 还不是执行拦截钩子；MediaRef 未在 ingest 自动注册、无全量清理；`memory_forget_request`/rollback 等仍显式不支持；consolidate/reflect 无后台消费者，reflect 仅确定性本地综合；world 冲突无治理写回、预测只手动结算、calibrated 注入未接 recall、实体抽取/实验执行未迁。见汇总 §2。
+2. **sherpa-onnx/ONNX 等推理与服务边界**：speaker/diarization、sound/music tags、embedding 适配器与生成/混合检索生产供应、反向 host.infer 未迁；无随包模型，GPU 准入/VRAM 锁未接，推理持 SQLite 连接锁；MediaAdministration 仅 light analyze 可执行，embedding rebuild 依赖宿主 adapter，无进度/跨请求取消，retention/TTL/完整清理未等价。Whisper.cpp speech 是真实已落地适配器，但只覆盖音频转写子集。
+3. **真实 DSH 重验**：补齐轮未跑真实 DSH clean-profile/Electron 24/设置页/Plugin Manager/模型 provider/热重载/崩溃恢复/故障注入；初版 §3 的真实 DSH 记录早于 review-fixes 与补齐轮，默认图像出站仍需宿主 operator 允许策略；真实 Whisper 模型 smoke 是 g-media-infer 自报的可选本机验收，本轮未重跑，也不在默认 CI。
+4. **测试等价迁移**：H-05 未修复；342 条旧测试未逐条迁移，旧媒体黄金/工具富输出/设置页行为差异未完成等价对照，本轮新增回归不替代。
+5. **跨平台/签名/CI/性能**：仅 win32-x64 Node 26.14.0 补齐轮证据；Linux/macOS/arm64、Node 22.18、Electron 24 重验、代码签名/公证未做；GitHub CI 仍未真跑。无迁移前同机基线、本轮未重跑基准，不能宣称性能未回退。
+6. **契约差异与维护债务**：L-01 新错误码/输出形状变化仍在；S2/S3/S6 及 Rust 未用符号警告仍在；未 push、未关闭/修改任何 issue。
