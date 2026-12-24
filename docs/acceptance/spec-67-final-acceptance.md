@@ -1,6 +1,6 @@
 # Spec #67 / Issue #79 最终验收报告
 
-> **补齐轮 2 之后**：本文件保留初版与补齐轮 1 的验收记录；#81–#86 与 review-fixes 之后的现状、实跑数字与仍 blocker 见 [spec-67-followup-round-2-summary.md](./spec-67-followup-round-2-summary.md)。其后 #87–#93 与 round-3 review-fixes 见 [spec-67-followup-round-3-summary.md](./spec-67-followup-round-3-summary.md)。
+> **补齐轮 2 之后**：本文件保留初版与补齐轮 1 的验收记录；#81–#86 与 review-fixes 之后的现状、实跑数字与仍 blocker 见 [spec-67-followup-round-2-summary.md](./spec-67-followup-round-2-summary.md)。其后 #87–#93 与 round-3 review-fixes 见 [spec-67-followup-round-3-summary.md](./spec-67-followup-round-3-summary.md)。最终清零轮执行计划（Round 4）：[spec-67-final-closure-plan.md](./spec-67-final-closure-plan.md)。
 
 - 日期：2026-12-24（Asia/Shanghai）
 - 初版验收分支：`t79-final-acceptance`，从 `integration/spec-67-rust-core` tip `43b1341` 切出（历史基线；§2–§7 的初版实测与建议保留为当时记录）。
