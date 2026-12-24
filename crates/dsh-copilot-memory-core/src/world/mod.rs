@@ -9,6 +9,8 @@ mod conflicts;
 mod entities;
 mod predictions;
 mod rules;
+pub(crate) use conflicts::{prepare_experiment_run, record_experiment_run, PreparedExperimentRun};
+pub(crate) use conflicts::auto_adjudicate_new_record;
 
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;
@@ -81,14 +83,29 @@ pub(crate) fn auto_settle_task_outcome(conn: &Connection, ctx: &CallCtx, now: &s
 /// Calibration-gated prediction selection restricted to the recall request's resolved scopes.
 pub(crate) fn select_injectable_for_recall(
     conn: &Connection, ctx: &CallCtx, now: &str, ids: &mut IdBag, query: &str,
-    allowed_scopes: &HashSet<(String, String)>,
+    allowed_scopes: &HashSet<(String, String)>, session_id: Option<&str>,
 ) -> Result<WorldPredictionSelection, DomainErrorInfo> {
     let env = WorldEnv { ctx, now, ids };
     calibration::select_injectable_scoped(
         conn, &env,
-        &WorldPredictionSelectionOptions { query: Some(query.to_string()), limit: None, source: None },
+        &WorldPredictionSelectionOptions { query: Some(query.to_string()), limit: None, source: None, session_id: session_id.map(str::to_string) },
         Some(allowed_scopes),
     )
+}
+
+/// Persist that these world predictions were actually rendered to a host session on this turn.
+/// Called from the writer transaction that records the recall receipt, so the injection mark and
+/// the receipt commit atomically. Idempotent per (session, prediction).
+pub(crate) fn mark_predictions_injected(conn: &Connection, session_id: &str, predictions: &[dsh_copilot_contracts::memory::WorldRecallPrediction], now: &str) -> Result<(), DomainErrorInfo> {
+    let session = session_id.trim();
+    if session.is_empty() || session.chars().count() > 512 || session.contains('\0') { return Ok(()); }
+    for prediction in predictions {
+        conn.execute(
+            "INSERT OR IGNORE INTO world_prediction_injections(session_id, prediction_id, scope_type, scope_id, injected_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![session, prediction.prediction_id, scope_kind_str(prediction.scope.kind), prediction.scope.id, now],
+        ).map_err(db_failure)?;
+    }
+    Ok(())
 }
 
 fn dispatch(conn: &Connection, request: MemoryWorldRequest, env: &mut WorldEnv<'_>) -> Result<MemoryWorldResult, DomainErrorInfo> {
@@ -116,6 +133,7 @@ fn dispatch(conn: &Connection, request: MemoryWorldRequest, env: &mut WorldEnv<'
             let settled = predictions::settle_prediction(conn, env, &id, &input)?;
             calibration::rebuild_calibration(conn, env)?;
             calibration::rebuild_meta(conn, env)?;
+            out.reflections_scheduled = predictions::scheduled_reflection_ref(&settled).map(|trigger_ref| vec![trigger_ref]);
             out.prediction = Some(settled);
         }
         MemoryWorldRequest::MarkPredictionContaminated { id, input } => {
@@ -125,7 +143,11 @@ fn dispatch(conn: &Connection, request: MemoryWorldRequest, env: &mut WorldEnv<'
             out.prediction = Some(updated);
         }
         MemoryWorldRequest::ProcessPredictions { options } => {
-            out.process = Some(predictions::process_predictions(conn, env, &options)?);
+            let report = predictions::process_predictions(conn, env, &options)?;
+            if !report.reflections_scheduled.is_empty() {
+                out.reflections_scheduled = Some(report.reflections_scheduled.clone());
+            }
+            out.process = Some(report);
         }
         MemoryWorldRequest::RebuildCalibration => out.calibration = Some(calibration::rebuild_calibration(conn, env)?),
         MemoryWorldRequest::ListCalibration { filter } => out.calibration = Some(calibration::list_calibration(conn, env, &filter)?),

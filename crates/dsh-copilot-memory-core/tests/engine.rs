@@ -165,6 +165,7 @@ async fn ingest_then_remember_then_recall_is_idempotent_and_scoped() {
             query: "Rust domain cores".to_string(),
             scopes: Some(vec![ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".to_string() }]),
             kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None,
+            session_id: None,
         },
         ctx("req-recall"),
         runtime("2026-12-23T10:00:05.000Z", &[]),
@@ -188,15 +189,15 @@ async fn rejects_empty_unauthorized_budget_and_after_close_inputs_with_stable_co
     let path = dir.join("memory.sqlite");
     let engine = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
 
-    let empty = engine.recall(MemoryRecallRequest { query: "   ".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("req-empty"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
+    let empty = engine.recall(MemoryRecallRequest { query: "   ".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("req-empty"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
     assert_eq!(empty.code, DomainErrorCode::MemoryInvalidInput);
     assert!(!empty.retryable);
 
-    let unauthorized = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: Some(vec![ScopeRef { kind: ScopeKind::Project, id: "proj-other".to_string() }]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("req-forbidden"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
+    let unauthorized = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: Some(vec![ScopeRef { kind: ScopeKind::Project, id: "proj-other".to_string() }]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("req-forbidden"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
     assert_eq!(unauthorized.code, DomainErrorCode::Forbidden);
     assert!(!unauthorized.message.contains("proj-other"));
 
-    let budget = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: Some(10), deep: None, as_of: None }, ctx("req-budget"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
+    let budget = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: Some(10), deep: None, as_of: None, session_id: None }, ctx("req-budget"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
     assert_eq!(budget.code, DomainErrorCode::BudgetExceeded);
     assert!(!budget.retryable);
 
@@ -241,7 +242,7 @@ async fn busy_writer_lock_surfaces_retryable_busy_and_close_waits_for_in_flight(
         ingest_engine.ingest(envelope_request(), ctx("req-busy"), runtime("2026-12-23T10:00:00.000Z", &["env_busy", "ev_busy"])).await
     });
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
-    let reader = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("req-read-busy"), runtime("2026-12-23T10:00:00.000Z", &[])).await;
+    let reader = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("req-read-busy"), runtime("2026-12-23T10:00:00.000Z", &[])).await;
     assert!(reader.is_ok(), "bounded read connection must remain usable while the writer is busy");
     let close_engine = engine.clone();
     let close_task = tokio::spawn(async move { close_engine.close().await });
@@ -251,7 +252,7 @@ async fn busy_writer_lock_surfaces_retryable_busy_and_close_waits_for_in_flight(
     close_task.await.unwrap().expect("close waits for the in-flight ingest and then succeeds");
     assert!(!engine.is_open());
     blocker.execute_batch("ROLLBACK").unwrap();
-    let closed = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("req-after-close"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
+    let closed = engine.recall(MemoryRecallRequest { query: "Rust".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("req-after-close"), runtime("2026-12-23T10:00:00.000Z", &[])).await.unwrap_err();
     assert_eq!(closed.code, DomainErrorCode::MemoryLedgerUnavailable);
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -147,7 +147,7 @@ async fn task_experience_is_idempotent_scoped_history_and_only_promotes_through_
     assert_eq!(replay.record.as_ref().unwrap().id, "mem_task_rule");
     assert_eq!(replay.rev, Some(1), "idempotent replay creates no new revision or commitment");
     assert_eq!(parse_task(&replay).status, "promoted");
-    let recalled = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "transactional governance".into(), scopes: Some(vec![ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".into() }]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx(&owner, "recall"), rt("2026-12-23T10:00:10.000Z", &[])).await.unwrap();
+    let recalled = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "transactional governance".into(), scopes: Some(vec![ScopeRef { kind: ScopeKind::Project, id: "proj-alpha".into() }]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx(&owner, "recall"), rt("2026-12-23T10:00:10.000Z", &[])).await.unwrap();
     assert_eq!(recalled.items.iter().filter(|item| item.id == "mem_task_rule").count(), 1);
 
     // A separate user-confirmed promotion of an unreferenced trusted experience also flows through the gate.

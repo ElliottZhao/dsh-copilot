@@ -942,3 +942,17 @@ pub(crate) fn execute_verification_record(
     tx.commit().map_err(db_write)?;
     Ok(result)
 }
+
+/// Record one verification outcome inside the caller's already-open transaction. Used by the
+/// world experiment executor so the verification run, the experiment result and the hypothesis
+/// promotion evidence commit or roll back together.
+pub(crate) fn record_verification_outcome_within_tx(
+    conn: &Connection,
+    prepared: PreparedVerification,
+    outcome: VerificationOutcome,
+    now: &str,
+    ids: &mut IdBag,
+    ctx: &CallCtx,
+) -> Result<VerificationRunResult, DomainErrorInfo> {
+    record_verification_outcome_in_tx(conn, prepared, outcome, now, ids, ctx)
+}

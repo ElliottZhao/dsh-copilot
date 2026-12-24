@@ -171,9 +171,9 @@ async fn team_acl_is_live_on_record_write_read_and_governance_paths() {
         .unwrap();
 
     // A reader can read the shared record via requested scope or the implicit visible-scope list.
-    let recalled = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx_for(&reader, "reader-recall"), rt("2026-12-24T07:00:05.000Z", &[])).await.unwrap();
+    let recalled = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx_for(&reader, "reader-recall"), rt("2026-12-24T07:00:05.000Z", &[])).await.unwrap();
     assert!(recalled.items.iter().any(|item| item.id == record_id), "reader recalls a team record through live ACL");
-    let implicit = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx_for(&reader, "reader-recall-default"), rt("2026-12-24T07:00:05.500Z", &[])).await.unwrap();
+    let implicit = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx_for(&reader, "reader-recall-default"), rt("2026-12-24T07:00:05.500Z", &[])).await.unwrap();
     assert!(implicit.items.iter().any(|item| item.id == record_id), "live team roles contribute visible scopes to default recall");
     let review = engine.govern(MemoryGovernRequest::Review { scopes: Some(vec![team("team_alpha")]), statuses: Some(vec![MemoryStatus::Active]), limit: Some(20) }, ctx_for(&reader, "reader-review"), rt("2026-12-24T07:00:06.000Z", &[])).await.unwrap();
     assert!(review.records.unwrap().iter().any(|record| record.id == record_id), "reader sees the team record in review");
@@ -187,7 +187,7 @@ async fn team_acl_is_live_on_record_write_read_and_governance_paths() {
     assert_eq!(reader_remember.code, DomainErrorCode::Forbidden);
 
     // A non-member sees neither the team scope nor its records, and keeps existing error codes.
-    let stranger_recall = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx_for(&stranger, "stranger-recall"), rt("2026-12-24T07:00:08.000Z", &[])).await.unwrap_err();
+    let stranger_recall = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx_for(&stranger, "stranger-recall"), rt("2026-12-24T07:00:08.000Z", &[])).await.unwrap_err();
     assert_eq!(stranger_recall.code, DomainErrorCode::Forbidden);
     let stranger_review = engine.govern(MemoryGovernRequest::Review { scopes: Some(vec![team("team_alpha")]), statuses: Some(vec![MemoryStatus::Active]), limit: Some(20) }, ctx_for(&stranger, "stranger-review"), rt("2026-12-24T07:00:08.100Z", &[])).await.unwrap_err();
     assert_eq!(stranger_review.code, DomainErrorCode::Forbidden);
@@ -198,7 +198,7 @@ async fn team_acl_is_live_on_record_write_read_and_governance_paths() {
 
     // Revocation is immediate on every path; re-grant is not needed for this assertion.
     revoke(&engine, "team_alpha", "member", &["spaud_4"]).await;
-    let revoked_recall = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx_for(&writer, "member-recall-after-revoke"), rt("2026-12-24T07:00:10.000Z", &[])).await.unwrap_err();
+    let revoked_recall = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx_for(&writer, "member-recall-after-revoke"), rt("2026-12-24T07:00:10.000Z", &[])).await.unwrap_err();
     assert_eq!(revoked_recall.code, DomainErrorCode::Forbidden);
     let revoked_get = engine.govern(MemoryGovernRequest::Get { id: record_id.clone() }, ctx_for(&writer, "member-get-after-revoke"), rt("2026-12-24T07:00:10.100Z", &[])).await.unwrap_err();
     assert_eq!(revoked_get.code, DomainErrorCode::MemoryNotFound);
@@ -206,11 +206,11 @@ async fn team_acl_is_live_on_record_write_read_and_governance_paths() {
     assert_eq!(revoked_review.code, DomainErrorCode::Forbidden);
     let revoked_ingest = engine.ingest(team_envelope("team-turn-2", "revoked writer must not write"), ctx_for(&writer, "member-ingest-after-revoke"), rt("2026-12-24T07:00:10.300Z", &["env_after_revoke", "ev_after_revoke"])).await.unwrap_err();
     assert_eq!(revoked_ingest.code, DomainErrorCode::Forbidden);
-    let revoked_default = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx_for(&writer, "member-default-after-revoke"), rt("2026-12-24T07:00:10.400Z", &[])).await.unwrap();
+    let revoked_default = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: None, kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx_for(&writer, "member-default-after-revoke"), rt("2026-12-24T07:00:10.400Z", &[])).await.unwrap();
     assert!(revoked_default.items.is_empty(), "revoked member loses implicit team visibility");
 
     // owner-console is the trusted host admin role and sees all spaces without a membership row.
-    let console_recall = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx_for(&owner_console(), "console-recall"), rt("2026-12-24T07:00:11.000Z", &[])).await.unwrap();
+    let console_recall = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "cobalt canary".to_string(), scopes: Some(vec![team("team_alpha")]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx_for(&owner_console(), "console-recall"), rt("2026-12-24T07:00:11.000Z", &[])).await.unwrap();
     assert!(console_recall.items.iter().any(|item| item.id == record_id), "owner-console has full read authority");
 }
 
@@ -297,24 +297,24 @@ async fn control_plane_pauses_and_resumes_learning_recall_prediction_and_never_a
     ).await.unwrap();
     let record_id = remembered.record.unwrap().id;
     engine.govern(MemoryGovernRequest::Confirm { id: record_id.clone(), reason: "confirmed baseline".to_string(), expected_rev: Some(1) }, ctx("seed-confirm"), rt("2026-12-24T08:00:01.000Z", &[])).await.unwrap();
-    let baseline = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("baseline-recall"), rt("2026-12-24T08:00:02.000Z", &[])).await.unwrap();
+    let baseline = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("baseline-recall"), rt("2026-12-24T08:00:02.000Z", &[])).await.unwrap();
     assert!(baseline.items.iter().any(|item| item.id == record_id));
 
     // Recall pause with TTL: honest empty degraded result, no records or content, expiry restores recall.
     let paused_recall = engine.policy(MemoryPolicyRequest::ControlApply { kind: "recall".to_string(), paused: true, scope: Some(project()), ttl_ms: Some(60_000) }, ctx("pause-recall"), rt("2026-12-24T08:00:03.000Z", &["mctl_pause_recall"])).await.unwrap();
     assert_eq!(paused_recall.state.as_ref().unwrap().paused.get("recall"), Some(&true));
-    let hidden = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("paused-recall"), rt("2026-12-24T08:00:33.000Z", &[])).await.unwrap();
+    let hidden = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("paused-recall"), rt("2026-12-24T08:00:33.000Z", &[])).await.unwrap();
     assert!(hidden.items.is_empty(), "paused recall returns no records");
     assert_eq!(hidden.total, 0);
     assert!(hidden.degraded.as_ref().is_some_and(|degraded| degraded.iter().any(|label| label == "recall-paused")), "paused recall is honestly marked degraded");
     assert_eq!(hidden.budget.as_ref().unwrap().used_chars, 0);
     assert!(!serde_json::to_string(&hidden).unwrap().contains("amber lanterns"), "paused recall does not leak record content");
-    let after_ttl = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("recall-after-ttl"), rt("2026-12-24T08:01:04.000Z", &[])).await.unwrap();
+    let after_ttl = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("recall-after-ttl"), rt("2026-12-24T08:01:04.000Z", &[])).await.unwrap();
     assert!(after_ttl.items.iter().any(|item| item.id == record_id), "recall resumes after the pause TTL expires");
     let pause_again = engine.policy(MemoryPolicyRequest::ControlApply { kind: "recall".to_string(), paused: true, scope: Some(project()), ttl_ms: None }, ctx("pause-recall-2"), rt("2026-12-24T08:01:05.000Z", &["mctl_pause_recall_2"])).await.unwrap();
     assert_eq!(pause_again.state.as_ref().unwrap().paused.get("recall"), Some(&true));
     engine.policy(MemoryPolicyRequest::ControlApply { kind: "recall".to_string(), paused: false, scope: Some(project()), ttl_ms: None }, ctx("resume-recall"), rt("2026-12-24T08:01:06.000Z", &["mctl_resume_recall"])).await.unwrap();
-    let resumed = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("resumed-recall"), rt("2026-12-24T08:01:07.000Z", &[])).await.unwrap();
+    let resumed = engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "amber lanterns".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("resumed-recall"), rt("2026-12-24T08:01:07.000Z", &[])).await.unwrap();
     assert!(resumed.items.iter().any(|item| item.id == record_id), "explicit resume restores recall immediately");
 
     // Learning pause: no capture/consolidate/reflect jobs are enqueued and direct enqueue is refused.
