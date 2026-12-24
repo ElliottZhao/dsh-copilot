@@ -133,7 +133,15 @@ ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/media
 
 ## 7. 最终 main CI（lead 合并后回填）
 
-integration 上的最终 CI run [51616881912](https://github.com/ElliottZhao/dsh-copilot/actions/runs/51616881912)（`eae9348`）**7/7 jobs 全绿**（见 §1）。最终 `main` 的合并与 push 由 lead 执行；main 上的 CI run 由 lead 回填在本节，校验的树与本分支 `9c8ea7f` 的差异仅为本验收文档。
+最终 `main` = `c291b2e`（= integration，lead fast-forward + push，2026-12-24T20:45Z）。
+
+最终 main CI run：[51664145548](https://github.com/ElliottZhao/dsh-copilot/actions/runs/51664145548)（`c291b2e`；attempt 1 与 `gh run rerun` attempt 2 结果相同）：全部 7 个 job 在数秒内 `completed/failure`，`steps:0`、`runner_name` 为空、无日志。GitHub check-run annotation（`check-runs/159700822744/annotations`）原文：
+
+> The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings
+
+这是 GitHub 账户级 billing / spending limit 外部阻塞（Actions 状态页当时为 operational；同一 workflow 的 run 51616881912 曾 7/7 全绿，run 51648552351 有正常 steps，run 52007546/51664145548 自 2026-12-24T19:22Z 起出现 0-step 失败），与代码/runner 无关。**最终 main CI 目前无法以 7/7 结束**；需账户持有人在 GitHub Billing & plans 处理付款/花费上限后执行 `gh run rerun 51664145548`（或 `gh workflow run ci --ref main`）得到绿 run URL 并回填本节。
+
+最终 main 树 `c291b2e` 的本地全量证据见 §8（全绿）。较早 integration 7/7 全绿 run：[51616881912](https://github.com/ElliottZhao/dsh-copilot/actions/runs/51616881912)（`eae9348`，见 §1）。
 
 ## 8. 追加修复：Strategy Lab 合入后的 Windows DuckDB 并发构建（issue #110 后续）
 
@@ -154,5 +162,7 @@ integration 上的最终 CI run [51616881912](https://github.com/ElliottZhao/dsh
   - `aa7229a`：`review_round2_runtime::verification_record_rolls_back_run_row_and_audit_when_audit_insert_fails` 因 verification lease 释放在记录事务内、随注入失败回滚而泄漏，第二次运行报 Conflict concurrency limit。`engine.rs` 的 VerificationRecord 与 `world/conflicts.rs` 的 record_experiment_run 在失败后于回滚后的连接再次释放 lease；`review_round2_runtime` 5 passed。
   - `96537c4`：Standards S-R4-15 — `sign-macos.mjs` 的 redact 加上 `-k` keychain 密码；`test/release-signing.test.mjs` 断言。
 - 本地最终树复跑（`9b14af7` = af10bc7 + 上述修复；Windows Node 26.14.0，CARGO_BUILD_JOBS=2，DSH_STRATEGY_CARGO_TARGET_DIR=D:/t-strategy）：typecheck exit 0；build exit 0；`pnpm test` exit 0 = **153 passed / 0 failed**（contracts 16、root 21、memory 48、media 64、strategy 4）；`pnpm test:cargo` exit 0 = **51 blocks，251 passed / 0 failed / 0 ignored**（contracts 13/4、memory-core 124/28、media-worker 99/16、strategy-worker 15/3）。
-- CI：CI_RUN_PLACEHOLDER
+- 最终树本地复跑（`c291b2e` = c6d46d8（= integration 90f8380 + docs）+ `c291b2e`；Windows Node 26.14.0，CARGO_BUILD_JOBS=2，DSH_STRATEGY_CARGO_TARGET_DIR=D:/t-strategy，`pnpm install --frozen-lockfile --offline` exit 0）：`pnpm typecheck` exit 0；`pnpm build` exit 0；`pnpm test` exit 0 = **159 passed / 0 failed**（contracts 16、root 21、memory 52、media 66、strategy 4）；`pnpm test:cargo` exit 0 = **51 blocks，257 passed / 0 failed / 0 ignored**（contracts 13/4、memory-core 128/28、media-worker 101/16、strategy-worker 15/3）；`pnpm verify:package` exit 0（ok:true；contracts 63 / memory 43 / media 49 / strategy 20 / root 9；含 strategyWorker）。
+- 额外修复 `c291b2e`：W1 review-fix 后 `memory-policy-switch` 的 space audit 顺序断言偶发失败（同毫秒 `created_at` 以随机 id 倒序破平）；`policy/spaces.rs` list_audit 改为 `created_at DESC, rowid DESC`（插入顺序的确定性倒序）。`node --test packages/memory/test/memory-policy-switch.test.mjs` 2 passed。
+- CI：最终 main run [51664145548](https://github.com/ElliottZhao/dsh-copilot/actions/runs/51664145548)（`c291b2e`）attempt 1 与 attempt 2 均 0-step failure；check-run annotation 明确为 GitHub 账户 billing / spending limit（见 §7），非代码/runner 问题。较早 integration 绿 run [51616881912](https://github.com/ElliottZhao/dsh-copilot/actions/runs/51616881912) 为 7/7（`eae9348`）。最终 main 的绿色 run URL 待账户持有人处理 GitHub Billing & plans 后 rerun/dispatch 回填。
 
