@@ -481,6 +481,13 @@ fn runtime_service_smoke_test_runs_the_installed_runtime_and_records_last_smoke(
         service.runtime_admin(request, &ctx).unwrap();
     }
     service.select_tier("balanced").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let installed = dir.join("artifacts/runtime/test-runtime/test-runtime.bin");
+        let mode = std::fs::metadata(&installed).expect("installed runtime entry exists").permissions().mode();
+        assert_ne!(mode & 0o111, 0, "installed runtime entry must be executable on unix");
+    }
     service.runtime_admin(admin_request(MediaRuntimeAdminAction::SmokeTest), &ctx).expect("smoke passes");
     let smoke = service.smoke_state();
     assert_eq!(smoke.status, "passed");
