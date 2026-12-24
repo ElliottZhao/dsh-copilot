@@ -1007,9 +1007,23 @@ pub(crate) fn execute_verification_record(
     ids: &mut IdBag,
     ctx: &CallCtx,
 ) -> Result<VerificationRunResult, DomainErrorInfo> {
+    let lease_id = prepared.lease_id.clone();
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_write)?;
-    let result = record_verification_outcome_in_tx(&tx, prepared, outcome, now, ids, ctx)?;
-    tx.commit().map_err(db_write)?;
+    let result = match record_verification_outcome_in_tx(&tx, prepared, outcome, now, ids, ctx) {
+        Ok(result) => result,
+        Err(error) => {
+            // The transaction rolls back the in-transaction lease release as well; the lease was
+            // acquired by prepare on the connection, so release it explicitly or a failed record
+            // write would block the template until the stale-lease cutoff.
+            drop(tx);
+            let _ = release_lease(conn, &lease_id);
+            return Err(error);
+        }
+    };
+    if let Err(error) = tx.commit() {
+        let _ = release_lease(conn, &lease_id);
+        return Err(db_write(error));
+    }
     Ok(result)
 }
 
