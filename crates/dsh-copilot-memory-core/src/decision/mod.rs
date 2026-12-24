@@ -1448,6 +1448,11 @@ fn dispatch_decision_write(
             Ok(MemoryDecisionResult { calibration: Some(filter_visible_states(conn, states, ctx)), ..MemoryDecisionResult::ok() })
         }
         MemoryDecisionRequest::SetRuntimePolicy { policy } => {
+            // Runtime gating policy is host/owner-console configuration only; an ordinary caller
+            // (or agent) must not disable gates, raise budgets or allow external inference.
+            if !ctx.actor.roles.iter().any(|role| role == "owner-console") {
+                return Err(forbidden("decision runtime policy is owner-console only"));
+            }
             let now = timeutil::format_iso(runtime.clock_now()?);
             store_runtime_policy(conn, &policy, &now)?;
             Ok(MemoryDecisionResult { runtime_policy: Some(policy), ..MemoryDecisionResult::ok() })

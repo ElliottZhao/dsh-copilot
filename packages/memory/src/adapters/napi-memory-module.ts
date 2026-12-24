@@ -783,7 +783,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
   }
 
   evaluation(input: MemoryEvaluationRequest, ctx: CallCtx): Promise<MemoryEvaluationResult> {
-    const withEvaluator = input.action === 'evaluate-task' && typeof this.models?.evaluateCriteria === 'function';
+    const withEvaluator = (input.action === 'evaluate-task' || input.action === 'run-eval-jobs') && typeof this.models?.evaluateCriteria === 'function';
     if (withEvaluator) {
       return this.invoke<MemoryEvaluationResult>('evaluationWithModels', input, ctx, this.runtimeForEvaluation(input), true);
     }

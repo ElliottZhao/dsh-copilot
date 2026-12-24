@@ -73,3 +73,18 @@ test('feed-autonomy-window and the automatic eval-job scheduler round-trip throu
     assert.ok(evaluation.evaluation.progressStates.length >= 1);
   } finally { await module.close(); }
 });
+
+test('MemoryConfig exposes the decision runtime gate settings for host bootstrap', () => {
+  const resolved = resolveMemoryConfig({ decisionDisabled: true, decisionCacheEnabled: false, decisionModelMaxCallsPerTask: 3, decisionModelMaxTokensPerTask: 4000, externalInferenceAllowed: false });
+  assert.equal(resolved.decisionDisabled, true);
+  assert.equal(resolved.decisionCacheEnabled, false);
+  assert.equal(resolved.decisionModelMaxCallsPerTask, 3);
+  assert.equal(resolved.decisionModelMaxTokensPerTask, 4000);
+  assert.equal(resolved.externalInferenceAllowed, false);
+  const defaults = resolveMemoryConfig({});
+  assert.equal(defaults.decisionDisabled, false);
+  assert.equal(defaults.decisionCacheEnabled, true);
+  assert.equal(defaults.externalInferenceAllowed, true);
+  assert.equal(defaults.decisionModelMaxCallsPerTask, 0);
+});
+

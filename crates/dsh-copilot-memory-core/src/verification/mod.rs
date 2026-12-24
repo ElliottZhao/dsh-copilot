@@ -511,11 +511,12 @@ pub(crate) enum VerificationOutcome {
 
 pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<PreparedVerification, DomainErrorInfo> {
     let command_id = validate_template(&input.command)?;
-    // The persisted host-registered template is authoritative when present; otherwise the
-    // validated template supplied with this request is persisted for later runs.
+    // Only templates registered by the owner-console gate are authoritative/global. An ad-hoc
+    // request template is validated and used for THIS run only: it is never implicitly persisted,
+    // so a scope writer cannot hijack another scope's later runs of the same commandId.
     let template = match load_registered_template(conn, &command_id)? {
         Some(registered) => registered,
-        None => { save_template(conn, &input.command, now)?; input.command.clone() }
+        None => input.command.clone(),
     };
     let template_max_concurrency = template.max_concurrency.unwrap_or(1).max(1);
     let mut contract_snapshot: Option<PreparedContract> = None;

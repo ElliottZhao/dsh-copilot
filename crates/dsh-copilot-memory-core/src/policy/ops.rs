@@ -288,6 +288,11 @@ pub(crate) fn audit_policy(conn: &mut Connection, limit: Option<u32>, ctx: &Call
 /// Sections: metrics (ledger counts), viewer (visible records), webhooks, webhook-deliveries, pages.
 pub(crate) fn ops_export(conn: &Connection, section: &str, ctx: &CallCtx) -> Result<dsh_copilot_contracts::memory::MemoryPolicyResult, DomainErrorInfo> {
     use dsh_copilot_contracts::memory::MemoryPolicyResult;
+    // Operator-only legacy ops surface: webhook URLs / delivery rows / global metrics must not
+    // leak to ordinary memory readers or tool callers.
+    if !ctx.actor.roles.iter().any(|role| role == "owner-console") {
+        return Err(crate::error::forbidden("ops export requires the owner-console role"));
+    }
     let norm = section.trim().to_lowercase();
     let count = |table: &str| -> i64 { conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap_or(0) };
     let data = match norm.as_str() {
