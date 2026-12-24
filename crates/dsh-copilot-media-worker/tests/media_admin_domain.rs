@@ -1,0 +1,440 @@
+//! Worker-owned media administration domain contracts: music identities, delivery finalization, analysis tasks and consistency repair.
+//! These are Rust domain seams; the real-worker RPC and TS adapter paths are covered separately.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef};
+use dsh_copilot_contracts::error::DomainErrorCode;
+use dsh_copilot_contracts::media::{
+    MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaInspectModality, MediaInspectRequest,
+    MediaMusicAdminAction as MusicAction, MediaMusicAdminRequest, MediaOpenRequest, MediaSourceRequest,
+};
+use dsh_copilot_media_worker::media::{AppendEvidence, EvidenceTiming, MediaCore};
+use serde_json::{json, Value};
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn temp_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("dsh-media-admin-domain-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join(name)
+}
+
+fn ctx_for(host_path: &Path, request_id: &str) -> MediaCallCtx {
+    let locator = host_path.to_string_lossy().to_string();
+    MediaCallCtx {
+        call: CallCtx {
+            actor: Actor { principal: Principal { id: "owner".into(), kind: PrincipalKind::Owner }, scopes: vec![ScopeRef { kind: ScopeKind::Session, id: "session-1".into() }], is_subagent: false, agent_id: None, cwd: None, roles: vec!["media-admin".into()] },
+            purpose: CallPurpose::Admin, request_id: request_id.into(), deadline: None, signal: None,
+        },
+        turn_id: "turn-1".into(),
+        inputs: vec![MediaInputGrant { kind: MediaInputKind::LocalPath, locator: locator.clone(), host_path: locator, attachment_id: None, display_name: None, declared_bytes: None }],
+        image_capability: MediaImageCapability::Supported,
+    }
+}
+
+fn music(action: MusicAction, payload: Value) -> MediaMusicAdminRequest {
+    MediaMusicAdminRequest { action, payload: Some(payload) }
+}
+
+struct Opened { dir: PathBuf, db: PathBuf, core: MediaCore, media_id: String, stream_id: String }
+
+fn open_fixture() -> Opened {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("tiny.mkv");
+    fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let core = MediaCore::open(&db).expect("open media core");
+    let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "music-open")).expect("open media");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
+    Opened { dir, db, core, media_id: opened.media_id, stream_id }
+}
+
+fn append_label(opened: &Opened, modality: &str, kind: &str, start_ms: u64, end_ms: u64, label: &str, basis: &str) -> String {
+    opened.core.append_evidence(AppendEvidence {
+        media_id: opened.media_id.clone(), stream_id: opened.stream_id.clone(), modality: modality.into(), kind: kind.into(),
+        timing: EvidenceTiming::Interval { start_ms, end_ms }, text: None,
+        payload: json!({ "rawLabel": label, "label": label, "taxonomy": "test-taxonomy" }),
+        confidence: 0.8, basis: basis.into(), analyzer_id: "fake-tag".into(), analyzer_version: "1".into(), analyzer_model: None,
+        run_id: "run-tag".into(), params_hash: "1".repeat(64),
+    }).expect("append label evidence")
+}
+
+#[test]
+fn music_domain_registers_works_recordings_links_and_exports_fragment_observations() {
+    let opened = open_fixture();
+    let first = append_label(&opened, "audio_event", "sound_label", 0, 1000, "Speech", "observed");
+    let second = append_label(&opened, "music", "music_label", 500, 1500, "Music", "inferred");
+
+    let work = opened.core.music_admin(&music(MusicAction::RegisterWork, json!({ "title": "User declared work", "creators": ["Trusted Creator"], "source": { "kind": "user_declared", "reference": "user:turn-1" } }))).expect("register work").record.expect("work record");
+    assert!(work["musicWorkId"].as_str().unwrap().starts_with("mwk_"));
+    assert_eq!(work["schemaVersion"], 1);
+    assert_eq!(work["kind"], "music_work");
+    assert_eq!(work["source"], json!({"kind": "user_declared", "externalId": null, "reference": "user:turn-1", "note": null}));
+    assert_eq!(work["creators"], json!(["Trusted Creator"]));
+    for forbidden in ["labels", "genres", "moods", "attributes", "soundLabels", "musicLabels", "observations"] {
+        assert!(work.get(forbidden).is_none(), "work must not carry automatic attributes: {forbidden}");
+    }
+
+    let work_id = work["musicWorkId"].as_str().unwrap().to_string();
+    let recording = opened.core.music_admin(&music(MusicAction::RegisterRecording, json!({ "musicWorkId": work_id, "title": "Studio recording", "performers": ["Some Performer"], "source": { "kind": "trusted_catalog", "externalId": "cat:123" } }))).expect("register recording").record.expect("recording record");
+    assert!(recording["recordingId"].as_str().unwrap().starts_with("rec_"));
+    assert_eq!(recording["kind"], "recording");
+    assert_eq!(recording["musicWorkId"], work_id);
+    let live = opened.core.music_admin(&music(MusicAction::RegisterRecording, json!({ "musicWorkId": work_id, "title": "Live recording", "source": { "kind": "user_declared" } }))).expect("register second recording").record.expect("live record");
+    assert_ne!(live["recordingId"], recording["recordingId"], "concrete recordings of one work have distinct ids");
+
+    let recording_id = recording["recordingId"].as_str().unwrap().to_string();
+    let link = opened.core.music_admin(&music(MusicAction::LinkRecording, json!({ "recordingId": recording_id, "mediaId": opened.media_id, "streamId": opened.stream_id, "startMs": 0, "endMs": 1500, "source": { "kind": "user_declared", "note": "segment identified by user" } }))).expect("link recording").record.expect("link record");
+    assert!(link["linkId"].as_str().unwrap().starts_with("rln_"));
+    assert_eq!(link["kind"], "recording_media_link");
+    assert_eq!(link["interval"], json!({"startMs": 0, "endMs": 1500}));
+    assert_eq!(link["streamId"], opened.stream_id);
+
+    let exported = opened.core.music_admin(&music(MusicAction::ExportDomain, json!({ "mediaId": opened.media_id }))).expect("export music domain").export.expect("export");
+    assert_eq!(exported["schemaVersion"], 1);
+    assert_eq!(exported["works"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["recordings"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["assets"][0]["mediaId"], opened.media_id);
+    assert_eq!(exported["assets"][0]["recordingIds"], json!([recording_id]));
+    assert_eq!(exported["links"].as_array().unwrap().len(), 1);
+    let fragments = exported["fragments"].as_array().unwrap();
+    assert_eq!(fragments.len(), 2, "each distinct interval is one concrete fragment");
+    assert!(fragments.iter().all(|fragment| fragment["recordingId"] == recording_id));
+    let observations = exported["labelObservations"].as_array().unwrap();
+    assert_eq!(observations.len(), 2);
+    let mut observed_ids: Vec<String> = observations.iter().map(|entry| entry["evidenceId"].as_str().unwrap().to_string()).collect();
+    observed_ids.sort();
+    let mut expected_ids = vec![first.clone(), second.clone()];
+    expected_ids.sort();
+    assert_eq!(observed_ids, expected_ids);
+    let find = |evidence_id: &str| observations.iter().find(|entry| entry["evidenceId"] == evidence_id).expect("label observation");
+    let speech = find(&first);
+    let music_entry = find(&second);
+    for observation in observations {
+        assert_eq!(observation["kind"], "label_observation");
+        assert_eq!(observation["recordingId"], recording_id);
+        assert!(observation["fragmentId"].as_str().unwrap().starts_with("frag_"));
+        assert_eq!(observation["windowLevelOnly"], true);
+        assert_eq!(observation["calibratedProbability"], false);
+        assert_eq!(observation["taxonomy"], "test-taxonomy");
+    }
+    assert_eq!(speech["modality"], "audio_event");
+    assert_eq!(speech["kindOfLabel"], "sound_label");
+    assert_eq!(speech["basis"], "observed");
+    assert_eq!(music_entry["modality"], "music");
+    assert_eq!(music_entry["kindOfLabel"], "music_label");
+    assert_eq!(music_entry["basis"], "inferred");
+    assert_eq!(music_entry["label"], "Music");
+    assert_eq!(speech["analyzer"]["id"], "fake-tag");
+    // Work metadata never absorbs automatic label observations.
+    let exported_work = exported["works"][0].to_string();
+    assert!(!exported_work.contains("Speech"));
+    assert!(!exported_work.contains("Music"));
+    assert!(exported["notes"].to_string().contains("memory"));
+
+    let again = opened.core.music_admin(&music(MusicAction::ExportDomain, json!({ "mediaId": opened.media_id }))).expect("export again").export.expect("export");
+    for key in ["works", "recordings", "assets", "links", "fragments", "labelObservations"] {
+        assert_eq!(again[key], exported[key], "{key} export is deterministic");
+    }
+
+    let missing_work = opened.core.music_admin(&music(MusicAction::RegisterRecording, json!({ "musicWorkId": "mwk_missing", "source": { "kind": "user_declared" } }))).expect_err("missing work is rejected");
+    assert_eq!(missing_work.code, DomainErrorCode::MediaNotFound);
+    let missing_recording = opened.core.music_admin(&music(MusicAction::LinkRecording, json!({ "recordingId": "rec_missing", "mediaId": opened.media_id, "source": { "kind": "user_declared" } }))).expect_err("missing recording is rejected");
+    assert_eq!(missing_recording.code, DomainErrorCode::MediaNotFound);
+    let missing_media = opened.core.music_admin(&music(MusicAction::ExportDomain, json!({ "mediaId": "med_missing" }))).expect_err("missing media is rejected");
+    assert_eq!(missing_media.code, DomainErrorCode::MediaNotFound);
+    let automatic = opened.core.music_admin(&music(MusicAction::RegisterWork, json!({ "title": "bad", "source": { "kind": "automatic_observation" } }))).expect_err("automatic labels cannot define identities");
+    assert_eq!(automatic.code, DomainErrorCode::MediaInvalidInput);
+    let missing_source = opened.core.music_admin(&music(MusicAction::RegisterWork, json!({ "title": "bad" }))).expect_err("source is required");
+    assert_eq!(missing_source.code, DomainErrorCode::MediaInvalidInput);
+    drop(opened.core);
+    let reopened = MediaCore::open(&opened.db).expect("reopen media core");
+    let persisted = reopened.music_admin(&music(MusicAction::ExportDomain, json!({ "mediaId": opened.media_id }))).expect("export after reopen").export.expect("export");
+    assert_eq!(persisted["works"][0]["musicWorkId"], work_id);
+    assert_eq!(persisted["recordings"][0]["recordingId"], recording_id);
+    assert_eq!(persisted["assets"][0]["recordingIds"], json!([recording_id]));
+    assert_eq!(persisted["fragments"], exported["fragments"]);
+    drop(reopened);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+fn deferred_inspect(ctx: &MediaCallCtx, request_id: &str) -> MediaCallCtx {
+    let mut next = ctx.clone();
+    next.call.request_id = request_id.to_string();
+    next
+}
+
+fn inspect_request(media_id: &str, defer_delivery: Option<bool>) -> MediaInspectRequest {
+    MediaInspectRequest {
+        media_id: media_id.into(),
+        range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 0, end_ms: 1500 }),
+        modalities: Some(vec![MediaInspectModality::Frames]),
+        fps: Some(1.0), resolution: Some("80x60".into()), size: None, crop: None, defer_delivery,
+    }
+}
+
+fn request_row(db: &Path, request_id: &str) -> (String, Option<String>, i64, Option<String>) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.query_row("SELECT status, delivered_json, coverage_unknown, error_code FROM media_requests WHERE request_id=?1", [request_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap()
+}
+
+#[test]
+fn inspect_requests_use_the_host_request_id_and_defer_until_the_host_confirms_delivery() {
+    use dsh_copilot_contracts::media::{MediaInspectDeliveryAction as DeliveryAction, MediaInspectDeliveryAdminRequest as DeliveryRequest};
+    let opened = open_fixture();
+    let source = opened.dir.join("tiny.mkv");
+    let base_ctx = ctx_for(&source, "inspect-host-1");
+
+    // Non-deferred inspect keeps its historical delivered record, now keyed by the host request id.
+    let immediate = opened.core.inspect(inspect_request(&opened.media_id, None), base_ctx.clone()).expect("inspect");
+    assert!(immediate.result.frames.len() >= 1);
+    let row = request_row(&opened.db, "inspect-host-1");
+    assert_eq!(row.0, "delivered");
+    assert!(row.1.is_some());
+    assert_eq!(row.2, 0);
+    assert_eq!(row.3, None);
+
+    // Deferred delivery must not claim frames were delivered before the host attaches them.
+    let deferred = opened.core.inspect(inspect_request(&opened.media_id, Some(true)), deferred_inspect(&base_ctx, "inspect-host-2")).expect("deferred inspect");
+    assert!(deferred.result.frames.len() >= 1);
+    let row = request_row(&opened.db, "inspect-host-2");
+    assert_eq!(row.0, "gap");
+    assert!(row.1.is_none(), "deferred delivery starts without a delivered payload");
+    assert_eq!(row.2, 1, "deferred delivery is coverage unknown until confirmed");
+    assert_eq!(row.3, None);
+
+    let confirm = |request_id: &str, delivered: Value| opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: request_id.into(), delivered: Some(delivered), error_code: None });
+    let confirmed = confirm("inspect-host-2", json!({ "coverageUnknown": false, "modalities": ["frames"], "frames": [{ "index": 0 }] })).expect("confirm delivery");
+    assert!(confirmed.ok);
+    assert_eq!(confirmed.request_id, "inspect-host-2");
+    let row = request_row(&opened.db, "inspect-host-2");
+    assert_eq!(row.0, "delivered");
+    assert!(row.1.unwrap().contains("\"frames\""));
+    assert_eq!(row.2, 0);
+    assert_eq!(row.3, None);
+
+    let partial = confirm("inspect-host-2", json!({ "coverageUnknown": true, "modalities": ["frames"] })).expect("confirm partial");
+    assert!(partial.ok);
+    assert_eq!(request_row(&opened.db, "inspect-host-2").0, "partial");
+    let gap = confirm("inspect-host-2", json!({ "coverageUnknown": true, "modalities": [] })).expect("confirm gap");
+    assert!(gap.ok);
+    let row = request_row(&opened.db, "inspect-host-2");
+    assert_eq!(row.0, "gap");
+    assert_eq!(row.2, 1);
+
+    // Rejection keeps the request undelivered and maps the stable error code to the request status.
+    for (request_id, error_code, status) in [
+        ("inspect-host-2", "MEDIA_CANCELLED", "cancelled"),
+        ("inspect-host-2", "MEDIA_TIMEOUT", "timeout"),
+        ("inspect-host-2", "MEDIA_BUDGET_EXCEEDED", "budget_exceeded"),
+        ("inspect-host-2", "MEDIA_UNAVAILABLE", "failed"),
+    ] {
+        let rejected = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Reject, request_id: request_id.into(), delivered: None, error_code: Some(error_code.into()) }).expect("reject delivery");
+        assert!(rejected.ok);
+        assert_eq!(rejected.request_id, request_id);
+        assert_eq!(rejected.code, Some(serde_json::from_value::<DomainErrorCode>(json!(error_code)).unwrap()));
+        let row = request_row(&opened.db, request_id);
+        assert_eq!(row.0, status);
+        assert!(row.1.is_none(), "a rejected delivery never claims delivered data");
+        assert_eq!(row.2, 1);
+        assert_eq!(row.3.as_deref(), Some(error_code));
+    }
+
+    let missing = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: "inspect-host-missing".into(), delivered: Some(json!({ "coverageUnknown": false, "modalities": [] })), error_code: None }).expect_err("confirming an unknown request is not silent");
+    assert_eq!(missing.code, DomainErrorCode::MediaNotFound);
+    let missing_reject = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Reject, request_id: "inspect-host-missing".into(), delivered: None, error_code: Some("MEDIA_CANCELLED".into()) }).expect("rejecting an unknown request stays idempotent");
+    assert!(missing_reject.ok);
+    let invalid = confirm("inspect-host-2", json!({ "modalities": ["frames"] })).expect_err("coverageUnknown must be explicit");
+    assert_eq!(invalid.code, DomainErrorCode::MediaInvalidInput);
+    let no_payload = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: "inspect-host-2".into(), delivered: None, error_code: None }).expect_err("delivered is required for confirm");
+    assert_eq!(no_payload.code, DomainErrorCode::MediaInvalidInput);
+    let bad_id = opened.core.inspect_delivery_admin(&DeliveryRequest { action: DeliveryAction::Confirm, request_id: "".into(), delivered: Some(json!({ "coverageUnknown": false, "modalities": [] })), error_code: None }).expect_err("request id must be bounded");
+    assert_eq!(bad_id.code, DomainErrorCode::MediaInvalidInput);
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let rows: i64 = conn.query_row("SELECT count(*) FROM media_requests WHERE request_id='inspect-host-2'", [], |row| row.get(0)).unwrap();
+    assert_eq!(rows, 1, "delivery updates never duplicate the request row");
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn index_admin_reports_rebuilds_and_drops_derived_text_indexes_with_honest_embedding_state() {
+    use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind};
+    let opened = open_fixture();
+    append_label(&opened, "audio_event", "sound_label", 0, 1000, "Speech", "observed");
+    let request = |index: IndexKind, action: IndexAction| IndexRequest { media_id: opened.media_id.clone(), index, action };
+    let before = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Status)).expect("search status");
+    assert!(before.ok);
+    assert_eq!(before.state, "missing");
+    assert!(!before.rebuilt);
+    let rebuilt = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Rebuild)).expect("search rebuild");
+    assert!(rebuilt.ok);
+    assert_eq!(rebuilt.state, "ready");
+    assert!(rebuilt.rebuilt);
+    let dropped = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Drop)).expect("search drop");
+    assert!(dropped.ok);
+    assert!(dropped.dropped);
+    assert_eq!(dropped.state, "missing");
+    let again = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Status)).expect("search status after drop");
+    assert_eq!(again.state, "missing");
+
+    let embedding_status = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Status)).expect("embedding status");
+    assert!(embedding_status.ok);
+    assert_eq!(embedding_status.state, "missing");
+    let embedding_rebuild = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Rebuild)).expect("embedding rebuild is an honest refusal without an adapter");
+    assert!(!embedding_rebuild.ok, "without a configured embedding adapter rebuild cannot claim success");
+    assert!(embedding_rebuild.message.unwrap().contains("embedding adapter"));
+    let embedding_drop = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Drop)).expect("embedding drop");
+    assert!(embedding_drop.ok);
+    assert!(!embedding_drop.dropped, "nothing existed to drop");
+    let mut missing = request(IndexKind::Search, IndexAction::Status);
+    missing.media_id = "med_missing".into();
+    let error = opened.core.index_admin(&missing).expect_err("unknown media is rejected");
+    assert_eq!(error.code, DomainErrorCode::MediaNotFound);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+fn maintenance_request(action: dsh_copilot_contracts::media::MediaMaintenanceAdminAction) -> dsh_copilot_contracts::media::MediaMaintenanceAdminRequest {
+    dsh_copilot_contracts::media::MediaMaintenanceAdminRequest { action, media_id: None, dry_run: None, trigger: None, limit: None }
+}
+
+#[test]
+fn consistency_check_reports_and_repair_fixes_derived_search_cache_and_orphan_rows_without_touching_evidence() {
+    use dsh_copilot_contracts::media::MediaMaintenanceAdminAction as MaintAction;
+    let opened = open_fixture();
+    append_label(&opened, "audio_event", "sound_label", 0, 1000, "Speech", "observed");
+    let evidence_before: i64 = { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap() };
+    // Drop the derived text index, add an unreferenced frame artifact and an orphan FTS row.
+    {
+        use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind};
+        opened.core.index_admin(&IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Drop }).expect("drop search index");
+    }
+    let artifact_dir = opened.db.parent().unwrap().join("media-worker-artifacts");
+    fs::create_dir_all(&artifact_dir).unwrap();
+    let orphan_file = artifact_dir.join("orphan-frame.jpg");
+    fs::write(&orphan_file, b"not-referenced").unwrap();
+    {
+        let conn = rusqlite::Connection::open(&opened.db).unwrap();
+        conn.execute("INSERT INTO media_search_fts(tokens, evidence_id, media_id) VALUES ('ghost token', 'evd_ghost', 'med_ghost')", []).unwrap();
+    }
+    let broken = opened.core.maintenance(&maintenance_request(MaintAction::ConsistencyCheck)).expect("consistency check");
+    let report = broken.report.expect("report");
+    assert_eq!(report["healthy"], false);
+    assert!(report["integrity"].as_str().unwrap() != "ok" || report["indexes"]["search"]["rebuildRequired"] == 1);
+    let issues = report["issues"].as_array().unwrap();
+    assert!(issues.iter().any(|issue| issue["code"].as_str().unwrap().starts_with("search_index_")), "issues={issues:?}");
+    assert!(issues.iter().any(|issue| issue["code"] == "orphan_cache_file"));
+    assert!(issues.iter().any(|issue| issue["code"] == "orphan_search_index_rows"));
+    assert_eq!(report["cache"]["orphanFiles"], 1);
+
+    // dryRun reports without mutating anything.
+    let mut dry = maintenance_request(MaintAction::ConsistencyRepair); dry.dry_run = Some(true);
+    let dry_run = opened.core.maintenance(&dry).expect("dry-run repair");
+    assert!(dry_run.report.expect("dry report")["dryRun"] == true);
+    assert!(orphan_file.is_file(), "dry run must not remove cache files");
+
+    let repaired = opened.core.maintenance(&maintenance_request(MaintAction::ConsistencyRepair)).expect("consistency repair");
+    assert!(repaired.ok);
+    let summary = repaired.report.expect("repair report");
+    assert_eq!(summary["repaired"], true, "summary={summary}");
+    assert_eq!(summary["rebuiltSearchIndexes"], json!([opened.media_id]));
+    assert!(summary["removedOrphanCacheFiles"].as_u64().unwrap() >= 1);
+    assert!(summary["removedOrphanIndexRows"].as_u64().unwrap() >= 1);
+    assert!(!orphan_file.exists());
+    assert_eq!(summary["remainingIssues"], json!([]));
+
+    let healthy = opened.core.maintenance(&maintenance_request(MaintAction::ConsistencyCheck)).expect("consistency check after repair");
+    assert!(healthy.ok);
+    let report = healthy.report.expect("report");
+    assert_eq!(report["integrity"], "ok");
+    assert_eq!(report["healthy"], true, "report={report}");
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let evidence_after: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence_after, evidence_before, "repair never edits authoritative evidence");
+    let healed_search = opened.core.index_admin(&{ use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind}; IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Status } }).expect("search status");
+    assert_eq!(healed_search.state, "ready");
+    let mut missing = maintenance_request(MaintAction::ConsistencyCheck); missing.media_id = Some("med_missing".into());
+    let missing_error = opened.core.maintenance(&missing).expect_err("unknown media is rejected");
+    assert_eq!(missing_error.code, DomainErrorCode::MediaNotFound);
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn analyze_admin_reruns_light_structure_and_manages_light_task_lifecycle() {
+    use dsh_copilot_contracts::media::{MediaAnalysisAdminAction as AnalysisAction, MediaAnalysisAdminRequest as AnalysisRequest, MediaAnalysisTarget as AnalysisTarget};
+    let opened = open_fixture();
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "analyze-rerun-1").call;
+    let evidence_count = || -> i64 { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('audio_activity','shot_cut')", [&opened.media_id], |row| row.get(0)).unwrap() };
+    let before = evidence_count();
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Light, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let first = opened.core.analyze_admin(&rerun, &call).expect("light rerun");
+    assert!(first.ok);
+    assert_eq!(first.status.as_deref(), Some("complete"));
+    assert_eq!(first.media_id.as_deref(), Some(opened.media_id.as_str()));
+    let first_job = first.job_id.clone().expect("task id");
+    assert!(first_job.starts_with("tsk_"));
+    let task = first.task.expect("task summary");
+    assert_eq!(task.job_id, first_job);
+    assert_eq!(task.kind, "light_analysis");
+    assert_eq!(task.status, "complete");
+    assert_eq!(task.progress, Some(1.0));
+    let after_first = evidence_count();
+    assert!(after_first > before, "light rerun appends a fresh structural analysis");
+    let analysis_runs: i64 = { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT count(*) FROM media_analysis_runs WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap() };
+    assert!(analysis_runs > 0);
+    let second = opened.core.analyze_admin(&rerun, &call).expect("second light rerun");
+    let second_job = second.job_id.clone().expect("task id");
+    assert_ne!(second_job, first_job, "rerun always creates a new task");
+    assert!(evidence_count() > after_first, "old evidence is retained and new evidence is appended");
+
+    // A queued task can be cancelled and resumed; resuming a light task re-runs the structural analysis under the same task id.
+    {
+        let conn = rusqlite::Connection::open(&opened.db).unwrap();
+        conn.execute("INSERT INTO media_tasks(task_id, media_id, kind, status, spec_hash, idempotency_key, progress, diagnostic_code, created_at, updated_at) VALUES ('tsk_manual_light', ?1, 'light_analysis', 'queued', 'spec', 'idem-manual-light', 0, NULL, 't', 't')", [&opened.media_id]).unwrap();
+        conn.execute("INSERT INTO media_tasks(task_id, media_id, kind, status, spec_hash, idempotency_key, progress, diagnostic_code, created_at, updated_at) VALUES ('tsk_manual_speech', ?1, 'speech_analysis', 'queued', 'spec2', 'idem-manual-speech', 0, NULL, 't', 't')", [&opened.media_id]).unwrap();
+    }
+    let cancel_request = |job_id: &str, target: AnalysisTarget| AnalysisRequest { action: AnalysisAction::Cancel, target, media_id: None, job_id: Some(job_id.into()), input: None };
+    let cancelled = opened.core.analyze_admin(&cancel_request("tsk_manual_light", AnalysisTarget::Light), &call).expect("cancel queued task");
+    assert!(cancelled.ok);
+    assert_eq!(cancelled.task.expect("cancelled task").status, "cancelled");
+    let stored: (String, Option<String>) = { let conn = rusqlite::Connection::open(&opened.db).unwrap(); conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE task_id='tsk_manual_light'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap() };
+    assert_eq!(stored, ("cancelled".into(), Some("MEDIA_CANCELLED".into())));
+    let evidence_before_resume = evidence_count();
+    let resume_request = |job_id: &str, target: AnalysisTarget| AnalysisRequest { action: AnalysisAction::Resume, target, media_id: None, job_id: Some(job_id.into()), input: None };
+    let resumed = opened.core.analyze_admin(&resume_request("tsk_manual_light", AnalysisTarget::Light), &call).expect("resume light task");
+    assert!(resumed.ok);
+    assert_eq!(resumed.job_id.as_deref(), Some("tsk_manual_light"));
+    assert_eq!(resumed.task.expect("resumed task").status, "complete");
+    assert!(evidence_count() > evidence_before_resume);
+    let terminal_cancel = opened.core.analyze_admin(&cancel_request(&first_job, AnalysisTarget::Light), &call).expect("cancelling a terminal task is a no-op");
+    assert_eq!(terminal_cancel.task.expect("terminal task").status, "complete");
+
+    let speech_resume = opened.core.analyze_admin(&resume_request("tsk_manual_speech", AnalysisTarget::Speech), &call).expect_err("speech resume has no executor in this worker");
+    assert_eq!(speech_resume.code, DomainErrorCode::MediaNotImplemented);
+    let speech_rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let speech_error = opened.core.analyze_admin(&speech_rerun, &call).expect_err("speech analysis has no executor in this worker");
+    assert_eq!(speech_error.code, DomainErrorCode::MediaNotImplemented);
+    let invalid = AnalysisRequest { action: AnalysisAction::Cancel, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
+    assert_eq!(opened.core.analyze_admin(&invalid, &call).expect_err("cancel requires jobId").code, DomainErrorCode::MediaInvalidInput);
+    let missing = opened.core.analyze_admin(&cancel_request("tsk_missing", AnalysisTarget::Light), &call).expect_err("unknown task is rejected");
+    assert_eq!(missing.code, DomainErrorCode::MediaNotFound);
+    let no_media = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
+    assert_eq!(opened.core.analyze_admin(&no_media, &call).expect_err("rerun requires mediaId").code, DomainErrorCode::MediaInvalidInput);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}

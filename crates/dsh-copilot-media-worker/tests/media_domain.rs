@@ -248,7 +248,7 @@ fn inspect_extracts_real_frames_through_ffmpeg_caches_reuse_and_records_failures
     let source = dir.join("tiny.mkv"); fs::copy(crate_fixture("tiny-2s.mkv"), &source).unwrap();
     let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-video")).unwrap();
     assert!(opened.duration_ms >= 2000);
-    let request = |fps: f64| MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 0, end_ms: 1500 }), modalities: Some(vec![MediaInspectModality::Frames]), fps: Some(fps), resolution: Some("80x60".into()), size: None, crop: Some(MediaInspectCrop { x: 20, y: 10, width: 100, height: 80 }) };
+    let request = |fps: f64| MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 0, end_ms: 1500 }), modalities: Some(vec![MediaInspectModality::Frames]), fps: Some(fps), resolution: Some("80x60".into()), size: None, crop: Some(MediaInspectCrop { x: 20, y: 10, width: 100, height: 80 }), defer_delivery: None };
     let first = core.inspect(request(1.0), ctx_for(Some(&source), "inspect-1")).unwrap();
     assert_eq!(first.result.media_id, opened.media_id);
     assert_eq!(first.result.status, MediaInspectStatus::Ok, "missing={:?}", first.result.missing);
@@ -317,7 +317,7 @@ fn inspect_audio_transcribes_inside_the_worker_and_reuses_committed_evidence() {
     let core = dsh_copilot_media_worker::media::MediaCore::open_with_config(config).unwrap();
     let source = dir.join("lecture.wav"); fs::copy(fixture("lecture-english-events-10s.wav"), &source).unwrap();
     let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-speech")).unwrap();
-    let request = || MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 1000, end_ms: 3000 }), modalities: Some(vec![MediaInspectModality::Audio]), fps: None, resolution: None, size: None, crop: None };
+    let request = || MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 1000, end_ms: 3000 }), modalities: Some(vec![MediaInspectModality::Audio]), fps: None, resolution: None, size: None, crop: None, defer_delivery: None };
     let first = core.inspect(request(), ctx_for(Some(&source), "inspect-speech-1")).unwrap();
     assert_eq!(first.result.status, MediaInspectStatus::Ok, "missing={:?}", first.result.missing);
     assert!(first.result.missing.is_empty());

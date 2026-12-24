@@ -15,7 +15,7 @@ import {
   type MediaToolName,
   type MediaTurnAuthorization,
 } from './contracts.ts';
-import type { MediaCallCtx, MediaInspectResult, MediaModule } from 'dsh-copilot-contracts/media';
+import type { MediaCallCtx, MediaInspectDeliveryAdminRequest, MediaInspectDeliveryAdminResult, MediaInspectResult, MediaModule } from 'dsh-copilot-contracts/media';
 import type { OutboundPolicy } from 'dsh-copilot-contracts/ports';
 import { DomainError } from 'dsh-copilot-contracts';
 import { resolve as resolvePath } from 'node:path';
@@ -47,6 +47,8 @@ export interface MediaToolHost {
   publishInspectImages?(exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]>;
   /** Host/operator outbound policy (image consent/license). Absent or denying means frames stay local text. */
   readonly outboundPolicy?: OutboundPolicy;
+  /** Host-only route to finalize a deferred media_inspect delivery through the worker administration role. */
+  inspectDelivery?(input: MediaInspectDeliveryAdminRequest, ctx: MediaCallCtx): Promise<MediaInspectDeliveryAdminResult>;
 }
 
 /** Domain module used by the tools plus the out-of-band artifact pull port for frames. */
@@ -655,6 +657,7 @@ export function createMediaTools(module: MediaToolModule, host: MediaToolHost): 
           const canPublish = host.publishInspectImages !== undefined && typeof module.pullInspectArtifact === 'function';
           if (framesMayBeRequested && prepared.imageCapability === 'supported' && !canPublish) prepared.imageCapability = 'unknown';
           const ctx = await context(exec, prepared);
+          const deferDelivery = host.inspectDelivery !== undefined && framesMayBeRequested && canPublish && prepared.imageCapability === 'supported';
           const inspectRange = await resolveRange(module, ctx, mediaId, startMs, endMs);
           let result: MediaInspectResult = await module.inspect({
             mediaId,
@@ -664,7 +667,9 @@ export function createMediaTools(module: MediaToolModule, host: MediaToolHost): 
             ...(raw.resolution === undefined ? {} : { resolution: raw.resolution as string }),
             ...(raw.size === undefined ? {} : { size: raw.size as string }),
             ...(crop === undefined ? {} : { crop }),
+            ...(deferDelivery ? { deferDelivery: true } : {}),
           }, ctx);
+          const deliveryDeferred = deferDelivery && result.frames.length > 0;
           let imageDelivery: MediaInspectResult['imageDelivery'] = result.imageDelivery;
           let frames: Array<MediaInspectResult['frames'][number] & { readonly hostImage?: MediaHostImageRef }> = [...result.frames];
           // Derived frame bytes leave the worker only for inline model display, and only when the host/operator
@@ -681,30 +686,48 @@ export function createMediaTools(module: MediaToolModule, host: MediaToolHost): 
             } catch { uploadAllowed = false; }
           }
           if (result.frames.length > 0 && prepared.imageCapability === 'supported' && uploadAllowed) {
-            const uploads: MediaInspectImageUpload[] = [];
-            for (const frame of result.frames) {
-              const data = await module.pullInspectArtifact!(frame.artifact, ctx);
-              uploads.push({
-                evidenceId: frame.artifact.artifactId,
-                mediaType: frame.artifact.mediaType === 'image/png' ? 'image/png' : 'image/jpeg',
-                data,
-                name: 'frame-' + String(frame.atMs) + 'ms-' + frame.artifact.artifactId + (frame.artifact.mediaType === 'image/png' ? '.png' : '.jpg'),
+            try {
+              const uploads: MediaInspectImageUpload[] = [];
+              for (const frame of result.frames) {
+                const data = await module.pullInspectArtifact!(frame.artifact, ctx);
+                uploads.push({
+                  evidenceId: frame.artifact.artifactId,
+                  mediaType: frame.artifact.mediaType === 'image/png' ? 'image/png' : 'image/jpeg',
+                  data,
+                  name: 'frame-' + String(frame.atMs) + 'ms-' + frame.artifact.artifactId + (frame.artifact.mediaType === 'image/png' ? '.png' : '.jpg'),
+                });
+              }
+              const refs = await host.publishInspectImages!(exec, uploads);
+              if (!Array.isArray(refs) || refs.length !== uploads.length) throw new MediaError('MEDIA_UNAVAILABLE', 'frames could not be attached as host image content blocks');
+              const byArtifact = new Map<string, MediaHostImageRef>();
+              for (let index = 0; index < uploads.length; index += 1) {
+                const upload = uploads[index];
+                const ref = refs[index];
+                if (upload !== undefined && ref !== undefined) byArtifact.set(upload.evidenceId, ref);
+              }
+              frames = result.frames.map((frame) => {
+                const hostImage = byArtifact.get(frame.artifact.artifactId);
+                return hostImage === undefined ? frame : { ...frame, hostImage };
               });
+            } catch (error) {
+              if (deliveryDeferred) {
+                const code = toMediaError(error).code;
+                await host.inspectDelivery!({ action: 'reject', requestId: ctx.requestId, errorCode: code }, ctx).catch(() => undefined);
+              }
+              throw error;
             }
-            const refs = await host.publishInspectImages!(exec, uploads);
-            if (!Array.isArray(refs) || refs.length !== uploads.length) throw new MediaError('MEDIA_UNAVAILABLE', 'frames could not be attached as host image content blocks');
-            const byArtifact = new Map<string, MediaHostImageRef>();
-            for (let index = 0; index < uploads.length; index += 1) {
-              const upload = uploads[index];
-              const ref = refs[index];
-              if (upload !== undefined && ref !== undefined) byArtifact.set(upload.evidenceId, ref);
-            }
-            frames = result.frames.map((frame) => {
-              const hostImage = byArtifact.get(frame.artifact.artifactId);
-              return hostImage === undefined ? frame : { ...frame, hostImage };
-            });
           } else if (result.frames.length > 0) {
             imageDelivery = 'text_degraded';
+          }
+          if (deliveryDeferred) {
+            const delivered = {
+              modalities: ['frames'],
+              frames: result.frames.map((frame) => ({ index: frame.index, atMs: frame.atMs, width: frame.width, height: frame.height, artifactId: frame.artifact.artifactId })),
+              missing: [...result.missing],
+              coverageUnknown: result.missing.length > 0,
+              imageDelivery,
+            };
+            await host.inspectDelivery!({ action: 'confirm', requestId: ctx.requestId, delivered }, ctx);
           }
           return { contractVersion: MEDIA_CONTRACT_VERSION, ok: true, tool: 'media_inspect', ...result, frames, imageDelivery, requestId: ctx.requestId, coverageUnknown: result.missing.length > 0 };
         } finally { prepared.dispose(); }

@@ -331,7 +331,8 @@
     "MediaInspectCrop": { "x": 0, "y": 0, "width": 1280, "height": 720 },
     "MediaInspectRequest": {
       "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "modalities": ["frames", "audio"],
-      "fps": 0.5, "resolution": "1280x720", "size": "720p", "crop": { "x": 0, "y": 0, "width": 1280, "height": 720 }
+      "fps": 0.5, "resolution": "1280x720", "size": "720p", "crop": { "x": 0, "y": 0, "width": 1280, "height": 720 },
+      "deferDelivery": true
     },
     "MediaInspectFrame": {
       "index": 0, "atMs": 1000, "width": 1280, "height": 720,

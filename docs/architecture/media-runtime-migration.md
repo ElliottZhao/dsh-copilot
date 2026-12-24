@@ -25,5 +25,5 @@
 
 - Rust `runtime_domain.rs`/`runtime_rpc.rs` 与 TS `rust-media-administration.test.mjs` 覆盖 manifest/硬件/下载/zip/监督/档位/runtime RPC/维护。
 - 宿主 `host-switch.test.mjs` 覆盖九个 remote-methods 描述符、参数校验、固定 ID、确认门禁、status 投影与卸载清理。
-- **部分完成**：worker 内的 whisper.cpp speech 适配器已真实运行（`media.inspect` audio）；其余 sherpa-onnx/ONNX 适配器仍未迁入。`MediaAdministration.index/analyze/music/inspectDelivery` 仍是 `MEDIA_NOT_IMPLEMENTED`；完整旧 retention/一致性修复/帧缓存回收未全迁；下载是同步 RPC、无进度事件；未做真实网络下载 E2E 与真实 DSH clean-profile 验收。详见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md)。
+- **部分完成**：worker 内的 whisper.cpp speech 适配器已真实运行（`media.inspect` audio，见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md)）；sherpa-onnx/ONNX 真实推理适配器仍未迁入。`MediaAdministration` 的 `index`/`music`/`inspectDelivery` 已不再是桩；`analyze` 目前仅 `light` 结构分析可重跑，speech/speakers/tags/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`，embedding rebuild 在无宿主 adapter 时 `ok:false`（见 [media-admin follow-up](../acceptance/spec-67-followup-media-admin.md)）。consistency-check/repair 已实现派生 FTS 重建、孤儿索引行/孤儿帧文件清理与来源刷新；完整旧 retention/TTL 调度与少量帧缓存细节仍未全迁。下载是同步 RPC、无进度事件；未做真实网络下载 E2E 与真实 DSH clean-profile 验收。
 - 旧的 TS `model-settings/runtime-lifecycle/downloader` 等测试随旧实现删除；不再声称其通过。

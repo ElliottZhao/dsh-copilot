@@ -143,6 +143,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     resolveImageCapability,
     toolTimeoutMs: () => resolvedConfig.toolTimeoutMs,
     ...(runtimeOptions.outboundPolicy === undefined ? {} : { outboundPolicy: runtimeOptions.outboundPolicy }),
+    inspectDelivery: (input, ctx) => mediaAdministration.inspectDelivery(input, ctx),
     publishInspectImages: async (_exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]> => {
       const attachmentStore = host.get('attachments') as {
         saveImages?(inputs: readonly { readonly data: Uint8Array; readonly mediaType: 'image/jpeg' | 'image/png'; readonly name?: string }[]): Promise<readonly MediaHostImageRef[]>;

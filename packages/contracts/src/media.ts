@@ -337,6 +337,8 @@ export interface MediaInspectRequest {
   readonly resolution?: string;
   readonly size?: string;
   readonly crop?: MediaInspectCrop;
+  /** Host-owned two-phase delivery: record pending coverage until the host confirms or rejects what it attached. */
+  readonly deferDelivery?: boolean;
 }
 
 export interface MediaInspectFrame {

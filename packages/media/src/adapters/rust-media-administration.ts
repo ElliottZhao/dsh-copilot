@@ -16,10 +16,6 @@ function wireCallCtx(ctx: CallCtx): JsonValue {
   return JSON.parse(JSON.stringify(context)) as JsonValue;
 }
 
-function notImplemented(method: string): Promise<never> {
-  return Promise.reject(new DomainError('MEDIA_NOT_IMPLEMENTED', 'media administration ' + method + ' is not implemented by this worker slice', { retryable: false }));
-}
-
 /** Settings/model-management adapter over the worker port: MediaAdministration only, never the five model-facing use cases. */
 export class RustMediaAdministration implements MediaAdministration {
   readonly #worker: MediaWorker;
@@ -47,10 +43,18 @@ export class RustMediaAdministration implements MediaAdministration {
   maintain(input: MediaMaintenanceAdminRequest, ctx: CallCtx): Promise<MediaMaintenanceAdminResult> {
     return this.#call<MediaMaintenanceAdminResult>('media.admin.maintain', input, ctx);
   }
-  index(_input: MediaIndexAdminRequest, _ctx: CallCtx): Promise<MediaIndexAdminResult> { return notImplemented('index'); }
-  analyze(_input: MediaAnalysisAdminRequest, _ctx: CallCtx): Promise<MediaAnalysisAdminResult> { return notImplemented('analyze'); }
-  music(_input: MediaMusicAdminRequest, _ctx: CallCtx): Promise<MediaMusicAdminResult> { return notImplemented('music'); }
-  inspectDelivery(_input: MediaInspectDeliveryAdminRequest, _ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult> { return notImplemented('inspectDelivery'); }
+  index(input: MediaIndexAdminRequest, ctx: CallCtx): Promise<MediaIndexAdminResult> {
+    return this.#call<MediaIndexAdminResult>('media.admin.index', input, ctx);
+  }
+  analyze(input: MediaAnalysisAdminRequest, ctx: CallCtx): Promise<MediaAnalysisAdminResult> {
+    return this.#call<MediaAnalysisAdminResult>('media.admin.analyze', input, ctx);
+  }
+  music(input: MediaMusicAdminRequest, ctx: CallCtx): Promise<MediaMusicAdminResult> {
+    return this.#call<MediaMusicAdminResult>('media.admin.music', input, ctx);
+  }
+  inspectDelivery(input: MediaInspectDeliveryAdminRequest, ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult> {
+    return this.#call<MediaInspectDeliveryAdminResult>('media.admin.inspectDelivery', input, ctx);
+  }
 }
 
 export function createRustMediaAdministration(worker: MediaWorker): RustMediaAdministration {

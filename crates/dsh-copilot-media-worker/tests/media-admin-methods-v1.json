@@ -12,6 +12,26 @@
       "name": "media.admin.maintain",
       "idempotent": false,
       "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.admin.index",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.admin.analyze",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.admin.music",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.admin.inspectDelivery",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
     }
   ]
 }

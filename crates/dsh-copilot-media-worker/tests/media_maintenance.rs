@@ -99,8 +99,10 @@ fn maintenance_delete_action_reports_not_found_and_list_tasks_is_bounded() {
     assert_eq!(result.status.as_deref(), Some("not_found"));
     let tasks = core.maintenance(&request(Action::ListTasks)).expect("list tasks");
     assert_eq!(tasks.tasks.unwrap().len(), 0);
-    let repair = core.maintenance(&request(Action::ConsistencyRepair)).expect_err("consistency repair is not implemented");
-    assert_eq!(repair.code, dsh_copilot_contracts::error::DomainErrorCode::MediaNotImplemented);
+    let repair = core.maintenance(&request(Action::ConsistencyRepair)).expect("consistency repair runs");
+    assert!(repair.ok);
+    assert_eq!(repair.status.as_deref(), Some("ok"));
+    assert_eq!(repair.report.expect("repair report")["repaired"], true);
     let refreshed = core.maintenance(&request(Action::RefreshSources)).expect("refresh sources");
     assert_eq!(refreshed.report.unwrap()["checked"], 0);
     let _ = fs::remove_dir_all(&dir);
