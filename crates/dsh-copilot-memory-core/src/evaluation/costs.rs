@@ -1,9 +1,10 @@
 //! Inference cost accounting: record real inference events, aggregate by purpose/outcome and
 //! keep the linked eval job's usedTokens in sync. No synthetic rows are ever produced.
-use super::{authorize_task, db_read, db_write, task_authorized};
+use super::{authorize_task, authorize_task_write, db_read, db_write, task_authorized};
 use crate::error::error;
 use crate::runtime::IdBag;
-use crate::scopes::{actor_authorizes, scope_kind_str};
+use crate::scopes::{actor_authorizes_with, scope_kind_str};
+use dsh_copilot_contracts::memory::MemorySpaceRole;
 use crate::world::scope_from_row;
 use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -66,12 +67,12 @@ fn clean(value: Option<&str>, max: usize) -> Option<String> {
 pub(crate) fn record_cost(conn: &Connection, input: InferenceCostInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<InferenceCostRecord, DomainErrorInfo> {
     let task_id = clean(input.task_id.as_deref(), 256);
     let session_id = clean(input.session_id.as_deref(), 256);
-    if let Some(task) = task_id.as_deref() { authorize_task(ctx, task)?; }
+    if let Some(task) = task_id.as_deref() { authorize_task_write(conn, ctx, task)?; }
     let scope = if let Some(task) = task_id.as_deref() {
         ScopeRef { kind: ScopeKind::Task, id: task.to_string() }
     } else if let Some(session) = session_id.as_deref() {
         let scope = ScopeRef { kind: ScopeKind::Session, id: session.to_string() };
-        if !actor_authorizes(&ctx.actor, &scope) && !ctx.actor.roles.iter().any(|role| role == "owner-console") {
+        if !actor_authorizes_with(conn, &ctx.actor, &scope, MemorySpaceRole::Writer) {
             return Err(error(DomainErrorCode::Forbidden, "session scope is not authorized"));
         }
         scope
@@ -106,17 +107,17 @@ pub(crate) fn record_cost(conn: &Connection, input: InferenceCostInput, ctx: &Ca
     conn.query_row("SELECT * FROM inference_costs WHERE id = ?1", [&id], cost_from_row).map_err(db_read)
 }
 
-fn visible(record: &InferenceCostRecord, ctx: &CallCtx) -> bool {
+fn visible(conn: &Connection, record: &InferenceCostRecord, ctx: &CallCtx) -> bool {
     if ctx.actor.roles.iter().any(|role| role == "owner-console") { return true; }
-    if let Some(task) = record.task_id.as_deref() { return task_authorized(ctx, task); }
+    if let Some(task) = record.task_id.as_deref() { return task_authorized(conn, ctx, task); }
     if let Some(session) = record.session_id.as_deref() {
-        return actor_authorizes(&ctx.actor, &ScopeRef { kind: ScopeKind::Session, id: session.to_string() });
+        return actor_authorizes_with(conn, &ctx.actor, &ScopeRef { kind: ScopeKind::Session, id: session.to_string() }, MemorySpaceRole::Reader);
     }
     ctx.actor.scopes.iter().any(|scope| scope.kind == ScopeKind::User)
 }
 
 fn matching(conn: &Connection, filter: &InferenceCostFilter, ctx: &CallCtx) -> Result<Vec<InferenceCostRecord>, DomainErrorInfo> {
-    if let Some(task) = filter.task_id.as_deref() { authorize_task(ctx, task)?; }
+    if let Some(task) = filter.task_id.as_deref() { authorize_task(conn, ctx, task)?; }
     let mut statement = conn.prepare("SELECT * FROM inference_costs ORDER BY created_at ASC, rowid ASC").map_err(db_read)?;
     let rows = statement.query_map([], cost_from_row).map_err(db_read)?;
     let limit = filter.limit.unwrap_or(1000).clamp(1, 5000) as usize;
@@ -129,7 +130,7 @@ fn matching(conn: &Connection, filter: &InferenceCostFilter, ctx: &CallCtx) -> R
         if let Some(outcome) = filter.outcome { if record.outcome != outcome { continue; } }
         if let Some(job) = filter.job_id.as_deref() { if record.job_id.as_deref() != Some(job) { continue; } }
         if let Some(trace) = filter.trace_id.as_deref() { if record.trace_id.as_deref() != Some(trace) { continue; } }
-        if !visible(&record, ctx) { continue; }
+        if !visible(conn, &record, ctx) { continue; }
         out.push(record);
         if out.len() >= limit { break; }
     }

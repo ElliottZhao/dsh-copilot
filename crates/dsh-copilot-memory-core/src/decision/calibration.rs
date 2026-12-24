@@ -293,7 +293,7 @@ pub(crate) fn find_gate_state(
 }
 
 pub(crate) fn rebuild_calibration(
-    conn: &mut Connection,
+    conn: &Connection,
     policy: &DecisionCalibrationPolicy,
     now: &str,
 ) -> Result<Vec<DecisionCalibrationState>, DomainErrorInfo> {
@@ -449,7 +449,3 @@ pub(crate) fn insert_calibration_state(conn: &Connection, state: &DecisionCalibr
     Ok(())
 }
 
-#[allow(dead_code)]
-fn _unused_scope_from_key() -> ScopeRef {
-    scope_from_key("User:owner")
-}

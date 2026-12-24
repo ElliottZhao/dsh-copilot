@@ -35,6 +35,14 @@ pub struct ContractMethods {
     pub media_administration: Vec<String>,
     #[serde(rename = "Reconnaissance")]
     pub reconnaissance: Vec<String>,
+    #[serde(rename = "MemoryDecisionModule")]
+    pub memory_decision_module: Vec<String>,
+    #[serde(rename = "MemoryCreditModule")]
+    pub memory_credit_module: Vec<String>,
+    #[serde(rename = "MemoryEvaluationModule")]
+    pub memory_evaluation_module: Vec<String>,
+    #[serde(rename = "MemoryVerificationModule")]
+    pub memory_verification_module: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +86,10 @@ pub fn contract_manifest() -> ContractManifest {
             memory_administration: names(&MEMORY_ADMINISTRATION_METHODS),
             media_administration: names(&MEDIA_ADMINISTRATION_METHODS),
             reconnaissance: names(&RECONNAISSANCE_METHODS),
+            memory_decision_module: names(&["decision"]),
+            memory_credit_module: names(&["credit"]),
+            memory_evaluation_module: names(&["evaluation"]),
+            memory_verification_module: names(&["verification", "verificationRun"]),
         },
         error_codes: ContractErrorCodes {
             core: CORE_DOMAIN_ERROR_CODES.to_vec(),

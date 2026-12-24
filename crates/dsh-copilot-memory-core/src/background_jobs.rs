@@ -24,6 +24,7 @@ use dsh_copilot_contracts::memory_derived::{
 };
 use dsh_copilot_contracts::ports::MemorySynthesisRequest;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
@@ -267,6 +268,36 @@ fn episode_id_for_job(job_id: &str) -> String {
     format!("reflect_{}", hash_text(&format!("background:{}", job_id)).chars().take(24).collect::<String>())
 }
 
+/// Metadata of the first committed artifact. Replays must report this stored metadata, never the
+/// parameters of the replay call (which may carry a different model/budget/degradation).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsolidateArtifactMeta {
+    citations: Vec<MemoryReflectionCitation>,
+    degraded: Vec<String>,
+    llm_calls: u32,
+    model: Option<String>,
+    provider: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+}
+
+/// Learning pause is re-checked at the commit boundary: a job that was leased before the pause
+/// still must not write new derived learning rows while the scope (or global learning control) is
+/// paused. It stays leased so the host can retry after resume or let the lease expire.
+fn learning_paused(conn: &Connection, fetched: &MemoryBackgroundJob, now_dt: DateTime<Utc>) -> Result<bool, DomainErrorInfo> {
+    let keys = crate::background::payload_scope_keys(&fetched.payload);
+    Ok(crate::policy::control::is_paused_for_scopes(conn, "learning", &keys, now_dt.timestamp_millis()))
+}
+
+fn reject_if_learning_paused(conn: &Connection, fetched: &MemoryBackgroundJob, now_dt: DateTime<Utc>) -> Result<(), DomainErrorInfo> {
+    if learning_paused(conn, fetched, now_dt)? {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, "learning is paused for this scope; no learning artifact was committed"));
+    }
+    Ok(())
+}
+
 pub(crate) fn commit_consolidate(
     conn: &mut Connection,
     input: ConsolidateCommitInput,
@@ -292,15 +323,27 @@ pub(crate) fn commit_consolidate(
         .map_err(|err| read_failure(&err))?;
     if let Some((summary, status, refs_json, created_at)) = existing {
         let input_refs: Vec<MemoryConsolidationInputRef> = serde_json::from_str(&refs_json).unwrap_or_default();
+        let stored_meta: Option<ConsolidateArtifactMeta> = conn
+            .query_row("SELECT meta_json FROM consolidation_artifact_meta WHERE artifact_id = ?1", [&artifact_id], |row| row.get::<_, String>(0))
+            .optional()
+            .map_err(|err| read_failure(&err))?
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        // Artifacts written before metadata persistence existed fall back to the replay input.
+        let meta = stored_meta.unwrap_or(ConsolidateArtifactMeta {
+            citations: input.citations, degraded: input.degraded, llm_calls: input.llm_calls,
+            model: input.model, provider: input.provider, input_tokens: input.input_tokens,
+            output_tokens: input.output_tokens, total_tokens: input.total_tokens,
+        });
         return Ok(MemoryConsolidateResult {
             ok: true, job_id: fetched.id, envelope_id: input.envelope_id, artifact_id: Some(artifact_id),
-            session_id: input.session_id, status, summary, citations: input.citations, input_refs,
-            degraded: input.degraded, derived: true, evidence: false, active: false, created: false,
-            llm_calls: input.llm_calls, model: input.model, provider: input.provider,
-            input_tokens: input.input_tokens, output_tokens: input.output_tokens, total_tokens: input.total_tokens,
+            session_id: input.session_id, status, summary, citations: meta.citations, input_refs,
+            degraded: meta.degraded, derived: true, evidence: false, active: false, created: false,
+            llm_calls: meta.llm_calls, model: meta.model, provider: meta.provider,
+            input_tokens: meta.input_tokens, output_tokens: meta.output_tokens, total_tokens: meta.total_tokens,
             created_at,
         });
     }
+    reject_if_learning_paused(conn, &fetched, now_dt)?;
     if input.summary.trim().is_empty() {
         return Ok(MemoryConsolidateResult {
             ok: true, job_id: fetched.id, envelope_id: input.envelope_id, artifact_id: None,
@@ -322,6 +365,16 @@ pub(crate) fn commit_consolidate(
     tx.execute(
         "INSERT INTO consolidation_artifacts(id, session_id, status, summary, generator_version, input_refs_json, stale_reason, created_at, updated_at) VALUES (?1, ?2, 'fresh', ?3, ?4, ?5, NULL, ?6, ?6)",
         params![artifact_id, input.session_id, summary, CONSOLIDATION_GENERATOR_VERSION, refs_json, now],
+    ).map_err(|err| write_failure(&err))?;
+    let meta = ConsolidateArtifactMeta {
+        citations: input.citations.clone(), degraded: input.degraded.clone(), llm_calls: input.llm_calls,
+        model: input.model.clone(), provider: input.provider.clone(), input_tokens: input.input_tokens,
+        output_tokens: input.output_tokens, total_tokens: input.total_tokens,
+    };
+    let meta_json = serde_json::to_string(&meta).map_err(|_| error(DomainErrorCode::MemoryLedgerWriteFailed, "consolidation metadata is not serializable"))?;
+    tx.execute(
+        "INSERT INTO consolidation_artifact_meta(artifact_id, meta_json, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(artifact_id) DO NOTHING",
+        params![artifact_id, meta_json, now],
     ).map_err(|err| write_failure(&err))?;
     control.checkpoint()?;
     tx.commit().map_err(|err| write_failure(&err))?;
@@ -380,6 +433,7 @@ pub(crate) fn commit_reflect(
             return Ok(crate::derived::reflection::result_from_episode(&row));
         }
     }
+    reject_if_learning_paused(conn, &fetched, now_dt)?;
 
     let episode_id = episode_id_for_job(&fetched.id);
     let query_hash = hash_text(&input.query);

@@ -45,6 +45,11 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
              completed_at TEXT
          );
          CREATE INDEX IF NOT EXISTS idx_memory_background_jobs_due ON memory_background_jobs(status, available_at);
+         CREATE TABLE IF NOT EXISTS consolidation_artifact_meta (
+             artifact_id TEXT PRIMARY KEY,
+             meta_json TEXT NOT NULL,
+             created_at TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS memory_outbox (
              id TEXT PRIMARY KEY,
              idempotency_key TEXT NOT NULL UNIQUE,
@@ -67,6 +72,26 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
          CREATE INDEX IF NOT EXISTS idx_memory_outbox_due ON memory_outbox(status, available_at);"
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory maintenance tables are unavailable"))?;
+    ensure_eval_job_lease_columns(conn)?;
+    Ok(())
+}
+
+/// Lease fencing columns on the v10 eval_jobs queue. They are added idempotently (like the team
+/// ACL columns) so existing v10 ledgers upgrade in place without re-numbering the schema version.
+fn ensure_eval_job_lease_columns(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    let mut statement = conn
+        .prepare("PRAGMA table_info(eval_jobs)")
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    for column in ["lease_owner", "lease_token"] {
+        if names.iter().any(|name| name == column) { continue; }
+        conn.execute_batch(&format!("ALTER TABLE eval_jobs ADD COLUMN {column} TEXT"))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    }
     Ok(())
 }
 

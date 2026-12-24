@@ -6,7 +6,7 @@ pub(crate) mod scoring;
 use crate::error::{self, error, forbidden, invalid};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{contains_secret_like_text, hash_text};
-use crate::scopes::{actor_authorizes, parse_scope_kind, validate_scope};
+use crate::scopes::{actor_can_read, actor_can_write, parse_scope_kind, validate_scope};
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -158,7 +158,7 @@ fn normalize_question(input: &DecisionInput) -> Result<(DecisionQuestionSpec, De
     Ok((spec, scale))
 }
 
-fn resolve_scope(input: &DecisionInput, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
+fn resolve_scope(conn: &Connection, input: &DecisionInput, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
     let scope = if let Some(scope) = &input.scope {
         scope.clone()
     } else if let Some(task_id) = input.task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
@@ -169,7 +169,7 @@ fn resolve_scope(input: &DecisionInput, ctx: &CallCtx) -> Result<ScopeRef, Domai
         ScopeRef { kind: ScopeKind::User, id: "owner".to_string() }
     };
     validate_scope(&scope)?;
-    if !actor_authorizes(&ctx.actor, &scope) {
+    if !actor_can_write(conn, &ctx.actor, &scope) {
         return Err(forbidden("decision scope is not authorized"));
     }
     Ok(scope)
@@ -277,8 +277,13 @@ fn prediction_from_fallback(fallback: &DecisionFallbackAnswer, question: &Decisi
     }
 }
 
-pub(crate) fn prepare_decision_input(input: &DecisionInput, ctx: &CallCtx) -> Result<PreparedDecision, DomainErrorInfo> {
+pub(crate) fn prepare_decision_input(conn: &Connection, input: &DecisionInput, ctx: &CallCtx) -> Result<PreparedDecision, DomainErrorInfo> {
     let question_key = required_text(&input.question_key, "questionKey", 120)?;
+    // scopeKeys is not interpreted by the Rust decision scope resolver yet. Silently ignoring a
+    // caller-supplied restriction is worse than saying no: reject it until it has real semantics.
+    if input.scope_keys.as_ref().is_some_and(|keys| !keys.is_empty()) {
+        return Err(error(DomainErrorCode::Unsupported, "decision scopeKeys is not supported; scope/taskId/sessionId determine the decision scope"));
+    }
     let (question, scale) = normalize_question(input)?;
     let state_json = canonical_state(&input.state)?;
     if state_json.chars().count() > DEFAULT_DECISION_MAX_STATE_CHARS {
@@ -310,7 +315,7 @@ pub(crate) fn prepare_decision_input(input: &DecisionInput, ctx: &CallCtx) -> Re
         }
     }
     let threshold = input.threshold.or(if input.question_type == DecisionQuestionType::Noul { Some(0.5) } else { None });
-    let scope = resolve_scope(input, ctx)?;
+    let scope = resolve_scope(conn, input, ctx)?;
     let task_id = optional_text(input.task_id.as_deref(), "taskId", 512)?;
     let session_id = optional_text(input.session_id.as_deref(), "sessionId", 512)?;
     let recall_event_id = optional_text(input.recall_event_id.as_deref(), "recallEventId", 512)?;
@@ -497,6 +502,15 @@ fn normalize_model_prediction(raw: &DecisionPrediction, prepared: &PreparedDecis
             let Some(score) = raw.score.filter(|value| value.is_finite()) else {
                 return Err(invalid("score answer requires a finite score"));
             };
+            if prepared.scale == DecisionScoreScale::Ordinal {
+                let levels = question.criteria.as_ref().map(|items| items.len()).unwrap_or(0);
+                if levels < 2 { return Err(invalid("ordinal score question is missing its ordered levels")); }
+                // An ordinal answer must be the integer level index, never a fractional score that
+                // would later be rejected by record_outcome (leaving an unlabelable run behind).
+                if score.fract() != 0.0 || score < 0.0 || score >= levels as f64 {
+                    return Err(invalid("ordinal score answer must be an integer level index inside the closed levels"));
+                }
+            }
             let interval = match &raw.interval {
                 Some(interval) if interval.low.is_finite() && interval.high.is_finite() && interval.low <= interval.high => Some(*interval),
                 Some(_) => return Err(invalid("score interval must have finite low <= high")),
@@ -782,7 +796,7 @@ fn cost_outcome(outcome: DecisionRunOutcome) -> &'static str {
 }
 
 fn failure_result(
-    conn: &mut Connection,
+    conn: &Connection,
     prepared: &PreparedDecision,
     run_id: String,
     created_at: &str,
@@ -825,7 +839,7 @@ fn failure_result(
         abstain,
         decision,
         calibration_id: None,
-        fallback_used: true,
+        fallback_used: prepared.fallback.is_some(),
         fallback: prepared.fallback.clone(),
         intended_use: prepared.intended_use,
         gate_eligible: false,
@@ -864,8 +878,25 @@ fn failure_result(
     })
 }
 
+/// Judge run is one unit of work: the run row, inference cost and calibration rebuild commit or
+/// roll back together inside one explicit IMMEDIATE transaction.
 pub(crate) fn execute_judge_with_model_result(
     conn: &mut Connection,
+    prepared: PreparedDecision,
+    model_outcome: Result<DecisionModelResult, DomainErrorInfo>,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+    control: &JobControl,
+) -> Result<MemoryDecisionResult, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| db_write(&err))?;
+    let result = execute_judge_with_model_result_in_tx(&tx, prepared, model_outcome, ctx, runtime, control)?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| db_write(&err))?;
+    Ok(result)
+}
+
+fn execute_judge_with_model_result_in_tx(
+    conn: &Connection,
     prepared: PreparedDecision,
     model_outcome: Result<DecisionModelResult, DomainErrorInfo>,
     ctx: &CallCtx,
@@ -1048,7 +1079,7 @@ fn normalize_observed(run: &DecisionRun, raw: &Value) -> Result<Value, DomainErr
 }
 
 fn record_outcome(
-    conn: &mut Connection,
+    conn: &Connection,
     input: &DecisionOutcomeInput,
     ctx: &CallCtx,
     runtime: CallRuntime,
@@ -1062,7 +1093,7 @@ fn record_outcome(
         .filter(|value| !value.is_empty())
         .or_else(|| input.decision_run_id.as_deref().map(str::trim).filter(|value| !value.is_empty()))
         .ok_or_else(|| invalid("decision outcome requires runId"))?;
-    let run = load_run(conn, run_id)?.filter(|run| actor_authorizes(&ctx.actor, &run.scope)).ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "decision run not found"))?;
+    let run = load_run(conn, run_id)?.filter(|run| actor_can_write(conn, &ctx.actor, &run.scope)).ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "decision run not found"))?;
     if run.raw.is_none() {
         return Err(invalid("only a decision run with a model prediction can receive a calibration label"));
     }
@@ -1099,7 +1130,7 @@ fn list_runs(conn: &Connection, filter: &DecisionRunFilter, ctx: &CallCtx) -> Re
     let mut runs: Vec<DecisionRun> = stored
         .into_iter()
         .map(|entry| entry.run)
-        .filter(|run| actor_authorizes(&ctx.actor, &run.scope))
+        .filter(|run| actor_can_read(conn, &ctx.actor, &run.scope))
         .filter(|run| filter.task_id.as_deref().is_none_or(|value| run.task_id.as_deref() == Some(value)))
         .filter(|run| filter.session_id.as_deref().is_none_or(|value| run.session_id.as_deref() == Some(value)))
         .filter(|run| filter.question_key.as_deref().is_none_or(|value| run.question_key == value))
@@ -1224,10 +1255,38 @@ fn pick_calibration_state(
     }
 }
 
-fn filter_visible_states(states: Vec<DecisionCalibrationState>, ctx: &CallCtx) -> Vec<DecisionCalibrationState> {
-    states.into_iter().filter(|state| actor_authorizes(&ctx.actor, &state.scope)).collect()
+fn filter_visible_states(conn: &Connection, states: Vec<DecisionCalibrationState>, ctx: &CallCtx) -> Vec<DecisionCalibrationState> {
+    states.into_iter().filter(|state| actor_can_read(conn, &ctx.actor, &state.scope)).collect()
 }
 
+pub(crate) fn is_read_only(request: &MemoryDecisionRequest) -> bool {
+    matches!(
+        request,
+        MemoryDecisionRequest::GetRun { .. }
+            | MemoryDecisionRequest::ListRuns { .. }
+            | MemoryDecisionRequest::ListCalibration { .. }
+            | MemoryDecisionRequest::GetCalibration { .. }
+            | MemoryDecisionRequest::GetPolicy
+    )
+}
+
+/// Read-only decision use cases run on a reader connection (query_only=ON) with no write
+/// transaction; they never wait behind the single writer thread.
+pub(crate) fn execute_decision_read(
+    conn: &Connection,
+    request: MemoryDecisionRequest,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+    control: &JobControl,
+) -> Result<MemoryDecisionResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    if !is_read_only(&request) {
+        return Err(error(DomainErrorCode::Internal, "write decision request reached a read connection"));
+    }
+    dispatch_decision_read(conn, request, ctx, runtime, control)
+}
+
+/// Write decision use cases: one explicit IMMEDIATE transaction per use case.
 pub(crate) fn execute_decision(
     conn: &mut Connection,
     request: MemoryDecisionRequest,
@@ -1236,9 +1295,60 @@ pub(crate) fn execute_decision(
     control: &JobControl,
 ) -> Result<MemoryDecisionResult, DomainErrorInfo> {
     control.checkpoint()?;
+    if is_read_only(&request) {
+        return dispatch_decision_read(conn, request, ctx, runtime, control);
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| db_write(&err))?;
+    let result = dispatch_decision_write(&tx, request, ctx, runtime, control)?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| db_write(&err))?;
+    Ok(result)
+}
+
+fn dispatch_decision_read(
+    conn: &Connection,
+    request: MemoryDecisionRequest,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+    control: &JobControl,
+) -> Result<MemoryDecisionResult, DomainErrorInfo> {
+    match request {
+        MemoryDecisionRequest::GetRun { id } => {
+            let run = load_run(conn, id.trim())?.filter(|run| actor_can_read(conn, &ctx.actor, &run.scope)).ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "decision run not found"))?;
+            Ok(MemoryDecisionResult { run: Some(run), ..MemoryDecisionResult::ok() })
+        }
+        MemoryDecisionRequest::ListRuns { filter } => list_runs(conn, &filter, ctx),
+        MemoryDecisionRequest::ListCalibration { filter } => {
+            let states = filter_visible_states(conn, load_calibration_states(conn, &filter)?, ctx);
+            Ok(MemoryDecisionResult { calibration: Some(states), ..MemoryDecisionResult::ok() })
+        }
+        MemoryDecisionRequest::GetCalibration { filter } => {
+            let policy = load_policy(conn)?;
+            let states = filter_visible_states(conn, load_calibration_states(conn, &filter)?, ctx);
+            let state = pick_calibration_state(states, &filter, &policy);
+            Ok(MemoryDecisionResult { calibration_state: state, ..MemoryDecisionResult::ok() })
+        }
+        MemoryDecisionRequest::GetPolicy => {
+            let policy = load_policy(conn)?;
+            Ok(MemoryDecisionResult { policy: Some(policy), ..MemoryDecisionResult::ok() })
+        }
+        _ => {
+            let _ = (runtime, control);
+            Err(error(DomainErrorCode::Internal, "write decision request reached a read connection"))
+        }
+    }
+}
+
+fn dispatch_decision_write(
+    conn: &Connection,
+    request: MemoryDecisionRequest,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+    control: &JobControl,
+) -> Result<MemoryDecisionResult, DomainErrorInfo> {
     match request {
         MemoryDecisionRequest::Judge { input } => {
-            let prepared = prepare_decision_input(&input, ctx)?;
+            let prepared = prepare_decision_input(conn, &input, ctx)?;
             let now = timeutil::format_iso(runtime.clock_now()?);
             let mut ids = runtime.ids();
             let run_id = ids.next()?;
@@ -1246,37 +1356,19 @@ pub(crate) fn execute_decision(
             let result = failure_result(conn, &prepared, run_id, &now, "decision-provider-unavailable", DecisionRunOutcome::Skipped, None, &policy)?;
             Ok(MemoryDecisionResult { result: Some(result), ..MemoryDecisionResult::ok() })
         }
-        MemoryDecisionRequest::GetRun { id } => {
-            let run = load_run(conn, id.trim())?.filter(|run| actor_authorizes(&ctx.actor, &run.scope)).ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "decision run not found"))?;
-            Ok(MemoryDecisionResult { run: Some(run), ..MemoryDecisionResult::ok() })
-        }
-        MemoryDecisionRequest::ListRuns { filter } => list_runs(conn, &filter, ctx),
         MemoryDecisionRequest::RecordOutcome { input } => record_outcome(conn, &input, ctx, runtime, control),
-        MemoryDecisionRequest::ListCalibration { filter } => {
-            let states = filter_visible_states(load_calibration_states(conn, &filter)?, ctx);
-            Ok(MemoryDecisionResult { calibration: Some(states), ..MemoryDecisionResult::ok() })
-        }
-        MemoryDecisionRequest::GetCalibration { filter } => {
-            let policy = load_policy(conn)?;
-            let states = filter_visible_states(load_calibration_states(conn, &filter)?, ctx);
-            let state = pick_calibration_state(states, &filter, &policy);
-            Ok(MemoryDecisionResult { calibration_state: state, ..MemoryDecisionResult::ok() })
-        }
         MemoryDecisionRequest::RebuildCalibration => {
             let policy = load_policy(conn)?;
             let now = timeutil::format_iso(runtime.clock_now()?);
             let states = calibration::rebuild_calibration(conn, &policy, &now)?;
-            Ok(MemoryDecisionResult { calibration: Some(filter_visible_states(states, ctx)), ..MemoryDecisionResult::ok() })
-        }
-        MemoryDecisionRequest::GetPolicy => {
-            let policy = load_policy(conn)?;
-            Ok(MemoryDecisionResult { policy: Some(policy), ..MemoryDecisionResult::ok() })
+            Ok(MemoryDecisionResult { calibration: Some(filter_visible_states(conn, states, ctx)), ..MemoryDecisionResult::ok() })
         }
         MemoryDecisionRequest::SetPolicy { policy } => {
             let now = timeutil::format_iso(runtime.clock_now()?);
             store_policy(conn, &policy, &now)?;
             let states = calibration::rebuild_calibration(conn, &policy, &now)?;
-            Ok(MemoryDecisionResult { policy: Some(policy), calibration: Some(filter_visible_states(states, ctx)), ..MemoryDecisionResult::ok() })
+            Ok(MemoryDecisionResult { policy: Some(policy), calibration: Some(filter_visible_states(conn, states, ctx)), ..MemoryDecisionResult::ok() })
         }
+        _ => Err(error(DomainErrorCode::Internal, "read decision request reached the write dispatcher")),
     }
 }

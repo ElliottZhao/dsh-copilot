@@ -332,3 +332,28 @@ export interface MediaAnalyzers {
   diarize(request: MediaRangeAnalyzeRequest, ctx: CallCtx): Promise<readonly MediaSpeakerTurn[]>;
   embedAudio(request: MediaRangeAnalyzeRequest, ctx: CallCtx): Promise<readonly number[]>;
 }
+
+/** Request handed to the host VerificationCommands port. Rust never spawns a process. */
+export interface HostVerificationRunRequest {
+  readonly commandId: string;
+  readonly argv: readonly string[];
+  readonly cwd: string;
+  readonly timeoutMs: number;
+  readonly outputCap: number;
+}
+
+export interface HostVerificationRunResult {
+  readonly exitCode: number | null;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly output: string;
+  readonly outputHash?: string;
+  readonly workspaceFingerprint?: string;
+  readonly commit?: string;
+  readonly hostServiceVersion?: string;
+}
+
+/** Explicit host command port. The adapter only executes argv and reports observed facts. */
+export interface VerificationCommands {
+  run(request: HostVerificationRunRequest, ctx: CallCtx): Promise<HostVerificationRunResult>;
+}

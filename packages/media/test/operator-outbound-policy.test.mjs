@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMediaTools, createOperatorOutboundPolicy } from '../dist/index.js';
+import { createMediaTools, createOperatorOutboundPolicy, operatorOutboundAuditToStderr } from '../dist/index.js';
 
 /** An explicitly opted-in operator consent/license policy for a derived inline frame. */
 function operatorConfig(overrides = {}) {
@@ -212,4 +212,28 @@ test('media_inspect never pulls frames for an unconfigured or denying operator p
   assert.equal(allow.imageDelivery, 'images');
   assert.equal(allow.frames[0].hostImage.attachmentId, 'att_0');
   assert.deepEqual(allowEvents, ['check', 'pull', 'saveImages'], 'policy check must happen before any frame pull or saveImages');
+});
+
+test('default operator audit sink writes structured allow/deny metadata to stderr without frame bytes', async () => {
+  const writes = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
+  try {
+    const policy = createOperatorOutboundPolicy(operatorConfig(), { now: () => '2026-12-24T12:00:00.000Z', audit: operatorOutboundAuditToStderr });
+    const allow = await policy.check(request(), ctx);
+    assert.equal(allow.allowed, true, allow.reason);
+    const deny = await policy.check(request({ principalId: 'intruder' }), ctx);
+    assert.equal(deny.allowed, false);
+    assert.equal(writes.length, 2, 'both allow and deny decisions are audited by default');
+    const events = writes.map((line) => JSON.parse(line));
+    assert.equal(events[0].kind, 'operator_outbound_policy');
+    assert.equal(events[0].allowed, true);
+    assert.equal(events[0].source, 'dsh-copilot-media');
+    assert.equal(events[1].allowed, false);
+    assert.equal(events[1].code, 'MEDIA_CONFIRMATION_REQUIRED');
+    assert.equal(events[1].configValid, true);
+    assert.ok(writes.every((line) => !line.includes('frameBytes') && !line.includes('base64') && !line.includes('data:image')));
+  } finally {
+    process.stderr.write = original;
+  }
 });

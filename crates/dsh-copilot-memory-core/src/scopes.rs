@@ -39,17 +39,19 @@ pub fn actor_authorizes(actor: &Actor, scope: &ScopeRef) -> bool {
     actor.scopes.iter().any(|candidate| candidate.kind == scope.kind && candidate.id == scope.id)
 }
 
-/// Live authorization: the host-supplied Actor.scopes remain authoritative, and team scopes are
-/// additionally authorized by the current persisted MemorySpace membership at the required role.
-/// Membership is re-read from SQLite on every call, so revocation takes effect immediately.
+/// Live authorization: non-team scopes use the host-supplied Actor.scopes as before. Team scopes
+/// are NEVER granted by Actor.scopes: only the trusted owner-console role or the current persisted
+/// MemorySpace membership at the required role is authoritative. Membership is re-read from SQLite
+/// on every call, so revocation takes effect immediately, and a host that puts a team scope in
+/// Actor.scopes cannot bypass membership/role checks.
 pub fn actor_authorizes_with(conn: &Connection, actor: &Actor, scope: &ScopeRef, minimum: MemorySpaceRole) -> bool {
-    if actor_authorizes(actor, scope) {
+    if actor.roles.iter().any(|role| role == "owner-console") {
         return true;
     }
-    if scope.kind != ScopeKind::Team {
-        return false;
+    if scope.kind == ScopeKind::Team {
+        return crate::policy::spaces::has_role(conn, actor, &scope.id, minimum).unwrap_or(false);
     }
-    crate::policy::spaces::has_role(conn, actor, &scope.id, minimum).unwrap_or(false)
+    actor.scopes.iter().any(|candidate| candidate.kind == scope.kind && candidate.id == scope.id)
 }
 
 pub fn actor_can_read(conn: &Connection, actor: &Actor, scope: &ScopeRef) -> bool {

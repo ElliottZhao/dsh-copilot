@@ -309,6 +309,10 @@ export interface EvalJob {
   readonly maxAttempts: number;
   readonly nextAttemptAt: string | null;
   readonly leaseUntil: string | null;
+  /** Owner that received the current lease; null when never claimed or the lease was reset. */
+  readonly leaseOwner: string | null;
+  /** Fencing token returned by claim-eval-job; required back on complete/fail, null when no lease is held. */
+  readonly leaseToken: string | null;
   readonly budgetTokens: number | null;
   readonly usedTokens: number;
   readonly estimatedTokens: number | null;
@@ -559,8 +563,8 @@ export type MemoryEvaluationRequest =
   | { readonly action: 'get-eval-job'; readonly idOrKey: string }
   | { readonly action: 'list-eval-jobs'; readonly filter?: EvalJobFilter }
   | { readonly action: 'claim-eval-job'; readonly workerId: string; readonly leaseMs?: number; readonly kind?: string }
-  | { readonly action: 'complete-eval-job'; readonly id: string; readonly workerId: string; readonly result?: JsonValue }
-  | { readonly action: 'fail-eval-job'; readonly id: string; readonly workerId: string; readonly errorCode: string; readonly retryable?: boolean; readonly retryAfterMs?: number }
+  | { readonly action: 'complete-eval-job'; readonly id: string; readonly workerId: string; readonly leaseToken: string; readonly result?: JsonValue }
+  | { readonly action: 'fail-eval-job'; readonly id: string; readonly workerId: string; readonly leaseToken: string; readonly errorCode: string; readonly retryable?: boolean; readonly retryAfterMs?: number }
   | { readonly action: 'recover-eval-jobs' }
   | { readonly action: 'run-eval-jobs'; readonly workerId: string; readonly maxJobs?: number; readonly leaseMs?: number; readonly kind?: string }
   | { readonly action: 'record-inference-cost'; readonly input: InferenceCostInput }

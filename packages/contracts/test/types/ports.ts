@@ -11,6 +11,9 @@ import type {
   PublicationGate,
   SessionEvents,
   StoreFactory,
+  VerificationCommands,
+  HostVerificationRunRequest,
+  HostVerificationRunResult,
 } from '../../src/ports.ts';
 
 const fail = async (): Promise<never> => { throw new Error('contract skeleton'); };
@@ -25,6 +28,12 @@ const memoryModels: MemoryModels = { extractCandidates: fail, embed: fail, reran
 const outboundPolicy: OutboundPolicy = { check: fail };
 const publicationGate: PublicationGate = { publish: fail };
 const attachmentSink: AttachmentSink = { saveImages: fail };
+const verificationCommands: VerificationCommands = {
+  run: async (request: HostVerificationRunRequest): Promise<HostVerificationRunResult> => ({
+    exitCode: 0, startedAt: '2026-12-23T00:00:00.000Z', endedAt: '2026-12-23T00:00:01.000Z',
+    output: 'ok ' + request.commandId, workspaceFingerprint: 'sha256:abc', commit: 'abc123',
+  }),
+};
 const mediaAnalyzers: MediaAnalyzers = {
   probe: fail,
   extractFrames: fail,
@@ -36,5 +45,5 @@ const mediaAnalyzers: MediaAnalyzers = {
 
 export const portSkeletons = [
   clock, ids, storeFactory, sessionEvents, mediaInputs, hostInfer, memoryModels,
-  outboundPolicy, publicationGate, attachmentSink, mediaAnalyzers,
+  outboundPolicy, publicationGate, attachmentSink, mediaAnalyzers, verificationCommands,
 ] as const;

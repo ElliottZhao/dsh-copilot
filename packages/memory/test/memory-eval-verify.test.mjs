@@ -118,7 +118,12 @@ test('native evaluation adapter round-trips goal spec, progress math, jobs, cost
     const claimed = await h.module.evaluation({ action: 'claim-eval-job', workerId: 'w1', leaseMs: 1000 }, h.call());
     assert.equal(claimed.job.status, 'leased');
     assert.equal(claimed.job.attempts, 1);
-    const failed = await h.module.evaluation({ action: 'fail-eval-job', id: job.job.id, workerId: 'w1', errorCode: 'EVAL_FAILED', retryable: true, retryAfterMs: 1000 }, h.call());
+    assert.equal(claimed.job.leaseOwner, 'w1');
+    assert.ok(typeof claimed.job.leaseToken === 'string' && claimed.job.leaseToken.length > 0);
+    // Lease fencing is part of the TS->Rust contract: the token from claim is required back.
+    const missingToken = await h.module.evaluation({ action: 'fail-eval-job', id: job.job.id, workerId: 'w1', errorCode: 'EVAL_FAILED', retryable: true, retryAfterMs: 1000 }, h.call()).then(() => null, (error) => error);
+    assert.ok(missingToken, 'fail-eval-job without leaseToken is rejected');
+    const failed = await h.module.evaluation({ action: 'fail-eval-job', id: job.job.id, workerId: 'w1', leaseToken: claimed.job.leaseToken, errorCode: 'EVAL_FAILED', retryable: true, retryAfterMs: 1000 }, h.call());
     assert.equal(failed.job.status, 'pending');
 
     const cost = await h.module.evaluation({ action: 'record-inference-cost', input: { purpose: 'evaluation', outcome: 'success', taskId, inputTokens: 10, outputTokens: 5, jobId: job.job.id } }, h.call());

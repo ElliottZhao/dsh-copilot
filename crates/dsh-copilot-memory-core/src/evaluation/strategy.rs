@@ -1,7 +1,7 @@
 //! Strategy assessment persistence over real evaluation math. Each estimator boundary is computed
 //! in Rust (see math.rs); rows are stored with their observed evidence and never claim causality.
 use super::math::{evaluate_strategy, StrategyEvaluation};
-use super::{authorize_task, db_read, db_write, task_authorized};
+use super::{authorize_task_write, db_read, db_write, task_authorized};
 use crate::error::invalid;
 use crate::runtime::IdBag;
 use crate::scopes::{scope_kind_str, validate_scope};
@@ -9,7 +9,7 @@ use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::DomainErrorInfo;
 use dsh_copilot_contracts::memory_evaluation::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 fn estimator_str(value: StrategyEstimator) -> &'static str {
     match value {
@@ -101,7 +101,7 @@ pub(crate) fn insert_strategy_with_id(
 ) -> Result<StrategyAssessment, DomainErrorInfo> {
     let task_id = input.task_id.trim().to_string();
     if task_id.is_empty() { return Err(invalid("strategy assessment taskId is required")); }
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let scope = scope_override.unwrap_or(ScopeRef { kind: ScopeKind::Task, id: task_id.clone() });
     validate_scope(&scope)?;
     let evaluation = evaluate_strategy(&input);
@@ -111,7 +111,7 @@ pub(crate) fn insert_strategy_with_id(
 pub(crate) fn record_strategy(conn: &Connection, input: StrategyAssessmentInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<StrategyAssessment, DomainErrorInfo> {
     let task_id = input.task_id.trim().to_string();
     if task_id.is_empty() { return Err(invalid("strategy assessment taskId is required")); }
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let id = ids.next()?;
     let scope = ScopeRef { kind: ScopeKind::Task, id: task_id };
     let evaluation = evaluate_strategy(&input);
@@ -134,7 +134,7 @@ pub(crate) fn list_strategies(conn: &Connection, task_id: Option<&str>, limit: u
 pub(crate) fn list_strategies_visible(conn: &Connection, task_id: Option<&str>, limit: u32, ctx: &CallCtx) -> Result<Vec<StrategyAssessment>, DomainErrorInfo> {
     let mut out = Vec::new();
     for strategy in list_strategies(conn, task_id, 1000)? {
-        if !task_authorized(ctx, &strategy.task_id) { continue; }
+        if !task_authorized(conn, ctx, &strategy.task_id) { continue; }
         out.push(strategy);
         if out.len() >= limit as usize { break; }
     }
@@ -145,5 +145,3 @@ pub(crate) fn load_strategy_by_batch(conn: &Connection, batch_id: &str) -> Resul
     conn.query_row("SELECT * FROM strategy_assessments WHERE batch_id = ?1 ORDER BY rowid DESC LIMIT 1", [batch_id], strategy_from_row).optional().map_err(db_read)
 }
 
-#[allow(dead_code)]
-fn _keep_json_import() -> Value { json!(null) }

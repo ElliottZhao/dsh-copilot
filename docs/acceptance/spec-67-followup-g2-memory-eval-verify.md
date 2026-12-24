@@ -96,7 +96,7 @@
 1. 原始 session 事件切片、canonical source hash、`deriveSteps`、token/harm 从事件提取、tamper 检测、inferred goal spec 自动从首条用户消息创建：**未迁**。`evaluate-task` 接受宿主显式提供的 `observations` / outcome / tokens / harm，不在 Rust 内读取 session 事件。
 2. `step_assessments` 仍无写入者：不计算 step 的 delta/direction/epsilon/pairedReplicateSe/sequential alpha/informationGain/required regression 明细；trajectory 的 `steps=0 / validSteps=0`。这些字段在既有表/schema 中保留但本切面无值。
 3. 无模型型 evaluator（LLM judge、prompt/rubric provider/model 调用、延迟/用量自动采集、fallback/degraded 评估运行）；`evaluation_runs` 只记录本地 turn_evaluation 完成行。`enqueueTurnEvaluation` 自动入队/后台调度器未接，`run-eval-jobs` 需显式调用。
-4. `run-eval-jobs` 只执行持久 payload 以 `turn_evaluation` 形态写好的 `EvaluateTaskInput`；不支持 reflection/consolidation job 执行、worker lease token 归属校验、执行超时、取消或 job 级并发控制。
+4. `run-eval-jobs` 只执行持久 payload 以 `turn_evaluation` 形态写好的 `EvaluateTaskInput`；不支持 reflection/consolidation job 执行、执行超时、取消或 job 级并发控制（review round 2 已实现 worker lease owner+token fencing：complete/fail 必须携带 claim 返回的 leaseToken，过期被夺约的旧 worker 以 CONFLICT 被拒、任务幂等重放按 owner+token 校验；见 `spec-67-code-review-round-2.md`）。
 5. 成本不会从模型/embedding/rerank 调用自动记录；需要宿主显式 `record-inference-cost`。summary 先在 Rust 读取至多 5000 行再聚合（未做 SQL 级全表聚合）。
 6. strategy 的 calibration/连续策略自动评估、预测与真实 outcome 的自动对照未接；evaluate-task 只写一条本地 online-progress 观察。
 

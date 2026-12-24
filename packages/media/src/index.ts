@@ -77,6 +77,17 @@ function expandHome(path: string): string {
   return path;
 }
 
+/**
+ * Default operator outbound-policy audit sink used when the host does not inject one: one
+ * structured JSON line per policy decision on stderr. It receives only the metadata event (no
+ * prompt text, argv, frame bytes or record content), and a logger failure never changes a decision.
+ */
+export function operatorOutboundAuditToStderr(event: OperatorOutboundPolicyAuditEvent): void {
+  try {
+    process.stderr.write(JSON.stringify({ source: 'dsh-copilot-media', ...event }) + '\n');
+  } catch { /* a logging failure must never change the fail-closed decision */ }
+}
+
 /** Resolve DSH_HOME using the documented precedence: non-empty DSH_HOME, then ~/.dsh. */
 export function resolveDshHome(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.DSH_HOME;
@@ -130,7 +141,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
   const outboundPolicy: OutboundPolicy | undefined = runtimeOptions.outboundPolicy ?? (
     resolvedConfig.outboundOperatorPolicy === undefined
       ? undefined
-      : createOperatorOutboundPolicy(resolvedConfig.outboundOperatorPolicy, runtimeOptions.outboundPolicyAudit === undefined ? {} : { audit: runtimeOptions.outboundPolicyAudit })
+      : createOperatorOutboundPolicy(resolvedConfig.outboundOperatorPolicy, { audit: runtimeOptions.outboundPolicyAudit ?? operatorOutboundAuditToStderr })
   );
 
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
