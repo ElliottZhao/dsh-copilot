@@ -827,3 +827,378 @@ pub trait MemoryAdministration {
     async fn manage_control(&self, input: MemoryControlAdminRequest, ctx: CallCtx) -> Result<MemoryControlAdminResult, DomainErrorInfo>;
     async fn inspect_audit(&self, input: MemoryAuditAdminRequest, ctx: CallCtx) -> Result<MemoryAuditAdminResult, DomainErrorInfo>;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Policy / ACL / MediaRef / control-plane / quality-ops surface (Spec #67 C-01 follow-up).
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemorySpaceType {
+    Personal,
+    Project,
+    Team,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemorySpacePrincipalType {
+    User,
+    Agent,
+    Role,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemorySpaceRole {
+    Reader,
+    Writer,
+    Owner,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpace {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub space_type: MemorySpaceType,
+    pub owner_id: String,
+    pub name: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpaceMember {
+    pub space_id: String,
+    pub principal_type: MemorySpacePrincipalType,
+    pub principal_id: String,
+    pub role: MemorySpaceRole,
+    pub created_at: String,
+    pub revoked_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpaceCreateInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<MemorySpaceType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpaceMemberGrantInput {
+    pub principal_type: MemorySpacePrincipalType,
+    pub principal_id: String,
+    pub role: MemorySpaceRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpaceMemberTarget {
+    pub principal_type: MemorySpacePrincipalType,
+    pub principal_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpaceAccess {
+    pub space: MemorySpace,
+    pub role: MemorySpaceRole,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySpaceAuditEntry {
+    pub id: String,
+    pub space_id: String,
+    pub actor: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_principal_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_principal_id: Option<String>,
+    pub detail: Value,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryMediaRefKind {
+    Image,
+    Audio,
+    Video,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMediaTimeRange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMediaRefInput {
+    pub media_id: String,
+    pub kind: MemoryMediaRefKind,
+    pub locator: String,
+    pub content_hash: String,
+    pub mime: String,
+    pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_range: Option<MemoryMediaTimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMediaRef {
+    pub media_id: String,
+    pub kind: MemoryMediaRefKind,
+    pub locator: String,
+    pub content_hash: String,
+    pub mime: String,
+    pub language: String,
+    pub time_range: Option<MemoryMediaTimeRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryMediaRefSearchHit {
+    pub media_ref: MemoryMediaRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PausedMemoryControl {
+    pub kind: String,
+    pub paused: bool,
+    pub expires_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub updated_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryControlStateView {
+    pub generated_at: String,
+    pub policy_version: String,
+    pub never_ask: bool,
+    pub paused: std::collections::BTreeMap<String, bool>,
+    pub pause_items: Vec<PausedMemoryControl>,
+    pub paused_kinds: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityAggregate {
+    pub category: String,
+    pub code: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryPolicyRejection {
+    pub decision_code: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityOps {
+    pub generated_at: String,
+    pub policy_version: String,
+    pub candidate_count: u32,
+    pub discarded_aggregates: Vec<MemoryQualityAggregate>,
+    pub policy_rejections: Vec<MemoryPolicyRejection>,
+    pub privacy: MemoryQualityPrivacy,
+    pub jobs: MemoryQualityJobs,
+    pub calibration: MemoryQualityCalibration,
+    pub promotions: MemoryQualityPromotions,
+    pub retained: MemoryQualityRetained,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityPrivacy {
+    pub blocked: u32,
+    pub redacted: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityJobs {
+    pub pending: u32,
+    pub failed: u32,
+    pub completed: u32,
+    pub timeout: u32,
+    pub budget_skipped: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityCalibration {
+    pub decision_states: u32,
+    pub decision_gate_eligible: u32,
+    pub world_states: u32,
+    pub world_gate_eligible: u32,
+    pub contaminated_excluded: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityPromotions {
+    pub applied: u32,
+    pub demoted: u32,
+    pub rollbacks: u32,
+    pub automatic_precision: Option<f64>,
+    pub rollback_rate: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryQualityRetained {
+    pub records: u32,
+    pub expired: u32,
+    pub versions: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum MemoryPolicyRequest {
+    SpaceCreate { input: MemorySpaceCreateInput },
+    SpaceGet { space_id: String },
+    SpaceList,
+    SpaceGrant { space_id: String, input: MemorySpaceMemberGrantInput },
+    SpaceRevoke { space_id: String, target: MemorySpaceMemberTarget },
+    SpaceListMembers { space_id: String },
+    SpaceListAudit { space_id: String },
+    SpaceAccess { space_id: String },
+    MediaRefRegister {
+        input: MemoryMediaRefInput,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<ScopeRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        envelope_id: Option<String>,
+    },
+    MediaRefList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scopes: Option<Vec<ScopeRef>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<MemoryMediaRefKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    MediaRefSearch {
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scopes: Option<Vec<ScopeRef>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<MemoryMediaRefKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    ControlState {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<ScopeRef>,
+    },
+    ControlApply {
+        kind: String,
+        paused: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<ScopeRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_ms: Option<u64>,
+    },
+    ControlAudit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    QualityOps,
+    AuditDeletion {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    AuditPolicy {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryPolicyResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<MemorySpace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spaces: Option<Vec<MemorySpace>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<MemorySpaceMember>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<MemorySpaceMember>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<MemorySpaceAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_ref: Option<MemoryMediaRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_refs: Option<Vec<MemoryMediaRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hits: Option<Vec<MemoryMediaRefSearchHit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<MemoryControlStateView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<MemoryQualityOps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl MemoryPolicyResult {
+    pub fn ok() -> Self {
+        Self { ok: true, ..Self::default() }
+    }
+}
+
+/// Host-only policy role: team-space ACL, MediaRef metadata, control plane and quality ops.
+/// It is not a model tool surface and has no execute(command) entry point.
+#[allow(async_fn_in_trait)]
+pub trait MemoryPolicyModule {
+    async fn policy(&self, input: MemoryPolicyRequest, ctx: CallCtx) -> Result<MemoryPolicyResult, DomainErrorInfo>;
+}
+

@@ -8,6 +8,7 @@ pub mod maintenance;
 pub mod model_orchestration;
 pub mod migrations;
 mod napi_bridge;
+pub mod policy;
 mod recall;
 pub mod retrieval;
 pub mod retention;

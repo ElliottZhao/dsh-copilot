@@ -11,8 +11,8 @@ import { DomainError, isDomainErrorCode, type CallCtx, type Clock, type Ids, typ
 import type { EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
 import type {
   MemoryCaptureRequest, MemoryCaptureResult, MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
-  MemoryMaintainResult, MemoryModelOrchestration, MemoryModule, MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest,
-  MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
+  MemoryMaintainResult, MemoryModelOrchestration, MemoryModule, MemoryPolicyModule, MemoryPolicyRequest, MemoryPolicyResult,
+  MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
 } from 'dsh-copilot-contracts/memory';
 import type {
   MemoryTransferEntry, MemoryTransferStream, MemoryTransferStreamRequest, MemoryTransferStreamResult,
@@ -38,6 +38,7 @@ interface NativeMemoryCore {
   transferStream(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   background(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   outbox(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  policy(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
 }
@@ -131,9 +132,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy';
 
-export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration {
+export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -268,6 +269,29 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
     return this.runtimeJsonForNow();
   }
 
+  /** Host-preallocated ids for the policy use cases; order is fixed by the Rust policy module. */
+  private runtimeForPolicy(request: MemoryPolicyRequest): string {
+    const ids: string[] = [];
+    switch (request.action) {
+      case 'space-create':
+        ids.push(this.ids.next('space'), this.ids.next('member'), this.ids.next('control'));
+        break;
+      case 'space-grant':
+        ids.push(this.ids.next('member'), this.ids.next('control'));
+        break;
+      case 'space-revoke':
+      case 'control-apply':
+        ids.push(this.ids.next('control'));
+        break;
+      case 'media-ref-register':
+        ids.push(this.ids.next('mref'));
+        break;
+      default:
+        break;
+    }
+    return JSON.stringify({ now: this.clock.now(), ...(ids.length === 0 ? {} : { ids }) });
+  }
+
   private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string, withModels = false): Promise<T> {
     if (this.closed) throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core is closed', { retryable: false });
     if (isAborted(ctx)) throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
@@ -388,5 +412,9 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
 
   outbox(input: MemoryOutboxRequest, ctx: CallCtx): Promise<MemoryOutboxResult> {
     return this.invoke<MemoryOutboxResult>('outbox', input, ctx, this.runtimeForOutbox(input));
+  }
+
+  policy(input: MemoryPolicyRequest, ctx: CallCtx): Promise<MemoryPolicyResult> {
+    return this.invoke<MemoryPolicyResult>('policy', input, ctx, this.runtimeForPolicy(input));
   }
 }
