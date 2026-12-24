@@ -649,14 +649,6 @@
       "started",
       "ended"
     ],
-    "MemoryMaintainAction": [
-      "retention",
-      "rebuild-index",
-      "verify-index",
-      "storage",
-      "status",
-      "background-retention"
-    ],
     "MemorySkillAdminAction": [
       "list",
       "get",
