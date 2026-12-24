@@ -289,7 +289,9 @@ fn inspect_extracts_real_frames_through_ffmpeg_caches_reuse_and_records_failures
     assert!(!serialized.contains(source.to_string_lossy().as_ref()));
     assert!(!serialized.contains("base64"));
     drop(core); let _ = fs::remove_dir_all(&dir);
+}
 
+struct DeterministicSpeech;
 impl dsh_copilot_media_worker::media::SpeechTranscriber for DeterministicSpeech {
     fn identity(&self) -> dsh_copilot_media_worker::media::SpeechAnalyzerIdentity {
         dsh_copilot_media_worker::media::SpeechAnalyzerIdentity { analyzer_id: "deterministic-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: Some("en".into()) }
@@ -337,3 +339,4 @@ fn inspect_audio_transcribes_inside_the_worker_and_reuses_committed_evidence() {
     assert!(third_audio.reused);
     assert_eq!(third_audio.segments[0].evidence_id, transcript_id);
     drop(core); let _ = fs::remove_dir_all(&dir);
+}

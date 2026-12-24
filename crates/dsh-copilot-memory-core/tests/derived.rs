@@ -88,7 +88,7 @@ async fn remember_candidate(engine: &MemoryEngine, content: &str, evidence_id: &
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn explicit_reflection_is_bounded_cited_read_only_and_idempotent() {
-    let (_dir, path, engine) = open("reflection").await;
+    let (_dir, _path, engine) = open("reflection").await;
     let ev1 = ingest_evidence(&engine, "sess-alpha:turn:1", "Deployment uses Rust domain cores on Friday.", &["env_1", "ev_1"]).await;
     let ev2 = ingest_evidence(&engine, "sess-alpha:turn:2", "Deployment notes use Rust domain cores on Monday.", &["env_2", "ev_2"]).await;
     let ev3 = ingest_evidence(&engine, "sess-alpha:turn:3", "Deployment checklists are stored with Rust domain cores.", &["env_3", "ev_3"]).await;
