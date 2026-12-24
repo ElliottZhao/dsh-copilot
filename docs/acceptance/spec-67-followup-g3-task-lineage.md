@@ -82,7 +82,7 @@ TypeScript contracts / thin adapters / tests：
 - **契约**：新增可选字段向后兼容现有 JSON（Rust `#[serde(default)]`）；`TaskExperienceRecord.scope` 是新增输出字段；TS 类型同步。Task* DTO golden/equivalence 未在本票补齐（#91）。
 - **无回退**：TS 无业务 SQL/分类/回退开关；旧 TS 实现保持删除状态。
 
-## 5. 未达成 / 未覆盖清单（C-01、M-01 仍 partial）
+## 5. Round 3 时未覆盖清单（Round 4 W2 已清零，见 spec-67-round4-w2.md §1/§4）
 
 1. **团队共享需显式 scope**：host 自动捕获的 main-agent/subagent run 默认归属 project 或 task，不从事件推导 team 归属（事件没有可信 team 上下文）；要把一次宿主 run 共享到团队，调用方需在 `record-task-experience` / `record-task-run` 显式传 team scope（writer 以上）。没有自动把所有本地任务经验发布到团队。
 2. **task experience 无独立 list/copy/transfer 语义**：设置页 review 仍用 owner-console `search *`；`transfer`/portability 仍不导出/导入 task_experiences（既有缺口，未改）；没有跨团队复制/迁移。
@@ -102,3 +102,16 @@ TypeScript contracts / thin adapters / tests：
   - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；Node 条目 **116 pass / 0 fail**：contracts 11、architecture-boundaries 11、memory 38、media 56（合入 #93 后 media 由 51 增至 56；新增 5 条均通过）。
   - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；**39 个 test-result 块合计 174 passed / 0 failed / 0 ignored**（合并只带 TS media/文档变更，Rust 结果与合并前一致）。
 - 验收文档随后的小提交仅改本文件；不改源码/测试。最终 HEAD 为该文档提交（父 `0b9cc35`）。
+
+
+## 7. Round 4 W2 清零记录（#105，2026-12-25）
+
+Round 4 W2（issue #105，worktree r4-w2-world-task）已关闭 §5 的本域缺口，详见 `docs/acceptance/spec-67-round4-w2.md`：
+1. 团队共享/自动捕获规则：自动捕获默认不推导 team（事件无可信 team 上下文），仅 owner 显式配置 `captureTeamScopeId` 时 main-agent/subagent 原始事实带 team scope，Rust 实时团队 writer ACL 仍强制；见 spec-67-round4-w2 §1.9 + JS 测试。
+2. task experience 独立 list/get/copy 与 transfer：`list-task-experiences`（实时 ACL、team/project/task 过滤、分页、team-owned 行不被旧 project_id 放宽）、`get-task-experience`、`copy-task-experience`（读源+目标写 ACL、源不变、新 id/run key、copiedFrom、candidate）；`transfer` export/import 已包含 taskExperiences（scope/provenance/lineage/copiedFrom 保留、秘密内容排除、幂等导入）；见 §1.8 + Rust/JS 测试。
+3. lineage registry 仍只覆盖 record-task-run 观察的 run；旧行 lineage 原样保留——继承性设计边界，不是 deferred。
+4. main-agent 覆盖范围保留（仅非 subagent 且有 direct user 的 turn/end；verified_success 由显式 verificationRunIds 触发）——语义边界；真实 DSH 归 W5。
+5. 外部任务仅 local:false subagent 或显式原始事实，不轮询外部运行器——设计边界。
+6. golden/H-1：W2 新增/修改的 task/world DTO/action/字段已补 golden 与 Rust/TS 断言，zero-uncovered 通过；见 spec-67-round4-w2 §2。
+7. 其它 blocker 状态不变（由各自 WP 处理）；W2 范围无残留。
+8. 验证缺口：真实 DSH clean-profile、Electron Node 24、跨平台/Node22.18、CI、签名归 W5/W7；W2 的 Rust 集成 + JS 真实 Cordis/napi 测试见 spec-67-round4-w2 §3。
