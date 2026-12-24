@@ -42,13 +42,13 @@
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo:memory` | exit 0；memory-core 全部集成测试通过（含新增 3 条；输出 42 passed，0 failed）。 |
 | `pnpm typecheck` | exit 0（contracts/root/memory/media）。 |
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory test` | exit 0；真实 rebuilt addon；JS 22 passed / 0 failed；新增 Cordis host-switch 覆盖真实 capture job→模型回调→candidate、仅候选不激活、默认 embedding/deep rerank、napi extract 直调。 |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`（最终 merge 后） | exit 0；21 个非空/空测试组全部 ok，合计 **110 passed / 0 failed**（memory-core 42，其中新增 `model_orchestration` 3）。 |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`（最终 merge 后） | exit 0；Node 报告 **83 条目全部 pass / 0 failed**：contracts 11（含 3 个类型探针）、architecture 11、memory 22、media 39。 |
-| `git merge integration/spec-67-rust-core` | `Already up to date.`（基线 tip `47b2461`；合并后重跑以上三项）。 |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`（最终 merge 后） | exit 0；合计 **113 passed / 0 failed**（memory-core 42，其中新增 `model_orchestration` 3；media-worker 含集成分支新加入的推理测试）。 |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`（最终 merge 后） | exit 0；Node 报告 **84 条目全部 pass / 0 failed**：contracts 11（含 3 个类型探针）、architecture 11、memory 22、media 40。 |
+| `git merge integration/spec-67-rust-core` | 首次为 `Already up to date.`；集成随后推进到 `d1c297b`（media inference），再次合并成功、无冲突并复跑三项检查。最终提交为 merge commit `7c7a743`（继承实现 `a103d9b`/`b4c684a` 与验收记录 `3279a6c`）。 |
 
 ## 5. 剩余/风险
 
 - H-03 的“后台任务有生产入队”已达成，但 consolidate/reflect 的领域执行未达成（C-01）。默认无 MemoryModels 时 pending 队列会随 turn 累积（本票不做静默丢弃或清理策略）；需后续队列保留/降级策略或 C-01 消费者。
 - 模型 provider/凭据与真实网络调用仍由宿主 port 提供；没有默认厂商/凭据实现，也没有跑真实 DSH 模型链路（本轮无外部模型调用）。
 - `record-task-run` 当前只覆盖默认 local subagent 生命周期；main-agent/外部任务经验、更复杂祖先图仍需后续接口。
-- 本轮完成时集成分支 tip 仍为 `47b2461`（merge 为 Already up to date）；若并行工作树随后推进集成，集成方需再合入本分支并复跑全套验证。
+- 本轮完成前已合入集成 tip `d1c297b` 并重跑通过；若并行工作树随后继续推进集成，集成方仍需再合入本分支并复跑验证。
