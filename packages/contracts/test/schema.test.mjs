@@ -405,6 +405,10 @@ test('round-3 richer variant samples carry the requested wire semantics', () => 
   assert.equal(reflect.trigger, 'background');
   assert.equal(golden.samples['MemoryMaintainResult.background-retention'].action, 'background-retention');
   assert.ok(golden.samples['MemoryMaintainResult.background-retention'].background);
+  assert.equal(golden.samples['MemoryMaintainResult.background-retention'].background.tombstonesRecorded, 2);
+  assert.equal(golden.samples['MemoryMaintainResult.background-tombstones'].action, 'background-tombstones');
+  assert.equal(golden.samples['MemoryMaintainResult.background-tombstones'].tombstones.total, 1);
+  assert.equal(golden.samples.MemoryBackgroundJobTombstone.purgeReason, 'terminal-ttl-expired');
   assert.equal(golden.samples['MemoryPolicyRequest.media-ref-record'].action, 'media-ref-record');
   assert.equal(golden.samples['MediaAnalysisAdminRequest.speech'].target, 'speech');
   assert.equal(golden.samples['MediaAnalysisAdminRequest.speech'].action, 'rerun');

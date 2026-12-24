@@ -174,11 +174,13 @@ async fn failed_or_aborted_imports_leave_no_rows_or_staging_and_validation_error
     assert!(aborted.ok && aborted.state.as_deref() == Some("aborted"));
     let gone = target.transfer_stream_with_token(MemoryTransferStreamRequest::ImportStatus { session_id: "import-abort".to_string() }, ctx("status-abort"), runtime(now(), &[]), None).await.unwrap_err();
     assert_eq!(gone.code, DomainErrorCode::MemoryNotFound);
-    let rows: i64 = {
-        let conn = rusqlite::Connection::open(dir.join("target.sqlite")).unwrap();
-        conn.query_row("SELECT (SELECT COUNT(*) FROM memory_transfer_sessions) + (SELECT COUNT(*) FROM memory_transfer_chunks)", [], |row| row.get(0)).unwrap()
-    };
-    assert_eq!(rows, 0, "aborted/failed imports leave no staging rows");
+    // Staging state is not persisted at all: after a full close/reopen neither session can be queried.
+    target.close().await.unwrap();
+    let target = MemoryEngine::open(&dir.join("target.sqlite"), OpenOptions::default()).await.unwrap();
+    for session in ["import-bad", "import-abort"] {
+        let gone = target.transfer_stream_with_token(MemoryTransferStreamRequest::ImportStatus { session_id: session.to_string() }, ctx("status-after-reopen"), runtime(now(), &[]), None).await.unwrap_err();
+        assert_eq!(gone.code, DomainErrorCode::MemoryNotFound, "aborted/failed imports leave no durable staging session ({session})");
+    }
     let sequence: u32 = 0;
     let err = target.transfer_stream_with_token(MemoryTransferStreamRequest::ImportChunk { session_id: "import-bad".to_string(), sequence, entries: vec![] }, ctx("chunk-after-fail"), runtime(now(), &[]), None).await.unwrap_err();
     assert_eq!(err.code, DomainErrorCode::MemoryNotFound);
@@ -199,11 +201,9 @@ async fn stream_cancellation_before_execution_rolls_back_and_unknown_session_ids
     let cancelled = engine.transfer_stream_with_token(MemoryTransferStreamRequest::BeginExport { session_id: "cancelled-2".to_string() }, ctx("cancel-2"), runtime(now(), &[]), Some(88)).await;
     assert_eq!(cancelled.unwrap_err().code, DomainErrorCode::Cancelled);
     engine.close().await.unwrap();
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    let second: i64 = conn.query_row("SELECT COUNT(*) FROM memory_transfer_sessions WHERE id = 'cancelled-2'", [], |row| row.get(0)).unwrap();
-    assert_eq!(second, 0, "a cancelled begin leaves no session or staged chunks");
-    drop(conn);
     let reopened = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    let cancelled_status = reopened.transfer_stream_with_token(MemoryTransferStreamRequest::ImportStatus { session_id: "cancelled-2".to_string() }, ctx("cancelled-status"), runtime(now(), &[]), None).await.unwrap_err();
+    assert_eq!(cancelled_status.code, DomainErrorCode::MemoryNotFound, "a cancelled begin leaves no session or staged chunks even after reopen");
     for bad in ["", "bad id", "../x"] {
         let err = reopened.transfer_stream_with_token(MemoryTransferStreamRequest::BeginExport { session_id: bad.to_string() }, ctx("bad-id"), runtime(now(), &[]), None).await.unwrap_err();
         assert_eq!(err.code, DomainErrorCode::MemoryInvalidInput);

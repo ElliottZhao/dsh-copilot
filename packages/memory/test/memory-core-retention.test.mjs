@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { DomainError } from 'dsh-copilot-contracts';
 import { NapiMemoryModule } from '../dist/adapters/napi-memory-module.js';
+import { NapiMemoryAdministration } from '../dist/adapters/memory-admin.js';
 import { createSkillPublicationGate, runMemoryBackgroundPass } from '../dist/adapters/background-host.js';
 
 const actor = {
@@ -109,14 +109,11 @@ test('napi govern lifecycle, forget cascade, export/import, copies and maintenan
   assert.equal(status.status.open, true);
   assert.equal(status.status.schemaVersion, 10);
   assert.equal(status.status.recordCount, 1);
-  await module.close();
-
-  const raw = new DatabaseSync(dbPath, { readOnly: true });
-  const audit = raw.prepare('SELECT counts_json, actor, outcome FROM deletion_audit').all();
-  assert.equal(audit.length, 1);
-  assert.equal(audit[0].outcome, 'deleted');
+  const audit = await new NapiMemoryAdministration(module).inspectAudit({ kind: 'deletion' }, ctx('audit-deletion'));
+  assert.equal(audit.entries.length, 1);
+  assert.equal(audit.entries[0].outcome, 'deleted');
   assert.equal(JSON.stringify(audit).includes('audited history'), false, 'audit rows carry counters, never deleted content');
-  raw.close();
+  await module.close();
 
   // A fresh target imports the exported document with idempotent replay.
   const target = await NapiMemoryModule.open({ databasePath: join(dir, 'target.sqlite'), clock, ids: sequentialIds() });
@@ -312,6 +309,47 @@ test('background queue and outbox drive TS host ports, validate receipts and nev
   assert.equal(replayAck.entry.status, 'delivered');
   gate.dispose();
   assert.ok(disposed >= 1);
+  await module.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('native tombstone audit keeps content-free records after terminal background retention purges the queue', async () => {
+  const dir = tempDir('tombstones');
+  const clock = mutableClock('2026-12-23T10:00:00.000Z');
+  const module = await NapiMemoryModule.open({ databasePath: join(dir, 'memory.sqlite'), clock, ids: sequentialIds() });
+  const enqueued = await module.background({ action: 'enqueue', idempotencyKey: 'capture:tombstone:1', kind: 'capture',
+    payload: { sessionId: 'sess-alpha', turn: 1, marker: 'TOP_SECRET_E2E_PAYLOAD' } }, ctx('enqueue-tombstone'));
+  const claimed = await module.background({ action: 'claim', workerId: 'tomb-worker', leaseMs: 5000, kinds: ['capture'], limit: 1 }, ctx('claim-tombstone'));
+  assert.equal(claimed.jobs.length, 1);
+  const job = claimed.jobs[0];
+  const completed = await module.background({ action: 'complete', id: job.id, workerId: 'tomb-worker', leaseToken: job.leaseToken,
+    result: { marker: 'TOP_SECRET_E2E_RESULT' } }, ctx('complete-tombstone'));
+  assert.equal(completed.job.status, 'completed');
+  const early = await module.maintain({ action: 'background-retention' }, ctx('tombstone-early'));
+  assert.equal(early.background.expiredTerminalRemoved, 0);
+  assert.equal(early.background.tombstonesRecorded, 0);
+  assert.deepEqual((await module.maintain({ action: 'background-tombstones' }, ctx('tombstone-none'))).tombstones, { total: 0, tombstones: [] });
+  clock.set('2026-12-31T10:00:00.000Z');
+  const swept = await module.maintain({ action: 'background-retention' }, ctx('tombstone-sweep'));
+  assert.equal(swept.background.expiredTerminalRemoved, 1);
+  assert.equal(swept.background.tombstonesRecorded, 1);
+  const report = await module.maintain({ action: 'background-tombstones' }, ctx('tombstone-list'));
+  assert.equal(report.action, 'background-tombstones');
+  assert.equal(report.tombstones.total, 1);
+  const entry = report.tombstones.tombstones[0];
+  assert.equal(entry.jobId, job.id);
+  assert.equal(entry.kind, 'capture');
+  assert.equal(entry.status, 'completed');
+  assert.equal(entry.purgeReason, 'terminal-ttl-expired');
+  assert.equal(entry.purgedAt, '2026-12-31T10:00:00.000Z');
+  assert.equal(entry.attempts, 1);
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes('TOP_SECRET_E2E_PAYLOAD'), false);
+  assert.equal(serialized.includes('TOP_SECRET_E2E_RESULT'), false);
+  assert.equal(serialized.includes('sess-alpha'), false);
+  const again = await module.maintain({ action: 'background-retention' }, ctx('tombstone-again'));
+  assert.equal(again.background.tombstonesRecorded, 0);
+  assert.equal((await module.maintain({ action: 'background-tombstones' }, ctx('tombstone-still'))).tombstones.total, 1);
   await module.close();
   rmSync(dir, { recursive: true, force: true });
 });

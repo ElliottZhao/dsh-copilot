@@ -39,14 +39,8 @@ fn kind_str(kind: MemoryBackgroundJobKind) -> &'static str {
 fn parse_status(value: &str) -> MemoryBackgroundJobStatus {
     match value { "leased" => MemoryBackgroundJobStatus::Leased, "completed" => MemoryBackgroundJobStatus::Completed, "failed" => MemoryBackgroundJobStatus::Failed, "cancelled" => MemoryBackgroundJobStatus::Cancelled, _ => MemoryBackgroundJobStatus::Pending }
 }
-fn status_str(status: MemoryBackgroundJobStatus) -> &'static str {
-    match status { MemoryBackgroundJobStatus::Pending => "pending", MemoryBackgroundJobStatus::Leased => "leased", MemoryBackgroundJobStatus::Completed => "completed", MemoryBackgroundJobStatus::Failed => "failed", MemoryBackgroundJobStatus::Cancelled => "cancelled" }
-}
 fn parse_outbox_status(value: &str) -> MemoryOutboxStatus {
     match value { "leased" => MemoryOutboxStatus::Leased, "delivered" => MemoryOutboxStatus::Delivered, "failed" => MemoryOutboxStatus::Failed, _ => MemoryOutboxStatus::Pending }
-}
-fn outbox_status_str(status: MemoryOutboxStatus) -> &'static str {
-    match status { MemoryOutboxStatus::Pending => "pending", MemoryOutboxStatus::Leased => "leased", MemoryOutboxStatus::Delivered => "delivered", MemoryOutboxStatus::Failed => "failed" }
 }
 
 fn validate_key(key: &str, label: &str) -> Result<(), DomainErrorInfo> {

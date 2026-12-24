@@ -24,7 +24,7 @@ pub(crate) fn execute_maintain(conn: &mut Connection, request: MemoryMaintainReq
     control.checkpoint()?;
     let now_dt = runtime.clock_now()?;
     let now = timeutil::format_iso(now_dt);
-    let mut result = MemoryMaintainResult { action: request.action, ok: true, status: None, retention: None, maintenance: None, index: None, background: None };
+    let mut result = MemoryMaintainResult { action: request.action, ok: true, status: None, retention: None, maintenance: None, index: None, background: None, tombstones: None };
     match request.action {
         MemoryMaintainAction::Retention => {
             let summary = retention::execute_retention(conn, ctx, now_dt, control)?;
@@ -46,6 +46,9 @@ pub(crate) fn execute_maintain(conn: &mut Connection, request: MemoryMaintainReq
         MemoryMaintainAction::BackgroundRetention => {
             let summary = crate::background_jobs::execute_background_retention(conn, now_dt, control)?;
             result.background = Some(summary);
+        }
+        MemoryMaintainAction::BackgroundTombstones => {
+            result.tombstones = Some(crate::background_jobs::read_background_tombstones(conn, None)?);
         }
         MemoryMaintainAction::Status => {
             let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(|err| read_failure(&err))?;
