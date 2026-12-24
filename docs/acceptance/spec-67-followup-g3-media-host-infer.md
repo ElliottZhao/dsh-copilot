@@ -2,7 +2,7 @@
 
 - Issue：#92（未关闭、未改标签）
 - 分支：`g3-media-host-infer`；worktree：`.agents/worktrees/g3-media-host-infer`
-- 基线：`integration/spec-67-rust-core` tip `e501f89`；最终提交见分支 HEAD（本文件随后提交，由 lead 合并且不 push）
+- 基线：`integration/spec-67-rust-core` tip `e501f89`；实现提交 `42d28e4`；随后合入最新 integration tip `1441f8e`（无冲突，merge commit `d081176`）；最终分支 HEAD 为在 merge 后更新本验收文档的提交（由 lead 合并且不 push）
 - 结论：**交付一个真实、完整、带测试的垂直切片**——既有 stdio 长度前缀 CBOR 协议上的反向 `host.infer` 传输/host 端口路由/能力协商/golden、真实 `analyze target:tags` 执行器（经 `classify`）、embedding 索引 rebuild 与 hybrid/semantic 查询向量供应（经 `embed`）、不可变证据/覆盖/run/任务生命周期、缓存复用、取消/截止/失败诚实码、真实 worker 进程 + fake HostInfer 端口测试。**H-01/H-02 仍为 partial，不是 fully fixed**：没有内置 ONNX/sherpa/CLAP provider，speakers/diarization/embed_audio 分析器未接，真实 provider / 真实 DSH clean-profile 未验；未完成清单见 §6。
 
 ## 1. 已交付的真实能力
@@ -125,13 +125,13 @@ TS `packages/media/test/host-infer.test.mjs`（4）：
 
 最终复验（提交前最终树）：
 
-| 命令 | 结果 |
+| 命令（合并前 42d28e4 与合并后最终树各跑一次） | 结果 |
 | --- | --- |
-| `pnpm typecheck` | exit 0（contracts build+typecheck、root tsc --noEmit、memory typecheck、media typecheck 全部通过） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | exit 0；Node 条目 **113 pass / 0 fail**：contracts 11、architecture-boundaries 11、memory 36、media 55（media 包 55 条，较 round 2 的 51 增加 3 条 host-infer 真实 worker 测试 + 对应扩展断言） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；**39 个 test-result 块 179 passed / 0 failed / 0 ignored**（contracts 8、memory-core 86、media-worker 85；media-worker 85 分布在 13 块，含新增 `host_infer_embedding` 3、`media_admin_domain` 13 中的 3 条 tag 新增、`media_rpc` 9 中的 3 条 host-infer 新增） |
+| `pnpm typecheck` | 合并前 exit 0；合并后最终树 exit 0（contracts build+typecheck、root tsc --noEmit、memory typecheck、media typecheck 全部通过） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | 合并前 exit 0：Node **113 pass / 0 fail**（contracts 11、architecture 11、memory 36、media 55）；合并后最终树 exit 0：Node **125 pass / 0 fail**——contracts 15、architecture-boundaries 11、memory 39、media 60（integration 并入的其他轮 3 分支同时增加了若干 memory/contracts 测试；media 的 51→55 来自本分支 4 条 host-infer 真实 worker 测试，55→60 来自并入的 host-auth-repro 的 5 条测试） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | 合并前 exit 0：**39 个 test-result 块 179 passed / 0 failed / 0 ignored**；合并后最终树 exit 0：**41 个 test-result 块 192 passed / 0 failed / 0 ignored**（媒体 worker 85 passed/13 块不受合并影响：新增 `host_infer_embedding` 3、`media_admin_domain` 13 中的 3 条 tag 新增、`media_rpc` 9 中的 3 条 host-infer 新增；其余为 integration 并入的 memory/contracts 测试） |
 
-（中途针对性验证均在最终树或等价实现上通过：`cargo test --test host_infer_embedding --test media_admin_domain --test media_rpc` → 3 + 13 + 9 passed；`node --test packages/media/test/host-infer.test.mjs packages/media/test/media-worker-protocol.test.mjs` → 8 passed；`pnpm test:cargo:media` → 13 块 85 passed。全量 cargo 首次运行因磁盘满/随后的 rustc 内存分配失败中断，清理本 worktree 自己的损坏 memory-core target 并等系统内存恢复后重试成功；最终计数以最终树的全量命令为准。）
+（合并前中途针对性验证：`cargo test --test host_infer_embedding --test media_admin_domain --test media_rpc` → 3 + 13 + 9 passed；`node --test packages/media/test/host-infer.test.mjs packages/media/test/media-worker-protocol.test.mjs` → 8 passed；`pnpm test:cargo:media` → 13 块 85 passed。全量 cargo 首次运行因磁盘满/os error 112、随后 rustc 系统内存不足中断（均非断言失败）；清理本 worktree 自己的受损 memory-core target 并重试成功；merge 到最新 integration tip 后又全量复跑三项命令均 exit 0，以上最终树计数为准。）
 
 ## 5. 兼容性与契约
 
@@ -155,5 +155,6 @@ TS `packages/media/test/host-infer.test.mjs`（4）：
 
 ## 7. 过程与约束
 
-- 从 `e501f89` 在源 checkout 仅执行指定的 `git worktree add` 创建分支/worktree；所有编辑、构建、测试、提交都在本 worktree。未改 `.local/`、源 checkout tracked 文件、其他 worktree；未 push、未合并 integration、未关闭 issue/改标签。
+- 从 `e501f89` 在源 checkout 仅执行指定的 `git worktree add` 创建分支/worktree；所有编辑、构建、测试、提交都在本 worktree。未改 `.local/`、源 checkout tracked 文件、其他 worktree；未 push、未合并到 integration、未关闭 issue/改标签。
+- 实现/测试/文档提交 `42d28e4` 后 `git merge integration/spec-67-rust-core`（tip `1441f8e`）无冲突，生成 merge commit `d081176`；在合并后的树上重跑 `pnpm typecheck`、`pnpm test`、`pnpm test:cargo` 全部 exit 0（见 §4 最终计数）；本验收文档的计数更新作为最终 HEAD 提交。
 - 依赖离线安装成功。最终全量 `pnpm test:cargo` 过程中曾两次外部环境失败：先因 D: 被其他进程占满出现 os error 112（已报告 lead，lead 清理已合并 worktree 后恢复约 43G 空闲）；随后 memory-core 的 rustc 因系统可用内存不足报 `memory allocation of 589824 bytes failed`（非断言失败）。清理本 worktree 自己的 `crates/dsh-copilot-memory-core/target` 后重试，最终全量 exit 0（39 块 179 passed）。未删除/修改其他 worktree 或源 checkout tracked 文件。
