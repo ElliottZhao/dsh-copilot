@@ -12,6 +12,7 @@ import type {
   MemoryRecallRequest, MemoryRecallResult,
   MemoryRememberRequest, MemoryRememberResult,
   MemorySkillAdminRequest, MemorySkillAdminResult,
+  MemoryPromotionModule, MemoryPromotionRequest, MemoryPromotionResult,
   MemoryTransferRequest, MemoryTransferResult,
 } from '../../src/memory.ts';
 
@@ -33,7 +34,12 @@ class MemoryAdministrationSkeleton implements MemoryAdministration {
   async inspectAudit(_input: MemoryAuditAdminRequest, _ctx: CallCtx): Promise<MemoryAuditAdminResult> { throw new Error('contract skeleton'); }
 }
 
+class MemoryPromotionModuleSkeleton implements MemoryPromotionModule {
+  async promotion(_input: MemoryPromotionRequest, _ctx: CallCtx): Promise<MemoryPromotionResult> { throw new Error('contract skeleton'); }
+}
+
 export const memoryContractSkeletons: readonly unknown[] = [
   new MemoryModuleSkeleton(),
   new MemoryAdministrationSkeleton(),
+  new MemoryPromotionModuleSkeleton(),
 ];

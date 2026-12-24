@@ -11,6 +11,7 @@ use dsh_copilot_contracts::memory::{
 };
 use dsh_copilot_contracts::memory_derived::MemoryDerivedRequest;
 use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, RecallReceiptContext};
+use dsh_copilot_contracts::memory_promotion::MemoryPromotionRequest;
 use dsh_copilot_contracts::memory_decision::{DecisionModelRequest, DecisionModelResult, MemoryDecisionModel, MemoryDecisionRequest};
 use dsh_copilot_contracts::memory_evaluation::MemoryEvaluationRequest;
 use dsh_copilot_contracts::memory_verification::{HostVerificationRunRequest, HostVerificationRunResult, MemoryVerificationRequest, VerificationRunInput};
@@ -472,6 +473,15 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let result = self.inner.credit_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn promotion(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryPromotionRequest = parse(&request_json, "invalid memory promotion request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.promotion_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
         encode_result(&result)
     }
 

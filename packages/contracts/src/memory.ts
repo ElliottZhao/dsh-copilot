@@ -763,3 +763,4 @@ export * from './memory-credit.ts';
 export * from './memory-decision.ts';
 export * from './memory-evaluation.ts';
 export * from './memory-verification.ts';
+export * from './memory-promotion.ts';

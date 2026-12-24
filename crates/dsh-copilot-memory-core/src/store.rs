@@ -73,6 +73,17 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory maintenance tables are unavailable"))?;
     ensure_eval_job_lease_columns(conn)?;
+    ensure_promotion_schema(conn)?;
+    Ok(())
+}
+
+/// Promotion ladder state beside each Rust commitment: one row per commitment, written in the
+/// same transaction as the policy decision and the immutable commitment revision it describes.
+fn ensure_promotion_schema(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS promotion_policy_state (\n             commitment_id TEXT PRIMARY KEY,\n             revision INTEGER NOT NULL DEFAULT 0,\n             evidence_tier TEXT NOT NULL,\n             governance TEXT NOT NULL,\n             validity TEXT NOT NULL,\n             pinned INTEGER NOT NULL DEFAULT 0,\n             policy_version TEXT NOT NULL,\n             updated_at TEXT NOT NULL\n         );",
+    )
+    .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "promotion policy state table is unavailable"))?;
     Ok(())
 }
 
