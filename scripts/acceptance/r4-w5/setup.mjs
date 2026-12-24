@@ -30,7 +30,7 @@ export function setup(home) {
   if (fresh.status !== 0) throw new Error('fresh profile failed: ' + fresh.stderr.slice(0, 800));
   writeFileSync(join(home, 'dump-fresh.txt'), fresh.stdout);
   if (fresh.stdout.includes('dsh-copilot')) throw new Error('fresh profile unexpectedly contains dsh-copilot');
-  const names = ['dsh-copilot', 'dsh-copilot-contracts', 'dsh-copilot-media', 'dsh-copilot-memory'];
+  const names = ['dsh-copilot', 'dsh-copilot-contracts', 'dsh-copilot-media', 'dsh-copilot-memory', 'dsh-copilot-strategy'];
   const pj = join(home, 'profiles', profile, 'package.json');
   const manifest = JSON.parse(readFileSync(pj, 'utf8'));
   for (const n of names) manifest.dependencies[n] = 'file:' + home.replace(/\\/g, '/') + '/tarballs/' + n + '-0.0.0.tgz';
@@ -39,7 +39,7 @@ export function setup(home) {
   const ws = ['packages:', '  - .', '', 'nodeLinker: hoisted', 'autoInstallPeers: false', '', 'overrides:'];
   for (const n of names) ws.push('  ' + n + ': "file:' + home.replace(/\\/g, '/') + '/tarballs/' + n + '-0.0.0.tgz"');
   writeFileSync(join(home, 'profiles', profile, 'pnpm-workspace.yaml'), ws.join('\n') + '\n');
-  for (const [name, dir] of [['contracts', 'packages/contracts'], ['memory', 'packages/memory'], ['media', 'packages/media'], ['root', '.']]) {
+  for (const [name, dir] of [['contracts', 'packages/contracts'], ['memory', 'packages/memory'], ['media', 'packages/media'], ['strategy', 'packages/strategy'], ['root', '.']]) {
     const r = pnpm(['pack', '--pack-destination', join(home, 'tarballs')], { cwd: join(REPO, dir) });
     if (r.status !== 0) throw new Error('pack failed for ' + dir + ': ' + (r.stderr || r.stdout));
   }

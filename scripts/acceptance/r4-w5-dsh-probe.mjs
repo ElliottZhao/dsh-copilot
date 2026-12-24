@@ -100,12 +100,29 @@ export function apply(ctx, rawConfig) {
       done = true;
       clearInterval(timer);
       try {
-        const mediaStatus = await media.getRuntimeStatus({});
-        let memoryOk = true;
-        try { await memory.status(); } catch { memoryOk = false; }
+        // HMR can replace a plugin more than once while settling; re-read the live services and
+        // retry briefly instead of requiring the first instance observed to be the final one.
+        const deadline = Date.now() + 8000;
+        let mediaChangedNow = media !== first.media;
+        let memoryChangedNow = memory !== first.memory;
+        let last = { mediaReady: false, memoryOk: false, memoryError: null, mediaError: null };
+        while (Date.now() < deadline) {
+          const latestMedia = ctx.get('copilotMedia') ?? media;
+          const latestMemory = ctx.get('copilotMemory') ?? memory;
+          mediaChangedNow = mediaChangedNow || latestMedia !== first.media;
+          memoryChangedNow = memoryChangedNow || latestMemory !== first.memory;
+          try { const status = await latestMedia.getRuntimeStatus({}); last.mediaReady = status?.ready === true; last.mediaError = null; }
+          catch (error) { last.mediaReady = false; last.mediaError = String(error?.code ?? '') + ' ' + String(error?.message ?? error); }
+          try { await latestMemory.status(); last.memoryOk = true; last.memoryError = null; }
+          catch (error) { last.memoryOk = false; last.memoryError = String(error?.code ?? '') + ' ' + String(error?.message ?? error); }
+          if (last.mediaReady && last.memoryOk) break;
+          await sleep(250);
+        }
         writeJson(outDir, 'hot-reload', {
-          reason: 'service-identity-changed', memoryChanged: memory !== first.memory, mediaChanged: media !== first.media,
-          mediaReady: mediaStatus?.ready === true, memoryStatusOk: memoryOk,
+          reason: 'service-identity-changed', memoryChanged: memoryChangedNow, mediaChanged: mediaChangedNow,
+          mediaReady: last.mediaReady, memoryStatusOk: last.memoryOk,
+          ...(last.memoryError === null ? {} : { memoryError: last.memoryError }),
+          ...(last.mediaError === null ? {} : { mediaError: last.mediaError }),
         });
       } catch (error) {
         writeJson(outDir, 'hot-reload', { reason: 'service-identity-changed', error: String(error?.stack ?? error) });

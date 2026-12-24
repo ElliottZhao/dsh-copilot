@@ -10,7 +10,7 @@ writeFileSync(join(profileDir, 'cordis.patch.yml'), '[]\n');
 rmSync(join(HOME, 'probe-state'), { recursive: true, force: true });
 mkdirSync(join(HOME, 'probe-state'), { recursive: true });
 
-const remove = dsh(HOME, ['plugin', '--profile', 'acceptw5', 'remove', 'dsh-copilot', 'dsh-copilot-memory', 'dsh-copilot-media', 'dsh-copilot-contracts'], { timeout: 180000 });
+const remove = dsh(HOME, ['plugin', '--profile', 'acceptw5', 'remove', 'dsh-copilot', 'dsh-copilot-memory', 'dsh-copilot-media', 'dsh-copilot-contracts', 'dsh-copilot-strategy'], { timeout: 180000 });
 writeFileSync(join(HOME, 'uninstall.log'), (remove.stdout ?? '') + '\n' + (remove.stderr ?? ''));
 results.remove = { status: remove.status, stdoutTail: (remove.stdout ?? '').slice(-500), stderrTail: (remove.stderr ?? '').slice(-500) };
 let manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
