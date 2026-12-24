@@ -3,6 +3,8 @@
 mod admin;
 mod consistency;
 mod error;
+pub mod host_embedding;
+mod host_infer;
 mod inference;
 mod maintenance;
 mod migrations;
@@ -10,8 +12,9 @@ pub mod search;
 mod sidecar;
 mod types;
 
-pub use admin::AnalysisProgress;
+pub use admin::{AnalysisProgress, TagAnalyzerIdentity};
 pub use error::{MediaError, MediaResult};
+pub use host_infer::{host_infer_error, HostInferCall, HostInferPort, DEFAULT_HOST_INFER_TIMEOUT_MS, MAX_HOST_INFER_REQUEST_BYTES, MAX_HOST_INFER_RESPONSE_BYTES, MAX_HOST_INFER_TIMEOUT_MS};
 pub use inference::{parse_whisper_json, SpeechAnalyzerIdentity, SpeechTranscriber, TranscriptResult, TranscriptSegment, WhisperCppTranscriber};
 pub use migrations::{configure, migrate, schema_version, CURRENT_SCHEMA_VERSION};
 pub use types::{AppendEvidence, ArtifactBytes, EvidenceTiming, InspectOutcome};
@@ -63,6 +66,9 @@ pub struct MediaCoreConfig {
     pub max_source_bytes: u64,
     /// Worker-owned speech analyzer. `None` means speech analysis is explicitly unconfigured.
     pub speech: Option<Arc<dyn SpeechTranscriber>>,
+    /// Explicit host inference port for host-delegated analyzers (tags, embeddings). `None` means
+    /// those analyzer paths are unconfigured and must refuse honestly.
+    pub host_infer: Option<Arc<dyn HostInferPort>>,
 }
 
 impl MediaCoreConfig {
@@ -77,6 +83,7 @@ impl MediaCoreConfig {
             ffmpeg_path,
             max_source_bytes: std::env::var("DSH_MEDIA_MAX_SOURCE_BYTES").ok().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0).unwrap_or(4 * 1024 * 1024 * 1024),
             speech,
+            host_infer: None,
         }
     }
 }
@@ -86,6 +93,10 @@ pub struct MediaCore {
     config: MediaCoreConfig,
     sidecar: Sidecar,
     speech: Option<Arc<dyn SpeechTranscriber>>,
+    host_infer: Option<Arc<dyn HostInferPort>>,
+    /// Session-stable analyzer identity learned from the host tag classifier; used for warm cache
+    /// lookup before paying for another host inference call.
+    host_tag_identity: Mutex<Option<TagAnalyzerIdentity>>,
     artifact_dir: PathBuf,
     sequence: AtomicU64,
     /// Shared cross-request cancellation registry for in-flight analysis tasks (task_id -> signal).
@@ -107,7 +118,8 @@ impl MediaCore {
         let artifact_dir = config.db_path.parent().unwrap_or_else(|| Path::new(".")).join("media-worker-artifacts");
         let sidecar = Sidecar::new(config.ffprobe_path.clone(), config.ffmpeg_path.clone());
         let speech = config.speech.clone();
-        Ok(Self { conn: Mutex::new(conn), config, sidecar, speech, artifact_dir, sequence: AtomicU64::new(1), active_analyses: Mutex::new(HashMap::new()) })
+        let host_infer = config.host_infer.clone();
+        Ok(Self { conn: Mutex::new(conn), config, sidecar, speech, host_infer, host_tag_identity: Mutex::new(None), artifact_dir, sequence: AtomicU64::new(1), active_analyses: Mutex::new(HashMap::new()) })
     }
 
     pub fn schema_version(&self) -> Result<i64> {

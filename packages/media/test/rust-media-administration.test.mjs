@@ -106,7 +106,7 @@ test('RustMediaAdministration exposes index, music, inspect delivery and light a
     assert.equal(progress.at(-1).progress, 1);
     await assert.rejects(admin.analyze({ action: 'rerun', target: 'speech', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-2')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
     await assert.rejects(admin.analyze({ action: 'rerun', target: 'speakers', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-3')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
-    await assert.rejects(admin.analyze({ action: 'rerun', target: 'tags', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-4')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'tags', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-4')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
     await assert.rejects(admin.analyze({ action: 'rerun', target: 'diarization', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-5')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
   } finally { await worker.close(); rmSync(dir, { recursive: true, force: true }); }
 });

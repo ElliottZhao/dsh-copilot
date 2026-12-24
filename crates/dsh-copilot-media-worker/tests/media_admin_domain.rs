@@ -18,9 +18,10 @@ use dsh_copilot_contracts::media::{
     MediaMusicAdminRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSourceRequest,
 };
 use dsh_copilot_media_worker::media::{
-    AppendEvidence, EvidenceTiming, MediaCore, MediaCoreConfig, MediaError, MediaResult, SpeechAnalyzerIdentity,
-    SpeechTranscriber, TranscriptResult, TranscriptSegment,
+    AppendEvidence, EvidenceTiming, HostInferCall, HostInferPort, MediaCore, MediaCoreConfig, MediaError, MediaResult,
+    SpeechAnalyzerIdentity, SpeechTranscriber, TranscriptResult, TranscriptSegment,
 };
+use dsh_copilot_contracts::ports::HostInferOperation;
 use serde_json::{json, Value};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -55,12 +56,18 @@ fn music(action: MusicAction, payload: Value) -> MediaMusicAdminRequest {
 
 struct Opened { dir: PathBuf, db: PathBuf, core: MediaCore, media_id: String, stream_id: String }
 
-fn open_fixture() -> Opened {
+fn open_fixture() -> Opened { open_fixture_with(None) }
+
+fn open_fixture_with_host_infer(port: Arc<dyn HostInferPort>) -> Opened { open_fixture_with(Some(port)) }
+
+fn open_fixture_with(host_infer: Option<Arc<dyn HostInferPort>>) -> Opened {
     let dir = temp_dir();
     let db = dir.join("media.sqlite");
     let source = dir.join("tiny.mkv");
     fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
-    let core = MediaCore::open(&db).expect("open media core");
+    let mut config = MediaCoreConfig::new(&db);
+    config.host_infer = host_infer;
+    let core = MediaCore::open_with_config(config).expect("open media core");
     let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "music-open")).expect("open media");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
@@ -303,7 +310,7 @@ fn index_admin_reports_rebuilds_and_drops_derived_text_indexes_with_honest_embed
     assert_eq!(embedding_status.state, "missing");
     let embedding_rebuild = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Rebuild)).expect("embedding rebuild is an honest refusal without an adapter");
     assert!(!embedding_rebuild.ok, "without a configured embedding adapter rebuild cannot claim success");
-    assert!(embedding_rebuild.message.unwrap().contains("embedding adapter"));
+    assert!(embedding_rebuild.message.unwrap().contains("host inference port"));
     let embedding_drop = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Drop)).expect("embedding drop");
     assert!(embedding_drop.ok);
     assert!(!embedding_drop.dropped, "nothing existed to drop");
@@ -439,10 +446,21 @@ fn analyze_admin_reruns_light_structure_and_manages_light_task_lifecycle() {
     let speech_rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
     let speech_error = opened.core.analyze_admin(&speech_rerun, &call).expect_err("speech analysis requires a configured speech analyzer");
     assert_eq!(speech_error.code, DomainErrorCode::MediaNotInstalled);
-    for target in [AnalysisTarget::Speakers, AnalysisTarget::Tags, AnalysisTarget::Diarization] {
+    for target in [AnalysisTarget::Speakers, AnalysisTarget::Diarization] {
         let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
         let error = opened.core.analyze_admin(&rerun, &call).expect_err("targets without a real executor stay explicitly unsupported");
         assert_eq!(error.code, DomainErrorCode::MediaNotImplemented);
+    }
+    let tags_rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let tags_error = opened.core.analyze_admin(&tags_rerun, &call).expect_err("tag analysis requires an explicit host inference port");
+    assert_eq!(tags_error.code, DomainErrorCode::MediaNotInstalled);
+    {
+        let conn = rusqlite::Connection::open(&opened.db).unwrap();
+        let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='tag_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(code.as_deref(), Some("MEDIA_NOT_INSTALLED"));
+        let tag_evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&opened.media_id], |row| row.get(0)).unwrap();
+        assert_eq!(tag_evidence, 0, "an unconfigured tag analyzer never fabricates labels");
     }
     let invalid = AnalysisRequest { action: AnalysisAction::Cancel, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
     assert_eq!(opened.core.analyze_admin(&invalid, &call).expect_err("cancel requires jobId").code, DomainErrorCode::MediaInvalidInput);
@@ -759,4 +777,265 @@ fn admin_speech_analysis_releases_the_sqlite_connection_during_inference() {
     assert_eq!(result.status.as_deref(), Some("complete"));
     drop(core);
     let _ = fs::remove_dir_all(&opened.dir);
+}
+
+struct FakeHostInfer<F> {
+    calls: Arc<AtomicU64>,
+    inputs: Arc<Mutex<Vec<Value>>>,
+    handler: F,
+}
+
+impl<F> HostInferPort for FakeHostInfer<F>
+where
+    F: Fn(&HostInferCall, &CallCtx) -> MediaResult<Value> + Send + Sync,
+{
+    fn infer(&self, call: HostInferCall, ctx: &CallCtx) -> MediaResult<Value> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.inputs.lock().unwrap().push(call.input.clone());
+        (self.handler)(&call, ctx)
+    }
+}
+
+fn fake_host_infer<F>(handler: F) -> (Arc<FakeHostInfer<F>>, Arc<AtomicU64>, Arc<Mutex<Vec<Value>>>)
+where
+    F: Fn(&HostInferCall, &CallCtx) -> MediaResult<Value> + Send + Sync + 'static,
+{
+    let calls = Arc::new(AtomicU64::new(0));
+    let inputs = Arc::new(Mutex::new(Vec::new()));
+    let port = Arc::new(FakeHostInfer { calls: calls.clone(), inputs: inputs.clone(), handler });
+    (port, calls, inputs)
+}
+
+fn tag_output(labels: Value) -> Value {
+    json!({"analyzer": {"id": "fake-host-tagger", "version": "2", "model": "fixture-classifier-q8"}, "labels": labels})
+}
+
+#[test]
+fn analyze_admin_tags_uses_host_infer_validates_output_and_reuses_completed_run() {
+    let (port, calls, inputs) = fake_host_infer(|call, _ctx| {
+        assert_eq!(call.operation, HostInferOperation::Classify);
+        assert_eq!(call.input["task"], "media_tag");
+        assert_eq!(call.input["schemaVersion"], 1);
+        assert!(call.timeout_ms.unwrap() > 0);
+        Ok(tag_output(json!([
+            {"label": "Music", "score": 0.91, "startMs": 0, "endMs": 1000},
+            {"label": "Dog", "score": 0.4, "startMs": 500, "endMs": 1500}
+        ])))
+    });
+    let opened = open_fixture_with_host_infer(port);
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "tag-admin-rerun-1").call;
+    let rerun = AnalysisRequest {
+        action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(opened.media_id.clone()), job_id: None,
+        input: Some(json!({"range": {"startMs": 0, "endMs": 1500}})),
+    };
+    let first = opened.core.analyze_admin(&rerun, &call).expect("tag rerun executes through the explicit host inference port");
+    assert!(first.ok);
+    assert_eq!(first.status.as_deref(), Some("complete"));
+    assert_eq!(first.media_id.as_deref(), Some(opened.media_id.as_str()));
+    let first_job = first.job_id.clone().expect("task id");
+    assert!(first_job.starts_with("tsk_"));
+    let task = first.task.expect("task summary");
+    assert_eq!(task.kind, "tag_analysis");
+    assert_eq!(task.status, "complete");
+    assert_eq!(task.progress, Some(1.0));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    {
+        let recorded = inputs.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0]["streamIndex"].is_u64(), "input must identify the analyzed audio stream");
+        assert_eq!(recorded[0]["range"], json!({"startMs": 0, "endMs": 1500}));
+        assert!(recorded[0]["hostPath"].as_str().is_some_and(|path| path.ends_with("tiny.mkv")));
+    }
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let rows: Vec<(String, String, String, i64, i64, String, f64, String, Option<String>)> = {
+        let mut stmt = conn.prepare("SELECT evidence_id, modality, kind, start_ms, end_ms, payload_json, confidence, basis, analyzer_model FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label') ORDER BY start_ms, end_ms").unwrap();
+        let mapped = stmt.query_map([&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?))).unwrap();
+        mapped.map(Result::unwrap).collect()
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].1.as_str(), rows[0].2.as_str(), rows[0].3, rows[0].4), ("music", "music_label", 0, 1000));
+    assert_eq!((rows[1].1.as_str(), rows[1].2.as_str(), rows[1].3, rows[1].4), ("audio_event", "sound_label", 500, 1500));
+    let payload: Value = serde_json::from_str(&rows[0].5).unwrap();
+    assert_eq!(payload["rawLabel"], "Music");
+    assert_eq!(payload["label"], "Music");
+    assert_eq!(payload["score"], 0.91);
+    assert_eq!(payload["confidenceCalibrated"], false);
+    assert_eq!(payload["analyzer"]["id"], "fake-host-tagger");
+    assert_eq!(payload["analyzer"]["version"], "2");
+    assert_eq!(payload["analyzer"]["model"], "fixture-classifier-q8");
+    assert_eq!(payload["window"], json!({"startMs": 0, "endMs": 1500}));
+    assert_eq!(rows[0].6, 0.91);
+    assert_eq!(rows[0].7, "inferred");
+    assert_eq!(rows[0].8.as_deref(), Some("fixture-classifier-q8"));
+    let coverage: Vec<(String, i64, i64, String, String)> = {
+        let mut stmt = conn.prepare("SELECT modality, start_ms, end_ms, strategy, analyzer_id FROM media_coverage WHERE media_id=?1 AND modality IN ('music','audio_event') AND strategy LIKE 'tag_window_sampled:%' ORDER BY modality").unwrap();
+        let mapped = stmt.query_map([&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).unwrap();
+        mapped.map(Result::unwrap).collect()
+    };
+    assert_eq!(coverage.len(), 2, "tag coverage covers both sound and music modalities");
+    for row in &coverage {
+        assert_eq!((row.1, row.2), (0, 1500));
+        assert_eq!(row.3, "tag_window_sampled:host-infer-classifier@2:model=fixture-classifier-q8");
+        assert_eq!(row.4, "fake-host-tagger");
+    }
+    let run: (String, String, String, String, i64, Option<String>) = conn.query_row("SELECT status, tier, analyzer_id, analyzer_version, evidence_count, error_code FROM media_analysis_runs WHERE media_id=?1 AND analyzer_id='fake-host-tagger'", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))).unwrap();
+    assert_eq!(run, ("completed".into(), "balanced".into(), "fake-host-tagger".into(), "2".into(), 2, None));
+    let read = opened.core.read(MediaReadRequest { media_id: opened.media_id.clone(), range: Some(TimeRange { start_ms: 0, end_ms: 1500 }), modalities: Some(vec!["audio_event".into(), "music".into()]), limit: None, max_chars: None, cursor: None, confirm: None }, ctx_for(&source, "tag-admin-read")).unwrap();
+    let tag_items: Vec<_> = read.items.iter().filter(|item| matches!(item.kind.as_deref(), Some("sound_label") | Some("music_label"))).collect();
+    assert_eq!(tag_items.len(), 2, "read returns both host-inferred label rows alongside structural audio activity");
+    assert!(tag_items.iter().any(|item| item.text.contains("Music") && item.kind.as_deref() == Some("music_label")));
+    assert!(tag_items.iter().any(|item| item.text.contains("Dog") && item.kind.as_deref() == Some("sound_label")));
+
+    let second = opened.core.analyze_admin(&rerun, &call).expect("identical tag rerun reuses the completed run");
+    assert_eq!(second.status.as_deref(), Some("complete"));
+    assert_eq!(second.message.as_deref(), Some("reused completed tag analysis"));
+    assert_ne!(second.job_id.as_deref(), Some(first_job.as_str()), "rerun records a fresh task row");
+    assert_eq!(second.task.expect("reused task").kind, "tag_analysis");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "warm reuse does not pay for another host inference call");
+    let evidence_count: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence_count, 2, "reuse never duplicates immutable tag evidence");
+    let run_count: i64 = conn.query_row("SELECT count(*) FROM media_analysis_runs WHERE media_id=?1 AND analyzer_id='fake-host-tagger'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(run_count, 1);
+    let resume = AnalysisRequest { action: AnalysisAction::Resume, target: AnalysisTarget::Tags, media_id: None, job_id: Some(first_job.clone()), input: Some(json!({"range": {"startMs": 0, "endMs": 1500}})) };
+    let resumed = opened.core.analyze_admin(&resume, &call).expect("resume of a completed tag task is a no-op");
+    assert_eq!(resumed.status.as_deref(), Some("complete"));
+    assert_eq!(resumed.job_id.as_deref(), Some(first_job.as_str()));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn analyze_admin_tags_rejects_invalid_host_output_and_propagates_host_failures_without_fake_evidence() {
+    let (invalid_port, invalid_calls, _) = fake_host_infer(|_call, _ctx| {
+        Ok(tag_output(json!([{"label": "Music", "score": 0.9, "startMs": 0, "endMs": 5000}])))
+    });
+    let opened = open_fixture_with_host_infer(invalid_port);
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "tag-admin-invalid").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(opened.media_id.clone()), job_id: None, input: Some(json!({"range": {"startMs": 0, "endMs": 1500}})) };
+    let error = opened.core.analyze_admin(&rerun, &call).expect_err("out-of-range host labels fail closed");
+    assert_eq!(error.code, DomainErrorCode::MediaAnalysisFailed);
+    assert_eq!(invalid_calls.load(Ordering::SeqCst), 1);
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='tag_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some("MEDIA_ANALYSIS_FAILED"));
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 0);
+    let runs: i64 = conn.query_row("SELECT count(*) FROM media_analysis_runs WHERE media_id=?1 AND analyzer_id='fake-host-tagger'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(runs, 0);
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+
+    let (failing_port, failing_calls, _) = fake_host_infer(|_call, _ctx| Err(MediaError::new(DomainErrorCode::HostPortFailed, "host inference failed")));
+    let opened = open_fixture_with_host_infer(failing_port);
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "tag-admin-host-failure").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let error = opened.core.analyze_admin(&rerun, &call).expect_err("host port failures propagate");
+    assert_eq!(error.code, DomainErrorCode::HostPortFailed);
+    assert_eq!(failing_calls.load(Ordering::SeqCst), 1);
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='tag_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some("HOST_PORT_FAILED"));
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 0);
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+
+    let (empty_port, _, _) = fake_host_infer(|_call, _ctx| Ok(tag_output(json!([]))));
+    let opened = open_fixture_with_host_infer(empty_port);
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "tag-admin-empty").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let empty = opened.core.analyze_admin(&rerun, &call).expect("empty labels are a valid classifier result");
+    assert_eq!(empty.status.as_deref(), Some("complete"));
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 0);
+    let coverage: i64 = conn.query_row("SELECT count(*) FROM media_coverage WHERE media_id=?1 AND strategy LIKE 'tag_window_sampled:%'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(coverage, 2);
+    let run: (String, i64) = conn.query_row("SELECT status, evidence_count FROM media_analysis_runs WHERE media_id=?1 AND analyzer_id='fake-host-tagger'", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(run, ("completed".into(), 0));
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn analyze_admin_cancel_interrupts_inflight_tag_inference_and_resume_completes_the_same_task() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let started_tx = Mutex::new(started_tx);
+    let handler_calls = Arc::new(AtomicU64::new(0));
+    let handler_calls_for_closure = handler_calls.clone();
+    let (port, calls, _) = fake_host_infer(move |_call, ctx| {
+        let index = handler_calls_for_closure.fetch_add(1, Ordering::SeqCst);
+        if index == 0 {
+            let _ = started_tx.lock().unwrap().send(());
+            loop {
+                if ctx.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        Ok(tag_output(json!([{"label": "Music", "score": 0.8, "startMs": 0, "endMs": 1000}])))
+    });
+    let opened = open_fixture_with_host_infer(port);
+    let source = opened.dir.join("tiny.mkv");
+    let core = Arc::new(opened.core);
+    let media_id = opened.media_id.clone();
+    let db = opened.db.clone();
+    let dir = opened.dir.clone();
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(media_id.clone()), job_id: None, input: None };
+    let run_core = core.clone();
+    let run_rerun = rerun.clone();
+    let run_ctx = ctx_for(&source, "tag-admin-cancel-run").call;
+    let handle = thread::spawn(move || run_core.analyze_admin(&run_rerun, &run_ctx));
+    started_rx.recv_timeout(Duration::from_secs(10)).expect("tag inference started");
+    let task_id: String = {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.query_row("SELECT task_id FROM media_tasks WHERE media_id=?1 AND kind='tag_analysis' AND status='analyzing' ORDER BY created_at DESC LIMIT 1", [&media_id], |row| row.get(0)).unwrap()
+    };
+    // A second read request must not wait on the host inference call: no SQLite connection is held while the port runs.
+    let overview_core = core.clone();
+    let overview_media = media_id.clone();
+    let overview_source = source.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = overview_core.overview(MediaOverviewRequest { media_id: overview_media, range: None, level: None, limit: None, confirm: None }, ctx_for(&overview_source, "overview-while-tag-infer"));
+        let _ = done_tx.send(result.map(|value| value.duration_ms));
+    });
+    assert!(done_rx.recv_timeout(Duration::from_secs(5)).expect("overview must not wait for tag inference").unwrap() > 0);
+    let cancel = AnalysisRequest { action: AnalysisAction::Cancel, target: AnalysisTarget::Tags, media_id: None, job_id: Some(task_id.clone()), input: None };
+    let cancelled = core.analyze_admin(&cancel, &ctx_for(&source, "tag-admin-cancel").call).expect("admin cancel request");
+    assert!(cancelled.ok);
+    assert_eq!(cancelled.job_id.as_deref(), Some(task_id.as_str()));
+    assert_eq!(cancelled.task.expect("cancelled task").status, "cancelled");
+    let error = handle.join().unwrap().expect_err("the running tag analysis is interrupted");
+    assert_eq!(error.code, DomainErrorCode::MediaCancelled);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE task_id=?1", [&task_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "cancelled");
+    assert_eq!(code.as_deref(), Some("MEDIA_CANCELLED"));
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 0, "a cancelled tag run commits no partial evidence");
+    drop(conn);
+    let resume = AnalysisRequest { action: AnalysisAction::Resume, target: AnalysisTarget::Tags, media_id: None, job_id: Some(task_id.clone()), input: None };
+    let resumed = core.analyze_admin(&resume, &ctx_for(&source, "tag-admin-resume").call).expect("resume cancelled tag task under the same task id");
+    assert_eq!(resumed.job_id.as_deref(), Some(task_id.as_str()));
+    assert_eq!(resumed.status.as_deref(), Some("complete"));
+    assert_eq!(resumed.task.expect("resumed task").status, "complete");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(handler_calls.load(Ordering::SeqCst), 2);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 1);
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
 }

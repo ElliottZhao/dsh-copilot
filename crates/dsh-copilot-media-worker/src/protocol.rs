@@ -8,12 +8,16 @@
 use std::io::Read;
 
 use ciborium::Value;
+use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::DomainErrorInfo;
+use dsh_copilot_contracts::ports::{HostInferOperation, HostInferResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
 /// A request identifier. Ids are unique for one connection and never reused.
 pub type ReqId = u32;
+/// A worker-originated host inference request id. Ids are unique for one worker connection.
+pub type InferId = u32;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
@@ -27,8 +31,8 @@ pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEFAULT_PULL_MAX_BYTES: u32 = 256 * 1024;
 pub const MAX_PULL_MAX_BYTES: u32 = 512 * 1024;
 pub const MAX_ERROR_MESSAGE_CHARS: usize = 256;
-pub const SUPPORTED_CAPABILITIES: [&str; 7] =
-    ["status", "ping", "cancel", "credit", "events", "artifacts", "media"];
+pub const SUPPORTED_CAPABILITIES: [&str; 10] =
+    ["status", "ping", "cancel", "credit", "events", "artifacts", "media", "host-infer", "host-infer.classify", "host-infer.embed"];
 pub const REQUIRED_CAPABILITIES: [&str; 2] = ["status", "ping"];
 /// Method names defined by the versioned media worker method manifest (#75 slice).
 pub const MEDIA_METHODS: [&str; 8] = [
@@ -172,6 +176,47 @@ pub struct Fail {
     pub error: DomainErrorInfo,
 }
 
+/// Worker -> host reverse inference request. `ctx` is the originating call context (its runtime
+/// cancellation signal is never serialized) and `deadline_ms` is the remaining relative budget.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InferReq {
+    pub id: InferId,
+    pub operation: HostInferOperation,
+    pub input: JsonValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+    pub ctx: CallCtx,
+}
+
+/// Host -> worker reverse inference success. Only the structured result crosses the wire; the host
+/// resolves any provider credential locally and never sends it to the worker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InferRes {
+    pub id: InferId,
+    pub result: HostInferResult,
+}
+
+/// Host -> worker reverse inference failure. Messages are bounded and content-free.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InferFail {
+    pub id: InferId,
+    pub error: DomainErrorInfo,
+}
+
+/// Worker -> host cancellation of an outstanding reverse inference request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InferCancel {
+    pub id: InferId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum WireMessage {
@@ -186,6 +231,14 @@ pub enum WireMessage {
     Blob(Blob),
     Done(Done),
     Fail(Fail),
+    #[serde(rename = "inferReq")]
+    InferReq(InferReq),
+    #[serde(rename = "inferRes")]
+    InferRes(InferRes),
+    #[serde(rename = "inferFail")]
+    InferFail(InferFail),
+    #[serde(rename = "inferCancel")]
+    InferCancel(InferCancel),
 }
 
 impl WireMessage {
@@ -202,6 +255,10 @@ impl WireMessage {
             WireMessage::Blob(_) => "blob",
             WireMessage::Done(_) => "done",
             WireMessage::Fail(_) => "fail",
+            WireMessage::InferReq(_) => "inferReq",
+            WireMessage::InferRes(_) => "inferRes",
+            WireMessage::InferFail(_) => "inferFail",
+            WireMessage::InferCancel(_) => "inferCancel",
         }
     }
 }

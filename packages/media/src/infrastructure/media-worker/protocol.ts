@@ -12,7 +12,7 @@ import {
   MEDIA_WORKER_REQUIRED_CAPABILITIES,
   MEDIA_WORKER_SCHEMA_VERSION,
 } from 'dsh-copilot-contracts';
-import type { DomainErrorInfo, JsonValue } from 'dsh-copilot-contracts';
+import type { DomainErrorInfo, HostInferOperation, JsonValue } from 'dsh-copilot-contracts';
 import { CborError, decodeCbor, encodeCbor } from './cbor.ts';
 
 export {
@@ -30,6 +30,11 @@ export {
 export const FLAG_DATA = 0;
 export const FLAG_CONTROL = 1;
 export const KNOWN_FLAGS_MASK = FLAG_CONTROL;
+/** Worker-side request/response budgets for reverse host inference (mirror the Rust constants). */
+export const MEDIA_WORKER_MAX_HOST_INFER_REQUEST_BYTES = 256 * 1024;
+export const MEDIA_WORKER_MAX_HOST_INFER_RESPONSE_BYTES = 256 * 1024;
+export const MEDIA_WORKER_MAX_HOST_INFER_TIMEOUT_MS = 600_000;
+export const MEDIA_WORKER_DEFAULT_HOST_INFER_TIMEOUT_MS = 120_000;
 
 export type ReqId = number;
 
@@ -71,15 +76,32 @@ export interface PullMessage { readonly type: 'pull'; readonly id: ReqId; readon
 export interface BlobMessage { readonly type: 'blob'; readonly id: ReqId; readonly artifactId: string; readonly offset: number; readonly totalBytes: number; readonly data: Uint8Array; readonly eof: boolean; }
 export interface DoneMessage { readonly type: 'done'; readonly id: ReqId; readonly jobId?: string; readonly result: JsonValue; }
 export interface FailMessage { readonly type: 'fail'; readonly id?: ReqId; readonly jobId?: string; readonly error: DomainErrorInfo; }
+/** Worker -> host reverse inference request; ctx carries the originating call context (without signal). */
+export interface InferReqMessage {
+  readonly type: 'inferReq';
+  readonly id: number;
+  readonly operation: HostInferOperation;
+  readonly input: JsonValue;
+  readonly timeoutMs?: number;
+  readonly deadlineMs?: number;
+  readonly ctx: JsonValue;
+}
+export interface InferUsage { readonly inputTokens?: number; readonly outputTokens?: number; }
+export interface InferResMessage { readonly type: 'inferRes'; readonly id: number; readonly result: { readonly output: JsonValue; readonly usage?: InferUsage }; }
+export interface InferFailMessage { readonly type: 'inferFail'; readonly id: number; readonly error: DomainErrorInfo; }
+export interface InferCancelMessage { readonly type: 'inferCancel'; readonly id: number; readonly reason?: string; }
 
 export type WireMessage =
   | HelloMessage | ReadyMessage | ReqMessage | AcceptedMessage | EventMessage | CreditMessage
-  | CancelMessage | PullMessage | BlobMessage | DoneMessage | FailMessage;
+  | CancelMessage | PullMessage | BlobMessage | DoneMessage | FailMessage
+  | InferReqMessage | InferResMessage | InferFailMessage | InferCancelMessage;
 export type WireMessageType = WireMessage['type'];
 
 const MESSAGE_TYPES: readonly WireMessageType[] = [
   'hello', 'ready', 'req', 'accepted', 'event', 'credit', 'cancel', 'pull', 'blob', 'done', 'fail',
+  'inferReq', 'inferRes', 'inferFail', 'inferCancel',
 ];
+const INFER_OPERATIONS: readonly HostInferOperation[] = ['complete', 'embed', 'rerank', 'classify'];
 
 export function protocolMismatch(message: string): DomainError {
   return new DomainError('PROTOCOL_MISMATCH', message);
@@ -249,6 +271,47 @@ function validateMessage(value: unknown): WireMessage {
     case 'fail': {
       assertKeys(value, ['type', 'id', 'jobId', 'error'], ['type', 'error'], 'fail');
       return { type: 'fail', ...(value.id === undefined ? {} : { id: assertNonNegative(value.id, 'fail id') }), ...(value.jobId === undefined ? {} : { jobId: assertString(value.jobId, 'fail jobId', 256) }), error: assertErrorInfo(value.error) };
+    }
+    case 'inferReq': {
+      assertKeys(value, ['type', 'id', 'operation', 'input', 'timeoutMs', 'deadlineMs', 'ctx'], ['type', 'id', 'operation', 'input', 'ctx'], 'inferReq');
+      if (typeof value.operation !== 'string' || !INFER_OPERATIONS.includes(value.operation as HostInferOperation)) invalid('media worker inferReq operation is not supported');
+      if (!isRecord(value.ctx)) invalid('media worker inferReq ctx must be an object');
+      assertKeys(value.ctx, ['actor', 'purpose', 'requestId', 'deadline'], ['actor', 'purpose', 'requestId'], 'inferReq ctx');
+      if (!isRecord(value.ctx.actor)) invalid('media worker inferReq ctx actor must be an object');
+      assertString(value.ctx.purpose, 'inferReq ctx purpose', 32);
+      assertString(value.ctx.requestId, 'inferReq ctx requestId', 128);
+      if (value.ctx.deadline !== undefined) assertString(value.ctx.deadline, 'inferReq ctx deadline', 64);
+      return {
+        type: 'inferReq', id: assertNonNegative(value.id, 'inferReq id'), operation: value.operation as HostInferOperation,
+        input: assertJsonValue(value.input, 'inferReq input'),
+        ...(value.timeoutMs === undefined ? {} : { timeoutMs: assertNonNegative(value.timeoutMs, 'inferReq timeoutMs') }),
+        ...(value.deadlineMs === undefined ? {} : { deadlineMs: assertNonNegative(value.deadlineMs, 'inferReq deadlineMs') }),
+        ctx: assertJsonValue(value.ctx, 'inferReq ctx'),
+      };
+    }
+    case 'inferRes': {
+      assertKeys(value, ['type', 'id', 'result'], ['type', 'id', 'result'], 'inferRes');
+      if (!isRecord(value.result)) invalid('media worker inferRes result must be an object');
+      assertKeys(value.result, ['output', 'usage'], ['output'], 'inferRes result');
+      const output = assertJsonValue(value.result.output, 'inferRes output');
+      let usage: InferUsage | undefined;
+      if (value.result.usage !== undefined) {
+        if (!isRecord(value.result.usage)) invalid('media worker inferRes usage must be an object');
+        assertKeys(value.result.usage, ['inputTokens', 'outputTokens'], [], 'inferRes usage');
+        usage = {
+          ...(value.result.usage.inputTokens === undefined ? {} : { inputTokens: assertNonNegative(value.result.usage.inputTokens, 'inferRes inputTokens') }),
+          ...(value.result.usage.outputTokens === undefined ? {} : { outputTokens: assertNonNegative(value.result.usage.outputTokens, 'inferRes outputTokens') }),
+        };
+      }
+      return { type: 'inferRes', id: assertNonNegative(value.id, 'inferRes id'), result: { output, ...(usage === undefined ? {} : { usage }) } };
+    }
+    case 'inferFail': {
+      assertKeys(value, ['type', 'id', 'error'], ['type', 'id', 'error'], 'inferFail');
+      return { type: 'inferFail', id: assertNonNegative(value.id, 'inferFail id'), error: assertErrorInfo(value.error) };
+    }
+    case 'inferCancel': {
+      assertKeys(value, ['type', 'id', 'reason'], ['type', 'id'], 'inferCancel');
+      return { type: 'inferCancel', id: assertNonNegative(value.id, 'inferCancel id'), ...(value.reason === undefined ? {} : { reason: assertString(value.reason, 'inferCancel reason', 128) }) };
     }
   }
 }

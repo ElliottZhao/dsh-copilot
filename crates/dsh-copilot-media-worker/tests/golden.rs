@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
+use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef};
+use dsh_copilot_contracts::ports::{HostInferOperation, HostInferResult};
 use dsh_copilot_media_worker::protocol::*;
 use serde_json::{Value, json};
 
@@ -36,6 +38,22 @@ fn message_for(name: &str) -> WireMessage {
         "blob" => WireMessage::Blob(Blob { id: 8, artifact_id: "artifact-golden-1".into(), offset: 0, total_bytes: 4, data: vec![0, 1, 2, 255], eof: true }),
         "done" => WireMessage::Done(Done { id: 7, job_id: Some("job-golden-1".into()), result: json!({"artifactId": "artifact-golden-1", "bytes": 4}) }),
         "fail" => WireMessage::Fail(Fail { id: Some(7), job_id: Some("job-golden-1".into()), error: error(DomainErrorCode::Cancelled, "request cancelled") }),
+        "inferReq" => WireMessage::InferReq(InferReq {
+            id: 9, operation: HostInferOperation::Classify,
+            input: json!({"task":"media_tag","schemaVersion":1,"range":{"startMs":0,"endMs":1000}}),
+            timeout_ms: Some(120000), deadline_ms: Some(60000),
+            ctx: CallCtx {
+                actor: Actor {
+                    principal: Principal { id: "owner".into(), kind: PrincipalKind::Owner },
+                    scopes: vec![ScopeRef { kind: ScopeKind::Session, id: "session-1".into() }],
+                    is_subagent: false, agent_id: None, cwd: None, roles: vec!["media-admin".into()],
+                },
+                purpose: CallPurpose::Admin, request_id: "golden-infer-1".into(), deadline: None, signal: None,
+            },
+        }),
+        "inferRes" => WireMessage::InferRes(InferRes { id: 9, result: HostInferResult { output: json!({"labels":[]}), usage: None } }),
+        "inferFail" => WireMessage::InferFail(InferFail { id: 9, error: DomainErrorInfo { code: DomainErrorCode::HostPortFailed, message: "host inference port failed".into(), retryable: true, details: None } }),
+        "inferCancel" => WireMessage::InferCancel(InferCancel { id: 9, reason: Some("cancelled".into()) }),
         other => panic!("unknown golden message {other}"),
     }
 }
@@ -57,7 +75,7 @@ fn golden_frames_match_canonical_encoding_and_roundtrip() {
     assert_eq!(golden["schemaVersion"], SCHEMA_VERSION);
     assert_eq!(golden["maxFrameBytes"], DEFAULT_MAX_FRAME_BYTES as u64);
     let frames = golden["frames"].as_array().expect("frames");
-    assert_eq!(frames.len(), 11, "every message type is covered by a golden frame");
+    assert_eq!(frames.len(), 15, "every message type is covered by a golden frame");
     let mut names = BTreeMap::new();
     for entry in frames {
         let name = entry["name"].as_str().unwrap();
@@ -83,6 +101,9 @@ fn golden_frames_match_canonical_encoding_and_roundtrip() {
     assert_eq!(names["event"], FLAG_DATA);
     assert_eq!(names["blob"], FLAG_DATA);
     for name in ["hello", "ready", "req", "accepted", "credit", "cancel", "pull", "done", "fail"] {
+        assert_eq!(names[name], FLAG_CONTROL, "{name} is a control frame");
+    }
+    for name in ["inferReq", "inferRes", "inferFail", "inferCancel"] {
         assert_eq!(names[name], FLAG_CONTROL, "{name} is a control frame");
     }
 }

@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
 use crate::log;
+use crate::infer_channel::InferChannel;
 use crate::media::{MediaCore, MediaCoreConfig, MediaError, SpeechTranscriber, WhisperCppTranscriber};
 use crate::protocol::*;
 use crate::runtime::RuntimeService;
@@ -597,7 +598,7 @@ fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal)
         "media.admin.index" => {
             let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaIndexAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin index input is invalid") else { return; };
             let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
-            match core.index_admin(&input) {
+            match core.index_admin_with_ctx(&input, &ctx) {
                 Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
@@ -712,14 +713,18 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
                     Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media search embedding query is invalid"),
                 },
             };
-            match core.search_with_embedding(input, ctx, query_embedding.as_ref()) {
+            let outcome = match query_embedding.as_ref() {
+                Some(query) => core.search_with_embedding(input, ctx, Some(query)),
+                None => core.search_with_host_embedding(input, ctx),
+            };
+            match outcome {
                 Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
         }
         "media.search.index" => {
             let Some(input) = media_decode_failure::<MediaIndexAdminRequest>(shared, req, serde_json::from_value(input_value.clone()), "media search index input is invalid") else { return; };
-            match core.index_admin(&input) { Ok(value) => media_finish_serialized(shared, req.id, &value), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+            match core.index_admin_with_ctx(&input, &ctx.call) { Ok(value) => media_finish_serialized(shared, req.id, &value), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
         }
         "media.search.consistency" => {
             let Some(request) = media_decode_failure::<crate::media::search::SearchConsistencyRequest>(shared, req, serde_json::from_value(input_value), "media search consistency input is invalid") else { return; };
@@ -1236,11 +1241,13 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
     let (control_tx, control_rx) = unbounded::<Vec<u8>>();
     let (data_tx, data_rx) = bounded::<Vec<u8>>(64);
     let (shutdown_tx, shutdown_rx) = bounded::<()>(1);
+    let infer = InferChannel::new(control_tx.clone(), options.max_frame_bytes);
     let writer = std::thread::spawn(move || writer_loop(control_rx, data_rx, shutdown_rx));
     let runtime = RuntimeService::from_env(options.media_db.as_deref());
     let media = match options.media_db.clone() {
         Some(path) => {
             let mut config = MediaCoreConfig::new(&path);
+            config.host_infer = Some(infer.clone());
             if config.speech.is_none() {
                 if let Some(paths) = runtime.speech_runtime_paths() {
                     let data_dir = config.db_path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -1252,7 +1259,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         None => Err(MediaError::new(DomainErrorCode::MediaStoreUnavailable, "media store is unavailable")),
     };
     let shared = Arc::new(Shared {
-        runtime,
+        runtime: runtime.clone(),
         max_frame_bytes: options.max_frame_bytes,
         test_hooks: options.test_hooks,
         state: Mutex::new(State::default()),
@@ -1298,6 +1305,10 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
 
     match handshake {
         Ok(negotiated) => {
+            let classify_enabled = negotiated.capabilities.iter().any(|capability| capability == "host-infer.classify");
+            let embed_enabled = negotiated.capabilities.iter().any(|capability| capability == "host-infer.embed");
+            infer.set_operations(classify_enabled, embed_enabled);
+            runtime.set_host_infer_capabilities(classify_enabled, embed_enabled);
             shared.send(WireMessage::Ready(Ready {
                 protocol_version: negotiated.protocol_version,
                 schema_version: SCHEMA_VERSION,
@@ -1321,6 +1332,12 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
                             Ok(WireMessage::Credit(credit)) => handle_credit(&shared, credit),
                             Ok(WireMessage::Cancel(cancel)) => handle_cancel(&shared, cancel),
                             Ok(WireMessage::Pull(pull)) => handle_pull_request(shared.clone(), pull),
+                            Ok(WireMessage::InferRes(result)) => {
+                                if !infer.complete(result.id, Ok(result.result)) { log::event("infer_response_ignored"); }
+                            }
+                            Ok(WireMessage::InferFail(failure)) => {
+                                if !infer.complete(failure.id, Err(failure.error)) { log::event("infer_response_ignored"); }
+                            }
                             Ok(WireMessage::Hello(_)) => {
                                 shared.send_fail(None, None, DomainErrorCode::ProtocolMismatch, "media worker received a duplicate handshake");
                                 exit_code = 2;
@@ -1363,6 +1380,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         }
     }
 
+    infer.abort_all();
     shared.cv.notify_all();
     let _ = shared.shutdown_tx.send(());
     shared.runtime.dispose();
