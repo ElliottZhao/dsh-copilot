@@ -14,6 +14,7 @@ import { MediaService } from './service.ts';
 import type { OutboundPolicy } from 'dsh-copilot-contracts/ports';
 import { createMediaTools, type MediaInspectImageUpload, type MediaToolExecContext, type MediaToolHost, type ToolDefinitionLike } from './tools.ts';
 import { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext } from './host.ts';
+import { createOperatorOutboundPolicy, type OperatorOutboundPolicyAuditEvent } from './outbound-policy.ts';
 import { RustMediaModule } from './adapters/rust-media-module.ts';
 import { RustMediaAdministration } from './adapters/rust-media-administration.ts';
 import { MediaWorkerSupervisor } from './infrastructure/media-worker/index.ts';
@@ -22,6 +23,7 @@ export const name = 'dsh-copilot-media';
 
 export type * from './contracts.ts';
 export {
+  Config,
   DEFAULT_MEDIA_CONFIG,
   MEDIA_CONTRACT_VERSION,
   MEDIA_COVERAGE_NOTE,
@@ -54,6 +56,8 @@ export { MediaService } from './service.ts';
 export { createMediaTools } from './tools.ts';
 export type { MediaToolExecContext, MediaToolHost, MediaToolModule, ToolDefinitionLike } from './tools.ts';
 export { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext, extractPathCandidates } from './host.ts';
+export { createOperatorOutboundPolicy, OPERATOR_OUTBOUND_SOURCE_KINDS } from './outbound-policy.ts';
+export type { OperatorOutboundPolicy, OperatorOutboundPolicyAuditEvent, OperatorOutboundPolicyOptions } from './outbound-policy.ts';
 export { RustMediaModule, createRustMediaModule } from './adapters/rust-media-module.ts';
 export { RustMediaAdministration, createRustMediaAdministration } from './adapters/rust-media-administration.ts';
 
@@ -63,6 +67,8 @@ export interface MediaRuntimeOptions {
   readonly workerEnvironment?: Readonly<Record<string, string>>;
   /** Host/operator outbound image policy (consent/license). When absent, frame images are never uploaded. */
   readonly outboundPolicy?: OutboundPolicy;
+  /** Host audit sink for config-driven operator outbound policy decisions (allow and deny). Never receives frame bytes. */
+  readonly outboundPolicyAudit?: (event: OperatorOutboundPolicyAuditEvent) => void;
 }
 
 function expandHome(path: string): string {
@@ -118,6 +124,14 @@ function workerEnvironment(dataDir: string, maxSourceBytes: number, overrides: R
 export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptions: MediaRuntimeOptions = {}): Promise<void> {
   const resolvedConfig = resolveMediaConfig(config);
   const dataDir = runtimeOptions.dataDir ?? resolveMediaDataDir();
+  // An explicit host-injected OutboundPolicy wins. Otherwise an operator consent/license policy is built
+  // only when the plugin config opted in with a non-empty policy object; absent config keeps the default
+  // fail-closed gate (no policy => no frame pull and no saveImages). Invalid config yields a deny-all policy.
+  const outboundPolicy: OutboundPolicy | undefined = runtimeOptions.outboundPolicy ?? (
+    resolvedConfig.outboundOperatorPolicy === undefined
+      ? undefined
+      : createOperatorOutboundPolicy(resolvedConfig.outboundOperatorPolicy, runtimeOptions.outboundPolicyAudit === undefined ? {} : { audit: runtimeOptions.outboundPolicyAudit })
+  );
 
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
   // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
@@ -142,7 +156,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
     createContext: (exec, options) => createMediaCallContext(ctx, exec, options),
     resolveImageCapability,
     toolTimeoutMs: () => resolvedConfig.toolTimeoutMs,
-    ...(runtimeOptions.outboundPolicy === undefined ? {} : { outboundPolicy: runtimeOptions.outboundPolicy }),
+    ...(outboundPolicy === undefined ? {} : { outboundPolicy }),
     inspectDelivery: (input, ctx) => mediaAdministration.inspectDelivery(input, ctx),
     publishInspectImages: async (_exec: MediaToolExecContext, uploads: readonly MediaInspectImageUpload[]): Promise<readonly MediaHostImageRef[]> => {
       const attachmentStore = host.get('attachments') as {
