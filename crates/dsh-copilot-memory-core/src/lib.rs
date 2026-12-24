@@ -6,6 +6,7 @@ pub mod error;
 mod ingest;
 mod governance;
 pub mod maintenance;
+pub mod model_orchestration;
 pub mod migrations;
 mod napi_bridge;
 mod recall;

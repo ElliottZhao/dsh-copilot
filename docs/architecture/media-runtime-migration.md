@@ -19,11 +19,11 @@
 ## Settings 状态投影
 
 - 领域 DTO `MediaRuntimeStatus`（`packages/contracts/src/media.ts` 与 Rust 同步）新增可选 `detail`。Rust `RuntimeService::status` 从 pinned manifest/worker state/hardware 生成只读展示投影（hardware/models/artifacts/tiers/downloads/runtimes/runtime/recommendation/policy/manifest/capabilities/analyzer statuses）；薄 facade 合并后供既有原生 `client.js` 使用，不暴露路径/凭据，不产生额外授权。
-- 该投影中的 analyzer configured 字段保持 false：安装资产不等于真实推理适配器已迁移。
+- 该投影不再硬编码 analyzer configured=false：只有 worker 自己的 Whisper 适配器可由宿主环境或已选、已安装且校验过的 pinned runtime/model 解析时才报告 speech configured/available；tags、speaker 与 semantic 仍明确不可用。安装资产本身不等同于推理可用。
 
 ## 测试与诚实边界
 
 - Rust `runtime_domain.rs`/`runtime_rpc.rs` 与 TS `rust-media-administration.test.mjs` 覆盖 manifest/硬件/下载/zip/监督/档位/runtime RPC/维护。
 - 宿主 `host-switch.test.mjs` 覆盖九个 remote-methods 描述符、参数校验、固定 ID、确认门禁、status 投影与卸载清理。
-- **未完成**：whisper.cpp/sherpa-onnx/ONNX 真实推理适配器；`MediaAdministration.index/analyze/music/inspectDelivery` 仍是 `MEDIA_NOT_IMPLEMENTED`；完整旧 retention/一致性修复/帧缓存回收未全迁；下载是同步 RPC、无进度事件；未做真实网络下载 E2E 与真实 DSH clean-profile 验收。
+- **部分完成**：worker 内的 whisper.cpp speech 适配器已真实运行（`media.inspect` audio）；其余 sherpa-onnx/ONNX 适配器仍未迁入。`MediaAdministration.index/analyze/music/inspectDelivery` 仍是 `MEDIA_NOT_IMPLEMENTED`；完整旧 retention/一致性修复/帧缓存回收未全迁；下载是同步 RPC、无进度事件；未做真实网络下载 E2E 与真实 DSH clean-profile 验收。详见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md)。
 - 旧的 TS `model-settings/runtime-lifecycle/downloader` 等测试随旧实现删除；不再声称其通过。

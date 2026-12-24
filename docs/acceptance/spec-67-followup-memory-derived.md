@@ -59,10 +59,11 @@
 | --- | --- |
 | `pnpm install --frozen-lockfile --offline --store-dir C:\Users\ellio\.dsh\pnpm-store\v11` | 通过；lockfile 未改 |
 | `pnpm typecheck` | exit 0 |
-| `pnpm test` | exit 0；contracts 11、architecture 11、memory 23（既有 21 + 新增 `memory-derived.test.mjs` 2）、media 39，全部 pass/0 fail |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；26 个 test-result，总计 **110 passed / 0 failed**（其中新增 `tests/derived.rs` 3 条；基线 107） |
+| `pnpm test`（合并后） | exit 0；contracts 11、architecture 11、memory 24（既有 21 + 集成分支新增 1 + 本票 `memory-derived.test.mjs` 2）、media 40，全部 pass/0 fail |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`（合并后） | exit 0；27 个 test-result，总计 **116 passed / 0 failed**（包含本票 `tests/derived.rs` 3 条；合并前本分支 26 个 test-result / 110 passed，集成分支带来其他补齐测试） |
 | `cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test derived` | 3 passed / 0 failed |
+| `git merge integration/spec-67-rust-core` | 集成 tip 由 `47b2461` 前进至 `bd57dc8`；自动合并 memory-core/contracts/media 改动，仅 `packages/memory/src/adapters/napi-memory-module.ts` 一处冲突（`NativeMethod`/class implements），保留 derived 与 integration 的 `extractCandidates`/`capture`/`MemoryModelOrchestration` 后合并；冲突解决后上述 typecheck/test/test:cargo 均复跑 exit 0 |
 
 说明：中途一次媒体 worker 并行构建出现 rustc 崩溃（`STATUS_STACK_BUFFER_OVERRUN`），以 `CARGO_BUILD_JOBS=1 RUST_MIN_STACK=33554432` 单独重试构建成功后，上述最终全量复跑均 exit 0；这是构建期瞬时失败，不是测试失败。未运行真实 DSH clean-profile/Electron 或跨平台矩阵；这些仍属未验证项。
 
-（最终合并集成分支后的复跑结果若与上表不同，以提交前最新复跑为准并在此更新。）
+说明：合并后在 worktree 内重新构建 release addon（`cargo build --release`，6m04s）再复跑；上表“合并后”两行为最终结果。
