@@ -46,7 +46,8 @@
   "runtimeOnlyFields": {
     "CallCtx": ["signal"],
     "MediaCallCtx": ["signal"],
-    "MediaRuntimeStatus": ["detail"]
+    "MediaRuntimeStatus": ["detail"],
+    "MemoryRecallResult": ["recallEventId"]
   },
   "samples": {
     "MemoryBackgroundRunRequest": { "jobId": "job_consolidate_env_1", "workerId": "worker-1", "leaseToken": "lease-token-1" },

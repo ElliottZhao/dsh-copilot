@@ -394,6 +394,7 @@ pub(crate) fn execute_recall(
         }),
         reranked: Some(false),
         degraded: Some(degraded),
+        recall_event_id: None,
     })
 }
 
@@ -479,6 +480,7 @@ pub(crate) fn finalize_recall(
         }),
         reranked: Some(reranked),
         degraded: Some(degraded),
+        recall_event_id: None,
     }
 }
 

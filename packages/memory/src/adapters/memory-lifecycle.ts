@@ -227,9 +227,16 @@ export function attachMemoryLifecycle(
         const deadline = new Date(Date.now() + Math.max(1, config.recallBudgetMs)).toISOString();
         const signal = payload.signal === undefined ? controller.signal : AbortSignal.any([payload.signal, controller.signal]);
         const ctx: CallCtx = { ...runtime.callCtx(actor, 'system', signal), deadline };
+        const taskScope = actor.scopes.find((scope) => scope.kind === 'task');
+        const receiptScope = taskScope ?? { kind: 'session' as const, id: session.id };
         const result = await module.recall({
           query, statuses: ['active'], includeHistory: false, deep: false,
           limit: config.recallLimit,
+          receipt: {
+            surface: 'auto_card', sessionId: session.id, scope: receiptScope,
+            ...(taskScope === undefined ? {} : { taskId: taskScope.id }),
+            ...(turn >= 0 ? { turn } : {}),
+          },
         }, ctx);
         if (disposed || result.items.length === 0) return decision;
         const text = [MEMORY_NOTICE, '', ...result.items.map(recordLine)].join('\n');
