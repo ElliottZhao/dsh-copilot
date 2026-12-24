@@ -34,14 +34,15 @@ jobs:
         run: choco install ffmpeg -y --no-progress
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm build
       - run: pnpm test
       - name: Fetch locked Rust dependencies (test:cargo runs --offline)
         run: |
           cargo fetch --locked --manifest-path crates/dsh-copilot-contracts/Cargo.toml
           cargo fetch --locked --manifest-path crates/dsh-copilot-memory-core/Cargo.toml
           cargo fetch --locked --manifest-path crates/dsh-copilot-media-worker/Cargo.toml
+          cargo fetch --locked --manifest-path crates/dsh-copilot-strategy-worker/Cargo.toml
       - run: pnpm test:cargo
-      - run: pnpm build
       - name: Real addon smoke (Node)
         run: node packages/memory/scripts/smoke-native.mjs
       - name: Real Rust worker status/ping smoke (Node)
@@ -82,6 +83,8 @@ jobs:
         run: choco install ffmpeg -y --no-progress
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Strategy Lab end-to-end (mock Hithink + DuckDB + memory)
+        run: node --test packages/strategy/test/host.test.mjs
       - name: Real addon smoke
         run: node packages/memory/scripts/smoke-native.mjs
       - name: Real Rust worker status/ping smoke
@@ -93,6 +96,7 @@ jobs:
           cargo fetch --locked --manifest-path crates/dsh-copilot-contracts/Cargo.toml
           cargo fetch --locked --manifest-path crates/dsh-copilot-memory-core/Cargo.toml
           cargo fetch --locked --manifest-path crates/dsh-copilot-media-worker/Cargo.toml
+          cargo fetch --locked --manifest-path crates/dsh-copilot-strategy-worker/Cargo.toml
       - name: Focused Rust tests for the platform
         run: pnpm test:cargo
 
@@ -116,6 +120,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Strategy Lab end-to-end (mock Hithink + DuckDB + memory)
+        run: node --test packages/strategy/test/host.test.mjs
       - name: Real addon smoke
         run: node packages/memory/scripts/smoke-native.mjs
       - name: Real Rust worker status/ping smoke

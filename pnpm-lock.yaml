@@ -191,6 +191,9 @@ importers:
       dsh-copilot-memory:
         specifier: workspace:*
         version: link:packages/memory
+      dsh-copilot-strategy:
+        specifier: workspace:*
+        version: link:packages/strategy
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.1
@@ -260,6 +263,34 @@ importers:
       sqlite-vec:
         specifier: 0.1.9
         version: 0.1.9
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+
+  packages/strategy:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: 3.20.1
+        version: 3.20.1
+      dsh-copilot-contracts:
+        specifier: workspace:*
+        version: link:../contracts
+      dsh-copilot-memory:
+        specifier: workspace:*
+        version: link:../memory
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.2.1
+        version: 4.2.1
+      '@deepseek-ai/dsh-error':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
+      '@deepseek-ai/dsh-tools':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(30435e8f17312d922a7ffa115a5f80a7)
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
       typescript:
         specifier: ^7.1.2
         version: 7.1.2

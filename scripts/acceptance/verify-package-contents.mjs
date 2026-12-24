@@ -49,28 +49,36 @@ try {
   const contracts = pack('packages/contracts');
   const memory = pack('packages/memory');
   const media = pack('packages/media');
+  const strategy = pack('packages/strategy');
   const root = pack('.');
   const contractsFiles = list(contracts);
   const memoryFiles = list(memory);
   const mediaFiles = list(media);
+  const strategyFiles = list(strategy);
   const rootFiles = list(root);
   const memoryManifest = manifestOf(memory);
   const mediaManifest = manifestOf(media);
+  const strategyManifest = manifestOf(strategy);
   const rootManifest = manifestOf(root);
   const worker = 'package/bin/' + process.platform + '-' + process.arch + '/dsh-copilot-media-worker' + (process.platform === 'win32' ? '.exe' : '');
+  const strategyWorker = 'package/bin/' + process.platform + '-' + process.arch + '/dsh-copilot-strategy-worker' + (process.platform === 'win32' ? '.exe' : '');
   const vec = [...memoryFiles].find((name) => /^package\/native\/sqlite-vec\/vec0\.(dll|so|dylib)$/.test(name));
   requireEntry(memoryFiles, (v) => v.has('package/native/dsh_copilot_memory_core.node'), 'memory tarball is missing package/native/dsh_copilot_memory_core.node');
   requireEntry(memoryFiles, () => vec !== undefined, 'memory tarball is missing package/native/sqlite-vec/vec0.{dll,so,dylib}');
   requireEntry(mediaFiles, (v) => v.has(worker), 'media tarball is missing ' + worker + ' for ' + process.platform + '-' + process.arch);
+  requireEntry(strategyFiles, (v) => v.has(strategyWorker), 'strategy tarball is missing ' + strategyWorker + ' for ' + process.platform + '-' + process.arch);
+  requireEntry(strategyFiles, (v) => v.has('package/dist/index.js') && v.has('package/README.md'), 'strategy tarball is missing its built host entry or README');
   requireEntry(contractsFiles, (v) => v.has('package/dist/memory.js') && v.has('package/dist/media.js'), 'contracts tarball is missing built domain exports');
   requireEntry(rootFiles, (v) => v.has('package/dist/index.js') && v.has('package/cordis.patch.yml'), 'root tarball is missing dist/index.js or cordis.patch.yml');
-  for (const [name, manifest] of Object.entries({ memory: memoryManifest, media: mediaManifest, root: rootManifest })) {
+  for (const [name, manifest] of Object.entries({ memory: memoryManifest, media: mediaManifest, strategy: strategyManifest, root: rootManifest })) {
     const serialized = JSON.stringify(manifest);
     if (serialized.includes('workspace:')) failures.push(name + ' packed manifest still contains workspace: protocol');
   }
   if (memoryManifest.dependencies?.['dsh-copilot-contracts'] !== '0.0.0') failures.push('memory packed manifest does not pin the local contracts version');
-  result.packages = { contracts: [...contractsFiles].length, memory: [...memoryFiles].length, media: [...mediaFiles].length, root: [...rootFiles].length };
-  result.native = { addon: 'package/native/dsh_copilot_memory_core.node', sqliteVec: vec ?? null, worker };
+  if (strategyManifest.dependencies?.['dsh-copilot-contracts'] !== '0.0.0') failures.push('strategy packed manifest does not pin the local contracts version');
+  if (strategyManifest.dependencies?.['dsh-copilot-memory'] !== '0.0.0') failures.push('strategy packed manifest does not pin the local memory version');
+  result.packages = { contracts: [...contractsFiles].length, memory: [...memoryFiles].length, media: [...mediaFiles].length, strategy: [...strategyFiles].length, root: [...rootFiles].length };
+  result.native = { addon: 'package/native/dsh_copilot_memory_core.node', sqliteVec: vec ?? null, worker, strategyWorker };
   result.ok = failures.length === 0;
   result.failures = failures;
 } catch (error) {

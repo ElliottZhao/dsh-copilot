@@ -29,6 +29,7 @@ const CARGO_MANIFESTS = [
   'crates/dsh-copilot-contracts/Cargo.toml',
   'crates/dsh-copilot-memory-core/Cargo.toml',
   'crates/dsh-copilot-media-worker/Cargo.toml',
+  'crates/dsh-copilot-strategy-worker/Cargo.toml',
 ];
 
 test('every CI job that runs pnpm test:cargo fetches locked Rust deps first', () => {
