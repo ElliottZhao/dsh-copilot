@@ -506,7 +506,10 @@ pub struct TaskExperienceRecord {
     pub outcome: String,
     pub task_scope: ScopeRef,
     /// Rust-owned ownership/sharing scope of this experience (backfilled for legacy rows).
-    pub scope: ScopeRef,
+    /// Optional in the v1-compatible wire shape: older producers omitted it, new producers
+    /// always emit it. Additive output fields must stay optional for consumers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeRef>,
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,

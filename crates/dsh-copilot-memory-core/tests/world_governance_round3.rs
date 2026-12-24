@@ -5,6 +5,7 @@ use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, RecallReceiptCon
 use dsh_copilot_contracts::memory_world::*;
 use dsh_copilot_contracts::memory_evaluation::*;
 use dsh_copilot_contracts::memory_verification::*;
+use dsh_copilot_contracts::memory_promotion::{MemoryPromotionRequest, MemoryGovernance, MemoryValidity, PolicyDecisionFilter, PolicyDecisionKind};
 use dsh_copilot_contracts::ports::VerificationCommands;
 use dsh_copilot_memory_core::{CallRuntime, MemoryEngine, OpenOptions};
 use std::sync::Mutex;
@@ -100,17 +101,23 @@ async fn conflict_winner_persists_decisions_and_applies_governance_validity() {
     let loser = remember_active(&engine, "prefer spaces for indentation", "rec_lose").await;
     let conflict = engine.world(
         MemoryWorldRequest::AdjudicateConflict { input: adjudication(ConflictType::Normative, claim(&keep, "host_policy"), claim(&loser, "user_directive")) },
-        ctx(), rt("2026-03-01T00:00:03.000Z", &["conf_w", "pdec_w"]),
+        // Only the conflict case id comes from the host: decision ids are derived deterministically.
+        ctx(), rt("2026-03-01T00:00:03.000Z", &["conf_w"]),
     ).await.unwrap().conflict.unwrap();
     assert_eq!(conflict.conflict_case.id, "conf_w");
     assert_eq!(conflict.adjudication.outcome, ConflictOutcome::Winner);
     assert_eq!(conflict.decisions.len(), 1, "the deterministic winner demotes exactly the stored loser");
     let decision = &conflict.decisions[0];
-    assert_eq!(decision.get("id").and_then(Value::as_str), Some("pdec_w"));
+    assert_eq!(decision.get("id").and_then(Value::as_str), Some("pdec_conflict:conf_w:1"));
     assert_eq!(decision.get("triggerKind").and_then(Value::as_str), Some("conflict_adjudication"));
     assert_eq!(decision.get("triggerRef").and_then(Value::as_str), Some("conf_w"));
     assert_eq!(decision.get("decisionCode").and_then(Value::as_str), Some("superseded_by_conflict_adjudication"));
-    assert_eq!(decision.get("toGovernance").and_then(Value::as_str), Some("superseded"));
+    // `superseded` is not a MemoryGovernance value: the audit row records retired governance
+    // and invalidated validity while the commitment keeps its own `superseded` status.
+    assert_eq!(decision.get("toGovernance").and_then(Value::as_str), Some("retired"));
+    assert_eq!(decision.get("fromGovernance").and_then(Value::as_str), Some("active"));
+    assert_eq!(decision.get("fromValidity").and_then(Value::as_str), Some("current"));
+    assert_eq!(decision.get("toValidity").and_then(Value::as_str), Some("invalidated"));
     assert_eq!(decision.get("applied").and_then(Value::as_bool), Some(true));
     assert_eq!(decision.get("logicalId").and_then(Value::as_str), Some(loser.as_str()));
     let loser_view = govern_record(&engine, &loser).await;
@@ -122,7 +129,19 @@ async fn conflict_winner_persists_decisions_and_applies_governance_validity() {
     let keep_view = govern_record(&engine, &keep).await;
     assert_eq!(keep_view.record.as_ref().unwrap().status, MemoryStatus::Active, "the winner is not silently confirmed or rewritten");
     let policy_audit = engine.policy(MemoryPolicyRequest::AuditPolicy { limit: Some(20) }, ctx(), rt(T0, &[])).await.unwrap().audit.unwrap();
-    assert!(policy_audit.iter().any(|entry| entry.get("id").and_then(Value::as_str) == Some("pdec_w") && entry.get("triggerRef").and_then(Value::as_str) == Some("conf_w") && entry.get("logicalId").and_then(Value::as_str) == Some(loser.as_str()) && entry.get("applied").and_then(Value::as_i64) == Some(1)), "policy_decisions persistence: {policy_audit:?}");
+    assert!(policy_audit.iter().any(|entry| entry.get("id").and_then(Value::as_str) == Some("pdec_conflict:conf_w:1") && entry.get("triggerRef").and_then(Value::as_str) == Some("conf_w") && entry.get("logicalId").and_then(Value::as_str) == Some(loser.as_str()) && entry.get("applied").and_then(Value::as_i64) == Some(1)), "policy_decisions persistence: {policy_audit:?}");
+    // The typed promotion read path must agree with the writeback: legal enum values only.
+    let typed = engine.promotion(MemoryPromotionRequest::ListDecisions { filter: PolicyDecisionFilter { trigger_kind: Some("conflict_adjudication".into()), ..Default::default() } }, ctx(), rt(T0, &[])).await.unwrap().decisions.unwrap();
+    assert_eq!(typed.len(), 1);
+    let recorded = &typed[0];
+    assert_eq!(recorded.id, "pdec_conflict:conf_w:1");
+    assert_eq!(recorded.kind, PolicyDecisionKind::Demotion);
+    assert_eq!(recorded.from_governance, Some(MemoryGovernance::Active));
+    assert_eq!(recorded.to_governance, Some(MemoryGovernance::Retired));
+    assert_eq!(recorded.from_validity, Some(MemoryValidity::Current));
+    assert_eq!(recorded.to_validity, Some(MemoryValidity::Invalidated));
+    assert_eq!(recorded.logical_id.as_deref(), Some(loser.as_str()));
+    assert!(recorded.applied);
     engine.close().await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -134,15 +153,18 @@ async fn conflict_tie_marks_both_stored_claims_disputed_without_confirming_eithe
     let b = remember_active(&engine, "prefer detailed explanations", "rec_tie_b").await;
     let tie = engine.world(
         MemoryWorldRequest::AdjudicateConflict { input: adjudication(ConflictType::Normative, claim(&a, "user_preference"), claim(&b, "user_preference")) },
-        ctx(), rt("2026-03-01T00:00:03.000Z", &["conf_t", "pdec_t1", "pdec_t2"]),
+        // A tie needs two decisions but only one host id (the conflict case).
+        ctx(), rt("2026-03-01T00:00:03.000Z", &["conf_t"]),
     ).await.unwrap().conflict.unwrap();
     assert_eq!(tie.adjudication.outcome, ConflictOutcome::Tie);
     assert_eq!(tie.decisions.len(), 2, "both parallel preferences are retained and marked conflicted");
-    for (id, decision_id) in [(a.as_str(), "pdec_t1"), (b.as_str(), "pdec_t2")] {
-        let decision = tie.decisions.iter().find(|entry| entry.get("id").and_then(Value::as_str) == Some(decision_id)).expect("decision id");
+    for (index, id) in [a.as_str(), b.as_str()].into_iter().enumerate() {
+        let decision_id = format!("pdec_conflict:conf_t:{index}");
+        let decision = tie.decisions.iter().find(|entry| entry.get("id").and_then(Value::as_str) == Some(decision_id.as_str())).expect("derived decision id");
         assert_eq!(decision.get("logicalId").and_then(Value::as_str), Some(id));
         assert_eq!(decision.get("decisionCode").and_then(Value::as_str), Some("conflict_preference_tie_retained_both_marked_conflict"));
         assert_eq!(decision.get("toGovernance").and_then(Value::as_str), Some("disputed"));
+        assert_eq!(decision.get("fromGovernance").and_then(Value::as_str), Some("active"));
         let view = govern_record(&engine, id).await;
         let record = view.record.as_ref().unwrap();
         assert_eq!(record.status, MemoryStatus::Disputed);
@@ -151,6 +173,9 @@ async fn conflict_tie_marks_both_stored_claims_disputed_without_confirming_eithe
         assert!(!record.actionable, "a disputed record is not actionable as a confirmed active fact");
         assert_audit_decision(&view, "conflict_preference_tie_retained_both_marked_conflict");
     }
+    let typed = engine.promotion(MemoryPromotionRequest::ListDecisions { filter: PolicyDecisionFilter { trigger_kind: Some("conflict_adjudication".into()), ..Default::default() } }, ctx(), rt(T0, &[])).await.unwrap().decisions.unwrap();
+    assert_eq!(typed.len(), 2);
+    assert!(typed.iter().all(|decision| decision.to_governance == Some(MemoryGovernance::Disputed) && decision.from_governance == Some(MemoryGovernance::Active)));
     engine.close().await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -181,7 +206,7 @@ async fn conflict_writeback_respects_learning_pause_acl_and_does_not_fabricate_m
     engine.policy(MemoryPolicyRequest::ControlApply { kind: "learning".into(), paused: false, scope: Some(project()), ttl_ms: None }, ctx(), rt("2026-03-01T00:00:06.000Z", &["mctl_resume_g3"])).await.unwrap();
     let resumed = engine.world(
         MemoryWorldRequest::AdjudicateConflict { input: adjudication(ConflictType::Normative, claim(&a, "host_policy"), claim(&b, "user_directive")) },
-        ctx(), rt("2026-03-01T00:00:07.000Z", &["conf_resumed", "pdec_resumed"]),
+        ctx(), rt("2026-03-01T00:00:07.000Z", &["conf_resumed"]),
     ).await.unwrap().conflict.unwrap();
     assert_eq!(resumed.decisions.len(), 1);
     assert_eq!(govern_record(&engine, &b).await.record.unwrap().status, MemoryStatus::Superseded);
@@ -208,7 +233,7 @@ async fn conflict_temporal_winner_closes_old_validity_window_at_the_resolved_ins
     new_claim.is_new = Some(true);
     let temporal = engine.world(
         MemoryWorldRequest::AdjudicateConflict { input: adjudication(ConflictType::Temporal, old_claim, new_claim) },
-        ctx(), rt("2026-03-01T00:00:03.000Z", &["conf_tmp", "pdec_tmp", "pdec_tmp_extra"]),
+        ctx(), rt("2026-03-01T00:00:03.000Z", &["conf_tmp"]),
     ).await.unwrap().conflict.unwrap();
     assert_eq!(temporal.adjudication.outcome, ConflictOutcome::Winner);
     assert_eq!(temporal.decisions.len(), 1);

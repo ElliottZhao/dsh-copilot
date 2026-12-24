@@ -575,9 +575,8 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       case 'request-clarification-gate':
         ids.push(this.ids.next('cgate'), this.ids.next('pdec'));
         break;
-      case 'migrate-legacy-policy-state':
-        for (let index = 0; index < 32; index += 1) ids.push(this.ids.next('pdec'));
-        break;
+      // migrate-legacy-policy-state consumes no host id budget: Rust derives decision ids
+      // deterministically per legacy row, so an arbitrarily large ledger can migrate in one pass.
       default:
         break;
     }

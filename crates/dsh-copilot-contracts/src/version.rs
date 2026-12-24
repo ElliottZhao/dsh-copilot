@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const CORE_CONTRACT_VERSION: u32 = 1;
-pub const MEMORY_CONTRACT_VERSION: u32 = 1;
+pub const MEMORY_CONTRACT_VERSION: u32 = 2;
 pub const MEDIA_CONTRACT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

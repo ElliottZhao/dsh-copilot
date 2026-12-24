@@ -5,7 +5,6 @@ use crate::governance::store::{
     append_revision, audit_entries, insert_evidence, latest_rev, record_with_rev, NewEvidence,
 };
 use crate::governance::write::{insert_promoted_task_commitment, PromotedTaskInput};
-use crate::recall::{kind_text, CommitmentRowData, COMMITMENT_COLUMNS, commitment_from_row};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{bounded_text, contains_secret_like_text};
 use crate::scopes::{actor_can_read, actor_can_write, parse_scope_kind, resolve_mutations_scope, scope_kind_str, validate_scope};
@@ -186,7 +185,7 @@ fn to_record(conn: &Connection, row: &ExperienceRow) -> Result<TaskExperienceRec
         id: row.id.clone(), record_type: "task_experience".into(), layer: "history_candidate".into(),
         label: TASK_EXPERIENCE_LABEL.into(), status: row.status.clone(), outcome: row.outcome.clone(),
         task_scope: ScopeRef { kind: ScopeKind::Task, id: row.task_id.clone() }, task_id: row.task_id.clone(),
-        scope: owner_scope(row),
+        scope: Some(owner_scope(row)),
         project_id: row.project_id.clone(), lineage, child_session_id: row.child_session_id.clone(),
         run_id: row.run_id.clone(), provider: row.provider.clone(), stop_reason: row.stop_reason.clone(),
         result_summary: row.result_summary.clone(), validated_findings, failure_modes, lessons, evidence_refs,
@@ -223,14 +222,17 @@ pub(crate) fn record_task_experience(conn: &mut Connection, input: &TaskExperien
     }
     if let Some(existing) = read_by_activation(conn, &input.child_session_id, &input.run_id)? {
         // Idempotent replay must never become an ACL bypass: an explicit scope still needs live
-        // write authority, and a team-owned row is only returned to a current writer.
+        // write authority, and every existing row (team or non-team) is returned only to an actor
+        // that could write it. Knowing (childSessionId, runId) is not a capability to read another
+        // actor's record: team rows need live membership, non-team rows need the owner scope or
+        // the legacy task/project visibility.
         if input.scope.is_some() {
             let authorized = resolve_owner_scope(conn, input, &ctx.actor)?;
             if owner_scope(&existing) != authorized {
                 return Err(error::invalid("scope does not match the recorded task experience"));
             }
         }
-        if owner_scope(&existing).kind == ScopeKind::Team && !experience_writable(conn, &existing, ctx) {
+        if !experience_writable(conn, &existing, ctx) {
             return Err(error::forbidden("task experience is not writable by this actor"));
         }
         let record = to_record(conn, &existing)?;
@@ -380,14 +382,15 @@ pub(crate) fn search_task_experiences(conn: &Connection, query: &str, scope: Opt
         if scanned % 64 == 0 { control.checkpoint()?; }
         let Some(row) = read_by_id(conn, &id)? else { continue; };
         let record = to_record(conn, &row)?;
+        let record_scope = record.scope.as_ref();
         let matches_filter = match &filter {
             ScopeFilter::All => true,
             ScopeFilter::Task => allowed_task.as_deref().is_some_and(|task| record.task_id == task
-                || (record.scope.kind == ScopeKind::Task && record.scope.id == task)),
+                || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Task && scope.id == task)),
             ScopeFilter::Project => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
-                || (record.scope.kind == ScopeKind::Project && record.scope.id == project)),
-            ScopeFilter::Team(None) => record.scope.kind == ScopeKind::Team,
-            ScopeFilter::Team(Some(id)) => record.scope.kind == ScopeKind::Team && record.scope.id == *id,
+                || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Project && scope.id == project)),
+            ScopeFilter::Team(None) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team),
+            ScopeFilter::Team(Some(id)) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team && scope.id == *id),
         };
         if !matches_filter || !experience_readable(conn, &row, ctx) { continue; }
         let haystack = format!("{}\n{}\n{}\n{}", record.result_summary, record.validated_findings.join(" "), record.failure_modes.join(" "), record.lessons.join(" ")).to_lowercase();

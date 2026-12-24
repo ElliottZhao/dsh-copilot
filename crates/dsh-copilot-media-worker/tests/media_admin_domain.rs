@@ -24,6 +24,20 @@ use dsh_copilot_media_worker::media::{
 use dsh_copilot_contracts::ports::HostInferOperation;
 use serde_json::{json, Value};
 
+fn index_admin_ctx() -> CallCtx {
+    CallCtx {
+        actor: Actor {
+            principal: Principal { id: "test-owner".into(), kind: PrincipalKind::Owner },
+            scopes: Vec::new(), is_subagent: false, agent_id: None, cwd: None, roles: Vec::new(),
+        },
+        purpose: CallPurpose::Admin,
+        request_id: "test-index-admin".into(),
+        deadline: None,
+        signal: None,
+    }
+}
+
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 fn temp_dir() -> PathBuf {
@@ -290,33 +304,33 @@ fn index_admin_reports_rebuilds_and_drops_derived_text_indexes_with_honest_embed
     let opened = open_fixture();
     append_label(&opened, "audio_event", "sound_label", 0, 1000, "Speech", "observed");
     let request = |index: IndexKind, action: IndexAction| IndexRequest { media_id: opened.media_id.clone(), index, action };
-    let before = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Status)).expect("search status");
+    let before = opened.core.index_admin_with_ctx(&request(IndexKind::Search, IndexAction::Status), &index_admin_ctx()).expect("search status");
     assert!(before.ok);
     assert_eq!(before.state, "missing");
     assert!(!before.rebuilt);
-    let rebuilt = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Rebuild)).expect("search rebuild");
+    let rebuilt = opened.core.index_admin_with_ctx(&request(IndexKind::Search, IndexAction::Rebuild), &index_admin_ctx()).expect("search rebuild");
     assert!(rebuilt.ok);
     assert_eq!(rebuilt.state, "ready");
     assert!(rebuilt.rebuilt);
-    let dropped = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Drop)).expect("search drop");
+    let dropped = opened.core.index_admin_with_ctx(&request(IndexKind::Search, IndexAction::Drop), &index_admin_ctx()).expect("search drop");
     assert!(dropped.ok);
     assert!(dropped.dropped);
     assert_eq!(dropped.state, "missing");
-    let again = opened.core.index_admin(&request(IndexKind::Search, IndexAction::Status)).expect("search status after drop");
+    let again = opened.core.index_admin_with_ctx(&request(IndexKind::Search, IndexAction::Status), &index_admin_ctx()).expect("search status after drop");
     assert_eq!(again.state, "missing");
 
-    let embedding_status = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Status)).expect("embedding status");
+    let embedding_status = opened.core.index_admin_with_ctx(&request(IndexKind::Embedding, IndexAction::Status), &index_admin_ctx()).expect("embedding status");
     assert!(embedding_status.ok);
     assert_eq!(embedding_status.state, "missing");
-    let embedding_rebuild = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Rebuild)).expect("embedding rebuild is an honest refusal without an adapter");
+    let embedding_rebuild = opened.core.index_admin_with_ctx(&request(IndexKind::Embedding, IndexAction::Rebuild), &index_admin_ctx()).expect("embedding rebuild is an honest refusal without an adapter");
     assert!(!embedding_rebuild.ok, "without a configured embedding adapter rebuild cannot claim success");
     assert!(embedding_rebuild.message.unwrap().contains("host inference port"));
-    let embedding_drop = opened.core.index_admin(&request(IndexKind::Embedding, IndexAction::Drop)).expect("embedding drop");
+    let embedding_drop = opened.core.index_admin_with_ctx(&request(IndexKind::Embedding, IndexAction::Drop), &index_admin_ctx()).expect("embedding drop");
     assert!(embedding_drop.ok);
     assert!(!embedding_drop.dropped, "nothing existed to drop");
     let mut missing = request(IndexKind::Search, IndexAction::Status);
     missing.media_id = "med_missing".into();
-    let error = opened.core.index_admin(&missing).expect_err("unknown media is rejected");
+    let error = opened.core.index_admin_with_ctx(&missing, &index_admin_ctx()).expect_err("unknown media is rejected");
     assert_eq!(error.code, DomainErrorCode::MediaNotFound);
     drop(opened.core);
     let _ = fs::remove_dir_all(&opened.dir);
@@ -335,7 +349,7 @@ fn consistency_check_reports_and_repair_fixes_derived_search_cache_and_orphan_ro
     // Drop the derived text index, add an unreferenced frame artifact and an orphan FTS row.
     {
         use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind};
-        opened.core.index_admin(&IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Drop }).expect("drop search index");
+        opened.core.index_admin_with_ctx(&IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Drop }, &index_admin_ctx()).expect("drop search index");
     }
     let artifact_dir = opened.db.parent().unwrap().join("media-worker-artifacts");
     fs::create_dir_all(&artifact_dir).unwrap();
@@ -379,7 +393,7 @@ fn consistency_check_reports_and_repair_fixes_derived_search_cache_and_orphan_ro
     let conn = rusqlite::Connection::open(&opened.db).unwrap();
     let evidence_after: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
     assert_eq!(evidence_after, evidence_before, "repair never edits authoritative evidence");
-    let healed_search = opened.core.index_admin(&{ use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind}; IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Status } }).expect("search status");
+    let healed_search = opened.core.index_admin_with_ctx(&{ use dsh_copilot_contracts::media::{MediaIndexAdminAction as IndexAction, MediaIndexAdminRequest as IndexRequest, MediaIndexKind as IndexKind}; IndexRequest { media_id: opened.media_id.clone(), index: IndexKind::Search, action: IndexAction::Status } }, &index_admin_ctx()).expect("search status");
     assert_eq!(healed_search.state, "ready");
     let mut missing = maintenance_request(MaintAction::ConsistencyCheck); missing.media_id = Some("med_missing".into());
     let missing_error = opened.core.maintenance(&missing).expect_err("unknown media is rejected");

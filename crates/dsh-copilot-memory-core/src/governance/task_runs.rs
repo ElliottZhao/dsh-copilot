@@ -6,7 +6,7 @@ use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::bounded_text;
 use crate::scopes::{actor_can_write, parse_scope_kind, scope_kind_str, validate_scope};
 use crate::timeutil;
-use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
+use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryGovernResult, TaskExperienceInput, TaskExperienceLineage, TaskRunInput, TaskRunOrigin, TaskRunPhase,

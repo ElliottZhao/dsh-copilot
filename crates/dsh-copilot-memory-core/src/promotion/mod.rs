@@ -612,16 +612,18 @@ fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceI
     }
 
     if tier_rank(target.state.evidence_tier) > tier_rank(before_state.evidence_tier) {
-        // A pending clarification gate is a hard stop for automatic promotion. Expired gates are
-        // never consent; expire them first so only live pending gates block.
+        // A live clarification gate is a hard stop for automatic promotion. Expire stale pending
+        // gates first so only gates still inside their validity window block.
         conn.execute(
             "UPDATE clarification_gates SET resolution = 'expired', answer_effect = 'timeout_is_not_consent_skip_irreversible', updated_at = ?1 WHERE resolution = 'pending' AND claim_version_ref = ?2 AND expires_at <= ?1",
             params![now, &logical_id],
         ).map_err(|err| db_write(&err))?;
-        // Only an explicit yes (resolution confirmed) releases the gate. Pending, unknown,
-        // no-answer, blocked, expired and closed gates all deny automatic promotion.
+        // Only a live non-confirmed gate blocks: pending inside its expiry window and unconfirmed
+        // (unknown / no_answer) inside its expiry window. An explicit yes releases the gate;
+        // expired, closed and blocked (no) gates are terminal outcomes and no longer block later
+        // evidence. They are never treated as consent.
         let unresolved: Option<String> = conn
-            .query_row("SELECT resolution FROM clarification_gates WHERE claim_version_ref = ?1 AND resolution <> 'confirmed' ORDER BY CASE WHEN resolution = 'pending' THEN 0 ELSE 1 END, id ASC LIMIT 1", [&logical_id], |row| row.get(0))
+            .query_row("SELECT resolution FROM clarification_gates WHERE claim_version_ref = ?1 AND resolution IN ('pending', 'unconfirmed') AND expires_at > ?2 ORDER BY CASE WHEN resolution = 'pending' THEN 0 ELSE 1 END, id ASC LIMIT 1", params![&logical_id, now], |row| row.get(0))
             .optional()
             .map_err(|err| db_read(&err))?;
         if let Some(resolution) = unresolved {
@@ -678,11 +680,18 @@ fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceI
 
     let decision_id = ids.next()?;
     let next_rev = before_rev + 1;
+    // Evidence-tier promotion is not governance confirmation. A commitment that has never been
+    // explicitly confirmed keeps status=candidate even when its evidence tier reaches provisional
+    // or established, so it stays non-actionable and out of default recall until `govern confirm`
+    // sets user_confirmed=1 and status=active. Records already active/confirmed keep their status.
+    let governance_confirmed = row.user_confirmed == 1 || row.status != "candidate";
     let to_status: &str = match target.state.evidence_tier {
-        MemoryEvidenceTier::Established => "active",
+        MemoryEvidenceTier::Established => if governance_confirmed { "active" } else { "candidate" },
         MemoryEvidenceTier::Provisional => {
             if target.state.validity == MemoryValidity::Invalidated {
                 if target.state.governance == MemoryGovernance::Retired { "archived" } else { "retracted" }
+            } else if !governance_confirmed {
+                "candidate"
             } else {
                 "active"
             }
@@ -951,6 +960,7 @@ pub(crate) fn evaluate_autonomy_budget_window(input: &AutonomyBudgetWindowInput)
         }
     }
     let known_trials = counts.supported + counts.misled_memory_defect + counts.neutral;
+    let unknown_trials = counts.unknown;
     let total = (unique - start) as u32;
     let reliability_estimate = if known_trials > 0 { Some(counts.supported as f64 / known_trials as f64) } else { None };
     let alpha = 1.0 - AUTONOMY_LCB_CONFIDENCE;
@@ -984,8 +994,8 @@ pub(crate) fn evaluate_autonomy_budget_window(input: &AutonomyBudgetWindowInput)
         excluded_before_window,
         counts,
         known_trials,
-        unknown_trials: 0,
-        unknown_rate: if total > 0 { Some(0.0) } else { None },
+        unknown_trials,
+        unknown_rate: if total > 0 { Some(unknown_trials as f64 / total as f64) } else { None },
         reliability_estimate,
         reliability_lcb,
         harm_rate,
@@ -1260,8 +1270,15 @@ fn request_clarification_gate(conn: &Connection, input: ClarificationGateRequest
     if channel.is_empty() {
         return suppressed_gate(conn, ids, ctx, scope.as_ref(), "no_host_ui", "safe_fallback", now);
     }
+    // Expire stale pending gates for this task tree, then count only gates that still consume the
+    // one-gate budget: confirmed gates and live pending/unconfirmed gates. Expired, closed and
+    // blocked gates are terminal non-consent and may be followed by a fresh explicit request.
+    conn.execute(
+        "UPDATE clarification_gates SET resolution = 'expired', answer_effect = 'timeout_is_not_consent_skip_irreversible', updated_at = ?1 WHERE resolution = 'pending' AND task_tree_id = ?2 AND expires_at <= ?1",
+        params![now, &task_tree_id],
+    ).map_err(|err| db_write(&err))?;
     let count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM clarification_gates WHERE task_tree_id = ?1", [&task_tree_id], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM clarification_gates WHERE task_tree_id = ?1 AND (resolution = 'confirmed' OR (resolution IN ('pending', 'unconfirmed') AND expires_at > ?2))", params![&task_tree_id, now], |row| row.get(0))
         .map_err(|err| db_read(&err))?;
     if count >= 1 {
         return suppressed_gate(conn, ids, ctx, scope.as_ref(), "task_tree_limit_reached", "safe_fallback", now);
@@ -1464,7 +1481,7 @@ fn require_console(ctx: &CallCtx) -> Result<(), DomainErrorInfo> {
     }
 }
 
-fn migrate_legacy_policy_state(conn: &Connection, ids: &mut IdBag, now: &str) -> Result<LegacyPolicyMigrationReport, DomainErrorInfo> {
+fn migrate_legacy_policy_state(conn: &Connection, now: &str) -> Result<LegacyPolicyMigrationReport, DomainErrorInfo> {
     let mut statement = conn
         .prepare("SELECT id, status, evidence_id FROM commitments WHERE status IN ('candidate', 'disputed') ORDER BY id ASC")
         .map_err(|err| db_read(&err))?;
@@ -1501,7 +1518,9 @@ fn migrate_legacy_policy_state(conn: &Connection, ids: &mut IdBag, now: &str) ->
             "INSERT INTO memory_policy_legacy_audits(id, commitment_id, legacy_status, mapped_evidence_tier, mapped_governance, mapped_validity, requires_user_confirmation, audit_revision_count, policy_version, migrated_at) VALUES (?1, ?2, ?3, ?4, ?5, 'current', 0, ?6, ?7, ?8)",
             params![audit_id, id, status, tier_str(mapped_tier), governance_str(mapped_governance), revision_count, PROMOTION_POLICY_VERSION, now],
         ).map_err(|err| db_write(&err))?;
-        let decision_id = ids.next()?;
+        // Deterministic per-legacy-row decision id: migration scans an unbounded ledger and must
+        // not consume a fixed host id pool (previously a 32-row cap that rolled the whole batch back).
+        let decision_id = format!("pdec_legacy:{id}");
         insert_policy_decision(conn, NewDecision {
             id: decision_id, kind: PolicyDecisionKind::LegacyMigration, decision_code: format!("legacy_{status}_migrated"), applied: true,
             policy_version: PROMOTION_POLICY_VERSION.to_string(), logical_id: None, memory_version_id: None,
@@ -1742,7 +1761,7 @@ fn dispatch(conn: &Connection, request: MemoryPromotionRequest, ctx: &CallCtx, r
         }
         MemoryPromotionRequest::MigrateLegacyPolicyState => {
             require_console(ctx)?;
-            MemoryPromotionResult { legacy_report: Some(migrate_legacy_policy_state(conn, &mut ids, &now)?), ..MemoryPromotionResult::ok() }
+            MemoryPromotionResult { legacy_report: Some(migrate_legacy_policy_state(conn, &now)?), ..MemoryPromotionResult::ok() }
         }
     };
     control.checkpoint()?;
