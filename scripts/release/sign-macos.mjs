@@ -53,7 +53,7 @@ function run(command, args, options = {}) {
 }
 function redact(args) {
   const secrets = [process.env.MACOS_CERT_PASSWORD, process.env.MACOS_KEYCHAIN_PASSWORD, process.env.MACOS_NOTARY_PASSWORD].filter(Boolean);
-  return args.map((arg, index) => (secrets.includes(arg) || ['-p', '-P', '--password'].includes(args[index - 1]) ? '<redacted>' : arg));
+  return args.map((arg, index) => (secrets.includes(arg) || ['-p', '-P', '--password', '-k'].includes(args[index - 1]) ? '<redacted>' : arg));
 }
 
 const identity = required('MACOS_SIGNING_IDENTITY');
