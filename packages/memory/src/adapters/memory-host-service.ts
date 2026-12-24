@@ -458,7 +458,6 @@ export class MemoryHostService {
         if (ref.length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'a memory reference is required for rollback');
         const version = typeof raw.version === 'number' && Number.isInteger(raw.version) ? raw.version : undefined;
         const versionId = typeof raw.versionId === 'string' && raw.versionId.length > 0 ? raw.versionId : undefined;
-        if (version === undefined && versionId === undefined) throw new MemoryError('MEMORY_INVALID_INPUT', 'rollback requires a numeric version or versionId');
         const result = await this.module.govern({
           action: 'rollback', id: ref, reason,
           ...(version === undefined ? {} : { version }),
