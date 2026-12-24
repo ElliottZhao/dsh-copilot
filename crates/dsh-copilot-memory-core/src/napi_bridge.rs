@@ -12,11 +12,13 @@ use dsh_copilot_contracts::memory::{
 use dsh_copilot_contracts::memory_derived::MemoryDerivedRequest;
 use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, RecallReceiptContext};
 use dsh_copilot_contracts::memory_decision::{DecisionModelRequest, DecisionModelResult, MemoryDecisionModel, MemoryDecisionRequest};
+use dsh_copilot_contracts::memory_evaluation::MemoryEvaluationRequest;
+use dsh_copilot_contracts::memory_verification::{HostVerificationRunRequest, HostVerificationRunResult, MemoryVerificationRequest, VerificationRunInput};
 use dsh_copilot_contracts::memory_world::MemoryWorldRequest;
 use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::ports::{
     EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
-    RerankRequest, RerankResult,
+    RerankRequest, RerankResult, VerificationCommands,
 };
 use napi::bindgen_prelude::Promise;
 use napi::threadsafe_function::ThreadsafeFunction;
@@ -153,6 +155,29 @@ impl MemoryDecisionModel for NapiDecisionModel {
         })?;
         serde_json::from_str(&json).map_err(|_| {
             error(DomainErrorCode::HostPortFailed, "memory decision model returned an invalid result")
+        })
+    }
+}
+
+/// Host command port bridge: one asynchronous JS callback executes an argv template and returns
+/// the observed result. Rust still owns validation, classification and persistence.
+struct NapiVerificationCommands {
+    callback: ModelsCallback,
+}
+
+impl VerificationCommands for NapiVerificationCommands {
+    async fn run(&self, request: HostVerificationRunRequest, _ctx: CallCtx) -> Result<HostVerificationRunResult, DomainErrorInfo> {
+        let payload = serde_json::to_string(&request).map_err(|_| {
+            error(DomainErrorCode::HostPortFailed, "verification command request encoding failed")
+        })?;
+        let promise = self.callback.call_async_catch(payload).await.map_err(|_| {
+            error(DomainErrorCode::HostPortFailed, "verification command callback is unavailable")
+        })?;
+        let json = promise.await.map_err(|_| {
+            error(DomainErrorCode::HostPortFailed, "verification command callback failed")
+        })?;
+        serde_json::from_str(&json).map_err(|_| {
+            error(DomainErrorCode::HostPortFailed, "verification command returned an invalid result")
         })
     }
 }
@@ -405,6 +430,35 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let result = self.inner.world_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn evaluation(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryEvaluationRequest = parse(&request_json, "invalid memory evaluation request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.evaluation_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn verification(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryVerificationRequest = parse(&request_json, "invalid memory verification request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.verification_with_token(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    /// Host-port verification run: the callback only executes the argv template and returns facts.
+    #[napi]
+    pub async fn verification_run(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, commands: ModelsCallback) -> napi::Result<String> {
+        let request: VerificationRunInput = parse(&request_json, "invalid memory verification run request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiVerificationCommands { callback: commands };
+        let result = self.inner.verification_run(request, ctx, runtime, Some(&port)).await.map_err(to_napi)?;
         encode_result(&result)
     }
 }

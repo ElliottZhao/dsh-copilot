@@ -213,6 +213,9 @@ importers:
 
   packages/media:
     dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: 3.20.1
+        version: 3.20.1
       dsh-copilot-contracts:
         specifier: workspace:*
         version: link:../contracts

@@ -742,3 +742,5 @@ export interface MemoryPolicyModule {
 export * from './memory-world.ts';
 export * from './memory-credit.ts';
 export * from './memory-decision.ts';
+export * from './memory-evaluation.ts';
+export * from './memory-verification.ts';

@@ -20,6 +20,13 @@ import type {
   MemoryWorldModule, MemoryWorldRequest, MemoryWorldResult,
 } from 'dsh-copilot-contracts/memory';
 import type {
+  MemoryEvaluationModule, MemoryEvaluationRequest, MemoryEvaluationResult,
+} from 'dsh-copilot-contracts/memory-evaluation';
+import type {
+  HostVerificationRunRequest, MemoryVerificationModule, MemoryVerificationRequest, MemoryVerificationResult,
+  VerificationCommands, VerificationRunInput, VerificationRunResult,
+} from 'dsh-copilot-contracts/memory-verification';
+import type {
   MemoryTransferEntry, MemoryTransferStream, MemoryTransferStreamRequest, MemoryTransferStreamResult,
 } from 'dsh-copilot-contracts/portability';
 import type {
@@ -53,6 +60,9 @@ interface NativeMemoryCore {
   credit(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   derived(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   world(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  evaluation(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  verification(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  verificationRun(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, commands: (requestJson: string) => Promise<string>): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
 }
@@ -148,9 +158,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'derived' | 'world';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'decision' | 'decisionWithModels' | 'credit' | 'derived' | 'world' | 'evaluation' | 'verification';
 
-export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryDecisionModule, MemoryCreditModule, MemoryWorldModule {
+export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryDecisionModule, MemoryCreditModule, MemoryWorldModule, MemoryEvaluationModule, MemoryVerificationModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -582,5 +592,94 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
 
   world(input: MemoryWorldRequest, ctx: CallCtx): Promise<MemoryWorldResult> {
     return this.invoke<MemoryWorldResult>('world', input, ctx, this.runtimeForWorld(input));
+  }
+
+  /** Host-allocated ids for the evaluation use cases; order is fixed by the Rust evaluation module. */
+  private runtimeForEvaluation(request: MemoryEvaluationRequest): string {
+    const now = this.clock.now();
+    const ids: string[] = [];
+    switch (request.action) {
+      case 'create-goal-spec':
+        ids.push(this.ids.next('goal'));
+        break;
+      case 'record-progress':
+        ids.push(this.ids.next('prog'));
+        break;
+      case 'evaluate-task':
+        ids.push(this.ids.next('evalbatch'), this.ids.next('prog'), this.ids.next('traj'), this.ids.next('outcome'), this.ids.next('strat'), this.ids.next('evalrun'));
+        break;
+      case 'enqueue-eval-job':
+        ids.push(this.ids.next('evaljob'));
+        break;
+      case 'record-inference-cost':
+        ids.push(this.ids.next('cost'));
+        break;
+      case 'record-strategy-assessment':
+        ids.push(this.ids.next('strat'));
+        break;
+      default:
+        break;
+    }
+    return JSON.stringify({ now, ...(ids.length === 0 ? {} : { ids }) });
+  }
+
+  /** Host-allocated ids for verification mutations; order is fixed by the Rust verification module. */
+  private runtimeForVerification(request: MemoryVerificationRequest): string {
+    const now = this.clock.now();
+    const ids: string[] = [];
+    switch (request.action) {
+      case 'register-validation-contract':
+        ids.push(this.ids.next('vcon'), this.ids.next('vaud'));
+        break;
+      case 'link-skill-dependency':
+        ids.push(this.ids.next('vdep'));
+        break;
+      case 'invalidate-verification-runs':
+        // One run-invalidation audit per run, contract/dependency audits, and revalidation rows are
+        // allocated lazily by Rust from this bounded pool.
+        for (let index = 0; index < 64; index += 1) ids.push(this.ids.next('vaud'));
+        break;
+      default:
+        break;
+    }
+    return JSON.stringify({ now, ...(ids.length === 0 ? {} : { ids }) });
+  }
+
+  private runtimeForVerificationRun(): string {
+    const ids: string[] = [this.ids.next('vrun'), this.ids.next('vaud')];
+    for (let index = 0; index < 8; index += 1) ids.push(this.ids.next('vaud'));
+    return JSON.stringify({ now: this.clock.now(), ids });
+  }
+
+  evaluation(input: MemoryEvaluationRequest, ctx: CallCtx): Promise<MemoryEvaluationResult> {
+    return this.invoke<MemoryEvaluationResult>('evaluation', input, ctx, this.runtimeForEvaluation(input));
+  }
+
+  verification(input: MemoryVerificationRequest, ctx: CallCtx): Promise<MemoryVerificationResult> {
+    return this.invoke<MemoryVerificationResult>('verification', input, ctx, this.runtimeForVerification(input));
+  }
+
+  async verificationRun(input: VerificationRunInput, ctx: CallCtx, commands: VerificationCommands): Promise<VerificationRunResult> {
+    if (this.closed) throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core is closed', { retryable: false });
+    if (isAborted(ctx)) throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
+    const token = this.nextCancelToken++;
+    const native = this.native;
+    const onAbort = (): void => { try { native.cancel(token); } catch { /* close may already own the handle */ } };
+    if (ctx.signal !== undefined) ctx.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const resultJson = await native.verificationRun(
+        JSON.stringify(input), ctxJson(ctx), this.runtimeForVerificationRun(), token,
+        async (requestJson: string): Promise<string> => {
+          const request = JSON.parse(requestJson) as HostVerificationRunRequest;
+          const result = await commands.run(request, ctx);
+          return JSON.stringify(result);
+        },
+      );
+      return JSON.parse(resultJson) as VerificationRunResult;
+    } catch (error) {
+      throw decodeNativeMemoryError(error);
+    } finally {
+      if (ctx.signal !== undefined) ctx.signal.removeEventListener('abort', onAbort);
+    }
   }
 }

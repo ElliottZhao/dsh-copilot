@@ -21,6 +21,8 @@ export const ID_PREFIXES = [
   'reflect', 'obs', 'page', 'pagerev',
   'wrule', 'wpred', 'ent', 'eal', 'emg', 'wexp', 'wconf',
   'decision', 'use', 'attr', 'credit', 'cf',
+  'goal', 'prog', 'evalbatch', 'traj', 'outcome', 'strat', 'evalrun', 'evaljob', 'cost',
+  'vcon', 'vaud', 'vdep', 'vrun', 'vreval',
 ] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 

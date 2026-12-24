@@ -9,6 +9,10 @@ use crate::timeutil;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest, MemoryOutboxResult};
 use dsh_copilot_contracts::memory_derived::{MemoryDerivedRequest, MemoryDerivedResult};
+use dsh_copilot_contracts::memory_evaluation::{MemoryEvaluationRequest, MemoryEvaluationResult};
+use dsh_copilot_contracts::memory_verification::{MemoryVerificationRequest, MemoryVerificationResult, VerificationRunInput, VerificationRunResult};
+use dsh_copilot_contracts::ports::VerificationCommands;
+use crate::verification::{PreparedVerification, VerificationOutcome};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
@@ -104,6 +108,10 @@ pub(crate) enum WriteCommand {
     },
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     World { request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime },
+    Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
+    Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
+    VerificationPrepare { input: VerificationRunInput, ctx: CallCtx, runtime: CallRuntime },
+    VerificationRecord { prepared: PreparedVerification, outcome: VerificationOutcome, ctx: CallCtx, runtime: CallRuntime },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
     ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
@@ -128,6 +136,10 @@ pub(crate) enum WriteReply {
     Receipt(String),
     Derived(MemoryDerivedResult),
     World(MemoryWorldResult),
+    Evaluation(MemoryEvaluationResult),
+    Verification(MemoryVerificationResult),
+    VerificationPrepared(PreparedVerification),
+    VerificationRun(VerificationRunResult),
     Vectors(VectorWriteReply),
 }
 
@@ -588,6 +600,22 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     let value = crate::world::execute_world(&mut conn, request, &ctx, runtime)?;
                     sync_after_mutation(&conn)?;
                     Ok(WriteReply::World(value))
+                }
+                WriteCommand::Evaluation { request, ctx, runtime } => {
+                    crate::evaluation::execute_evaluation(&mut conn, request, &ctx, runtime).map(WriteReply::Evaluation)
+                }
+                WriteCommand::Verification { request, ctx, runtime } => {
+                    crate::verification::execute_verification(&mut conn, request, &ctx, runtime).map(WriteReply::Verification)
+                }
+                WriteCommand::VerificationPrepare { input, ctx, runtime } => {
+                    let now = timeutil::format_iso(runtime.clock_now()?);
+                    let mut ids = runtime.ids();
+                    crate::verification::prepare_verification(&conn, input, &ctx, &now, &mut ids).map(WriteReply::VerificationPrepared)
+                }
+                WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime } => {
+                    let now = timeutil::format_iso(runtime.clock_now()?);
+                    let mut ids = runtime.ids();
+                    crate::verification::record_verification_outcome(&conn, prepared, outcome, &now, &mut ids).map(WriteReply::VerificationRun)
                 }
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
@@ -1107,6 +1135,30 @@ impl MemoryEngine {
         Ok(result)
     }
 
+    /// Evaluation domain: goal specs, progress/trajectory, eval jobs, inference costs and strategy.
+    pub async fn evaluation(&self, request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
+        self.evaluation_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn evaluation_with_token(&self, request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let reply = self.submit_write(
+            WriteCommand::Evaluation { request, ctx, runtime },
+            JobControl { cancel, deadline_at },
+        ).await?;
+        let result = match reply {
+            WriteReply::Evaluation(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
     /// Judge a closed decision question through the explicit host MemoryDecisionModel port. Rust
     /// normalizes the input, validates every returned answer and owns persistence/calibration/gating.
     pub async fn decision_with_models<M: MemoryDecisionModel + Send + Sync>(
@@ -1141,6 +1193,30 @@ impl MemoryEngine {
         Ok(result)
     }
 
+    /// Verification domain: validation contracts, scope roots, invalidation, revalidation and audit.
+    pub async fn verification(&self, request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryVerificationResult, DomainErrorInfo> {
+        self.verification_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn verification_with_token(&self, request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryVerificationResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let reply = self.submit_write(
+            WriteCommand::Verification { request, ctx, runtime },
+            JobControl { cancel, deadline_at },
+        ).await?;
+        let result = match reply {
+            WriteReply::Verification(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
     pub async fn credit(&self, request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryCreditResult, DomainErrorInfo> {
         self.credit_with_token(request, ctx, runtime, None).await
     }
@@ -1159,6 +1235,41 @@ impl MemoryEngine {
             .await?;
         let result = match reply {
             WriteReply::Credit(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
+    /// Execute one host verification run. Rust validates the contract/template/scope before the
+    /// host port is invoked, then classifies and persists the observed result (including failures).
+    pub async fn verification_run<P: VerificationCommands + Send + Sync>(
+        &self, input: VerificationRunInput, ctx: CallCtx, runtime: CallRuntime, port: Option<&P>,
+    ) -> Result<VerificationRunResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(None);
+        let cancel = self.core.cancel_flag(None);
+        let control = JobControl { cancel, deadline_at };
+        let prepared = match self.submit_write(
+            WriteCommand::VerificationPrepare { input, ctx: ctx.clone(), runtime: runtime.clone() }, control.clone(),
+        ).await? {
+            WriteReply::VerificationPrepared(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        let outcome = match port {
+            None => VerificationOutcome::Disabled,
+            Some(port) => match port.run(prepared.host_request(), ctx.clone()).await {
+                Ok(result) => VerificationOutcome::HostResult(result),
+                Err(failure) => VerificationOutcome::HostError(failure),
+            },
+        };
+        let result = match self.submit_write(
+            WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime }, control,
+        ).await? {
+            WriteReply::VerificationRun(value) => value,
             _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
         };
         drop(registration);
