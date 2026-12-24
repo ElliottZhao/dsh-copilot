@@ -160,7 +160,7 @@ fn read_disk(path: &Path) -> Option<(u64, u64)> {
     if ok == 0 || total == 0 { None } else { Some((total, free_to_caller)) }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_ram() -> (u64, u64) {
     let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let mut total = 0u64;
@@ -169,6 +169,31 @@ fn read_ram() -> (u64, u64) {
         if let Some(rest) = line.strip_prefix("MemTotal:") { total = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1024; }
         if let Some(rest) = line.strip_prefix("MemAvailable:") { available = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1024; }
     }
+    (total, available)
+}
+
+#[cfg(target_os = "macos")]
+fn sysctl_u64(name: &[u8]) -> u64 {
+    let mut value: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    let ok = unsafe { libc::sysctlbyname(name.as_ptr() as *const libc::c_char, &mut value as *mut _ as *mut libc::c_void, &mut size, std::ptr::null_mut(), 0) };
+    if ok == 0 { value } else { 0 }
+}
+
+/// macOS has no /proc/meminfo: read total RAM and page size via sysctl and the VM page
+/// counters via host_statistics64. "Available" uses the same free + inactive + speculative
+/// approximation Activity Monitor exposes as cached files.
+#[cfg(target_os = "macos")]
+fn read_ram() -> (u64, u64) {
+    let total = sysctl_u64(b"hw.memsize\0");
+    let page_size = sysctl_u64(b"hw.pagesize\0");
+    let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let host = unsafe { libc::mach_host_self() };
+    let ok = unsafe { libc::host_statistics64(host, libc::HOST_VM_INFO64, &mut stats as *mut libc::vm_statistics64 as libc::host_info64_t, &mut count) };
+    let available = if ok == libc::KERN_SUCCESS && page_size > 0 {
+        (stats.free_count as u64 + stats.inactive_count as u64 + stats.speculative_count as u64) * page_size
+    } else { 0 };
     (total, available)
 }
 
