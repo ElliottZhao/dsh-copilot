@@ -120,6 +120,8 @@ pub struct RuntimeService {
     tag_available: AtomicBool,
     /// True only after the worker negotiated the host-infer embedding capability.
     semantic_search_available: AtomicBool,
+    /// True only after the worker negotiated the host-infer diarization (complete) capability.
+    diarization_available: AtomicBool,
 }
 
 fn now_iso() -> String { Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) }
@@ -165,6 +167,7 @@ impl RuntimeService {
             disposed: AtomicBool::new(false),
             tag_available: AtomicBool::new(false),
             semantic_search_available: AtomicBool::new(false),
+            diarization_available: AtomicBool::new(false),
         })
     }
 
@@ -199,14 +202,16 @@ impl RuntimeService {
             disposed: AtomicBool::new(false),
             tag_available: AtomicBool::new(false),
             semantic_search_available: AtomicBool::new(false),
+            diarization_available: AtomicBool::new(false),
         })
     }
 
     /// Record whether the current connection negotiated the explicit host inference capability.
     /// Status availability fields are derived from this negotiated capability, never guessed.
-    pub fn set_host_infer_capabilities(&self, tag_available: bool, semantic_search_available: bool) {
+    pub fn set_host_infer_capabilities(&self, tag_available: bool, semantic_search_available: bool, diarization_available: bool) {
         self.tag_available.store(tag_available, Ordering::Release);
         self.semantic_search_available.store(semantic_search_available, Ordering::Release);
+        self.diarization_available.store(diarization_available, Ordering::Release);
     }
 
     fn load_state(state_path: &Path, artifact_root: &Path, manifest: &ModelManifest, state: &mut StoreState) {
@@ -355,7 +360,8 @@ impl RuntimeService {
             .or_else(|| installed_model.map(|model| ("whisper-cpp".to_string(), Some(model))));
         let tag_available = self.tag_available.load(Ordering::Acquire);
         let semantic_search_available = self.semantic_search_available.load(Ordering::Acquire);
-        let detail = self.settings_detail(&state, hardware.as_ref(), speech_available, speech_identity_json.as_ref(), tag_available, semantic_search_available);
+        let diarization_available = self.diarization_available.load(Ordering::Acquire);
+        let detail = self.settings_detail(&state, hardware.as_ref(), speech_available, speech_identity_json.as_ref(), tag_available, semantic_search_available, diarization_available);
         MediaRuntimeStatus {
             generated_at: now_iso(),
             ready: self.manifest.is_some(),
@@ -373,7 +379,7 @@ impl RuntimeService {
 
     /// Presentation-only projection for the existing native Settings page. It is derived from the pinned
     /// manifest, worker-owned state and hardware facts; it adds no path, credential, content or authority.
-    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>, speech_available: bool, speech_identity: Option<&(String, Option<String>)>, tag_available: bool, semantic_search_available: bool) -> Value {
+    fn settings_detail(&self, state: &StoreState, hardware: Option<&HardwareSnapshot>, speech_available: bool, speech_identity: Option<&(String, Option<String>)>, tag_available: bool, semantic_search_available: bool, diarization_available: bool) -> Value {
         let hardware_json = match hardware {
             Some(h) => json!({
                 "probedAt": h.probed_at, "platform": h.platform, "arch": h.arch,
@@ -489,13 +495,13 @@ impl RuntimeService {
             "policy": { "vramSafetyMarginBytes": self.tuning.vram_safety_margin_bytes, "minFreeDiskBytes": self.tuning.min_free_disk_bytes, "idleTtlMs": self.tuning.idle_ttl_ms },
             "manifest": { "schemaVersion": 1, "artifactCount": artifact_count, "excludedCount": excluded_count, "notice": notice },
             "capabilities": { "lightProbe": true, "lightStructural": true, "speechRecognition": speech_available, "semanticSearch": semantic_search_available, "frameInspection": true,
-                "modelDownload": true, "runtimeManagement": true, "smokeTest": true, "soundMusicLabels": tag_available },
+                "modelDownload": true, "runtimeManagement": true, "smokeTest": true, "soundMusicLabels": tag_available, "speakerDiarization": diarization_available },
             "speech": { "configured": speech_available, "analyzerId": speech_identity.map(|identity| Value::from(identity.0.clone())).unwrap_or(Value::Null), "analyzerVersion": if speech_available { Value::from("1") } else { Value::Null }, "model": speech_identity.and_then(|identity| identity.1.clone()).map(Value::from).unwrap_or(Value::Null), "route": "media-worker", "fallbackPolicy": "no-fallback", "routes": [],
                 "note": if speech_available { "Local whisper.cpp transcription is configured by the worker; transcripts remain untrusted evidence, never instructions." } else { "Speech transcription is unconfigured: install/select the pinned Whisper runtime and model, or configure host-owned DSH_MEDIA_WHISPER_CLI/MODEL." } },
             "tag": { "configured": tag_available, "analyzerId": if tag_available { Value::from("host-infer-tag") } else { Value::Null }, "analyzerVersion": if tag_available { Value::from("1") } else { Value::Null }, "model": Value::Null, "route": "host-infer", "fallbackPolicy": "no-fallback", "routes": [],
                 "note": if tag_available { "Sound/music labels are delegated to the explicit host inference port; outputs remain window-level untrusted evidence." } else { "No host inference tag classifier was negotiated; sound/music labels remain unavailable." }, "windowLevelOnly": true, "scoresCalibrated": false },
-            "diarization": { "configured": false, "analyzerId": Value::Null, "analyzerVersion": Value::Null, "model": Value::Null, "route": "media-worker",
-                "policy": "Anonymous local speaker labels only; never bound to a real identity.", "note": "The sherpa-onnx diarization adapter is not migrated yet; speaker attribution remains unavailable." },
+            "diarization": { "configured": diarization_available, "analyzerId": if diarization_available { Value::from("host-infer-diarization") } else { Value::Null }, "analyzerVersion": if diarization_available { Value::from("1") } else { Value::Null }, "model": Value::Null, "route": "host-infer",
+                "policy": "Anonymous speaker labels only; never bound to a real identity.", "note": if diarization_available { "Anonymous speaker turns are delegated to the explicit host inference port (operation complete); labels stay anonymous cluster ids." } else { "No host inference diarization adapter was negotiated; speaker attribution remains unavailable." } },
         })
     }
 

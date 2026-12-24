@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "策略实验室",
+    "description": "DeepSeek Harness 的原生 Rust 策略研究：同花顺 A 股日线直取并存入 DuckDB、因果次日开盘回测、结构化诊断、可追踪的版本迭代，以及与记忆世界模型联动的假设与结果。"
+  }
+}

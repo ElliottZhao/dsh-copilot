@@ -31,8 +31,8 @@ pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEFAULT_PULL_MAX_BYTES: u32 = 256 * 1024;
 pub const MAX_PULL_MAX_BYTES: u32 = 512 * 1024;
 pub const MAX_ERROR_MESSAGE_CHARS: usize = 256;
-pub const SUPPORTED_CAPABILITIES: [&str; 10] =
-    ["status", "ping", "cancel", "credit", "events", "artifacts", "media", "host-infer", "host-infer.classify", "host-infer.embed"];
+pub const SUPPORTED_CAPABILITIES: [&str; 11] =
+    ["status", "ping", "cancel", "credit", "events", "artifacts", "media", "host-infer", "host-infer.classify", "host-infer.embed", "host-infer.complete"];
 pub const REQUIRED_CAPABILITIES: [&str; 2] = ["status", "ping"];
 /// Method names defined by the versioned media worker method manifest (#75 slice).
 pub const MEDIA_METHODS: [&str; 8] = [
@@ -182,6 +182,10 @@ pub struct Fail {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InferReq {
     pub id: InferId,
+    /// The worker-issued request id (`Req::id`) of the request whose handler is waiting for this
+    /// inference. The host binds identity from its own pending-request snapshot for this id and
+    /// never from the untrusted `ctx` payload.
+    pub parent_request_id: ReqId,
     pub operation: HostInferOperation,
     pub input: JsonValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]

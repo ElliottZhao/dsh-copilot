@@ -378,7 +378,8 @@ pub(crate) fn execute_reflect(
             max_chars: Some(100_000),
             deep: Some(false),
             as_of: Some(now.clone()),
-        };
+        session_id: None,
+    };
         match crate::recall::execute_recall(conn, request, ctx, runtime, control, None) {
             Ok(result) => {
                 for item in result.items {

@@ -6,7 +6,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use dsh_copilot_contracts::error::DomainErrorInfo;
 use dsh_copilot_contracts::memory_world::*;
-use rusqlite::{params, Connection, Row};
+use dsh_copilot_contracts::memory_evaluation::TaskOutcomeClass;
+use dsh_copilot_contracts::memory_promotion::{PromotionEvidenceInput, PromotionEvidenceKind};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use unicode_normalization::UnicodeNormalization;
 
 use super::*;
@@ -564,7 +566,7 @@ fn load_claim_records(
     let mut out: HashMap<String, CommitmentRowData> = HashMap::new();
     for claim in claims.iter_mut() {
         let reference = claim.r#ref.clone();
-        let Some(row) = load_commitment(conn, &reference)? else { continue; };
+        let Some((_logical, row)) = resolve_claim_ref(conn, &reference)? else { continue; };
         let row_scope = scope_from_row(&row.scope_type, &row.scope_id);
         if !actor_can_read(conn, &env.ctx.actor, &row_scope) {
             // Hidden records are indistinguishable from unknown refs: no enrichment, no transition, no leak.
@@ -576,6 +578,7 @@ fn load_claim_records(
         if claim.valid_from.is_none() { claim.valid_from = row.valid_from.clone(); }
         if claim.valid_to.is_none() { claim.valid_to = row.valid_to.clone(); }
         if claim.asserted_at.is_none() { claim.asserted_at = Some(row.asserted_at.clone()); }
+        if claim.authority_class.as_deref().is_none_or(|value| value.trim().is_empty()) { claim.authority_class = Some(authority_from_row(&row)); }
         out.insert(reference, row);
     }
     Ok(out)
@@ -812,4 +815,303 @@ pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, inp
         created_at: now,
     };
     Ok(ConflictAdjudicationResult { conflict_case, adjudication: evaluation, decisions, experiment })
+}
+
+// ---------------------------------------------------------------------------
+// Claim ref aliases, stored authority and automatic temporal reconciliation
+// ---------------------------------------------------------------------------
+
+/// Resolve a conflict claim ref against the commitment store. Exact logical ids always resolve;
+/// the immutable revision snapshot reference `<logicalId>@r<revision>` is accepted as an alias
+/// only when that revision row exists. Unknown or foreign snapshot ids never resolve.
+fn resolve_claim_ref(conn: &Connection, reference: &str) -> Result<Option<(String, CommitmentRowData)>, DomainErrorInfo> {
+    if let Some(row) = load_commitment(conn, reference)? { return Ok(Some((reference.to_string(), row))); }
+    if let Some((logical, revision)) = reference.rsplit_once("@r") {
+        if !logical.is_empty() && !revision.is_empty() && revision.chars().all(|ch| ch.is_ascii_digit()) {
+            let revision: i64 = revision.parse().unwrap_or(-1);
+            if revision > 0 {
+                let exists: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM commitment_revisions WHERE commitment_id = ?1 AND revision = ?2",
+                    params![logical, revision], |row| row.get(0),
+                ).map_err(db_failure)?;
+                if exists > 0 {
+                    if let Some(row) = load_commitment(conn, logical)? { return Ok(Some((logical.to_string(), row))); }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Stored authority class for a commitment when a conflict claim omits it. Derived only from the
+/// record's own source trust and user confirmation; never invented per request.
+fn authority_from_row(row: &CommitmentRowData) -> String {
+    let trust = row.source_trust.to_lowercase();
+    if trust.contains("preference") { return "user_preference".to_string(); }
+    if trust.contains("user") || row.user_confirmed != 0 { return "user_directive".to_string(); }
+    if trust.contains("host") { return "host_policy".to_string(); }
+    if trust.contains("project") { return "project_rule".to_string(); }
+    if trust.contains("procedural") { return "procedural_advice".to_string(); }
+    if trust.contains("tool") || trust.contains("observation") || trust.contains("verified") { return "user_world_statement".to_string(); }
+    "model_inference".to_string()
+}
+
+/// Deterministic local-only claim key/value probe (ported legacy `claimKeyForContent`).
+fn claim_key_for_content(content: &str) -> Option<(String, String)> {
+    let folded: String = content.nfkc().collect::<String>().to_lowercase();
+    let collapsed = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim().trim_end_matches(['。', '.', '!', '！', '?', '？', ';', '；', ',', '，']);
+    if trimmed.is_empty() { return None; }
+    for delimiter in [":", "=", "→", "->"] {
+        if let Some(index) = trimmed.find(delimiter) {
+            if index >= 2 {
+                let key = trimmed[..index].trim().to_string();
+                let value = trimmed[index + delimiter.len()..].trim().to_string();
+                if key.chars().count() >= 2 && !value.is_empty() { return Some((key, value)); }
+            }
+        }
+    }
+    for copula in [" is ", " are ", " should be ", " must be ", "是", "为"] {
+        if let Some(index) = trimmed.find(copula) {
+            if index >= 2 {
+                let key = trimmed[..index].trim().to_string();
+                let value = trimmed[index + copula.len()..].trim().to_string();
+                if key.chars().count() >= 2 && !value.is_empty() { return Some((key, value)); }
+            }
+        }
+    }
+    for marker in ["使用", "采用", " 用 "] {
+        if let Some(index) = trimmed.find(marker) {
+            let key = trimmed[..index].trim().to_string();
+            let value = trimmed[index + marker.len()..].trim().to_string();
+            if key.chars().count() >= 2 && key.chars().count() <= 80 && !value.is_empty() { return Some((key, value)); }
+        }
+    }
+    Some((trimmed.to_string(), trimmed.to_string()))
+}
+
+fn evidence_tier_allows_auto(conn: &Connection, commitment_id: &str) -> Result<bool, DomainErrorInfo> {
+    let tier: Option<String> = conn.query_row(
+        "SELECT evidence_tier FROM promotion_policy_state WHERE commitment_id = ?1",
+        [commitment_id], |row| row.get(0),
+    ).optional().map_err(db_failure)?;
+    // A never-laddered active commitment derives to `provisional` (derive_state).
+    let tier = tier.unwrap_or_else(|| "provisional".to_string());
+    Ok(matches!(tier.as_str(), "provisional" | "established"))
+}
+
+/// Automatic temporal invalidation for newly admitted factual records: a new active fact with
+/// the same claim key/value shape closes older active facts with a different value in the same
+/// scope. The pure temporal table decides; the policy engine writes (governance writeback, case
+/// row, revision audit, policy decision). Fail-open per candidate: one rejected reconciliation
+/// never blocks admission and never leaves partial writes (savepoint rollback).
+pub(crate) fn auto_adjudicate_new_record(conn: &mut Connection, record_id: &str, ctx: &CallCtx, runtime: &CallRuntime, admitted_at: &str) -> Result<(), DomainErrorInfo> {
+    let _ = runtime;
+    let now = admitted_at.to_string();
+    let mut tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
+    let Some(new_row) = load_commitment(&tx, record_id)? else { return Ok(()); };
+    let scope = scope_from_row(&new_row.scope_type, &new_row.scope_id);
+    if !is_visible(&tx, ctx, &scope) { return Ok(()); }
+    if new_row.status != "active" || new_row.kind != "fact" || new_row.valid_to.is_some() { return Ok(()); }
+    if !evidence_tier_allows_auto(&tx, record_id)? { return Ok(()); }
+    let Some((key, value)) = claim_key_for_content(&new_row.content) else { return Ok(()); };
+    let candidate_ids: Vec<String> = {
+        let mut statement = tx.prepare("SELECT id FROM commitments WHERE scope_type = ?1 AND scope_id = ?2 AND id <> ?3 AND kind = 'fact' AND status = 'active' ORDER BY recorded_at ASC, id ASC").map_err(db_failure)?;
+        let rows = statement.query_map(params![scope_kind_str(scope.kind), scope.id, record_id], |row| row.get::<_, String>(0)).map_err(db_failure)?;
+        let mut ids = Vec::new();
+        for entry in rows { ids.push(entry.map_err(db_failure)?); }
+        ids
+    };
+    let mut changed = false;
+    for old_id in candidate_ids {
+        let Some(old) = load_commitment(&tx, &old_id)? else { continue; };
+        // Confirm's deterministic same-scope conflict handling may have already closed this row's
+        // validTo at the admission instant. That closure is the admission's own write, not an
+        // earlier validity window: temporal reconciliation replaces it with the observation time.
+        let closed_by_admission = old.valid_to.as_deref() == Some(admitted_at);
+        if (old.valid_to.is_some() && !closed_by_admission) || !evidence_tier_allows_auto(&tx, &old_id)? { continue; }
+        let Some((old_key, old_value)) = claim_key_for_content(&old.content) else { continue; };
+        if old_key != key || old_value == value { continue; }
+        let input = ConflictAdjudicationInput {
+            r#type: ConflictType::Temporal, scope: scope.clone(), task_id: None,
+            claims: vec![
+                ConflictClaimInput {
+                    r#ref: old.id.clone(), claim: old.content.clone(), authority_class: Some(authority_from_row(&old)), is_new: Some(false),
+                    subject: Some(key.clone()), attribute: Some("claim_value".to_string()), asserted_at: Some(old.asserted_at.clone()),
+                    valid_from: old.valid_from.clone(), valid_to: if closed_by_admission { None } else { old.valid_to.clone() }, ..Default::default()
+                },
+                ConflictClaimInput {
+                    r#ref: new_row.id.clone(), claim: new_row.content.clone(), authority_class: Some(authority_from_row(&new_row)), is_new: Some(true),
+                    subject: Some(key.clone()), attribute: Some("claim_value".to_string()), asserted_at: Some(new_row.asserted_at.clone()),
+                    valid_from: new_row.valid_from.clone(), valid_to: new_row.valid_to.clone(), ..Default::default()
+                },
+            ],
+            relation: None, evidence_refs: Vec::new(), experiment_ref: None, create_experiment: Some(false), allowed_command_id: None,
+            discriminating_test: None, expected_if_true: None, expected_if_false: None, budget: None, apply: Some(true),
+        };
+        let sp = tx.savepoint().map_err(db_failure)?;
+        if closed_by_admission {
+            // Re-open the admission-time closure inside the savepoint so the temporal table sees
+            // the pre-admission window; the adjudicated writeback (or savepoint rollback) owns it.
+            sp.execute("UPDATE commitments SET valid_to = NULL WHERE id = ?1", params![old_id]).map_err(db_failure)?;
+        }
+        // Automatic reconciliation runs inside the admission flow, which carries no host id
+        // budget: the conflict case id is derived deterministically from the pair instead.
+        let conflict_id = format!("conf_{}", crate::safety::hash_text(&format!("auto_temporal|{}|{}", old_id, record_id)).chars().take(24).collect::<String>());
+        let mut auto_ids = CallRuntime { ids: Some(vec![conflict_id]), ..Default::default() }.ids();
+        let mut env = WorldEnv { ctx, now: &now, ids: &mut auto_ids };
+        match adjudicate_conflict(&sp, &mut env, &input) {
+            Ok(_) => { sp.commit().map_err(db_failure)?; changed = true; }
+            Err(_) => { /* savepoint drops and rolls back this candidate only */ }
+        }
+    }
+    if changed { tx.commit().map_err(db_failure)?; } else { let _ = tx.rollback(); }
+    Ok(())
+}
+
+
+// ---------------------------------------------------------------------------
+// World experiment execution (host VerificationCommands port only; Rust never spawns)
+// ---------------------------------------------------------------------------
+
+/// Prepared attempt: either an executable verification request bound to the experiment's
+/// scope root or an immediate non-executed result (budget exhausted / terminal / missing root).
+pub(crate) struct PreparedExperimentRun {
+    pub(crate) id: String,
+    pub(crate) prepared: Option<crate::verification::PreparedVerification>,
+    pub(crate) immediate: Option<WorldExperimentRunResult>,
+}
+
+fn immediate_experiment_result(experiment: WorldExperiment, reason: &str, outcome_class: TaskOutcomeClass) -> WorldExperimentRunResult {
+    WorldExperimentRunResult { experiment, executed: false, reason: Some(reason.to_string()), outcome_class, run_id: None, passed: None, verification_evidence: Vec::new() }
+}
+
+/// Phase one: validate visibility, budget and terminal state, then resolve the host-registered
+/// command template and prepare the verification run against the experiment scope root.
+pub(crate) fn prepare_experiment_run(conn: &mut Connection, id: &str, input: &WorldExperimentRunInput, ctx: &CallCtx, runtime: CallRuntime, now: &str) -> Result<PreparedExperimentRun, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
+    let result = prepare_experiment_run_inner(&tx, id, input, ctx, &runtime, now)?;
+    tx.commit().map_err(db_failure)?;
+    Ok(result)
+}
+
+fn prepare_experiment_run_inner(conn: &Connection, id: &str, input: &WorldExperimentRunInput, ctx: &CallCtx, runtime: &CallRuntime, now: &str) -> Result<PreparedExperimentRun, DomainErrorInfo> {
+    if id.trim().is_empty() { return Err(invalid("experiment id is required")); }
+    let mut ids = runtime.clone().ids();
+    let experiment = match load_experiment(conn, id)? {
+        Some(experiment) if is_visible(conn, ctx, &experiment.scope) => experiment,
+        _ => return Err(not_found("world experiment not found")),
+    };
+    if experiment.runs_used >= experiment.budget.max_runs {
+        conn.execute(
+            "UPDATE world_experiments SET status = 'budget_exhausted', updated_at = ?1 WHERE id = ?2 AND runs_used >= ?3",
+            params![now, experiment.id, experiment.budget.max_runs as i64],
+        ).map_err(db_failure)?;
+        let fresh = load_experiment(conn, &experiment.id)?.ok_or_else(|| not_found("world experiment not found"))?;
+        return Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: None, immediate: Some(immediate_experiment_result(fresh, "experiment_budget_exhausted", TaskOutcomeClass::CompletedUnverified)) });
+    }
+    if matches!(experiment.status.as_str(), "completed" | "failed" | "cancelled") {
+        return Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: None, immediate: Some(immediate_experiment_result(experiment, "experiment_already_terminal", TaskOutcomeClass::CompletedUnverified)) });
+    }
+    let Some(template) = input.commands.iter().find(|entry| entry.command_id == experiment.allowed_command_id).cloned() else {
+        return Err(invalid("allowedCommandId is not a host-registered verification command template"));
+    };
+    let cwd = match template.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(cwd) => cwd.to_string(),
+        None => {
+            let root: Option<String> = conn.query_row(
+                "SELECT root_dir FROM verification_scope_roots WHERE scope_type = ?1 AND scope_id = ?2",
+                params![scope_kind_str(experiment.scope.kind), experiment.scope.id], |row| row.get(0),
+            ).optional().map_err(db_failure)?;
+            match root {
+                Some(root) => root,
+                None => return Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: None, immediate: Some(immediate_experiment_result(experiment, "verification_scope_root_missing", TaskOutcomeClass::CompletedUnverified)) }),
+            }
+        }
+    };
+    let template_timeout = template.timeout_ms.unwrap_or(120_000);
+    let timeout_ms = match experiment.budget.max_duration_ms {
+        Some(0) => return Err(invalid("experiment budget maxDurationMs must be a positive number")),
+        Some(duration) => template_timeout.min(duration),
+        None => template_timeout,
+    };
+    let run_input = dsh_copilot_contracts::memory_verification::VerificationRunInput {
+        contract_id: None, command: template, cwd: Some(cwd), timeout_ms: Some(timeout_ms), output_cap: None,
+        task_id: experiment.task_id.clone(), outcome_ref: None,
+    };
+    let prepared = crate::verification::prepare_verification(conn, run_input, ctx, now, &mut ids)?;
+    if prepared.scope.kind != experiment.scope.kind || prepared.scope.id != experiment.scope.id {
+        return Err(scope_invalid("experiment command cwd must stay inside the experiment scope root"));
+    }
+    Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: Some(prepared), immediate: None })
+}
+
+/// Phase two: in one IMMEDIATE transaction record the verification run (which also settles
+/// matching predictions and persists automatic reflections), update the experiment budget/
+/// result, and write hard promotion evidence for the experiment's current hypothesis commitments.
+pub(crate) fn record_experiment_run(conn: &mut Connection, prepared: PreparedExperimentRun, outcome: crate::verification::VerificationOutcome, ctx: &CallCtx, runtime: CallRuntime, now: &str) -> Result<WorldExperimentRunResult, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
+    let experiment = match load_experiment(&tx, &prepared.id)? {
+        Some(experiment) if is_visible(&tx, ctx, &experiment.scope) => experiment,
+        _ => return Err(not_found("world experiment not found")),
+    };
+    let Some(prepared_verification) = prepared.prepared else {
+        return prepared.immediate.ok_or_else(|| error(DomainErrorCode::Internal, "experiment run was not prepared"));
+    };
+    let mut ids = runtime.clone().ids();
+    let verification = crate::verification::record_verification_outcome_within_tx(&tx, prepared_verification, outcome, now, &mut ids, ctx)?;
+    let Some(run) = verification.run.clone() else {
+        let reason = verification.reason.clone().unwrap_or_else(|| "verification_path_disabled".to_string());
+        let outcome_class_json = serde_json::to_value(verification.outcome_class).unwrap_or(Value::Null);
+        let result_record = json!({ "executed": false, "reason": reason, "outcomeClass": outcome_class_json });
+        tx.execute("UPDATE world_experiments SET result_json = ?1, updated_at = ?2 WHERE id = ?3", params![result_record.to_string(), now, experiment.id]).map_err(db_failure)?;
+        let fresh = load_experiment(&tx, &experiment.id)?.ok_or_else(|| not_found("world experiment not found"))?;
+        tx.commit().map_err(db_failure)?;
+        return Ok(WorldExperimentRunResult { experiment: fresh, executed: false, reason: Some(reason), outcome_class: verification.outcome_class, run_id: None, passed: None, verification_evidence: Vec::new() });
+    };
+    let executed = verification.executed;
+    let outcome_class = verification.outcome_class;
+    let passed = run.passed;
+    let run_id = run.id.clone();
+    let mut run_ids = experiment.verification_run_ids.clone();
+    run_ids.push(run_id.clone());
+    let asserts = match passed { Some(true) => Value::Bool(true), Some(false) => Value::Bool(false), None => Value::Null };
+    let outcome_class_json = serde_json::to_value(outcome_class).unwrap_or(Value::Null);
+    let result_record = json!({
+        "runId": run_id, "outcomeClass": outcome_class_json, "passed": passed, "exitCode": run.exit_code,
+        "workspaceFingerprint": run.workspace_fingerprint, "commit": run.commit, "outputHash": run.output_hash,
+        "expectedIfTrue": experiment.expected_if_true, "expectedIfFalse": experiment.expected_if_false,
+        "assertsHypothesis": asserts,
+    });
+    let status = match outcome_class { TaskOutcomeClass::Timeout | TaskOutcomeClass::Cancelled | TaskOutcomeClass::Failed => "failed", _ => "completed" };
+    tx.execute(
+        "UPDATE world_experiments SET runs_used = runs_used + 1, verification_run_ids_json = ?1, result_json = ?2, status = ?3, updated_at = ?4 WHERE id = ?5",
+        params![encode_string_list(&run_ids), result_record.to_string(), status, now, experiment.id],
+    ).map_err(db_failure)?;
+    let mut verification_evidence = Vec::new();
+    if let (Some(observed), _) = (passed, ()) {
+        let now_dt = timeutil::parse_iso(now).ok_or_else(|| invalid("now must be an ISO timestamp"))?;
+        let kind = if observed { PromotionEvidenceKind::VerificationPass } else { PromotionEvidenceKind::VerificationFailure };
+        for reference in &experiment.hypothesis_refs {
+            let logical = reference.split_once('@').map(|(id, _)| id).unwrap_or(reference.as_str());
+            let Some(row) = crate::governance::store::load_commitment(&tx, logical)? else { continue; };
+            let row_scope = scope_from_row(&row.scope_type, &row.scope_id);
+            if row_scope.kind != experiment.scope.kind || row_scope.id != experiment.scope.id { continue; }
+            if row.superseded_by_id.is_some() { continue; }
+            if !actor_can_write(&tx, &ctx.actor, &row_scope) { continue; }
+            let evidence = crate::promotion::record_experiment_evidence_in_tx(&tx, &mut ids, PromotionEvidenceInput {
+                memory_version_id: logical.to_string(),
+                kind,
+                independence_key: format!("world_experiment:{}", experiment.id),
+                coverage_path: Some(format!("world_experiment:{}:{}", experiment.id, experiment.allowed_command_id)),
+                hard_verified: Some(true), soft: None, judge_only: None, inferred_criteria: None,
+                source_ref: Some(run_id.clone()), outcome_ref: None, task_id: experiment.task_id.clone(),
+                note: Some(format!("world experiment {} discriminating test result", experiment.id)),
+            }, ctx, now_dt, now)?;
+            verification_evidence.push(evidence);
+        }
+    }
+    let fresh = load_experiment(&tx, &experiment.id)?.ok_or_else(|| not_found("world experiment not found"))?;
+    tx.commit().map_err(db_failure)?;
+    Ok(WorldExperimentRunResult { experiment: fresh, executed, reason: verification.reason, outcome_class, run_id: Some(run_id), passed, verification_evidence })
 }

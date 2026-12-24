@@ -44,6 +44,51 @@ fn outcome_str(outcome: WorldPredictionOutcome) -> &'static str {
         WorldPredictionOutcome::Unscorable => "unscorable",
     }
 }
+
+/// Deterministic id of the persisted automatic reflection scheduled for a terminal prediction.
+pub(crate) fn prediction_reflection_id(trigger_ref: &str) -> String {
+    let hash = crate::safety::hash_text(trigger_ref);
+    format!("reflect_pred_{}", hash.chars().take(24).collect::<String>())
+}
+
+/// The trigger ref of the automatic reflection for a settled/refuted/expired prediction. A
+/// prediction that is merely unscorable has no reflection trigger (no outcome was observed).
+pub(crate) fn scheduled_reflection_ref(prediction: &WorldPrediction) -> Option<String> {
+    match prediction.outcome {
+        Some(WorldPredictionOutcome::ObservedTrue) | Some(WorldPredictionOutcome::ObservedFalse) | Some(WorldPredictionOutcome::Expired) => {
+            Some(format!("world_prediction:{}:{}", prediction.id, outcome_str(prediction.outcome.unwrap())))
+        }
+        _ => None,
+    }
+}
+
+/// Persist an idempotent automatic reflection episode for a terminal prediction outcome. The
+/// episode is only scheduled (status scheduled, mode automatic, attempts 0) so a later host
+/// reflection call with the same triggerRef executes and completes it; settlement itself never
+/// runs a model or blocks on reflection.
+pub(crate) fn schedule_prediction_reflection(conn: &Connection, env: &WorldEnv<'_>, prediction: &WorldPrediction) -> Result<Option<String>, DomainErrorInfo> {
+    let Some(trigger_ref) = scheduled_reflection_ref(prediction) else { return Ok(None); };
+    let trigger_kind = match prediction.outcome {
+        Some(WorldPredictionOutcome::ObservedTrue) => "prediction_settled",
+        Some(WorldPredictionOutcome::ObservedFalse) => "prediction_refuted",
+        Some(WorldPredictionOutcome::Expired) => "prediction_expired",
+        _ => return Ok(None),
+    };
+    let observed = format!("world prediction {} outcome={}", prediction.id, prediction.outcome.map(outcome_str).unwrap_or("expired"));
+    let input_hash = crate::safety::hash_text(&format!("{}|{}|{}", trigger_ref, trigger_kind, observed));
+    let outcome_refs = serde_json::to_string(&vec![prediction.id.clone()]).unwrap_or_else(|_| "[]".into());
+    let source_refs = serde_json::to_string(&prediction.evidence_refs).unwrap_or_else(|_| "[]".into());
+    let id = prediction_reflection_id(&trigger_ref);
+    let changed = conn.execute(
+        "INSERT OR IGNORE INTO reflection_episodes(id, scope_type, scope_id, task_id, session_id, trigger_kind, trigger_ref, mode, generator_version, policy_version, status, attempts, max_attempts, budget_level, budget_used_json, degraded_json, input_hash, observed, attribution_json, recall_event_ids_json, outcome_refs_json, produced_candidate_refs_json, source_refs_json, citations_json, uncertainties_json, suggested_reads_json, usage_json, sensitivity, retention_policy, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'automatic', ?8, ?9, 'scheduled', 0, 1, 'low', '{}', '[]', ?10, ?11, '[]', '[]', ?12, '[]', ?13, '[]', '[]', '[]', '{}', 'normal', 'evidence-30d', ?14, ?14)",
+        params![id, scope_kind_str(prediction.scope.kind), prediction.scope.id, prediction.task_id, prediction.session_id, trigger_kind, trigger_ref, dsh_copilot_contracts::memory_derived::REFLECTION_GENERATOR_VERSION, dsh_copilot_contracts::memory_derived::REFLECTION_POLICY_VERSION, input_hash, observed, outcome_refs, source_refs, env.now],
+    ).map_err(db_failure)?;
+    if changed == 0 {
+        // Already scheduled (or completed) by an earlier settlement of the same triggerRef.
+        return Ok(Some(trigger_ref));
+    }
+    Ok(Some(trigger_ref))
+}
 fn parse_outcome(value: &str) -> Option<WorldPredictionOutcome> {
     match value {
         "observed_true" => Some(WorldPredictionOutcome::ObservedTrue),
@@ -241,7 +286,9 @@ pub(crate) fn settle_prediction(conn: &Connection, env: &mut WorldEnv<'_>, id: &
         "UPDATE world_predictions SET status = ?1, outcome = ?2, observed_true = ?3, brier = ?4, raw_brier = ?5, observed_at = ?6, settled_at = ?7, outcome_ref = ?8, verification_run_id = ?9, intervention_contaminated = ?10, contaminated_reason = ?11, updated_at = ?12 WHERE id = ?13 AND status = 'open'",
         params![status_str(status), outcome_str(outcome), if observed { 1 } else { 0 }, brier, raw_brier, observed_at, env.now, outcome_ref, verification_run_id, if contaminated { 1 } else { 0 }, contaminated_reason, env.now, id],
     ).map_err(db_failure)?;
-    require_visible_prediction(conn, env, id)
+    let settled = require_visible_prediction(conn, env, id)?;
+    schedule_prediction_reflection(conn, env, &settled)?;
+    Ok(settled)
 }
 
 pub(crate) fn mark_contaminated(conn: &Connection, env: &mut WorldEnv<'_>, id: &str, input: &WorldPredictionContaminationInput) -> Result<WorldPrediction, DomainErrorInfo> {
@@ -256,7 +303,7 @@ pub(crate) fn mark_contaminated(conn: &Connection, env: &mut WorldEnv<'_>, id: &
 }
 
 fn empty_report() -> WorldPredictionProcessReport {
-    WorldPredictionProcessReport { expired: Vec::new(), settled: Vec::new(), unscorable: Vec::new(), skipped: Vec::new() }
+    WorldPredictionProcessReport { expired: Vec::new(), settled: Vec::new(), unscorable: Vec::new(), skipped: Vec::new(), reflections_scheduled: Vec::new() }
 }
 
 struct VerificationRunLite {
@@ -342,7 +389,10 @@ fn apply_auto_settlement(
             intervention_contaminated: None, contaminated_reason: None, via: Some("auto".into()),
         };
         match settle_prediction(conn, env, &prediction.id, &input) {
-            Ok(fresh) => { report.settled.push(fresh); Ok(true) }
+            Ok(fresh) => {
+                if let Some(trigger_ref) = scheduled_reflection_ref(&fresh) { report.reflections_scheduled.push(trigger_ref); }
+                report.settled.push(fresh); Ok(true)
+            }
             Err(failure) if matches!(failure.code, DomainErrorCode::MemoryInvalidTransition | DomainErrorCode::MemoryNotFound) => {
                 report.skipped.push(format!("{}:{:?}", prediction.id, failure.code));
                 Ok(false)
@@ -440,6 +490,7 @@ pub(crate) fn process_predictions(conn: &Connection, env: &mut WorldEnv<'_>, opt
         ).map_err(db_failure)?;
         if changed == 1 {
             if let Some(fresh) = load_prediction(conn, &prediction.id)? {
+                if let Some(trigger_ref) = schedule_prediction_reflection(conn, env, &fresh)? { report.reflections_scheduled.push(trigger_ref); }
                 report.expired.push(fresh);
             }
         }

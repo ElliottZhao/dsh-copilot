@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
 use crate::log;
-use crate::infer_channel::InferChannel;
+use crate::infer_channel::{enter_parent_request, InferChannel};
 use crate::media::{MediaCore, MediaCoreConfig, MediaError, SpeechTranscriber, WhisperCppTranscriber};
 use crate::protocol::*;
 use crate::runtime::RuntimeService;
@@ -372,6 +372,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
             }
             let method = req.method.clone();
             std::thread::spawn(move || {
+                let _parent = enter_parent_request(req.id);
                 if method == "status" { handle_status(&shared, &req); } else { handle_ping(&shared, &req); }
             });
         }
@@ -424,7 +425,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                 });
             }
             let job_id_for_thread = job_id.clone();
-            std::thread::spawn(move || handle_stream(&shared, &req, &job_id_for_thread));
+            std::thread::spawn(move || { let _parent = enter_parent_request(req.id); handle_stream(&shared, &req, &job_id_for_thread) });
         }
         "test.effect" if shared.test_hooks => {
             if req.idempotency_key.is_none() {
@@ -454,7 +455,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                     terminal: false,
                 });
             }
-            std::thread::spawn(move || handle_effect(&shared, &req));
+            std::thread::spawn(move || { let _parent = enter_parent_request(req.id); handle_effect(&shared, &req) });
         }
         "test.spawnDescendant" if shared.test_hooks => {
             {
@@ -480,7 +481,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                     terminal: false,
                 });
             }
-            std::thread::spawn(move || handle_spawn_descendant(&shared, &req));
+            std::thread::spawn(move || { let _parent = enter_parent_request(req.id); handle_spawn_descendant(&shared, &req) });
         }
         _ => {
             shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::Unsupported, "unknown media worker method");
@@ -509,7 +510,7 @@ fn handle_media_req(shared: Arc<Shared>, req: Req) {
             job_id: req.job_id.clone(), cancel_signal: cancel_signal.clone(), cancel_requested: false, deadline, terminal: false,
         });
     }
-    std::thread::spawn(move || run_media_req(&shared, &req, &cancel_signal));
+    std::thread::spawn(move || { let _parent = enter_parent_request(req.id); run_media_req(&shared, &req, &cancel_signal) });
 }
 
 
@@ -560,7 +561,7 @@ fn handle_media_admin_req(shared: Arc<Shared>, req: Req) {
     if let Some(job_id) = accepted_job_id {
         shared.send(WireMessage::Accepted(Accepted { id: req.id, job_id }));
     }
-    std::thread::spawn(move || run_media_admin_req(&shared, &req, &cancel_signal));
+    std::thread::spawn(move || { let _parent = enter_parent_request(req.id); run_media_admin_req(&shared, &req, &cancel_signal) });
 }
 
 fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
@@ -610,7 +611,7 @@ fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal)
                 if let Some(job_id) = req.job_id.as_deref() { emit_analysis_progress(shared, req.id, job_id, &update); }
             };
             let progress: Option<&dyn Fn(crate::media::AnalysisProgress)> = if req.job_id.is_some() { Some(&progress_sink) } else { None };
-            match core.analyze_admin_with_progress(&input, &ctx, progress) {
+            match core.analyze_admin_with_progress_and_key(&input, &ctx, progress, req.idempotency_key.as_deref()) {
                 Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
@@ -1282,6 +1283,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
     let mut reader = BufReader::new(stdin.lock());
     let mut exit_code = 0i32;
 
+    let scheduler_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let first = read_frame(&mut reader, options.max_frame_bytes);
     let handshake = match first {
         Ok(Some(frame)) => {
@@ -1314,8 +1316,30 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         Ok(negotiated) => {
             let classify_enabled = negotiated.capabilities.iter().any(|capability| capability == "host-infer.classify");
             let embed_enabled = negotiated.capabilities.iter().any(|capability| capability == "host-infer.embed");
-            infer.set_operations(classify_enabled, embed_enabled);
-            runtime.set_host_infer_capabilities(classify_enabled, embed_enabled);
+            let complete_enabled = negotiated.capabilities.iter().any(|capability| capability == "host-infer.complete");
+            infer.set_operations(classify_enabled, embed_enabled, complete_enabled);
+            runtime.set_host_infer_capabilities(classify_enabled, embed_enabled, complete_enabled);
+            // Worker-owned maintenance scheduler: periodic TTL sweep + source refresh. It stops when
+            // this connection ends; interval 0 disables it (legacy maintenanceIntervalMs semantics).
+            if let Ok(core) = &shared.media {
+                let interval_ms = core.maintenance_interval_ms();
+                if interval_ms > 0 {
+                    let core = core.clone();
+                    let stop = scheduler_stop.clone();
+                    std::thread::spawn(move || {
+                        use std::sync::atomic::Ordering as AtomicOrdering;
+                        let step_ms = 250u64;
+                        let steps = interval_ms.div_ceil(step_ms);
+                        let mut waited = 0u64;
+                        while !stop.load(AtomicOrdering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(step_ms));
+                            if stop.load(AtomicOrdering::Acquire) { return; }
+                            waited += 1;
+                            if waited >= steps { waited = 0; core.run_scheduled_maintenance(); }
+                        }
+                    });
+                }
+            }
             shared.send(WireMessage::Ready(Ready {
                 protocol_version: negotiated.protocol_version,
                 schema_version: SCHEMA_VERSION,
@@ -1387,6 +1411,7 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
         }
     }
 
+    scheduler_stop.store(true, std::sync::atomic::Ordering::Release);
     infer.abort_all();
     shared.cv.notify_all();
     let _ = shared.shutdown_tx.send(());

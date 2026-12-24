@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek Harness 副驾驶",
-    "description": "DeepSeek Harness 副驾驶的插件总包。根入口保持薄 facade，并通过 Cordis patch 暴露独立的 dsh-copilot-memory 与 dsh-copilot-media 插件行：原生可治理记忆账本与审阅页，以及本地、可审计的媒体探测/概览、五个媒体工具和经用户确认的硬件感知模型/运行时管理设置条目（下载、校验、切换与清理）。"
+    "description": "DeepSeek Harness 副驾驶插件总包，包含由 Rust 内核支撑的记忆、媒体与策略实验室三个独立插件行。策略实验室（dsh-copilot-strategy）通过同花顺直取 A 股日线到 DuckDB，运行因果次日开盘回测，支持版本化迭代、分析与结构化诊断，并把策略假设和回测观察接入记忆世界模型。"
   }
 }

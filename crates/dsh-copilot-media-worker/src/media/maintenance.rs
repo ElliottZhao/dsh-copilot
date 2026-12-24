@@ -38,7 +38,7 @@ impl MediaCore {
                 let report: Option<String> = conn.query_row("SELECT value FROM schema_meta WHERE key = 'maintenance_last'", [], |row| row.get(0)).optional().map_err(|_| MediaError::storage())?;
                 Ok(MediaMaintenanceAdminResult { ok: true, status: Some(if report.is_some() { "completed".into() } else { "idle".into() }), tasks: None, audit: None, report: report.and_then(|text| serde_json::from_str(&text).ok()) })
             }
-            Action::RunMaintenance => self.run_maintenance(&conn),
+            Action::RunMaintenance => { drop(conn); self.run_maintenance_sweep(input.dry_run == Some(true), input.trigger.as_deref().unwrap_or("manual")) }
             Action::Delete | Action::Purge => {
                 let media_id = input.media_id.as_deref().ok_or_else(|| MediaError::invalid("mediaId is required"))?;
                 drop(conn);
@@ -116,23 +116,82 @@ impl MediaCore {
         Ok(json!({"checked": available + missing, "available": available, "missing": missing}))
     }
 
-    fn run_maintenance(&self, conn: &rusqlite::Connection) -> Result<MediaMaintenanceAdminResult, MediaError> {
+    /// TTL sweep + source refresh + orphan cleanup (legacy `runMaintenance` behavior): assets whose
+    /// `updated_at` anchor is older than the retention TTL are purged through the idempotent
+    /// transactional cascade with trigger `ttl` (originals are never touched). `dryRun` only reports
+    /// which assets would expire.
+    pub fn run_maintenance_sweep(&self, dry_run: bool, trigger: &str) -> Result<MediaMaintenanceAdminResult, MediaError> {
+        let run_id = self.next_id("mnt");
+        let started_at = self.now();
+        let ttl_ms = self.retention_ttl_ms();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let batch = self.config.maintenance_batch_size;
+        let listed: Vec<(String, String)> = {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            let mut statement = conn.prepare("SELECT media_id, updated_at FROM media_assets ORDER BY updated_at, media_id LIMIT ?1").map_err(|_| MediaError::storage())?;
+            statement.query_map([batch as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(|_| MediaError::storage())?.filter_map(std::result::Result::ok).collect()
+        };
+        let mut expired_asset_ids: Vec<String> = Vec::new();
+        let mut purged: Vec<Value> = Vec::new();
+        let mut failed: Vec<Value> = Vec::new();
+        let mut source_changes: Vec<Value> = Vec::new();
+        for (media_id, updated_at) in &listed {
+            if !dry_run {
+                let refreshed = {
+                    let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+                    self.refresh_sources(&conn, Some(media_id))
+                };
+                match refreshed {
+                    Ok(detail) => source_changes.push(json!({"mediaId": media_id, "detail": detail})),
+                    Err(error) => failed.push(json!({"mediaId": media_id, "diagnosticCode": format!("{:?}", error.code), "message": "source availability check failed"})),
+                }
+            }
+            if ttl_ms > 0 {
+                if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(updated_at) {
+                    if now_ms - parsed.timestamp_millis() >= ttl_ms {
+                        expired_asset_ids.push(media_id.clone());
+                        if !dry_run {
+                            match self.delete_media_with_trigger(media_id, "ttl") {
+                                Ok((existed, files, bytes)) => purged.push(json!({"mediaId": media_id, "existed": existed, "trigger": "ttl", "cacheRemovedFiles": files, "cacheRemovedBytes": bytes})),
+                                Err(error) => failed.push(json!({"mediaId": media_id, "diagnosticCode": format!("{:?}", error.code), "message": "ttl cleanup failed"})),
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let now = self.now();
-        let recon_jobs = conn.execute("DELETE FROM media_recon_jobs WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).unwrap_or(0) as i64;
-        let recon_snapshots = conn.execute("DELETE FROM media_recon_snapshots WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).unwrap_or(0) as i64;
-        let expired_requests = conn.execute("DELETE FROM media_requests WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).unwrap_or(0) as i64;
+        let (recon_jobs, recon_snapshots, orphan_requests, snapshot) = {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            let recon_jobs = conn.execute("DELETE FROM media_recon_jobs WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).unwrap_or(0) as i64;
+            let recon_snapshots = conn.execute("DELETE FROM media_recon_snapshots WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).unwrap_or(0) as i64;
+            let orphan_requests = conn.execute("DELETE FROM media_requests WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).unwrap_or(0) as i64;
+            let counts = json!({
+                "assets": count(&conn, "media_assets"), "evidence": count(&conn, "media_evidence"), "tasks": count(&conn, "media_tasks"),
+                "requests": count(&conn, "media_requests"), "tombstones": count(&conn, "media_tombstones"), "cleanupAudit": count(&conn, "media_cleanup_audit"),
+                "reconJobs": count(&conn, "media_recon_jobs"), "reconSnapshots": count(&conn, "media_recon_snapshots"),
+            });
+            (recon_jobs, recon_snapshots, orphan_requests, counts)
+        };
+        let outcome = if failed.is_empty() { "completed" } else if purged.is_empty() && source_changes.is_empty() { "failed" } else { "partial" };
         let report = json!({
-            "removed": {"reconJobs": recon_jobs, "reconSnapshots": recon_snapshots, "orphanRequests": expired_requests},
-            "counts": {
-                "assets": count(conn, "media_assets"), "evidence": count(conn, "media_evidence"), "tasks": count(conn, "media_tasks"),
-                "requests": count(conn, "media_requests"), "tombstones": count(conn, "media_tombstones"), "cleanupAudit": count(conn, "media_cleanup_audit"),
-                "reconJobs": count(conn, "media_recon_jobs"), "reconSnapshots": count(conn, "media_recon_snapshots"),
-            },
-            "completedAt": now,
+            "runId": run_id, "trigger": trigger, "outcome": outcome, "startedAt": started_at, "completedAt": now,
+            "dryRun": dry_run, "ttlMs": ttl_ms, "scannedAssets": listed.len(),
+            "expiredAssetIds": expired_asset_ids, "purged": purged, "failed": failed, "sourceChanges": source_changes,
+            "removed": {"reconJobs": recon_jobs, "reconSnapshots": recon_snapshots, "orphanRequests": orphan_requests},
+            "counts": snapshot,
         });
         let audit_id = self.next_id("cln");
-        conn.execute("INSERT INTO media_cleanup_audit(audit_id, media_id, trigger, outcome, removed_json, cache_removed_files, cache_removed_bytes, diagnostic_code, started_at, completed_at) VALUES (?1, 'maintenance', 'maintenance', 'completed', ?2, 0, 0, NULL, ?3, ?3)", params![audit_id, report.to_string(), now]).map_err(|_| MediaError::write_failed())?;
-        conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('maintenance_last', ?1)", [report.to_string()]).map_err(|_| MediaError::write_failed())?;
-        Ok(MediaMaintenanceAdminResult { ok: true, status: Some("completed".into()), tasks: None, audit: Some(vec![json!({"auditId": audit_id, "trigger": "maintenance", "outcome": "completed"})]), report: Some(report) })
+        if !dry_run {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            conn.execute("INSERT INTO media_cleanup_audit(audit_id, media_id, trigger, outcome, removed_json, cache_removed_files, cache_removed_bytes, diagnostic_code, started_at, completed_at) VALUES (?1, 'maintenance', 'maintenance', ?2, ?3, 0, 0, NULL, ?4, ?4)", params![audit_id, outcome, report.to_string(), now]).map_err(|_| MediaError::write_failed())?;
+            conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('maintenance_last', ?1)", [report.to_string()]).map_err(|_| MediaError::write_failed())?;
+        }
+        Ok(MediaMaintenanceAdminResult { ok: true, status: Some(outcome.into()), tasks: None, audit: if dry_run { None } else { Some(vec![json!({"auditId": audit_id, "trigger": "maintenance", "outcome": outcome})]) }, report: Some(report) })
+    }
+
+    /// Scheduled (background) maintenance entry: same sweep with trigger `scheduled`.
+    pub fn run_scheduled_maintenance(&self) {
+        let _ = self.run_maintenance_sweep(false, "scheduled");
     }
 }

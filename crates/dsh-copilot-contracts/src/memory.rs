@@ -172,6 +172,10 @@ pub struct MemoryRecallRequest {
     pub deep: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
+    /// Optional host session id. When present, Rust persistently suppresses world predictions
+    /// already injected into this session on an earlier turn and records this turn's injections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,6 +316,11 @@ pub enum MemoryGovernRequest {
     RecordTaskRun { input: TaskRunInput },
     SearchTaskExperiences { query: String, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
     PromoteTaskExperience { input: TaskExperiencePromotionInput },
+    /// Independent list query (not the search_* wildcard): live-ACL filtered, paginated.
+    ListTaskExperiences { #[serde(default)] filter: TaskExperienceListFilter },
+    GetTaskExperience { id: String },
+    /// Copy one readable experience into another live-write-authorized scope (e.g. a team).
+    CopyTaskExperience { id: String, target_scope: ScopeRef },
     DraftSkill { task_experience_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] scope: Option<String> },
     ConfirmSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] approve_model_invocation: Option<bool>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
     UpdateSkill { id: String, #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] content: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] expected_rev: Option<u32> },
@@ -549,6 +558,22 @@ pub struct TaskExperienceRecord {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskExperienceRule { pub id: String, pub verified: bool }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskExperienceListFilter {
+    /// "all" (default) | "task" | "project" | "team" | "team:<spaceId>".
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+    #[serde(default)]
+    pub offset: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskExperiencePromotionInput {
@@ -612,6 +637,8 @@ pub struct MemoryImportSummary {
     pub revisions: u32,
     pub memory_records: u32,
     pub skills: u32,
+    #[serde(default)]
+    pub task_experiences: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

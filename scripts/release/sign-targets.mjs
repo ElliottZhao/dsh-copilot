@@ -14,5 +14,6 @@ export function signTargets(platform = process.platform, arch = process.arch) {
     throw new Error('release code signing is only defined for win32 and darwin, got ' + platform);
   }
   const worker = 'packages/media/bin/' + platform + '-' + arch + '/dsh-copilot-media-worker' + (platform === 'win32' ? '.exe' : '');
-  return ['packages/memory/native/dsh_copilot_memory_core.node', worker];
+  const strategyWorker = 'packages/strategy/bin/' + platform + '-' + arch + '/dsh-copilot-strategy-worker' + (platform === 'win32' ? '.exe' : '');
+  return ['packages/memory/native/dsh_copilot_memory_core.node', worker, strategyWorker];
 }

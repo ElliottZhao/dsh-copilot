@@ -71,7 +71,7 @@ fn maintenance_runs_inside_the_worker_and_cleans_recon_tables_and_audit() {
     assert!(entries.iter().any(|entry| entry["trigger"] == "maintenance"));
 
     let migration = core.maintenance(&request(Action::MigrationStatus)).expect("migration status");
-    assert_eq!(migration.report.unwrap()["schemaVersion"], 7);
+    assert_eq!(migration.report.unwrap()["schemaVersion"], 8);
 
     let consistency = core.maintenance(&request(Action::ConsistencyCheck)).expect("consistency");
     assert!(consistency.ok);

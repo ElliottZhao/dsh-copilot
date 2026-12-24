@@ -11,15 +11,20 @@ test('release signing covers exactly the project-owned binaries per platform/arc
   assert.deepEqual(signTargets('win32', 'x64'), [
     'packages/memory/native/dsh_copilot_memory_core.node',
     'packages/media/bin/win32-x64/dsh-copilot-media-worker.exe',
+    'packages/strategy/bin/win32-x64/dsh-copilot-strategy-worker.exe',
   ]);
   assert.deepEqual(signTargets('darwin', 'arm64'), [
     'packages/memory/native/dsh_copilot_memory_core.node',
     'packages/media/bin/darwin-arm64/dsh-copilot-media-worker',
+    'packages/strategy/bin/darwin-arm64/dsh-copilot-strategy-worker',
   ]);
   assert.throws(() => signTargets('linux', 'x64'), /only defined for win32 and darwin/);
   const workerBuild = read('packages/media/scripts/build-media-worker.mjs');
   assert.match(workerBuild, /process\.platform \+ '-' \+ process\.arch/, 'worker build directory must match signTargets');
   assert.match(workerBuild, /dsh-copilot-media-worker\.exe/, 'windows worker executable name must match signTargets');
+  const strategyWorkerBuild = read('packages/strategy/scripts/build-strategy-worker.mjs');
+  assert.match(strategyWorkerBuild, /process\.platform \+ '-' \+ process\.arch/, 'strategy worker build directory must match signTargets');
+  assert.match(strategyWorkerBuild, /dsh-copilot-strategy-worker\.exe/, 'windows strategy worker executable name must match signTargets');
 });
 
 test('release-signing workflow is secret-gated, least-privilege and covers sign/verify/pack', () => {
@@ -61,7 +66,7 @@ test('signers enforce the production verification steps and never embed credenti
   assert.match(macos, /MACOS_CERT_P12_BASE64/);
   assert.match(macos, /<redacted>/);
   const pack = read('scripts/release/pack-tarballs.mjs');
-  for (const pkg of ['packages/contracts', 'packages/memory', 'packages/media', "'.'"]) assert.ok(pack.includes(pkg), 'pack must include ' + pkg);
+  for (const pkg of ['packages/contracts', 'packages/memory', 'packages/media', 'packages/strategy', "'.'"]) assert.ok(pack.includes(pkg), 'pack must include ' + pkg);
   assert.match(pack, /tarballs\.length === packages\.length/);
 });
 

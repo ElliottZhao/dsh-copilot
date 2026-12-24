@@ -18,6 +18,7 @@ import type {
 } from 'dsh-copilot-contracts/memory';
 import type {
   MemoryWorldModule, MemoryWorldRequest, MemoryWorldResult,
+  WorldExperimentRunInput, WorldExperimentRunResult,
 } from 'dsh-copilot-contracts/memory';
 import type {
   EvaluatorModelRequest, MemoryEvaluationModule, MemoryEvaluationRequest, MemoryEvaluationResult,
@@ -72,6 +73,7 @@ interface NativeMemoryCore {
   verification(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   promotion(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   verificationRun(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, commands: (requestJson: string) => Promise<string>): Promise<string>;
+  worldExperimentRun(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, commands: (requestJson: string) => Promise<string>): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
 }
@@ -672,6 +674,38 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
 
   world(input: MemoryWorldRequest, ctx: CallCtx): Promise<MemoryWorldResult> {
     return this.invoke<MemoryWorldResult>('world', input, ctx, this.runtimeForWorld(input));
+  }
+
+  private runtimeForWorldExperimentRun(): string {
+    // One verification run + audit, then a generous pool for experiment evidence/decision ids.
+    const ids: string[] = [this.ids.next('vrun'), this.ids.next('vaud')];
+    for (let index = 0; index < 48; index += 1) ids.push(this.ids.next('wexp'));
+    return JSON.stringify({ now: this.clock.now(), ids });
+  }
+
+  /** Run one world experiment through the explicit host VerificationCommands port. */
+  async worldExperimentRun(input: WorldExperimentRunInput, ctx: CallCtx, commands: VerificationCommands): Promise<WorldExperimentRunResult> {
+    if (this.closed) throw new DomainError('MEMORY_LEDGER_UNAVAILABLE', 'memory core is closed', { retryable: false });
+    if (isAborted(ctx)) throw new DomainError('CANCELLED', 'memory operation was cancelled', { retryable: false });
+    const token = this.nextCancelToken++;
+    const native = this.native;
+    const onAbort = (): void => { try { native.cancel(token); } catch { /* close may already own the handle */ } };
+    if (ctx.signal !== undefined) ctx.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const resultJson = await (native as unknown as { worldExperimentRun: (requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, commands: (requestJson: string) => Promise<string>) => Promise<string> }).worldExperimentRun(
+        JSON.stringify(input), ctxJson(ctx), this.runtimeForWorldExperimentRun(), token,
+        async (requestJson: string): Promise<string> => {
+          const request = JSON.parse(requestJson) as HostVerificationRunRequest;
+          const result = await commands.run(request, ctx);
+          return JSON.stringify(result);
+        },
+      );
+      return JSON.parse(resultJson) as WorldExperimentRunResult;
+    } catch (error) {
+      throw decodeNativeMemoryError(error);
+    } finally {
+      if (ctx.signal !== undefined) ctx.signal.removeEventListener('abort', onAbort);
+    }
   }
 
   /** Host-allocated ids for the evaluation use cases; order is fixed by the Rust evaluation module. */

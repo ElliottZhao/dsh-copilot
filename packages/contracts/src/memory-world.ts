@@ -1,6 +1,10 @@
 /** Host-agnostic world model, entities, typed conflict adjudication and world experiment contracts. */
 import type { CallCtx, ScopeRef } from './core.ts';
 import type { JsonValue } from './json.ts';
+import type { PromotionEvidenceResult } from './memory-promotion.ts';
+import type { TaskOutcomeClass } from './memory-evaluation.ts';
+import type { VerificationCommands } from './ports.ts';
+import type { HostVerificationCommandTemplate } from './memory-verification.ts';
 
 export const WORLD_POLICY_VERSION = 'memory-world-model-policy/v1' as const;
 export const WORLD_GENERATOR_VERSION = 'dsh-copilot-memory/world-model-1' as const;
@@ -214,6 +218,7 @@ export interface WorldPredictionProcessReport {
   readonly settled: readonly WorldPrediction[];
   readonly unscorable: readonly WorldPrediction[];
   readonly skipped: readonly string[];
+  readonly reflectionsScheduled?: readonly string[];
 }
 
 export interface WorldReliabilityBin {
@@ -303,6 +308,8 @@ export interface WorldPredictionSelectionOptions {
   readonly query?: string;
   readonly limit?: number;
   readonly source?: string;
+  /** Excludes predictions already injected into this session on an earlier turn (Rust-persisted). */
+  readonly sessionId?: string;
 }
 
 export interface WorldStateCardItem {
@@ -557,6 +564,22 @@ export interface WorldExperimentInput {
 
 export interface WorldExperimentListFilter { readonly scope?: ScopeRef; readonly status?: string; readonly taskId?: string; readonly limit?: number }
 
+export interface WorldExperimentRunResult {
+  readonly experiment: WorldExperiment;
+  readonly executed: boolean;
+  readonly reason: string | null;
+  readonly outcomeClass: TaskOutcomeClass;
+  readonly runId: string | null;
+  readonly passed: boolean | null;
+  readonly verificationEvidence: readonly PromotionEvidenceResult[];
+}
+
+export interface WorldExperimentRunInput {
+  readonly id: string;
+  /** Current host-registered command templates; Rust only accepts the experiment's allowedCommandId. */
+  readonly commands?: readonly HostVerificationCommandTemplate[];
+}
+
 export interface ConflictAdjudicationResult {
   readonly conflictCase: ConflictCase;
   readonly adjudication: ConflictEvaluation;
@@ -631,9 +654,12 @@ export interface MemoryWorldResult {
   readonly conflictPolicy?: ConflictPolicyTable;
   readonly experiment?: WorldExperiment;
   readonly experiments?: readonly WorldExperiment[];
+  readonly reflectionsScheduled?: readonly string[];
 }
 
 /** World/entities use-case surface (separate from the core recall/govern MemoryModule). */
 export interface MemoryWorldModule {
   world(input: MemoryWorldRequest, ctx: CallCtx): Promise<MemoryWorldResult>;
+  /** Runs one experiment through the explicit host VerificationCommands port (Rust never spawns). */
+  worldExperimentRun(input: WorldExperimentRunInput, ctx: CallCtx, commands: VerificationCommands): Promise<WorldExperimentRunResult>;
 }
