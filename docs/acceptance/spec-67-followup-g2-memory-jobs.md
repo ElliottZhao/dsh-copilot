@@ -82,7 +82,12 @@ TypeScript：
   - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory build` → exit 0；release addon 重建（4m30s），sqlite-vec staged。
   - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` → exit 0；Node 合计 **106 条目全部 pass / 0 fail**：contracts 11、architecture 11、memory **34**（含本票 3 条 + 集成 evaluation/verification 1 条口径变化）、media 50。
   - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` → exit 0；**33 个 test-result 块，合计 141 passed / 0 failed / 0 ignored**：contracts 6、memory-core **65**（含本票 `background_jobs` 4 条与集成分支新增 evaluation/verification 测试）、media-worker 70。
-- 合并提交：本文件更新后与上述冲突解决一起形成最终的 merge commit（见最终报告/分支 HEAD）。
+- 合并提交：`fbc8621`（Merge branch 'integration/spec-67-rust-core' into g2-memory-jobs）。
+- 随后集成 tip 又前进到 **`5de0afa`**（Merge branch 'g2-acl-hooks'）：再次执行 `git merge integration/spec-67-rust-core`，无冲突自动合并（merge commit `766af37`）。该合并给 `MemoryEnvelopeBlockInput` 新增了 `media_ref` 字段；本票 `tests/background_jobs.rs` 的 envelope helper 补齐 `media_ref: None` 后复跑：
+  - `pnpm typecheck` → exit 0；`CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory build` → exit 0（release addon 5m12s）。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` → exit 0；Node 合计 **107 条目全部 pass / 0 fail**：contracts 11、architecture 11、memory **35**、media 50。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` → exit 0；**34 个 test-result 块，合计 145 passed / 0 failed / 0 ignored**：contracts 6、memory-core **69**（含本票 `background_jobs` 4 条与集成分支 acl-hooks/evaluation/verification 测试）、media-worker 70。
+- 最终提交：测试修复（`media_ref: None`）+ 本节记录为分支 HEAD 上的一个小提交（哈希见最终报告）；lead 的集成点 `da82089` 若早于该提交，合入时需带上该修复（否则集成里的 memory-core cargo 测试会因新字段编译失败）。
 
 ## 5. 仍未达成 / 风险（不夸大）
 
