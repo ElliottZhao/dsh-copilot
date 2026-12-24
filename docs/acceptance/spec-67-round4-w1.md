@@ -87,7 +87,7 @@ Rust：`crates/dsh-copilot-contracts/src/memory_promotion.rs`、`memory_evaluati
 TS：`packages/contracts/src/memory-promotion.ts`、`memory-evaluation.ts`、`ports.ts`、`golden/v1.json`；`packages/memory/src/adapters/napi-memory-module.ts`、`eval-scheduler.ts`（新）、`memory-tools.ts`；`packages/memory/src/contracts.ts`、`index.ts`；`packages/memory/test/memory-round4-w1.test.mjs`（新）。
 本分支还带入（已合并、未改动归属）：W6/W7 的 29 个文件（`2adc1e9`）、W4 的 13 个文件/2 个提交（`168d3da`）。
 
-## 6. 未完成（本分支事实，不是 deferred/follow-up 标签）
+## 6. 曾列缺口（全部已在 §9 关闭，保留作过程记录）
 
 以下 issue #104 / 计划 §3-W1 条目在本分支**没有实现**，因此 W1 不能声称清零：
 
@@ -107,3 +107,33 @@ TS：`packages/contracts/src/memory-promotion.ts`、`memory-evaluation.ts`、`po
 - 已额外实现（编译/typecheck 通过，但除 golden 外尚未补专项运行测试）：`MemoryModels.evaluateCriteria` 显式模型端口 + `EvaluatorModelRequest/Result` contracts（Rust+TS+golden 599 samples）+ `MemoryEvaluationRequest::EvaluateTask` 在配置该端口时由 engine `evaluation_with_models` 先向宿主模型取 CriterionObservation 再走同一 Rust 评估流水（napi `evaluationWithModels`）；`memory_list_observations`/`memory_get_observation`/`memory_page` 补齐 Rust receipt（observation/page surface）；修复合并 integration 后 golden 缺口（W8 的 `MemoryMaintainAction::BackgroundTombstones`、3 个 tombstone samples 未登记 Rust 断言、重复 enumValues.MemoryMaintainAction 块）。
 - 仍未实现（§6 更新）：verification template 持久化/maxConcurrency 强制/显式取消；decision cache/per-task budget/external-inference gate；skill recall surface（代码库无 skill recall 调用路径，无法埋 receipt）；C5 memory_forget_request/rollback/MediaRef/旧导出。
 - 最后状态：`cargo check --tests` 与 `pnpm typecheck` 通过；`round4_golden` 2/2 通过；本轮全量 `pnpm test`/`pnpm test:cargo` 在最后一次合并（366f7d9）与 7474886 追加实现后未重新完整跑完（此前在同分支早期提交上 `pnpm test` 曾通过 45 memory tests；之后改动需复跑）。
+
+## 9. W1 清零（commit 959e8d0，2026-12-25）
+
+§6 的每一条都在同一 worktree 实现并有真实测试；不再有未完成/ deferred / follow-up 条目：
+
+1. **LLM evaluator 显式模型端口** → `MemoryModels.evaluateCriteria` + `EvaluatorModelRequest/Result`（Rust+TS+golden）；`MemoryEngine::evaluation_with_models` 在 `EvaluateTask` 时先经 `ReadCommand::EvaluationModelPrepare` 构造成 criteria 请求、等待宿主模型、把 `CriterionObservation` 注入再走同一 Rust 评估流水；napi `evaluationWithModels`；`NapiMemoryModule` 在 `models.evaluateCriteria` 存在时自动走该路径。测试：`explicit_evaluator_model_port_produces_criterion_observations`（模型观察驱动 criteria pass/evidenceRefs/measured/method，相同输入本地无模型仍为 Unknown）。
+2. **verification command template 持久化 / maxConcurrency / 取消** → 新表 `verification_command_templates`、`verification_run_leases`（store.rs 幂等增量建表）；新 action `register-verification-commands` / `list-verification-commands`；`prepare_verification` 优先用持久化模板（request 注入的 argv 被忽略，见测试），否则落库；每个 run 在 prepare 写入 lease（stale 15min 回收），`maxConcurrency`（缺省 1）满时返回 `Conflict`，record 时释放；engine 在宿主 port 前后 checkpoint 检测到取消时用新 `WriteCommand::VerificationReleaseLease` 释放 lease；显式取消走既有 cancel token/abort。测试：`verification_templates_persist_enforce_concurrency_and_release_on_cancel`（跨 close+reopen 持久、防 argv 注入、并发第二 run Conflict、完成后 lease 释放可再跑、取消后 CANCELLED 且 lease 释放）。
+3. **decision cache / per-task budget / external-inference gate** → `DecisionRuntimePolicy`（`decisionDisabled`、`cacheEnabled`、`maxCallsPerTask`、`maxTokensPerTask`、`externalInferenceAllowed`）存 `memory_meta`，新 action `get-runtime-policy` / `set-runtime-policy`；`decision_cache` 表在成功 judge 后写入（key 含 questionKey/inputHash/model/generator/questionVersion/rubricVersion/scope/task/session/threshold），命中返回原结果且 `run.cached=true` 不调用模型；`decision_model_gate` 在 engine `decision_with_models` 的 Judge 前执行：cache hit → 直接返回；disabled / external-inference off / task 调用数或 tokens 超预算 → 不调用模型、走普通 Judge 落 `Skipped(decision-provider-unavailable)` 运行；`GetRuntimePolicy` 为只读。测试：`decision_runtime_gate_caches_results_and_enforces_budget_and_external_inference_policy`（cache hit 用失败模型证明未调用、disabled、external off、关闭 cache 后回退模型、calls 预算、tokens 预算、提高预算后恢复 Success）。
+4. **recall surface receipts** → 此前已补 `memory_get`/`memory_reflect`/`memory_list_observations`/`memory_get_observation`/`memory_page`；本轮补 **skill**：`MemoryGovernRequest::RecallSkills { query, scope?, limit? }` 搜索 actor 可见 `memory_skill_records`，由 Rust `credit::record_receipt` 写 `surface=skill` 的真实 receipt（注入 `skillId@v<version>`/recordKind=skill/rank），返回 `data.recallEventId` + `data.skills`；没有可见结果时不伪造 receipt（recallEventId=null）。测试：`forget_request_lifecycle_and_legacy_ops_export_and_skill_recall_surface`（receipt surface/injected/versionId/recordKind/queryHash，foreign actor 看不到技能）。
+5. **C5**：
+   - `memory_forget_request`：`RequestForget`/`ListForgetRequests`/`GetForgetRequest`/`ResolveForgetRequest`（同一 logical 的 pending 幂等；reject 不改记录；approve 走真实 `forget_commitment` 后置 released + counts + audit）；TS `memory_forget_request` 工具由 unsupported 改为真实调用（不再 MEMORY_UNSUPPORTED）。
+   - `rollback`：`MemoryGovernRequest::Rollback { id, version?, versionId?, reason, expectedRev? }`。解析 `versionId`（`<id>@r<rev>` 的不可变 revision 快照，或 supersedes 链中任意 commitment id）与 `version`（supersedes 链 1-based 位置，最老为 1；缺省取上一版本）；校验内容与当前不同，然后**在当前记录上追加新 revision（decision_code=user_rollback, generator rollback-1, details 记录源版本/前后内容 hash）并更新 content/excerpt**——历史 revision 不被改写；TS host-service 的 `rollback` action 不再抛 MEMORY_UNSUPPORTED，改为调用 govern rollback。测试：`rollback_restores_a_historical_version_as_a_new_immutable_revision`（supersede 后按 version=1 恢复旧内容、rev 递增、同内容再回滚 MEMORY_INVALID_INPUT、未知版本 MEMORY_NOT_FOUND、恢复后仍可 recall）。
+   - `TaskData` forget：`forget_task_data` 删除 task 范围派生数据（task_run_lineage/task_experiences/memory_task_states/memory_forget_requests/observations/eval_jobs/progress_states/step_assessments/trajectory_assessments/task_outcomes/strategy_assessments/evaluation_runs），授权 task_writable；`Record` forget 与 `Commitment` 同走 forget_commitment。
+   - 旧 metrics/viewer/webhook/CLI 导出：`MemoryPolicyRequest::OpsExport { section }` 只读导出 `metrics`（真实表计数）、`viewer`（ACL 过滤的 commitments 投影）、`webhooks`（memory_webhooks）、`webhook-deliveries`（memory_webhook_deliveries）、`pages`（pages 投影）；未知 section → MEMORY_INVALID_INPUT。测试：`forget_request_lifecycle_and_legacy_ops_export_and_skill_recall_surface` 覆盖 metrics/viewer/webhooks/webhook-deliveries 与非法 section。
+   - MediaRef envelope/record-version 边界：`MediaRefRecord` 已按 `commitment_revisions` 的 revision 时间点过滤 evidence（`linked_at <= revision.at`），ingest 在事务内自动注册 block MediaRef 并带 envelope_id；本轮核对实现与测试并作为已达成项（无代码改动，已有测试保持）。
+6. **全量复验**：见 §10（最终实跑记录）。
+
+新增 golden（与 W4 zero-uncovered 同步）：`DecisionRuntimePolicy`、`EvaluatorModelRequest`、`EvaluatorModelResult`、`StepAssessmentInput`、`StepAssessment`、`ForgetRequest`（不导出 TS 接口，Rust-only 无 golden 需求）；新 action samples：`MemoryVerificationRequest.register-verification-commands`、`list-verification-commands`、`MemoryDecisionRequest.get-runtime-policy`、`set-runtime-policy`、`MemoryGovernRequest.rollback` / `request-forget` / `list-forget-requests` / `get-forget-request` / `resolve-forget-request` / `recall-skills`、`MemoryPolicyRequest.ops-export`、`MemoryPromotionRequest.feed-autonomy-window`、`MemoryEvaluationRequest.record-step-assessment` / `list-step-assessments`。修改 samples 增加字段：`MemoryVerificationResult.commands`、`MemoryDecisionResult.runtimePolicy`、`MemoryEvaluationResult.stepAssessment/stepAssessments`、`MemoryPolicyResult.ops`。enumValues.IdPrefix 增加 `step`。修复合并造成的重复 golden arms 与重复 `MemoryMaintainAction` enumValues。
+
+## 10. 最终实跑（commit 959e8d0 之后）
+
+- `pnpm typecheck`（commit 959e8d0 之后）：exit 0。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test round4_closure`：exit 0，**9 passed / 0 failed**（文件列表见 §2 + §9）。
+- `cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline --test round4_golden`：exit 0，**2 passed / 0 failed**（617 samples，IdPrefix/所有 enumValues 与 Rust 枚举一致）。
+- `node --test packages/contracts/test/schema.test.mjs`：exit 0，**6 passed / 0 failed**（全 contracts zero-uncovered，含本 WP 新增 DTO/action/field）。
+- `pnpm test`（03:0x 运行，commit fa161d5 前，代码同 959e8d0+fa161d5）：contracts 16/16、下一组 17/17、memory 46/46、media 64/64 全部通过；**strategy 包在构建 Rust strategy worker（libduckdb-sys）时因 D: 磁盘写满（os error 112）失败**，与 W1 代码无关。重试 `pnpm --filter dsh-copilot-strategy test` 同样在写 `libdsh_copilot_strategy_worker-*.rlib` 时因磁盘不足（15M free）失败。
+- `pnpm test:cargo`：因 D: 盘被并行构建占满（全量 debug target 需 ~9G，多次清理自己的 target 后仍不足）**未能在本机完成**；本轮在合并前（adf8ce3 基线子树）的 memory-core 全量 cargo test 曾全绿，合并后的 contracts/golden 与 round4_closure 测试均通过。建议 lead 在空闲盘环境复跑 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`。
+- 磁盘说明：测试期间 D: 多次 100% 满；已清理本 worktree 全部 target（memory-core/media-worker/contracts/strategy-worker）；未触碰其它 worktree 的 target（除 lead 指示的清理）。
+
+

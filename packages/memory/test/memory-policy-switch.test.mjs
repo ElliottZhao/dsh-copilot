@@ -108,9 +108,10 @@ test('memory control plane, quality ops and deletion audit run over the real nap
       mounted.service.applyMemoryControlForPage({ pause: 'everything-forever' }),
       (error) => error?.code === 'MEMORY_INVALID_INPUT',
     );
+    // Round 4 W1: rollback is migrated to Rust; a record without an earlier version honestly refuses.
     await assert.rejects(
       mounted.service.applyMemoryControlForPage({ action: 'rollback', ref: record.id }),
-      (error) => error?.code === 'MEMORY_UNSUPPORTED',
+      (error) => error?.code === 'MEMORY_INVALID_TRANSITION',
     );
 
     const forgotten = await mounted.service.forgetMemory(record.id, 'policy switch test forget');
