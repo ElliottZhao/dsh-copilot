@@ -539,6 +539,30 @@ pub struct MediaInspectFrame {
     pub artifact: ArtifactRef,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectAudioSegment {
+    pub evidence_id: String,
+    pub stream_index: u32,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaInspectAudio {
+    pub stream_index: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub segments: Vec<MediaInspectAudioSegment>,
+    pub analyzer_id: String,
+    pub analyzer_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub reused: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaInspectStatus {
@@ -566,6 +590,8 @@ pub struct MediaInspectResult {
     pub image_delivery: MediaImageDelivery,
     pub reused: bool,
     pub notice: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<MediaInspectAudio>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -296,3 +296,51 @@ fn inspect_extracts_real_frames_through_ffmpeg_caches_reuse_and_records_failures
     assert!(!serialized.contains("base64"));
     drop(conn); drop(core); let _ = fs::remove_dir_all(&dir);
 }
+
+struct DeterministicSpeech;
+impl dsh_copilot_media_worker::media::SpeechTranscriber for DeterministicSpeech {
+    fn identity(&self) -> dsh_copilot_media_worker::media::SpeechAnalyzerIdentity {
+        dsh_copilot_media_worker::media::SpeechAnalyzerIdentity { analyzer_id: "deterministic-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: Some("en".into()) }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, _range: dsh_copilot_contracts::core::TimeRange, _ctx: &MediaCallCtx) -> dsh_copilot_media_worker::media::MediaResult<dsh_copilot_media_worker::media::TranscriptResult> {
+        Ok(dsh_copilot_media_worker::media::TranscriptResult { language: Some("en".into()), segments: vec![dsh_copilot_media_worker::media::TranscriptSegment { start_ms: 1250, end_ms: 2500, text: "A deliberately conspicuous otter teaches geometry.".into() }] })
+    }
+}
+
+#[test]
+fn inspect_audio_transcribes_inside_the_worker_and_reuses_committed_evidence() {
+    use std::sync::Arc;
+    use dsh_copilot_contracts::media::{MediaInspectModality, MediaInspectRequest, MediaInspectStatus, MediaReadRequest};
+    let dir = temp_dir(); let db = dir.join("media.sqlite");
+    let mut config = dsh_copilot_media_worker::media::MediaCoreConfig::new(&db);
+    config.speech = Some(Arc::new(DeterministicSpeech));
+    let core = dsh_copilot_media_worker::media::MediaCore::open_with_config(config).unwrap();
+    let source = dir.join("lecture.wav"); fs::copy(fixture("lecture-english-events-10s.wav"), &source).unwrap();
+    let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-speech")).unwrap();
+    let request = || MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 1000, end_ms: 3000 }), modalities: Some(vec![MediaInspectModality::Audio]), fps: None, resolution: None, size: None, crop: None, defer_delivery: None };
+    let first = core.inspect(request(), ctx_for(Some(&source), "inspect-speech-1")).unwrap();
+    assert_eq!(first.result.status, MediaInspectStatus::Ok, "missing={:?}", first.result.missing);
+    assert!(first.result.missing.is_empty());
+    let audio = first.result.audio.as_ref().expect("audio analysis result");
+    assert_eq!(audio.stream_index, 0);
+    assert_eq!(audio.segments.len(), 1);
+    assert_eq!(audio.segments[0].start_ms, 1250);
+    assert_eq!(audio.segments[0].end_ms, 2500);
+    assert_eq!(audio.segments[0].text, "A deliberately conspicuous otter teaches geometry.");
+    assert!(!audio.reused);
+    let transcript_id = audio.segments[0].evidence_id.clone();
+    let read = core.read(MediaReadRequest { media_id: opened.media_id.clone(), range: None, modalities: Some(vec!["speech".into()]), limit: None, max_chars: None, cursor: None, confirm: None }, ctx_for(None, "read-speech")).unwrap();
+    assert!(read.items.iter().any(|item| item.evidence_id == transcript_id && item.text.contains("otter")), "transcript must be durable searchable evidence");
+    let second = core.inspect(request(), ctx_for(Some(&source), "inspect-speech-2")).unwrap();
+    let reused = second.result.audio.as_ref().expect("audio analysis result");
+    assert!(reused.reused);
+    assert_eq!(reused.segments.len(), 1);
+    assert_eq!(reused.segments[0].evidence_id, transcript_id);
+    assert_eq!(second.result.status, MediaInspectStatus::Ok);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let count: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech' AND kind='transcript'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(count, 1, "repeating inspect must not duplicate transcript evidence");
+    let runs: i64 = conn.query_row("SELECT count(*) FROM media_analysis_runs WHERE media_id=?1 AND analyzer_id='deterministic-test-asr' AND status='completed'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(runs, 1);
+    drop(conn); drop(core); let _ = fs::remove_dir_all(&dir);
+}

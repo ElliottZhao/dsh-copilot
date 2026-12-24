@@ -1,6 +1,5 @@
 //! Worker-owned media maintenance: cleanup audit, orphan/recon cleanup, consistency and source refresh.
 
-use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::{
     MediaMaintenanceAdminAction as Action, MediaMaintenanceAdminRequest, MediaMaintenanceAdminResult,
     MediaTaskSummary,

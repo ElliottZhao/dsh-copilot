@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
 use crate::log;
-use crate::media::{MediaCore, MediaCoreConfig, MediaError};
+use crate::media::{MediaCore, MediaCoreConfig, MediaError, SpeechTranscriber, WhisperCppTranscriber};
 use crate::protocol::*;
 use crate::runtime::RuntimeService;
 
@@ -1168,11 +1168,20 @@ pub fn run_stdio(options: ServerOptions) -> i32 {
     let (data_tx, data_rx) = bounded::<Vec<u8>>(64);
     let (shutdown_tx, shutdown_rx) = bounded::<()>(1);
     let writer = std::thread::spawn(move || writer_loop(control_rx, data_rx, shutdown_rx));
+    let runtime = RuntimeService::from_env(options.media_db.as_deref());
     let media = match options.media_db.clone() {
-        Some(path) => MediaCore::open_with_config(MediaCoreConfig::new(path)).map(Arc::new),
+        Some(path) => {
+            let mut config = MediaCoreConfig::new(&path);
+            if config.speech.is_none() {
+                if let Some(paths) = runtime.speech_runtime_paths() {
+                    let data_dir = config.db_path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+                    config.speech = WhisperCppTranscriber::new(&data_dir, paths.executable_path, paths.model_path, config.ffmpeg_path.clone(), paths.model_id, paths.runtime_id).map(|adapter| Arc::new(adapter) as Arc<dyn SpeechTranscriber>);
+                }
+            }
+            MediaCore::open_with_config(config).map(Arc::new)
+        }
         None => Err(MediaError::new(DomainErrorCode::MediaStoreUnavailable, "media store is unavailable")),
     };
-    let runtime = RuntimeService::from_env(options.media_db.as_deref());
     let shared = Arc::new(Shared {
         runtime,
         max_frame_bytes: options.max_frame_bytes,
