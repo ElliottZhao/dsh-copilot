@@ -306,6 +306,15 @@ export interface CalibrationStateFilter {
   readonly limit?: number;
 }
 
+
+export interface DecisionRuntimePolicy {
+  readonly decisionDisabled: boolean;
+  readonly cacheEnabled: boolean;
+  readonly maxCallsPerTask?: number;
+  readonly maxTokensPerTask?: number;
+  readonly externalInferenceAllowed: boolean;
+}
+
 export type MemoryDecisionRequest =
   | { readonly action: 'judge'; readonly input: DecisionInput }
   | { readonly action: 'get-run'; readonly id: string }
@@ -315,7 +324,9 @@ export type MemoryDecisionRequest =
   | { readonly action: 'get-calibration'; readonly filter: CalibrationStateFilter }
   | { readonly action: 'rebuild-calibration' }
   | { readonly action: 'get-policy' }
-  | { readonly action: 'set-policy'; readonly policy: DecisionCalibrationPolicy };
+  | { readonly action: 'set-policy'; readonly policy: DecisionCalibrationPolicy }
+  | { readonly action: 'get-runtime-policy' }
+  | { readonly action: 'set-runtime-policy'; readonly policy: DecisionRuntimePolicy };
 
 export interface MemoryDecisionResult {
   readonly ok: boolean;
@@ -325,6 +336,7 @@ export interface MemoryDecisionResult {
   readonly calibration?: readonly DecisionCalibrationState[];
   readonly calibrationState?: DecisionCalibrationState;
   readonly policy?: DecisionCalibrationPolicy;
+  readonly runtimePolicy?: DecisionRuntimePolicy;
 }
 
 /** Host-only decision use-case surface (not a model tool). */

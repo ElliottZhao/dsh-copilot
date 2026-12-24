@@ -302,6 +302,10 @@ pub struct VerificationAuditFilter {
 #[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum MemoryVerificationRequest {
     RegisterScopeRoot { input: VerificationScopeRootInput },
+    /// Host-registered verification command templates, persisted by Rust and enforced from the
+    /// stored copy on every later run (argv/timeouts/maxConcurrency never come from stub input).
+    RegisterVerificationCommands { templates: Vec<HostVerificationCommandTemplate> },
+    ListVerificationCommands,
     ListScopeRoots,
     RegisterValidationContract { input: ValidationContractInput },
     GetValidationContract { id: String },
@@ -340,4 +344,6 @@ pub struct MemoryVerificationResult {
     pub dependencies: Option<Vec<VerificationSkillDependency>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audit: Option<Vec<VerificationAuditEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<HostVerificationCommandTemplate>>,
 }

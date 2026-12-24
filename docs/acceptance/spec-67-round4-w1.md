@@ -101,3 +101,9 @@ TS：`packages/contracts/src/memory-promotion.ts`、`memory-evaluation.ts`、`po
 ## 7. 最终实跑记录
 
 （待填）
+
+## 8. 收尾时的追加状态（commit 7474886，lead 5 分钟收尾要求下）
+
+- 已额外实现（编译/typecheck 通过，但除 golden 外尚未补专项运行测试）：`MemoryModels.evaluateCriteria` 显式模型端口 + `EvaluatorModelRequest/Result` contracts（Rust+TS+golden 599 samples）+ `MemoryEvaluationRequest::EvaluateTask` 在配置该端口时由 engine `evaluation_with_models` 先向宿主模型取 CriterionObservation 再走同一 Rust 评估流水（napi `evaluationWithModels`）；`memory_list_observations`/`memory_get_observation`/`memory_page` 补齐 Rust receipt（observation/page surface）；修复合并 integration 后 golden 缺口（W8 的 `MemoryMaintainAction::BackgroundTombstones`、3 个 tombstone samples 未登记 Rust 断言、重复 enumValues.MemoryMaintainAction 块）。
+- 仍未实现（§6 更新）：verification template 持久化/maxConcurrency 强制/显式取消；decision cache/per-task budget/external-inference gate；skill recall surface（代码库无 skill recall 调用路径，无法埋 receipt）；C5 memory_forget_request/rollback/MediaRef/旧导出。
+- 最后状态：`cargo check --tests` 与 `pnpm typecheck` 通过；`round4_golden` 2/2 通过；本轮全量 `pnpm test`/`pnpm test:cargo` 在最后一次合并（366f7d9）与 7474886 追加实现后未重新完整跑完（此前在同分支早期提交上 `pnpm test` 曾通过 45 memory tests；之后改动需复跑）。

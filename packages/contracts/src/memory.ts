@@ -202,6 +202,11 @@ export type MemoryGovernRequest =
       readonly target?: 'commitment' | 'record' | 'envelope' | 'task-data';
       readonly expectedRev?: number;
     }
+  | { readonly action: 'rollback'; readonly id: string; readonly version?: number; readonly versionId?: string; readonly reason: string; readonly expectedRev?: number }
+  | { readonly action: 'request-forget'; readonly logicalId: string; readonly reason: string; readonly targetVersionId?: string; readonly taskId?: string }
+  | { readonly action: 'list-forget-requests'; readonly status?: string; readonly limit?: number }
+  | { readonly action: 'get-forget-request'; readonly id: string }
+  | { readonly action: 'resolve-forget-request'; readonly id: string; readonly approve: boolean; readonly reason?: string }
   | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
   | { readonly action: 'record-task-run'; readonly input: TaskRunInput }
   | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all' | 'team' | `team:${string}`; readonly limit?: number }
@@ -219,6 +224,7 @@ export type MemoryGovernRequest =
   | { readonly action: 'get-skill'; readonly idOrName: string }
   | { readonly action: 'list-skill-outbox'; readonly status?: string; readonly limit?: number }
   | { readonly action: 'acknowledge-skill-outbox'; readonly outboxId: string; readonly status: 'published' | 'withdrawn'; readonly receipt?: JsonValue }
+  | { readonly action: 'recall-skills'; readonly query: string; readonly scope?: ScopeRef; readonly limit?: number }
   | { readonly action: 'get-envelope'; readonly id: string }
   | { readonly action: 'list-envelopes'; readonly scopes?: readonly ScopeRef[]; readonly sourceKind?: string; readonly sourceId?: string; readonly limit?: number }
   | { readonly action: 'mark-envelope-stale'; readonly id: string; readonly reason: string };
@@ -800,7 +806,8 @@ export type MemoryPolicyRequest =
   | { readonly action: 'control-audit'; readonly limit?: number }
   | { readonly action: 'quality-ops' }
   | { readonly action: 'audit-deletion'; readonly limit?: number }
-  | { readonly action: 'audit-policy'; readonly limit?: number };
+  | { readonly action: 'audit-policy'; readonly limit?: number }
+  | { readonly action: 'ops-export'; readonly section: string };
 
 /**
  * Result envelope shared by the policy use cases. Only the fields owned by the executed use case
@@ -822,6 +829,7 @@ export interface MemoryPolicyResult {
   readonly changed?: boolean;
   readonly audit?: readonly JsonValue[];
   readonly quality?: MemoryQualityOps;
+  readonly ops?: JsonValue;
   readonly code?: string;
   readonly reason?: string;
 }

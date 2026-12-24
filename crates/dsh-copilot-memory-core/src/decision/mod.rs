@@ -610,6 +610,83 @@ fn store_policy(conn: &Connection, policy: &DecisionCalibrationPolicy, now: &str
     Ok(())
 }
 
+const RUNTIME_POLICY_META_ID: &str = "decision_runtime_policy";
+
+fn load_runtime_policy(conn: &Connection) -> Result<DecisionRuntimePolicy, DomainErrorInfo> {
+    let raw: Option<String> = conn.query_row("SELECT details_json FROM memory_meta WHERE id = ?1", [RUNTIME_POLICY_META_ID], |row| row.get(0)).optional().map_err(|err| db_read(&err))?;
+    match raw { Some(raw) => Ok(serde_json::from_str(&raw).unwrap_or_default()), None => Ok(DecisionRuntimePolicy::default()) }
+}
+
+fn validate_runtime_policy(policy: &DecisionRuntimePolicy) -> Result<(), DomainErrorInfo> {
+    if policy.max_calls_per_task == Some(0) { return Err(invalid("maxCallsPerTask must be positive when supplied")); }
+    if policy.max_tokens_per_task == Some(0) { return Err(invalid("maxTokensPerTask must be positive when supplied")); }
+    Ok(())
+}
+
+fn store_runtime_policy(conn: &Connection, policy: &DecisionRuntimePolicy, now: &str) -> Result<(), DomainErrorInfo> {
+    validate_runtime_policy(policy)?;
+    let details = serde_json::to_string(policy).map_err(|_| invalid("decision runtime policy is invalid"))?;
+    conn.execute(
+        "INSERT INTO memory_meta(id, kind, scope_type, scope_id, meta_key, label, n, n_eff, reliability, calibrated, calibration_status, status, details_json, updated_at) VALUES (?1, 'decision_runtime_policy', 'user', 'owner', 'policy', 'decision runtime policy', 0, 0, NULL, 0, NULL, 'active', ?2, ?3) ON CONFLICT(id) DO UPDATE SET details_json = excluded.details_json, updated_at = excluded.updated_at",
+        params![RUNTIME_POLICY_META_ID, details, now],
+    ).map_err(|err| db_write(&err))?;
+    Ok(())
+}
+
+fn decision_cache_key(prepared: &PreparedDecision) -> String {
+    let scope_kind = serde_json::to_value(prepared.scope.kind).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default();
+    hash_text(&[
+        prepared.question_key.as_str(), prepared.input_hash.as_str(), prepared.model.as_str(), prepared.generator.as_str(),
+        prepared.question_version.as_str(), prepared.rubric_version.as_str(), scope_kind.as_str(), prepared.scope.id.as_str(),
+        prepared.task_id.as_deref().unwrap_or(""), prepared.session_id.as_deref().unwrap_or(""),
+        &prepared.threshold.map(|value| value.to_string()).unwrap_or_default(),
+    ].join("|"))
+}
+
+pub(crate) struct DecisionModelGate { pub cached: Option<DecisionResult>, pub allow_model: bool }
+
+/// Rust-owned gate in front of the host decision model: a validated cache hit is returned
+/// without calling the model; decision-disabled, external-inference-off and per-task
+/// call/token budgets deny the model call and let the caller record an honest skipped run.
+pub(crate) fn decision_model_gate(conn: &Connection, input: &DecisionInput, ctx: &CallCtx) -> Result<DecisionModelGate, DomainErrorInfo> {
+    let prepared = prepare_decision_input(conn, input, ctx)?;
+    let policy = load_runtime_policy(conn)?;
+    if policy.cache_enabled {
+        let raw: Option<String> = conn.query_row("SELECT result_json FROM decision_cache WHERE cache_key = ?1", [decision_cache_key(&prepared)], |row| row.get(0)).optional().map_err(|err| db_read(&err))?;
+        if let Some(raw) = raw {
+            if let Ok(mut cached) = serde_json::from_str::<DecisionResult>(&raw) {
+                if actor_can_read(conn, &ctx.actor, &cached.run.scope) {
+                    cached.run.cached = true;
+                    return Ok(DecisionModelGate { cached: Some(cached), allow_model: true });
+                }
+            }
+        }
+    }
+    let mut allow = !policy.decision_disabled && policy.external_inference_allowed;
+    if allow {
+        if let Some(task_id) = prepared.task_id.as_deref() {
+            if let Some(max_calls) = policy.max_calls_per_task {
+                let calls: i64 = conn.query_row("SELECT COUNT(*) FROM decision_runs WHERE task_id = ?1", [task_id], |row| row.get(0)).map_err(|err| db_read(&err))?;
+                if calls >= max_calls as i64 { allow = false; }
+            }
+            if let Some(max_tokens) = policy.max_tokens_per_task {
+                let used: i64 = conn.query_row("SELECT COALESCE(SUM(total_tokens), 0) FROM decision_runs WHERE task_id = ?1", [task_id], |row| row.get(0)).map_err(|err| db_read(&err))?;
+                if used.max(0) as u64 >= max_tokens { allow = false; }
+            }
+        }
+    }
+    Ok(DecisionModelGate { cached: None, allow_model: allow })
+}
+
+fn store_decision_cache(conn: &Connection, prepared: &PreparedDecision, result: &DecisionResult, now: &str) -> Result<(), DomainErrorInfo> {
+    let Ok(json) = serde_json::to_string(result) else { return Ok(()); };
+    conn.execute(
+        "INSERT INTO decision_cache(cache_key, result_json, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(cache_key) DO UPDATE SET result_json = excluded.result_json, created_at = excluded.created_at",
+        params![decision_cache_key(prepared), json, now],
+    ).map_err(|err| db_write(&err))?;
+    Ok(())
+}
+
 fn enum_from_text<T: serde::de::DeserializeOwned>(value: Option<String>, fallback: T) -> T {
     value.and_then(|text| parse_plain::<T>(&text)).unwrap_or(fallback)
 }
@@ -1014,18 +1091,17 @@ fn execute_judge_with_model_result_in_tx(
     insert_inference_cost(conn, &run, "success", &now)?;
     calibration::rebuild_calibration(conn, &policy, &now)?;
     let effective_decision = if applied { decision.clone() } else { None };
-    Ok(MemoryDecisionResult {
-        result: Some(DecisionResult {
-            run,
-            decision: decision.clone(),
-            advisory_decision: decision,
-            effective_decision,
-            gate_eligible,
-            applied,
-            apply_reason,
-        }),
-        ..MemoryDecisionResult::ok()
-    })
+    let result = DecisionResult {
+        run,
+        decision: decision.clone(),
+        advisory_decision: decision,
+        effective_decision,
+        gate_eligible,
+        applied,
+        apply_reason,
+    };
+    store_decision_cache(conn, &prepared, &result, &now)?;
+    Ok(MemoryDecisionResult { result: Some(result), ..MemoryDecisionResult::ok() })
 }
 
 fn normalize_observed(run: &DecisionRun, raw: &Value) -> Result<Value, DomainErrorInfo> {
@@ -1267,6 +1343,7 @@ pub(crate) fn is_read_only(request: &MemoryDecisionRequest) -> bool {
             | MemoryDecisionRequest::ListCalibration { .. }
             | MemoryDecisionRequest::GetCalibration { .. }
             | MemoryDecisionRequest::GetPolicy
+            | MemoryDecisionRequest::GetRuntimePolicy
     )
 }
 
@@ -1332,6 +1409,10 @@ fn dispatch_decision_read(
             let policy = load_policy(conn)?;
             Ok(MemoryDecisionResult { policy: Some(policy), ..MemoryDecisionResult::ok() })
         }
+        MemoryDecisionRequest::GetRuntimePolicy => {
+            let policy = load_runtime_policy(conn)?;
+            Ok(MemoryDecisionResult { runtime_policy: Some(policy), ..MemoryDecisionResult::ok() })
+        }
         _ => {
             let _ = (runtime, control);
             Err(error(DomainErrorCode::Internal, "write decision request reached a read connection"))
@@ -1362,6 +1443,11 @@ fn dispatch_decision_write(
             let now = timeutil::format_iso(runtime.clock_now()?);
             let states = calibration::rebuild_calibration(conn, &policy, &now)?;
             Ok(MemoryDecisionResult { calibration: Some(filter_visible_states(conn, states, ctx)), ..MemoryDecisionResult::ok() })
+        }
+        MemoryDecisionRequest::SetRuntimePolicy { policy } => {
+            let now = timeutil::format_iso(runtime.clock_now()?);
+            store_runtime_policy(conn, &policy, &now)?;
+            Ok(MemoryDecisionResult { runtime_policy: Some(policy), ..MemoryDecisionResult::ok() })
         }
         MemoryDecisionRequest::SetPolicy { policy } => {
             let now = timeutil::format_iso(runtime.clock_now()?);

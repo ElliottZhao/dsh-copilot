@@ -86,6 +86,7 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory maintenance tables are unavailable"))?;
     ensure_eval_job_lease_columns(conn)?;
     ensure_promotion_schema(conn)?;
+    ensure_verification_schema(conn)?;
     ensure_task_lineage_schema(conn)?;
     ensure_world_aux_schema(conn)?;
     Ok(())
@@ -103,6 +104,38 @@ fn ensure_promotion_schema(conn: &Connection) -> Result<(), DomainErrorInfo> {
 
 /// Lease fencing columns on the v10 eval_jobs queue. They are added idempotently (like the team
 /// ACL columns) so existing v10 ledgers upgrade in place without re-numbering the schema version.
+/// Verification command-template registry and in-flight concurrency leases (round 4 W1). Both are
+/// additive aux tables so existing v10 ledgers upgrade in place without a schema renumber.
+fn ensure_verification_schema(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS verification_command_templates (
+             command_id TEXT PRIMARY KEY,
+             kind TEXT NOT NULL,
+             argv_json TEXT NOT NULL,
+             cwd TEXT,
+             timeout_ms INTEGER,
+             output_cap INTEGER,
+             max_concurrency INTEGER,
+             description TEXT,
+             created_at TEXT NOT NULL,
+             updated_at TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS verification_run_leases (
+             lease_id TEXT PRIMARY KEY,
+             command_id TEXT NOT NULL,
+             created_at TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_verification_run_leases_command ON verification_run_leases(command_id, created_at);
+         CREATE TABLE IF NOT EXISTS decision_cache (
+             cache_key TEXT PRIMARY KEY,
+             result_json TEXT NOT NULL,
+             created_at TEXT NOT NULL
+         );"
+    )
+    .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "verification command template tables are unavailable"))?;
+    Ok(())
+}
+
 fn ensure_eval_job_lease_columns(conn: &Connection) -> Result<(), DomainErrorInfo> {
     let mut statement = conn
         .prepare("PRAGMA table_info(eval_jobs)")
