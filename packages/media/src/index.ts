@@ -92,6 +92,8 @@ interface InjectHostLike {
   inject(deps: readonly string[], callback: (child: Context) => void): unknown;
 }
 
+const WHISPER_INFERENCE_ENV = ['DSH_MEDIA_WHISPER_CLI', 'DSH_MEDIA_WHISPER_MODEL', 'DSH_MEDIA_WHISPER_MODEL_ID', 'DSH_MEDIA_WHISPER_LANGUAGE', 'DSH_MEDIA_WHISPER_THREADS', 'DSH_MEDIA_WHISPER_RESOURCE'] as const;
+
 function workerEnvironment(dataDir: string, maxSourceBytes: number, overrides: Readonly<Record<string, string>>): Record<string, string> {
   const manifest = fileURLToPath(new URL('../model-manifest.json', import.meta.url));
   const env: Record<string, string> = {
@@ -101,6 +103,7 @@ function workerEnvironment(dataDir: string, maxSourceBytes: number, overrides: R
     ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
     ...(process.env.DSH_MEDIA_FFMPEG === undefined ? {} : { DSH_MEDIA_FFMPEG: process.env.DSH_MEDIA_FFMPEG }),
     ...(process.env.DSH_MEDIA_FFPROBE === undefined ? {} : { DSH_MEDIA_FFPROBE: process.env.DSH_MEDIA_FFPROBE }),
+    ...Object.fromEntries(WHISPER_INFERENCE_ENV.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])),
     ...overrides,
   };
   return env;
