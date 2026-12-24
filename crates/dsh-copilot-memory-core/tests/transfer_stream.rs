@@ -121,7 +121,7 @@ async fn export_stream_is_resumable_idempotent_and_import_commits_atomically() {
     assert_eq!((summary.commitments, summary.evidence, summary.revisions), (1, 2, 1));
     let commit_again = stream(&reopened, MemoryTransferStreamRequest::CommitImport { session_id: "import-1".to_string() }, "commit-again").await;
     assert_eq!(commit_again.imported.as_ref().map(|value| value.commitments), Some(1));
-    let recalled = reopened.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "Streaming".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("recall"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
+    let recalled = reopened.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "Streaming".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("recall"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
     assert_eq!(recalled.total, 1);
     assert_eq!(recalled.items[0].evidence_ids, vec!["ev_auto_stream_1".to_string(), "ev_stream_1".to_string()]);
     // Chunking after commit is an idempotent no-op and does not duplicate rows.

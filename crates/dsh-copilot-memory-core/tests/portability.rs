@@ -179,7 +179,7 @@ async fn import_rejects_invalid_secret_or_truncated_documents_atomically_and_acc
     assert_eq!(summary.commitments, 1);
     assert_eq!(summary.evidence, 2, "candidate primary evidence and its referenced supporting evidence both round-trip");
     assert_eq!(summary.revisions, 2);
-    let recalled = target_engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "Portable".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("recall-after"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
+    let recalled = target_engine.recall(dsh_copilot_contracts::memory::MemoryRecallRequest { query: "Portable".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("recall-after"), runtime("2026-12-23T10:05:00.000Z", &[])).await.unwrap();
     assert_eq!(recalled.total, 1);
     assert_eq!(recalled.items[0].id, "rec_port_1");
     assert_eq!(recalled.items[0].status, dsh_copilot_contracts::memory::MemoryStatus::Active);

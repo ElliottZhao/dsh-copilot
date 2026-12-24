@@ -59,6 +59,18 @@ function scopeFor(actor: CallCtx['actor'], taskId: string | undefined, sessionId
   return first;
 }
 
+/**
+ * Default team scope rule for host auto-capture: events carry no trustworthy team context, so
+ * automatic capture never infers or invents a team. It uses a team space only when the owner
+ * explicitly configured `captureTeamScopeId`; otherwise runs stay owned by project/task. Rust
+ * still enforces live team write membership on every write, so a non-member configuration is
+ * fail-open and records nothing to the team.
+ */
+function captureTeamScope(config: ResolvedMemoryConfig): ScopeRef | undefined {
+  const id = config.captureTeamScopeId?.trim();
+  return id === undefined || id.length === 0 ? undefined : { kind: 'team', id };
+}
+
 function recordLine(record: MemoryRecord): string {
   return `- [${record.status}/${record.kind}] ${record.excerpt} (id ${record.id}; scope ${record.scope.kind}:${record.scope.id})`;
 }
@@ -225,6 +237,7 @@ export function attachMemoryLifecycle(
     const taskId = runtime.taskIdForTurn(sessionId, turn);
     const actor = runtime.actorForSession(session, turn);
     const project = actor.scopes.find((scope) => scope.kind === 'project');
+    const team = captureTeamScope(config);
     const startedAt = isoFromTime(slice[0]?.time) ?? runtime.now();
     const endedAt = runtime.now();
     const input: TaskRunInput = {
@@ -232,6 +245,7 @@ export function attachMemoryLifecycle(
       provider: 'main-agent', local: false, origin: 'main_agent',
       stopReason, resultSummary: lastAssistantText(slice), intent,
       ...(project === undefined ? {} : { projectId: project.id }),
+      ...(team === undefined ? {} : { scope: team }),
       startedAt, endedAt, recordedAt: endedAt,
     };
     track((async () => {
@@ -296,9 +310,10 @@ export function attachMemoryLifecycle(
         const taskScope = actor.scopes.find((scope) => scope.kind === 'task');
         const receiptScope = taskScope ?? { kind: 'session' as const, id: session.id };
         const result = await module.recall({
-          query, statuses: ['active'], includeHistory: false, deep: false,
-          limit: config.recallLimit,
-          receipt: {
+        query, statuses: ['active'], includeHistory: false, deep: false,
+        limit: config.recallLimit,
+        sessionId: session.id,
+        receipt: {
             surface: 'auto_card', sessionId: session.id, scope: receiptScope,
             ...(taskScope === undefined ? {} : { taskId: taskScope.id }),
             ...(turn >= 0 ? { turn } : {}),
@@ -328,6 +343,7 @@ export function attachMemoryLifecycle(
       childSessionId: run.childSessionId, runId: run.runId, provider: run.provider, local: run.local,
       origin: run.local ? 'local_subagent' : 'external_agent',
       stopReason, resultSummary: summarySource, startedAt: run.startedAt, endedAt, recordedAt: endedAt,
+      ...(captureTeamScope(config) === undefined ? {} : { scope: captureTeamScope(config)! }),
     };
     track((async () => {
       if (disposed) return;
@@ -353,11 +369,13 @@ export function attachMemoryLifecycle(
       const startedAt = runtime.now();
       const provider = typeof info.provider === 'string' ? info.provider : '';
       const origin = info.local === true ? 'local_subagent' : 'external_agent';
+      const team = captureTeamScope(config);
       let startPromise: Promise<boolean> = Promise.resolve(false);
       if (taskId !== undefined) {
         const startInput: TaskRunInput = {
           taskId, parentSessionId: parent, childSessionId: child, runId: info.runId,
           provider, local: info.local === true, origin, phase: 'started', startedAt,
+          ...(team === undefined ? {} : { scope: team }),
           ...(parentRun === undefined ? {} : { parentRunId: parentRun.runId }),
         };
         startPromise = (async () => {

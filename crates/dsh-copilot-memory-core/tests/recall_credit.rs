@@ -103,6 +103,7 @@ fn recall_request(query: &str) -> MemoryRecallRequest {
         max_chars: None,
         deep: None,
         as_of: None,
+        session_id: None,
     }
 }
 

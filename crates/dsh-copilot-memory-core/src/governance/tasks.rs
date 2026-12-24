@@ -13,7 +13,7 @@ use dsh_copilot_contracts::core::{Actor, CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryGovernResult, TaskExperienceEvidenceRef, TaskExperienceInput, TaskExperienceLineage,
-    TaskExperiencePromotionInput, TaskExperienceRecord,
+    TaskExperienceListFilter, TaskExperiencePromotionInput, TaskExperienceRecord,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
@@ -47,11 +47,12 @@ struct ExperienceRow {
     ended_at: String, recorded_at: String, updated_at: String, root_session_id: String,
     parent_session_id: String, root_turn: i64, depth: u32,
     scope_type: Option<String>, scope_id: Option<String>,
+    copied_from: Option<String>,
 }
 
 fn read_row(conn: &Connection, predicate: &str, key: &str) -> Result<Option<ExperienceRow>, DomainErrorInfo> {
     conn.query_row(
-        &format!("SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth, scope_type, scope_id FROM task_experiences WHERE {predicate}"),
+        &format!("SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth, scope_type, scope_id, copied_from FROM task_experiences WHERE {predicate}"),
         [key], |row| Ok(ExperienceRow {
             id: row.get(0)?, status: row.get(1)?, task_id: row.get(2)?, project_id: row.get(3)?,
             child_session_id: row.get(4)?, run_id: row.get(5)?, provider: row.get(6)?,
@@ -62,14 +63,15 @@ fn read_row(conn: &Connection, predicate: &str, key: &str) -> Result<Option<Expe
             ended_at: row.get(19)?, recorded_at: row.get(20)?, updated_at: row.get(21)?,
             root_session_id: row.get(22)?, parent_session_id: row.get(23)?, root_turn: row.get(24)?, depth: row.get(25)?,
             scope_type: row.get(26)?, scope_id: row.get(27)?,
+            copied_from: row.get(28)?,
         }),
     ).optional().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))
 }
 fn read_by_id(conn: &Connection, id: &str) -> Result<Option<ExperienceRow>, DomainErrorInfo> { read_row(conn, "id = ?1", id) }
 fn read_by_activation(conn: &Connection, child: &str, run: &str) -> Result<Option<ExperienceRow>, DomainErrorInfo> {
     conn.query_row(
-        "SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth, scope_type, scope_id FROM task_experiences WHERE child_session_id = ?1 AND run_id = ?2",
-        params![child, run], |row| Ok(ExperienceRow {
+        "SELECT id, status, task_id, project_id, child_session_id, run_id, provider, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, root_session_id, parent_session_id, root_turn, depth, scope_type, scope_id, copied_from FROM task_experiences WHERE child_session_id = ?1 AND run_id = ?2",
+      params![child, run], |row| Ok(ExperienceRow {
             id: row.get(0)?, status: row.get(1)?, task_id: row.get(2)?, project_id: row.get(3)?,
             child_session_id: row.get(4)?, run_id: row.get(5)?, provider: row.get(6)?,
             stop_reason: row.get(7)?, outcome: row.get(8)?, result_summary: row.get(9)?,
@@ -79,6 +81,7 @@ fn read_by_activation(conn: &Connection, child: &str, run: &str) -> Result<Optio
             ended_at: row.get(19)?, recorded_at: row.get(20)?, updated_at: row.get(21)?,
             root_session_id: row.get(22)?, parent_session_id: row.get(23)?, root_turn: row.get(24)?, depth: row.get(25)?,
             scope_type: row.get(26)?, scope_id: row.get(27)?,
+            copied_from: row.get(28)?,
         }),
     ).optional().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))
 }
@@ -181,6 +184,8 @@ fn to_record(conn: &Connection, row: &ExperienceRow) -> Result<TaskExperienceRec
     let lessons = serde_json::from_str(&row.lessons_json).unwrap_or_default();
     let evidence_refs: Vec<TaskExperienceEvidenceRef> = serde_json::from_str(&row.evidence_refs_json).unwrap_or_default();
     let promoted = row.status == "promoted" && row.promoted_commitment_id.is_some();
+    let mut promotion = json!({ "state": if promoted { "promoted" } else { "not_promoted" }, "requires": ["rule", "user_confirmation"] });
+    if let Some(copied_from) = &row.copied_from { promotion["copiedFrom"] = json!(copied_from); }
     Ok(TaskExperienceRecord {
         id: row.id.clone(), record_type: "task_experience".into(), layer: "history_candidate".into(),
         label: TASK_EXPERIENCE_LABEL.into(), status: row.status.clone(), outcome: row.outcome.clone(),
@@ -194,7 +199,7 @@ fn to_record(conn: &Connection, row: &ExperienceRow) -> Result<TaskExperienceRec
         started_at: row.started_at.clone(), ended_at: row.ended_at.clone(), updated_at: row.updated_at.clone(),
         promoted_commitment_id: row.promoted_commitment_id.clone(), promoted_at: row.promoted_at.clone(),
         promotion_method: row.promotion_method.clone(),
-        promotion: json!({ "state": if promoted { "promoted" } else { "not_promoted" }, "requires": ["rule", "user_confirmation"] }),
+        promotion,
     })
 }
 
@@ -497,4 +502,151 @@ pub(crate) fn promote_task_experience(conn: &mut Connection, input: &TaskExperie
     let experience_row = read_by_id(conn, &row.id)?.ok_or_else(|| error(DomainErrorCode::MemoryLedgerUnavailable, "promoted task experience was not persisted"))?;
     let experience = to_record(conn, &experience_row)?;
     Ok(MemoryGovernResult { ok: true, record: Some(record), records: None, deleted: None, code: None, reason: None, rev: Some(rev), audit: Some(audit), data: Some(json!({ "taskExperience": experience })) })
+}
+
+// ---------------------------------------------------------------------------
+// Independent list / get / copy (not the search_* wildcard)
+// ---------------------------------------------------------------------------
+
+enum TaskListScope { All, Task, Project, Team(Option<String>) }
+
+fn parse_task_list_scope(scope: Option<&str>) -> Result<TaskListScope, DomainErrorInfo> {
+    let raw = scope.unwrap_or("all");
+    match raw {
+        "all" => Ok(TaskListScope::All),
+        "task" => Ok(TaskListScope::Task),
+        "project" => Ok(TaskListScope::Project),
+        "team" => Ok(TaskListScope::Team(None)),
+        value if value.starts_with("team:") => {
+            let id = value.trim_start_matches("team:");
+            if id.is_empty() || id.len() > 512 || id.contains('\0') {
+                return Err(error::invalid("scope must be task, project, all, team or team:<spaceId>"));
+            }
+            Ok(TaskListScope::Team(Some(id.to_string())))
+        }
+        _ => Err(error::invalid("scope must be task, project, all, team or team:<spaceId>")),
+    }
+}
+
+/// Independent list query over task experiences. Every returned row passes the same live-ACL
+/// `experience_readable` gate as search; team rows are visible only to current members and
+/// `team:<other>` never widens the filter. Pagination is deterministic (recordedAt DESC, id ASC).
+pub(crate) fn list_task_experiences(conn: &Connection, filter: &TaskExperienceListFilter, ctx: &CallCtx, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let scope_filter = parse_task_list_scope(filter.scope.as_deref())?;
+    if let Some(status) = filter.status.as_deref() {
+        if !["candidate", "promoted", "rejected"].contains(&status) {
+            return Err(error::invalid("status must be candidate, promoted or rejected"));
+        }
+    }
+    let limit = match filter.limit {
+        Some(value) if (1..=100).contains(&value) => value as usize,
+        Some(_) => return Err(error::invalid("limit must be an integer from 1 to 100")),
+        None => 20,
+    };
+    let offset = filter.offset.unwrap_or(0) as usize;
+    if offset > 100_000 { return Err(error::invalid("offset is too large")); }
+    let allowed_task = ctx.actor.scopes.iter().find(|entry| entry.kind == ScopeKind::Task).map(|entry| entry.id.clone());
+    let allowed_project = ctx.actor.scopes.iter().find(|entry| entry.kind == ScopeKind::Project).map(|entry| entry.id.clone());
+    let ids: Vec<String> = {
+        let mut statement = conn.prepare("SELECT id FROM task_experiences ORDER BY recorded_at DESC, id ASC")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        let rows = statement.query_map([], |entry| entry.get::<_, String>(0))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+        let mut ids = Vec::new();
+        for entry in rows { ids.push(entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?); }
+        ids
+    };
+    let mut matched: Vec<TaskExperienceRecord> = Vec::new();
+    let mut scanned = 0u32;
+    for id in ids {
+        scanned += 1;
+        if scanned % 64 == 0 { control.checkpoint()?; }
+        let Some(row) = read_by_id(conn, &id)? else { continue; };
+        if let Some(status) = filter.status.as_deref() { if row.status != status { continue; } }
+        if let Some(task_id) = filter.task_id.as_deref() { if row.task_id != task_id { continue; } }
+        let record = to_record(conn, &row)?;
+        let record_scope = record.scope.as_ref();
+        let matches_filter = match &scope_filter {
+            TaskListScope::All => true,
+            TaskListScope::Task => allowed_task.as_deref().is_some_and(|task| record.task_id == task
+                || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Task && scope.id == task)),
+            TaskListScope::Project => allowed_project.as_deref().is_some_and(|project| record.project_id.as_deref() == Some(project)
+                || record_scope.is_some_and(|scope| scope.kind == ScopeKind::Project && scope.id == project)),
+            TaskListScope::Team(None) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team),
+            TaskListScope::Team(Some(id)) => record_scope.is_some_and(|scope| scope.kind == ScopeKind::Team && scope.id == *id),
+        };
+        if !matches_filter || !experience_readable(conn, &row, ctx) { continue; }
+        matched.push(record);
+    }
+    let total = matched.len();
+    let items: Vec<TaskExperienceRecord> = matched.into_iter().skip(offset).take(limit).collect();
+    Ok(result(json!({ "items": items, "total": total, "limit": limit, "offset": offset, "notice": TASK_EXPERIENCE_NOTICE, "label": TASK_EXPERIENCE_LABEL })))
+}
+
+/// Read one task experience by id with the same live-ACL gate; hidden rows stay NOT_FOUND.
+pub(crate) fn get_task_experience(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    let row = read_by_id(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "task experience not found"))?;
+    if !experience_readable(conn, &row, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "task experience not found")); }
+    Ok(result(json!({ "taskExperience": to_record(conn, &row)? })))
+}
+
+/// Copy one readable task experience into another explicitly authorized scope (for example a
+/// live team the caller can write). The copy is a new candidate row with its own id/run key,
+/// preserves the source owner scope untouched, keeps provenance/evidence/findings, and records
+/// `copiedFrom` in the promotion metadata so the migration is traceable. No promotion/activation
+/// happens: a copy is still a candidate historical record.
+pub(crate) fn copy_task_experience(conn: &mut Connection, id: &str, target_scope: &ScopeRef, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    if id.is_empty() || id.len() > 128 { return Err(error::invalid("task experience id must be a non-empty bounded string")); }
+    let row = read_by_id(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "task experience not found"))?;
+    if !experience_readable(conn, &row, ctx) { return Err(error(DomainErrorCode::MemoryNotFound, "task experience not found")); }
+    validate_scope(target_scope)?;
+    if contains_secret_like_text(&target_scope.id) {
+        return Err(error(DomainErrorCode::MemoryContentBlocked, "the scope identity looks like a credential and is not stored"));
+    }
+    if !actor_can_write(conn, &ctx.actor, target_scope) {
+        return Err(error::forbidden("copy target scope is not authorized for task experience"));
+    }
+    if owner_scope(&row) == *target_scope { return Err(error::invalid("copy target scope must differ from the source scope")); }
+    let now_dt = runtime.clock_now()?;
+    let now = timeutil::format_iso(now_dt);
+    let mut ids = runtime.clone().ids();
+    let new_id = ids.next()?;
+    let copy_run = format!("copy:{new_id}");
+    let mut lineage: TaskExperienceLineage = serde_json::from_str(&row.lineage_json).unwrap_or_else(|_| TaskExperienceLineage {
+        task_id: row.task_id.clone(), root_session_id: row.root_session_id.clone(), root_turn: row.root_turn,
+        parent_session_id: row.parent_session_id.clone(), child_session_id: copy_run.clone(), run_id: copy_run.clone(),
+        provider: row.provider.clone(), depth: row.depth, ancestor_run_ids: Vec::new(), activation_index: 1,
+    });
+    lineage.child_session_id = copy_run.clone();
+    lineage.run_id = copy_run.clone();
+    let lineage_json = serde_json::to_string(&lineage).unwrap_or_else(|_| "{}".to_string());
+    let provenance: Option<(String, i64, String, String, String)> = conn.query_row(
+        "SELECT source_kind, trusted, intent, outcome_class, verification_run_ids_json FROM task_experience_provenance WHERE task_experience_id = ?1",
+        [&row.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    ).optional().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
+    let (source_kind, trusted, intent, outcome_class, verification_run_ids_json) = provenance.unwrap_or_else(|| {
+        let inferred = infer_source_kind(&row.provider).to_string();
+        let trusted = inferred == "main_agent" || inferred == "local_subagent";
+        let outcome_class = if row.outcome == "success" { "completed_unverified".to_string() } else { "failed".to_string() };
+        (inferred, if trusted { 1 } else { 0 }, String::new(), outcome_class, "[]".to_string())
+    });
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    control.checkpoint()?;
+    tx.execute(
+        "INSERT INTO task_experiences(id, record_type, layer, status, task_id, project_id, child_session_id, run_id, provider, parent_session_id, root_session_id, root_turn, depth, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, scope_type, scope_id, copied_from) VALUES (?1, 'task_experience', 'history_candidate', 'candidate', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, NULL, NULL, NULL, ?19, ?20, ?21, ?21, ?22, ?23, ?24)",
+        params![new_id, row.task_id, row.project_id, copy_run, copy_run, row.provider, row.parent_session_id, row.root_session_id, row.root_turn, row.depth,
+            row.stop_reason, row.outcome, row.result_summary, row.validated_findings_json, row.failure_modes_json, row.lessons_json, row.evidence_refs_json, lineage_json,
+            row.started_at, row.ended_at, now, scope_kind_str(target_scope.kind), target_scope.id, row.id],
+    ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    tx.execute(
+        "INSERT INTO task_experience_provenance(task_experience_id, source_kind, trusted, intent, outcome_class, verification_run_ids_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        params![new_id, source_kind, trusted, intent, outcome_class, verification_run_ids_json, now],
+    ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    control.checkpoint()?;
+    tx.commit().map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    let fresh = read_by_id(conn, &new_id)?.ok_or_else(|| error(DomainErrorCode::MemoryLedgerUnavailable, "copied task experience was not persisted"))?;
+    Ok(result(json!({ "taskExperience": to_record(conn, &fresh)?, "copiedFrom": row.id })))
 }

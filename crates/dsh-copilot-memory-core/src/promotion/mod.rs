@@ -1783,3 +1783,17 @@ pub(crate) fn execute_promotion(conn: &mut Connection, request: MemoryPromotionR
     tx.commit().map_err(|err| db_write(&err))?;
     Ok(result)
 }
+
+/// World experiment writeback: record hard verification evidence for the experiment's verified
+/// hypothesis commitments inside the experiment's own transaction. Thin alias of the single
+/// promotion-evidence writer so experiment outcomes follow exactly the same ladder rules.
+pub(crate) fn record_experiment_evidence_in_tx(
+    conn: &Connection,
+    ids: &mut IdBag,
+    input: PromotionEvidenceInput,
+    ctx: &CallCtx,
+    now_dt: chrono::DateTime<Utc>,
+    now: &str,
+) -> Result<PromotionEvidenceResult, DomainErrorInfo> {
+    act_on_evidence(conn, ids, input, ctx, now_dt, now)
+}

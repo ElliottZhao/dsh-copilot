@@ -407,6 +407,7 @@ fn recall_request(query: &str, scopes: Vec<ScopeRef>, max_chars: Option<u32>) ->
         query: query.into(), scopes: Some(scopes), kinds: None,
         statuses: Some(vec![MemoryStatus::Active]), include_history: Some(false),
         limit: Some(5), max_chars, deep: Some(false), as_of: None,
+        session_id: None,
     }
 }
 

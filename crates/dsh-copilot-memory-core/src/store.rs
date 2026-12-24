@@ -75,6 +75,7 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
     ensure_eval_job_lease_columns(conn)?;
     ensure_promotion_schema(conn)?;
     ensure_task_lineage_schema(conn)?;
+    ensure_world_aux_schema(conn)?;
     Ok(())
 }
 
@@ -103,6 +104,35 @@ fn ensure_eval_job_lease_columns(conn: &Connection) -> Result<(), DomainErrorInf
         if names.iter().any(|name| name == column) { continue; }
         conn.execute_batch(&format!("ALTER TABLE eval_jobs ADD COLUMN {column} TEXT"))
             .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    }
+    Ok(())
+}
+
+/// World-domain aux schema: persistent cross-turn prediction injection dedup and the copy
+/// provenance marker on task experiences. Additive and idempotent; v10 is not renumbered.
+fn ensure_world_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS world_prediction_injections (
+             session_id TEXT NOT NULL,
+             prediction_id TEXT NOT NULL,
+             scope_type TEXT NOT NULL,
+             scope_id TEXT NOT NULL,
+             injected_at TEXT NOT NULL,
+             PRIMARY KEY(session_id, prediction_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_world_prediction_injections_pred ON world_prediction_injections(prediction_id);"
+    ).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "world prediction injection table is unavailable"))?;
+    let mut statement = conn
+        .prepare("PRAGMA table_info(task_experiences)")
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience copy column is unavailable"))?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience copy column is unavailable"))?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience copy column is unavailable"))?;
+    if !names.is_empty() && !names.iter().any(|name| name == "copied_from") {
+        conn.execute_batch("ALTER TABLE task_experiences ADD COLUMN copied_from TEXT")
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "task experience copy column is unavailable"))?;
     }
     Ok(())
 }

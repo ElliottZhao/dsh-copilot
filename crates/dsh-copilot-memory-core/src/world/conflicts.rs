@@ -6,7 +6,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use dsh_copilot_contracts::error::DomainErrorInfo;
 use dsh_copilot_contracts::memory_world::*;
-use rusqlite::{params, Connection, Row};
+use dsh_copilot_contracts::memory_evaluation::TaskOutcomeClass;
+use dsh_copilot_contracts::memory_promotion::{PromotionEvidenceInput, PromotionEvidenceKind};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use unicode_normalization::UnicodeNormalization;
 
 use super::*;
@@ -812,4 +814,150 @@ pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, inp
         created_at: now,
     };
     Ok(ConflictAdjudicationResult { conflict_case, adjudication: evaluation, decisions, experiment })
+}
+
+// ---------------------------------------------------------------------------
+// World experiment execution (host VerificationCommands port only; Rust never spawns)
+// ---------------------------------------------------------------------------
+
+/// Prepared attempt: either an executable verification request bound to the experiment's
+/// scope root or an immediate non-executed result (budget exhausted / terminal / missing root).
+pub(crate) struct PreparedExperimentRun {
+    pub(crate) id: String,
+    pub(crate) prepared: Option<crate::verification::PreparedVerification>,
+    pub(crate) immediate: Option<WorldExperimentRunResult>,
+}
+
+fn immediate_experiment_result(experiment: WorldExperiment, reason: &str, outcome_class: TaskOutcomeClass) -> WorldExperimentRunResult {
+    WorldExperimentRunResult { experiment, executed: false, reason: Some(reason.to_string()), outcome_class, run_id: None, passed: None, verification_evidence: Vec::new() }
+}
+
+/// Phase one: validate visibility, budget and terminal state, then resolve the host-registered
+/// command template and prepare the verification run against the experiment scope root.
+pub(crate) fn prepare_experiment_run(conn: &mut Connection, id: &str, input: &WorldExperimentRunInput, ctx: &CallCtx, runtime: CallRuntime, now: &str) -> Result<PreparedExperimentRun, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
+    let result = prepare_experiment_run_inner(&tx, id, input, ctx, &runtime, now)?;
+    tx.commit().map_err(db_failure)?;
+    Ok(result)
+}
+
+fn prepare_experiment_run_inner(conn: &Connection, id: &str, input: &WorldExperimentRunInput, ctx: &CallCtx, runtime: &CallRuntime, now: &str) -> Result<PreparedExperimentRun, DomainErrorInfo> {
+    if id.trim().is_empty() { return Err(invalid("experiment id is required")); }
+    let mut ids = runtime.clone().ids();
+    let experiment = match load_experiment(conn, id)? {
+        Some(experiment) if is_visible(conn, ctx, &experiment.scope) => experiment,
+        _ => return Err(not_found("world experiment not found")),
+    };
+    if experiment.runs_used >= experiment.budget.max_runs {
+        conn.execute(
+            "UPDATE world_experiments SET status = 'budget_exhausted', updated_at = ?1 WHERE id = ?2 AND runs_used >= ?3",
+            params![now, experiment.id, experiment.budget.max_runs as i64],
+        ).map_err(db_failure)?;
+        let fresh = load_experiment(conn, &experiment.id)?.ok_or_else(|| not_found("world experiment not found"))?;
+        return Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: None, immediate: Some(immediate_experiment_result(fresh, "experiment_budget_exhausted", TaskOutcomeClass::CompletedUnverified)) });
+    }
+    if matches!(experiment.status.as_str(), "completed" | "failed" | "cancelled") {
+        return Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: None, immediate: Some(immediate_experiment_result(experiment, "experiment_already_terminal", TaskOutcomeClass::CompletedUnverified)) });
+    }
+    let Some(template) = input.commands.iter().find(|entry| entry.command_id == experiment.allowed_command_id).cloned() else {
+        return Err(invalid("allowedCommandId is not a host-registered verification command template"));
+    };
+    let cwd = match template.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(cwd) => cwd.to_string(),
+        None => {
+            let root: Option<String> = conn.query_row(
+                "SELECT root_dir FROM verification_scope_roots WHERE scope_type = ?1 AND scope_id = ?2",
+                params![scope_kind_str(experiment.scope.kind), experiment.scope.id], |row| row.get(0),
+            ).optional().map_err(db_failure)?;
+            match root {
+                Some(root) => root,
+                None => return Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: None, immediate: Some(immediate_experiment_result(experiment, "verification_scope_root_missing", TaskOutcomeClass::CompletedUnverified)) }),
+            }
+        }
+    };
+    let template_timeout = template.timeout_ms.unwrap_or(120_000);
+    let timeout_ms = match experiment.budget.max_duration_ms {
+        Some(0) => return Err(invalid("experiment budget maxDurationMs must be a positive number")),
+        Some(duration) => template_timeout.min(duration),
+        None => template_timeout,
+    };
+    let run_input = dsh_copilot_contracts::memory_verification::VerificationRunInput {
+        contract_id: None, command: template, cwd: Some(cwd), timeout_ms: Some(timeout_ms), output_cap: None,
+        task_id: experiment.task_id.clone(), outcome_ref: None,
+    };
+    let prepared = crate::verification::prepare_verification(conn, run_input, ctx, now, &mut ids)?;
+    if prepared.scope.kind != experiment.scope.kind || prepared.scope.id != experiment.scope.id {
+        return Err(scope_invalid("experiment command cwd must stay inside the experiment scope root"));
+    }
+    Ok(PreparedExperimentRun { id: experiment.id.clone(), prepared: Some(prepared), immediate: None })
+}
+
+/// Phase two: in one IMMEDIATE transaction record the verification run (which also settles
+/// matching predictions and persists automatic reflections), update the experiment budget/
+/// result, and write hard promotion evidence for the experiment's current hypothesis commitments.
+pub(crate) fn record_experiment_run(conn: &mut Connection, prepared: PreparedExperimentRun, outcome: crate::verification::VerificationOutcome, ctx: &CallCtx, runtime: CallRuntime, now: &str) -> Result<WorldExperimentRunResult, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_failure)?;
+    let experiment = match load_experiment(&tx, &prepared.id)? {
+        Some(experiment) if is_visible(&tx, ctx, &experiment.scope) => experiment,
+        _ => return Err(not_found("world experiment not found")),
+    };
+    let Some(prepared_verification) = prepared.prepared else {
+        return prepared.immediate.ok_or_else(|| error(DomainErrorCode::Internal, "experiment run was not prepared"));
+    };
+    let mut ids = runtime.clone().ids();
+    let verification = crate::verification::record_verification_outcome_within_tx(&tx, prepared_verification, outcome, now, &mut ids, ctx)?;
+    let Some(run) = verification.run.clone() else {
+        let reason = verification.reason.clone().unwrap_or_else(|| "verification_path_disabled".to_string());
+        let outcome_class_json = serde_json::to_value(verification.outcome_class).unwrap_or(Value::Null);
+        let result_record = json!({ "executed": false, "reason": reason, "outcomeClass": outcome_class_json });
+        tx.execute("UPDATE world_experiments SET result_json = ?1, updated_at = ?2 WHERE id = ?3", params![result_record.to_string(), now, experiment.id]).map_err(db_failure)?;
+        let fresh = load_experiment(&tx, &experiment.id)?.ok_or_else(|| not_found("world experiment not found"))?;
+        tx.commit().map_err(db_failure)?;
+        return Ok(WorldExperimentRunResult { experiment: fresh, executed: false, reason: Some(reason), outcome_class: verification.outcome_class, run_id: None, passed: None, verification_evidence: Vec::new() });
+    };
+    let executed = verification.executed;
+    let outcome_class = verification.outcome_class;
+    let passed = run.passed;
+    let run_id = run.id.clone();
+    let mut run_ids = experiment.verification_run_ids.clone();
+    run_ids.push(run_id.clone());
+    let asserts = match passed { Some(true) => Value::Bool(true), Some(false) => Value::Bool(false), None => Value::Null };
+    let outcome_class_json = serde_json::to_value(outcome_class).unwrap_or(Value::Null);
+    let result_record = json!({
+        "runId": run_id, "outcomeClass": outcome_class_json, "passed": passed, "exitCode": run.exit_code,
+        "workspaceFingerprint": run.workspace_fingerprint, "commit": run.commit, "outputHash": run.output_hash,
+        "expectedIfTrue": experiment.expected_if_true, "expectedIfFalse": experiment.expected_if_false,
+        "assertsHypothesis": asserts,
+    });
+    let status = match outcome_class { TaskOutcomeClass::Timeout | TaskOutcomeClass::Cancelled | TaskOutcomeClass::Failed => "failed", _ => "completed" };
+    tx.execute(
+        "UPDATE world_experiments SET runs_used = runs_used + 1, verification_run_ids_json = ?1, result_json = ?2, status = ?3, updated_at = ?4 WHERE id = ?5",
+        params![encode_string_list(&run_ids), result_record.to_string(), status, now, experiment.id],
+    ).map_err(db_failure)?;
+    let mut verification_evidence = Vec::new();
+    if let (Some(observed), _) = (passed, ()) {
+        let now_dt = timeutil::parse_iso(now).ok_or_else(|| invalid("now must be an ISO timestamp"))?;
+        let kind = if observed { PromotionEvidenceKind::VerificationPass } else { PromotionEvidenceKind::VerificationFailure };
+        for reference in &experiment.hypothesis_refs {
+            let logical = reference.split_once('@').map(|(id, _)| id).unwrap_or(reference.as_str());
+            let Some(row) = crate::governance::store::load_commitment(&tx, logical)? else { continue; };
+            let row_scope = scope_from_row(&row.scope_type, &row.scope_id);
+            if row_scope.kind != experiment.scope.kind || row_scope.id != experiment.scope.id { continue; }
+            if row.superseded_by_id.is_some() { continue; }
+            if !actor_can_write(&tx, &ctx.actor, &row_scope) { continue; }
+            let evidence = crate::promotion::record_experiment_evidence_in_tx(&tx, &mut ids, PromotionEvidenceInput {
+                memory_version_id: logical.to_string(),
+                kind,
+                independence_key: format!("world_experiment:{}", experiment.id),
+                coverage_path: Some(format!("world_experiment:{}:{}", experiment.id, experiment.allowed_command_id)),
+                hard_verified: Some(true), soft: None, judge_only: None, inferred_criteria: None,
+                source_ref: Some(run_id.clone()), outcome_ref: None, task_id: experiment.task_id.clone(),
+                note: Some(format!("world experiment {} discriminating test result", experiment.id)),
+            }, ctx, now_dt, now)?;
+            verification_evidence.push(evidence);
+        }
+    }
+    let fresh = load_experiment(&tx, &experiment.id)?.ok_or_else(|| not_found("world experiment not found"))?;
+    tx.commit().map_err(db_failure)?;
+    Ok(WorldExperimentRunResult { experiment: fresh, executed, reason: verification.reason, outcome_class, run_id: Some(run_id), passed, verification_evidence })
 }

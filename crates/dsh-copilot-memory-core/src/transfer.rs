@@ -183,15 +183,54 @@ pub fn export_document(conn: &Connection, exported_at: &str) -> Result<MemoryTra
         }
     }
     let _ = schema_version;
+    // Task experiences: export with the Rust-owned sharing scope preserved and with provenance;
+    // rows whose summary/findings look secret-like are excluded like other memory content.
+    let mut task_experiences = Vec::new();
+    {
+        let mut statement = conn.prepare("SELECT id, status, task_id, project_id, child_session_id, run_id, provider, parent_session_id, root_session_id, root_turn, depth, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, scope_type, scope_id, copied_from FROM task_experiences ORDER BY id ASC").map_err(|err| read_failure(&err))?;
+        let rows = statement.query_map([], |row| row_value(row, &["id", "status", "taskId", "projectId", "childSessionId", "runId", "provider", "parentSessionId", "rootSessionId", "rootTurn", "depth", "stopReason", "outcome", "resultSummary", "validatedFindingsJson", "failureModesJson", "lessonsJson", "evidenceRefsJson", "lineageJson", "promotionMethod", "promotedCommitmentId", "promotedAt", "startedAt", "endedAt", "recordedAt", "updatedAt", "scopeType", "scopeId", "copiedFrom"])).map_err(|err| read_failure(&err))?;
+        for entry in rows {
+            let raw = entry.map_err(|err| read_failure(&err))?;
+            let Some(object) = raw.as_object() else { continue; };
+            let text = |key: &str| object.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            let summary_text = text("resultSummary");
+            let findings_text = text("validatedFindingsJson");
+            let failure_text = text("failureModesJson");
+            let lessons_text = text("lessonsJson");
+            if contains_secret_like_text(&summary_text) || contains_secret_like_text(&findings_text) || contains_secret_like_text(&failure_text) || contains_secret_like_text(&lessons_text) { excluded_like += 1; continue; }
+            let id = text("id");
+            let provenance: Option<(String, i64, String, String, String)> = conn.query_row(
+                "SELECT source_kind, trusted, intent, outcome_class, verification_run_ids_json FROM task_experience_provenance WHERE task_experience_id = ?1",
+                [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            ).optional().map_err(|err| read_failure(&err))?;
+            let mut map = Map::new();
+            map.insert("id".into(), json!(id));
+            map.insert("scope".into(), json!({ "type": object.get("scopeType"), "id": object.get("scopeId") }));
+            for key in ["status", "taskId", "projectId", "childSessionId", "runId", "provider", "parentSessionId", "rootSessionId", "rootTurn", "depth", "stopReason", "outcome", "resultSummary", "promotionMethod", "promotedCommitmentId", "promotedAt", "startedAt", "endedAt", "recordedAt", "updatedAt", "copiedFrom"] {
+                if let Some(value) = object.get(key) { if !value.is_null() { map.insert(key.to_string(), value.clone()); } }
+            }
+            for (from, to) in [("validatedFindingsJson", "validatedFindings"), ("failureModesJson", "failureModes"), ("lessonsJson", "lessons"), ("evidenceRefsJson", "evidenceRefs"), ("lineageJson", "lineage")] {
+                if let Some(text_value) = object.get(from).and_then(Value::as_str) {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(text_value) { map.insert(to.to_string(), parsed); }
+                }
+            }
+            if let Some((source_kind, trusted, intent, outcome_class, verification_run_ids_json)) = provenance {
+                let verification_run_ids: Value = serde_json::from_str(&verification_run_ids_json).unwrap_or_else(|_| json!([]));
+                map.insert("provenance".into(), json!({ "sourceKind": source_kind, "trusted": trusted != 0, "intent": intent, "outcomeClass": outcome_class, "verificationRunIds": verification_run_ids }));
+            }
+            task_experiences.push(Value::Object(map));
+        }
+    }
+
     let summary = json!({
         "commitments": commitments.len(), "evidence": evidence.len(), "revisions": revisions.len(),
-        "relations": relations.len(), "taskExperiences": 0, "memorySkills": 0,
+        "relations": relations.len(), "taskExperiences": task_experiences.len(), "memorySkills": 0,
         "excludedSecretSensitivity": excluded_sensitivity, "excludedSecretLikeContent": excluded_like,
     });
     let data = json!({
         "schemaVersion": schema_version,
         "commitments": commitments, "evidence": evidence, "revisions": revisions, "relations": relations,
-        "taskExperiences": [], "memorySkills": [], "summary": summary,
+        "taskExperiences": task_experiences, "memorySkills": [], "summary": summary,
     });
     Ok(MemoryTransferDocument { format: TRANSFER_FORMAT.to_string(), format_version: TRANSFER_FORMAT_VERSION, exported_at: exported_at.to_string(), includes_secrets: false, data })
 }
@@ -265,8 +304,9 @@ pub fn import_data(conn: &mut Connection, data: &Value, control: &JobControl) ->
     let evidence = object.get("evidence").and_then(Value::as_array).unwrap_or(&empty);
     let revisions = object.get("revisions").and_then(Value::as_array).unwrap_or(&empty);
     let relations = object.get("relations").and_then(Value::as_array).unwrap_or(&empty);
+    let task_experiences = object.get("taskExperiences").and_then(Value::as_array).unwrap_or(&empty);
     let _ = array;
-    let total_rows = commitments.len() + evidence.len() + revisions.len() + relations.len();
+    let total_rows = commitments.len() + evidence.len() + revisions.len() + relations.len() + task_experiences.len();
     if total_rows > MAX_IMPORT_ROWS { return Err(error::invalid("import payload has too many rows")); }
 
     // Validate the complete payload before touching any row so failures are all-or-nothing.
@@ -314,10 +354,36 @@ pub fn import_data(conn: &mut Connection, data: &Value, control: &JobControl) ->
         required_str(row, "toId", 512)?;
         required_str(row, "relation", 256)?;
     }
+    for row in task_experiences {
+        let row = row.as_object().ok_or_else(|| error::invalid("import payload is invalid"))?;
+        required_str(row, "id", 256)?;
+        parse_scope_value(row.get("scope"))?;
+        let task_id = required_str(row, "taskId", 512)?;
+        required_str(row, "childSessionId", 512)?;
+        required_str(row, "runId", 512)?;
+        required_str(row, "provider", 200)?;
+        required_str(row, "stopReason", 256)?;
+        required_str(row, "outcome", 64)?;
+        let summary_text = required_str(row, "resultSummary", 4_096)?;
+        if contains_secret_like_text(summary_text) || rejected_secret(row, &["intent"]) { return Err(error(DomainErrorCode::MemoryContentBlocked, "import payload contains secret material")); }
+        for key in ["validatedFindings", "failureModes", "lessons"] {
+            if let Some(values) = row.get(key).and_then(Value::as_array) {
+                for value in values { if contains_secret_like_text(value.to_string().as_str()) { return Err(error(DomainErrorCode::MemoryContentBlocked, "import payload contains secret material")); } }
+            }
+        }
+        let status = get_str(row, "status").unwrap_or("candidate");
+        if !["candidate", "promoted", "rejected"].contains(&status) { return Err(error::invalid("import payload is invalid")); }
+        if row.get("lineage").is_some_and(|value| !value.is_object()) { return Err(error::invalid("import payload is invalid")); }
+        let recorded_at = required_str(row, "recordedAt", 128)?;
+        let started_at = get_str(row, "startedAt").unwrap_or(recorded_at);
+        let ended_at = get_str(row, "endedAt").unwrap_or(recorded_at);
+        let updated_at = get_str(row, "updatedAt").unwrap_or(recorded_at);
+        let _ = task_id;
+    }
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|err| write_failure(&err))?;
     tx.execute_batch("PRAGMA defer_foreign_keys = ON").map_err(|err| write_failure(&err))?;
-    let mut summary = MemoryImportSummary { commitments: 0, evidence: 0, revisions: 0, memory_records: 0, skills: 0 };
+    let mut summary = MemoryImportSummary { commitments: 0, evidence: 0, revisions: 0, memory_records: 0, skills: 0, task_experiences: 0 };
     let mut inserted_evidence: HashSet<String> = HashSet::new();
     let mut inserted_commitments: HashSet<String> = HashSet::new();
     let mut processed = 0usize;
@@ -440,6 +506,64 @@ pub fn import_data(conn: &mut Connection, data: &Value, control: &JobControl) ->
     }
 
     // Derived maintenance index and consolidation artifacts are rebuilt; they never carry authoritative state.
+
+    // Task experiences: scope is preserved verbatim and provenance is restored beside the row.
+    for row in task_experiences {
+        processed += 1;
+        if processed % 64 == 0 { control.checkpoint()?; }
+        let row = row.as_object().unwrap();
+        let id = required_str(row, "id", 256)?;
+        let exists: i64 = tx.query_row("SELECT COUNT(*) FROM task_experiences WHERE id = ?1", [id], |r| r.get(0)).map_err(|err| read_failure(&err))?;
+        if exists > 0 { continue; }
+        let (scope_type, scope_id) = parse_scope_value(row.get("scope"))?;
+        let task_id = required_str(row, "taskId", 512)?;
+        let child_session_id = required_str(row, "childSessionId", 512)?;
+        let run_id = required_str(row, "runId", 512)?;
+        let provider = required_str(row, "provider", 200)?;
+        let stop_reason = required_str(row, "stopReason", 256)?;
+        let outcome = required_str(row, "outcome", 64)?;
+        let result_summary = required_str(row, "resultSummary", 4_096)?;
+        let recorded_at = required_str(row, "recordedAt", 128)?;
+        let started_at = get_str(row, "startedAt").unwrap_or(recorded_at);
+        let ended_at = get_str(row, "endedAt").unwrap_or(recorded_at);
+        let updated_at = get_str(row, "updatedAt").unwrap_or(recorded_at);
+        let status = get_str(row, "status").unwrap_or("candidate");
+        let parent_session_id = optional_str(row, "parentSessionId", 512)?.unwrap_or_default();
+        let root_session_id = optional_str(row, "rootSessionId", 512)?.unwrap_or_else(|| task_id.to_string());
+        let root_turn = row.get("rootTurn").and_then(Value::as_i64).unwrap_or(0);
+        let depth = row.get("depth").and_then(Value::as_i64).unwrap_or(1);
+        let json_column = |key: &str, default: &str| row.get(key).map(Value::to_string).unwrap_or_else(|| default.to_string());
+        let validated_json = json_column("validatedFindings", "[]");
+        let failure_json = json_column("failureModes", "[]");
+        let lessons_json = json_column("lessons", "[]");
+        let evidence_json = json_column("evidenceRefs", "[]");
+        let lineage_json = json_column("lineage", "{}");
+        let promoted_commitment_id = optional_str(row, "promotedCommitmentId", 256)?.filter(|value| {
+            tx.query_row("SELECT COUNT(*) FROM commitments WHERE id = ?1", [value], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0
+        });
+        let promoted_at = if promoted_commitment_id.is_some() { optional_str(row, "promotedAt", 128)? } else { None };
+        let changed = tx.execute(
+            "INSERT INTO task_experiences(id, record_type, layer, status, task_id, project_id, child_session_id, run_id, provider, parent_session_id, root_session_id, root_turn, depth, stop_reason, outcome, result_summary, validated_findings_json, failure_modes_json, lessons_json, evidence_refs_json, lineage_json, promotion_method, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at, scope_type, scope_id, copied_from) VALUES (?1, 'task_experience', 'history_candidate', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+            params![id, status, task_id, optional_str(row, "projectId", 256)?, child_session_id, run_id, provider, parent_session_id, root_session_id, root_turn, depth,
+                stop_reason, outcome, result_summary, validated_json, failure_json, lessons_json, evidence_json, lineage_json,
+                optional_str(row, "promotionMethod", 256)?, promoted_commitment_id, promoted_at, started_at, ended_at, recorded_at, updated_at,
+                scope_type, scope_id, optional_str(row, "copiedFrom", 128)?],
+        ).map_err(|err| write_failure(&err))?;
+        if changed == 0 { continue; }
+        summary.task_experiences += 1;
+        if let Some(provenance) = row.get("provenance").and_then(Value::as_object) {
+            let source_kind = get_str(provenance, "sourceKind").unwrap_or("local_subagent");
+            let trusted = required_bool(provenance, "trusted", source_kind == "main_agent" || source_kind == "local_subagent");
+            let intent = optional_str(provenance, "intent", 512)?.unwrap_or_default();
+            let outcome_class = get_str(provenance, "outcomeClass").unwrap_or("completed_unverified");
+            let verification_run_ids_json = provenance.get("verificationRunIds").map(Value::to_string).unwrap_or_else(|| "[]".to_string());
+            tx.execute(
+                "INSERT OR REPLACE INTO task_experience_provenance(task_experience_id, source_kind, trusted, intent, outcome_class, verification_run_ids_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                params![id, source_kind, if trusted { 1 } else { 0 }, intent, outcome_class, verification_run_ids_json, recorded_at],
+            ).map_err(|err| write_failure(&err))?;
+        }
+    }
+
     tx.execute("DELETE FROM memory_maintenance_index", []).map_err(|err| write_failure(&err))?;
     tx.execute("INSERT INTO memory_maintenance_index(commitment_id, content_hash, indexed_at) SELECT id, content_hash, ?1 FROM commitments ORDER BY id ASC", [timeutil::now_iso()]).map_err(|err| write_failure(&err))?;
     let _ = tx.execute("DELETE FROM consolidation_artifacts", []);

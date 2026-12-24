@@ -333,12 +333,28 @@ pub(crate) fn select_injectable_scoped(conn: &Connection, env: &WorldEnv<'_>, op
     let mut excluded: Vec<WorldPredictionExclusion> = Vec::new();
     let mut candidates = 0u32;
     let mut qualified: Vec<(u32, WorldPrediction)> = Vec::new();
+    // Persistent cross-turn injection dedup: a prediction already rendered on an earlier turn of
+    // the same host session is never injected again, even after a host restart.
+    let already_injected: HashSet<String> = match options.session_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(session_id) => {
+            let mut statement = conn.prepare("SELECT prediction_id FROM world_prediction_injections WHERE session_id = ?1").map_err(db_failure)?;
+            let rows = statement.query_map([session_id], |row| row.get::<_, String>(0)).map_err(db_failure)?;
+            let mut set = HashSet::new();
+            for entry in rows { set.insert(entry.map_err(db_failure)?); }
+            set
+        }
+        None => HashSet::new(),
+    };
     for prediction in predictions {
         if prediction.status != WorldPredictionStatus::Open || !is_visible(conn, env.ctx, &prediction.scope) { continue; }
         if let Some(allowed) = allowed_scopes {
             if !allowed.contains(&(scope_kind_str(prediction.scope.kind).to_string(), prediction.scope.id.clone())) { continue; }
         }
         candidates += 1;
+        if already_injected.contains(&prediction.id) {
+            excluded.push(WorldPredictionExclusion { prediction_id: prediction.id, reason: "already-injected-session".into() });
+            continue;
+        }
         if prediction.deadline.as_str() <= env.now {
             excluded.push(WorldPredictionExclusion { prediction_id: prediction.id, reason: "expired".into() });
             continue;

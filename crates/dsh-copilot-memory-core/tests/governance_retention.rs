@@ -44,7 +44,7 @@ fn candidate(content: &str, evidence: &str) -> MemoryRememberRequest {
         evidence_refs: Some(vec![evidence.to_string()]), predicate: None, confidence: Some(0.8),
     } }
 }
-fn review() -> MemoryRecallRequest { MemoryRecallRequest { query: "project".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None } }
+fn review() -> MemoryRecallRequest { MemoryRecallRequest { query: "project".to_string(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None, session_id: None } }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn govern_state_machine_correction_history_and_scope_checks() {

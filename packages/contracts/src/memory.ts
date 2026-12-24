@@ -114,6 +114,8 @@ export interface MemoryRecallRequest {
   readonly maxChars?: number;
   readonly deep?: boolean;
   readonly asOf?: string;
+  /** Optional host session id: Rust persistently dedups world-prediction injection across turns. */
+  readonly sessionId?: string;
 }
 
 /** Adapter-level recall request: the receipt context is stripped before the Rust recall request. */
@@ -202,7 +204,10 @@ export type MemoryGovernRequest =
     }
   | { readonly action: 'record-task-experience'; readonly input: TaskExperienceInput }
   | { readonly action: 'record-task-run'; readonly input: TaskRunInput }
-  | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all'; readonly limit?: number }
+  | { readonly action: 'search-task-experiences'; readonly query: string; readonly scope?: 'task' | 'project' | 'all' | 'team' | `team:${string}`; readonly limit?: number }
+  | { readonly action: 'list-task-experiences'; readonly filter?: TaskExperienceListFilter }
+  | { readonly action: 'get-task-experience'; readonly id: string }
+  | { readonly action: 'copy-task-experience'; readonly id: string; readonly targetScope: ScopeRef }
   | { readonly action: 'promote-task-experience'; readonly input: TaskExperiencePromotionInput }
   | { readonly action: 'draft-skill'; readonly taskExperienceId: string; readonly name?: string; readonly description?: string; readonly content?: string; readonly scope?: 'user' | 'project' | 'task' }
   | { readonly action: 'confirm-skill'; readonly id: string; readonly reason?: string; readonly approveModelInvocation?: boolean; readonly expectedRev?: number }
@@ -356,6 +361,15 @@ export interface TaskExperienceRecord {
 }
 
 export interface TaskExperienceRule { readonly id: string; readonly verified: boolean }
+
+export interface TaskExperienceListFilter {
+  /** 'all' (default) | 'task' | 'project' | 'team' | 'team:<spaceId>' */
+  readonly scope?: string;
+  readonly status?: string;
+  readonly taskId?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+}
 export interface TaskExperiencePromotionInput {
   readonly id: string;
   readonly kind: MemoryKind;
@@ -397,6 +411,7 @@ export interface MemoryImportSummary {
   readonly revisions: number;
   readonly memoryRecords: number;
   readonly skills: number;
+  readonly taskExperiences?: number;
 }
 
 export interface MemoryTransferResult {

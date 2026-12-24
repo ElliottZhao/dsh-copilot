@@ -522,4 +522,16 @@ impl JsMemoryCore {
         let result = self.inner.verification_run(request, ctx, runtime, cancel_token, Some(&port)).await.map_err(to_napi)?;
         encode_result(&result)
     }
+
+    /// World experiment run: the callback executes only the host-registered argv template of the
+    /// experiment's allowedCommandId; Rust owns budget/state/evidence writeback.
+    #[napi]
+    pub async fn world_experiment_run(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, commands: ModelsCallback) -> napi::Result<String> {
+        let request: dsh_copilot_contracts::memory_world::WorldExperimentRunInput = parse(&request_json, "invalid memory world experiment run request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiVerificationCommands { callback: commands };
+        let result = self.inner.world_experiment_run(request, ctx, runtime, cancel_token, Some(&port)).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
 }

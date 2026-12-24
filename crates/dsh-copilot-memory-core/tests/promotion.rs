@@ -194,7 +194,7 @@ async fn promotion_evidence_ladder_demotes_retires_dedupes_and_changes_recall() 
     assert_eq!(state.governance, MemoryGovernance::Retired);
     assert_eq!(state.validity, MemoryValidity::Invalidated);
 
-    let recalled = engine.recall(MemoryRecallRequest { query: "promotion ladder claim ladder".into(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None }, ctx("recall"), rt(T5, &[])).await.unwrap();
+    let recalled = engine.recall(MemoryRecallRequest { query: "promotion ladder claim ladder".into(), scopes: Some(vec![project()]), kinds: None, statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None }, ctx("recall"), rt(T5, &[])).await.unwrap();
     assert!(recalled.items.iter().all(|item| item.id != record_id), "retired record must not be recalled by default");
 
     let decisions = engine.promotion(MemoryPromotionRequest::ListDecisions { filter: PolicyDecisionFilter { logical_id: Some(record_id.clone()), ..Default::default() } }, ctx("decisions"), rt(T5, &[])).await.unwrap().decisions.unwrap();
