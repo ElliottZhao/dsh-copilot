@@ -4,6 +4,7 @@
 - 对应 issue：#84（Part of Spec #67 补齐轮 2，审查项 C-01 的评测/验证部分）
 - 工作树：`D:\workspace\项目\dsh-copilot\.agents\worktrees\g2-memory-eval-verify`
 - 分支：`g2-memory-eval-verify`，基线 `integration/spec-67-rust-core` tip `326b9dc`
+- 最终集成合并：在实现提交 `0689a3f` 后合并最新 `integration/spec-67-rust-core` tip `78e2dc1`（g2-media-operator-policy），merge commit `2a93493`；其后复跑见 §6。
 - 结论：**交付的是真实、已测试的完整切面，不是 C-01 的全部。** 评测的 goal specs / 区间进度 / 轨迹评分与积分门控 / eval jobs 队列与内嵌执行 / inference_costs / 7 种 strategy estimator 数学，以及验证的 scope roots / validation contracts / 显式命令端口的 verification runs / invalidation / revalidation / skill dependency / audit 已落到 Rust 领域与真实 SQLite 表，并经 napi 与薄 TS 适配往返。旧 TypeScript 领域没有恢复、没有双写、没有生产 fallback 开关。原始 session 事件切片/step 派生、自动调度器、promotion evidence 写回等仍未迁移，逐条见 §5。
 
 ## 1. 已交付的真实能力
@@ -68,6 +69,14 @@
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；contracts 6、memory-core 61、media-worker 70，合计 **137 passed / 0 failed / 0 ignored** |
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory build` | exit 0；TS 构建 + napi release addon；产出 `packages/memory/native/dsh_copilot_memory_core.node`（一次 release 编译过程中 regex-syntax 出现瞬时异常，原样重试后完整成功） |
 | `node --test packages/memory/test/memory-eval-verify.test.mjs` | exit 0；2 passed / 0 failed（真实 napi addon + 薄 TS 适配往返） |
+
+### 3.1 合并最新 integration tip 后的复验（最终数字）
+
+- `git merge integration/spec-67-rust-core`（tip `78e2dc1`）无冲突，merge commit `2a93493`（父提交 `0689a3f` + `78e2dc1`）。
+- `pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11`：exit 0；lockfile 未变。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm typecheck`：exit 0。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 31、media **50**（合入 g2-media-operator-policy 新增用例），合计 **103 pass / 0 fail**。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；**137 passed / 0 failed / 0 ignored**。
 
 新增测试覆盖：
 - Rust `tests/evaluation.rs` 5 条：goal spec 版本/替换/agent 权限/scope 隔离与校验；区间进度数学、evaluateTask 的 ratio/utility/hardGate/幂等/持久化/审批 scope；eval jobs 幂等、租约、退避失败、次数耗尽、过期回收、run 执行、budget skip、unsupported kind；inference_costs 派生/聚合/互斥桶/job usedTokens；MC/TD/online-progress 数学与跨 scope 拒绝。
