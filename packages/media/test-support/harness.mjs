@@ -113,6 +113,7 @@ export async function mountMedia({ config = {}, runtimeOptions = undefined, tool
   if (runtimeOptions !== undefined || dataDir !== undefined) {
     plugin = {
       name: 'dsh-copilot-media-test-wrapper',
+      ...(mediaPlugin.Config === undefined ? {} : { Config: mediaPlugin.Config }),
       apply(pluginCtx, pluginConfig) { return mediaPlugin.apply(pluginCtx, pluginConfig, { dataDir: pluginDataDir, ...(runtimeOptions ?? {}) }); },
     };
   }
