@@ -423,7 +423,7 @@ pub struct DecisionRunFilter {
     pub session_id: Option<String>,
     #[serde(default)]
     pub question_key: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "type")]
     pub question_type: Option<DecisionQuestionType>,
     #[serde(default)]
     pub model: Option<String>,
@@ -442,7 +442,7 @@ pub struct CalibrationStateFilter {
     pub generator: Option<String>,
     #[serde(default)]
     pub predicate: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "type")]
     pub question_type: Option<DecisionQuestionType>,
     #[serde(default)]
     pub question_version: Option<String>,

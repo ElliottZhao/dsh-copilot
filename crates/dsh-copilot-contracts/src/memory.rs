@@ -1005,6 +1005,9 @@ pub struct MemoryMediaRef {
     pub envelope_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<ScopeRef>,
+    /// Inherited sensitivity of the owning evidence/envelope, exposed in the public projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<MemorySensitivity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

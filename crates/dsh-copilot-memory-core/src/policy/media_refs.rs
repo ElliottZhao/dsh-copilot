@@ -9,7 +9,7 @@ use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryMediaRef, MemoryMediaRefInput, MemoryMediaRefKind, MemoryMediaRefSearchHit, MemoryMediaTimeRange,
-    MemoryPolicyResult, MemorySpaceRole,
+    MemoryPolicyResult, MemorySensitivity, MemorySpaceRole,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
@@ -31,6 +31,14 @@ fn kind_str(kind: MemoryMediaRefKind) -> &'static str {
         MemoryMediaRefKind::Audio => "audio",
         MemoryMediaRefKind::Video => "video",
         MemoryMediaRefKind::File => "file",
+    }
+}
+
+fn parse_sensitivity(value: &str) -> MemorySensitivity {
+    match value {
+        "private" => MemorySensitivity::Private,
+        "secret" => MemorySensitivity::Secret,
+        _ => MemorySensitivity::Normal,
     }
 }
 
@@ -186,6 +194,7 @@ fn ref_from_row(
     envelope_id: Option<String>,
     scope_type: String,
     scope_id: String,
+    sensitivity: String,
 ) -> MemoryMediaRef {
     let time_range: Option<MemoryMediaTimeRange> = time_range_json
         .as_deref()
@@ -202,6 +211,7 @@ fn ref_from_row(
         evidence_id,
         envelope_id,
         scope: Some(ScopeRef { kind: scope_kind_str_to_kind(&scope_type), id: scope_id }),
+        sensitivity: Some(parse_sensitivity(&sensitivity)),
     }
 }
 
@@ -231,6 +241,7 @@ struct StoredRef {
     envelope_id: Option<String>,
     scope_type: String,
     scope_id: String,
+    sensitivity: String,
 }
 
 impl StoredRef {
@@ -248,6 +259,7 @@ impl StoredRef {
             self.envelope_id,
             self.scope_type,
             self.scope_id,
+            self.sensitivity,
         )
     }
 }
@@ -266,10 +278,11 @@ fn stored_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRef> {
         envelope_id: row.get(9)?,
         scope_type: row.get(10)?,
         scope_id: row.get(11)?,
+        sensitivity: row.get(12)?,
     })
 }
 
-const SELECT_COLUMNS: &str = "media_id, kind, locator, content_hash, mime, language, time_range_json, transcript_ref, evidence_id, envelope_id, scope_type, scope_id";
+const SELECT_COLUMNS: &str = "media_id, kind, locator, content_hash, mime, language, time_range_json, transcript_ref, evidence_id, envelope_id, scope_type, scope_id, sensitivity";
 
 fn resolve_target_scope(conn: &Connection, evidence_id: Option<&str>, envelope_id: Option<&str>) -> Result<Option<(ScopeRef, String)>, DomainErrorInfo> {
     if let Some(id) = evidence_id {

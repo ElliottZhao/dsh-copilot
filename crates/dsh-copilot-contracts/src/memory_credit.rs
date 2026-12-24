@@ -454,9 +454,9 @@ pub struct RecallEffectInput {
     pub power: Option<f64>,
     #[serde(default)]
     pub n: Option<f64>,
-    #[serde(default)]
+    #[serde(default, rename = "replayOK")]
     pub replay_ok: Option<bool>,
-    #[serde(default)]
+    #[serde(default, rename = "resetOK")]
     pub reset_ok: Option<bool>,
     #[serde(default)]
     pub replay_failures: Option<f64>,
@@ -489,7 +489,9 @@ pub struct RecallEffectEvidence {
     pub mde: Option<f64>,
     pub power: Option<f64>,
     pub n: Option<f64>,
+    #[serde(rename = "replayOK")]
     pub replay_ok: Option<bool>,
+    #[serde(rename = "resetOK")]
     pub reset_ok: Option<bool>,
     pub replay_failures: Option<f64>,
     pub usage_coverage: Option<f64>,
@@ -888,8 +890,9 @@ pub struct CounterfactualRunInput {
     pub model_version: String,
     pub seed: i64,
     pub replicates: u32,
+    #[serde(rename = "resetOK")]
     pub reset_ok: bool,
-    #[serde(default)]
+    #[serde(default, rename = "replayOK")]
     pub replay_ok: Option<bool>,
     #[serde(default)]
     pub replay_failures: Option<u32>,
@@ -933,7 +936,9 @@ pub struct CounterfactualRun {
     pub model_version: String,
     pub seed: i64,
     pub replicates: u32,
+    #[serde(rename = "resetOK")]
     pub reset_ok: bool,
+    #[serde(rename = "replayOK")]
     pub replay_ok: bool,
     pub replay_failures: u32,
     pub temperature: f64,
