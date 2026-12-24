@@ -172,6 +172,13 @@ pub(crate) enum ReadCommand {
     VerifyMaintenanceIndex,
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     RecallPause { requested: Option<Vec<dsh_copilot_contracts::core::ScopeRef>>, ctx: CallCtx, runtime: CallRuntime },
+    /// Read-only decision/credit/evaluation/verification use cases run on reader connections
+    /// without a write transaction, so long writes never block them.
+    Decision { request: MemoryDecisionRequest, ctx: CallCtx, runtime: CallRuntime },
+    DecisionPrepare { input: dsh_copilot_contracts::memory_decision::DecisionInput, ctx: CallCtx },
+    Credit { request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime },
+    Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
+    Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
 }
 
 pub(crate) enum ReadReply {
@@ -180,6 +187,11 @@ pub(crate) enum ReadReply {
     Index(MemoryIndexReport),
     Derived(MemoryDerivedResult),
     Paused(bool),
+    Decision(MemoryDecisionResult),
+    DecisionPrepared(crate::decision::PreparedDecision),
+    Credit(MemoryCreditResult),
+    Evaluation(MemoryEvaluationResult),
+    Verification(MemoryVerificationResult),
 }
 
 struct ReadJob {
@@ -622,12 +634,12 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::VerificationPrepare { input, ctx, runtime } => {
                     let now = timeutil::format_iso(runtime.clock_now()?);
                     let mut ids = runtime.ids();
-                    crate::verification::prepare_verification(&conn, input, &ctx, &now, &mut ids).map(WriteReply::VerificationPrepared)
+                    crate::verification::execute_verification_prepare(&mut conn, input, &ctx, &now, &mut ids).map(WriteReply::VerificationPrepared)
                 }
-                WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime } => {
+                WriteCommand::VerificationRecord { prepared, outcome, ctx: _, runtime } => {
                     let now = timeutil::format_iso(runtime.clock_now()?);
                     let mut ids = runtime.ids();
-                    crate::verification::record_verification_outcome(&conn, prepared, outcome, &now, &mut ids).map(WriteReply::VerificationRun)
+                    crate::verification::execute_verification_record(&mut conn, prepared, outcome, &now, &mut ids).map(WriteReply::VerificationRun)
                 }
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
@@ -719,6 +731,11 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                     ReadCommand::VerifyMaintenanceIndex => crate::maintenance::verify_index(&conn, &control).map(ReadReply::Index),
                     ReadCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived_read(&conn, request, &ctx, &runtime, &control).map(ReadReply::Derived),
                     ReadCommand::RecallPause { requested, ctx, runtime } => crate::recall::is_recall_paused(&conn, requested.as_deref(), &ctx.actor, &runtime).map(ReadReply::Paused),
+                    ReadCommand::Decision { request, ctx, runtime } => crate::decision::execute_decision_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Decision),
+                    ReadCommand::DecisionPrepare { input, ctx } => crate::decision::prepare_decision_input(&conn, &input, &ctx).map(ReadReply::DecisionPrepared),
+                    ReadCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Credit),
+                    ReadCommand::Evaluation { request, ctx, runtime } => crate::evaluation::execute_evaluation_read(&conn, request, &ctx, runtime).map(ReadReply::Evaluation),
+                    ReadCommand::Verification { request, ctx, runtime } => crate::verification::execute_verification_read(&conn, request, &ctx, runtime).map(ReadReply::Verification),
                 }
             },
         ));
@@ -1138,15 +1155,17 @@ impl MemoryEngine {
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
-        let reply = self
-            .submit_write(
-                WriteCommand::Decision { request, ctx, runtime },
-                JobControl { cancel, deadline_at },
-            )
-            .await?;
-        let result = match reply {
-            WriteReply::Decision(value) => value,
-            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        let control = JobControl { cancel, deadline_at };
+        let result = if crate::decision::is_read_only(&request) {
+            match self.submit_read(ReadCommand::Decision { request, ctx, runtime }, control).await? {
+                ReadReply::Decision(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            match self.submit_write(WriteCommand::Decision { request, ctx, runtime }, control).await? {
+                WriteReply::Decision(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
         };
         drop(registration);
         drop(guard);
@@ -1164,13 +1183,17 @@ impl MemoryEngine {
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
-        let reply = self.submit_write(
-            WriteCommand::Evaluation { request, ctx, runtime },
-            JobControl { cancel, deadline_at },
-        ).await?;
-        let result = match reply {
-            WriteReply::Evaluation(value) => value,
-            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        let control = JobControl { cancel, deadline_at };
+        let result = if crate::evaluation::is_read_only(&request) {
+            match self.submit_read(ReadCommand::Evaluation { request, ctx, runtime }, control).await? {
+                ReadReply::Evaluation(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            match self.submit_write(WriteCommand::Evaluation { request, ctx, runtime }, control).await? {
+                WriteReply::Evaluation(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
         };
         drop(registration);
         drop(guard);
@@ -1192,19 +1215,36 @@ impl MemoryEngine {
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
-        let command = match request {
+        let control = JobControl { cancel, deadline_at };
+        let result = match request {
             MemoryDecisionRequest::Judge { input } => {
-                let prepared = crate::decision::prepare_decision_input(&input, &ctx)?;
+                // The decision scope is authorized on a reader connection using the live team ACL;
+                // the normalized input then goes to the host model port before the write command.
+                let prepared = match self.submit_read(ReadCommand::DecisionPrepare { input, ctx: ctx.clone() }, control.clone()).await? {
+                    ReadReply::DecisionPrepared(value) => value,
+                    _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                };
+                control.checkpoint()?;
                 let model_request = crate::decision::model_request_for(&prepared);
                 let model_outcome = model.judge(model_request, ctx.clone()).await;
-                WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime }
+                control.checkpoint()?;
+                match self.submit_write(WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime }, control).await? {
+                    WriteReply::Decision(value) => value,
+                    _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                }
             }
-            other => WriteCommand::Decision { request: other, ctx, runtime },
-        };
-        let reply = self.submit_write(command, JobControl { cancel, deadline_at }).await?;
-        let result = match reply {
-            WriteReply::Decision(value) => value,
-            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            other if crate::decision::is_read_only(&other) => {
+                match self.submit_read(ReadCommand::Decision { request: other, ctx, runtime }, control).await? {
+                    ReadReply::Decision(value) => value,
+                    _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                }
+            }
+            other => {
+                match self.submit_write(WriteCommand::Decision { request: other, ctx, runtime }, control).await? {
+                    WriteReply::Decision(value) => value,
+                    _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                }
+            }
         };
         drop(registration);
         drop(guard);
@@ -1222,13 +1262,17 @@ impl MemoryEngine {
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
-        let reply = self.submit_write(
-            WriteCommand::Verification { request, ctx, runtime },
-            JobControl { cancel, deadline_at },
-        ).await?;
-        let result = match reply {
-            WriteReply::Verification(value) => value,
-            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        let control = JobControl { cancel, deadline_at };
+        let result = if crate::verification::is_read_only(&request) {
+            match self.submit_read(ReadCommand::Verification { request, ctx, runtime }, control).await? {
+                ReadReply::Verification(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            match self.submit_write(WriteCommand::Verification { request, ctx, runtime }, control).await? {
+                WriteReply::Verification(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
         };
         drop(registration);
         drop(guard);
@@ -1245,15 +1289,17 @@ impl MemoryEngine {
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
-        let reply = self
-            .submit_write(
-                WriteCommand::Credit { request, ctx, runtime },
-                JobControl { cancel, deadline_at },
-            )
-            .await?;
-        let result = match reply {
-            WriteReply::Credit(value) => value,
-            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        let control = JobControl { cancel, deadline_at };
+        let result = if crate::credit::is_read_only(&request) {
+            match self.submit_read(ReadCommand::Credit { request, ctx, runtime }, control).await? {
+                ReadReply::Credit(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            match self.submit_write(WriteCommand::Credit { request, ctx, runtime }, control).await? {
+                WriteReply::Credit(value) => value,
+                _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
         };
         drop(registration);
         drop(guard);
@@ -1263,13 +1309,13 @@ impl MemoryEngine {
     /// Execute one host verification run. Rust validates the contract/template/scope before the
     /// host port is invoked, then classifies and persists the observed result (including failures).
     pub async fn verification_run<P: VerificationCommands + Send + Sync>(
-        &self, input: VerificationRunInput, ctx: CallCtx, runtime: CallRuntime, port: Option<&P>,
+        &self, input: VerificationRunInput, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>, port: Option<&P>,
     ) -> Result<VerificationRunResult, DomainErrorInfo> {
         validate_ctx(&ctx)?;
         let deadline_at = deadline_from_ctx(&ctx)?;
         let guard = self.core.begin()?;
-        let registration = self.core.register_cancel(None);
-        let cancel = self.core.cancel_flag(None);
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
         let control = JobControl { cancel, deadline_at };
         let prepared = match self.submit_write(
             WriteCommand::VerificationPrepare { input, ctx: ctx.clone(), runtime: runtime.clone() }, control.clone(),
@@ -1277,6 +1323,8 @@ impl MemoryEngine {
             WriteReply::VerificationPrepared(value) => value,
             _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
         };
+        // A cancellation that arrives while the host port is awaited must not record a run row.
+        control.checkpoint()?;
         let outcome = match port {
             None => VerificationOutcome::Disabled,
             Some(port) => match port.run(prepared.host_request(), ctx.clone()).await {
@@ -1284,6 +1332,7 @@ impl MemoryEngine {
                 Err(failure) => VerificationOutcome::HostError(failure),
             },
         };
+        control.checkpoint()?;
         let result = match self.submit_write(
             WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime }, control,
         ).await? {

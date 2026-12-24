@@ -258,7 +258,7 @@ async fn eval_jobs_lease_failure_recovery_budget_and_execution() {
     let none = engine.evaluation(MemoryEvaluationRequest::ClaimEvalJob { worker_id: "w2".into(), lease_ms: Some(1000), kind: None }, ctx(), rt("2026-03-01T00:00:10.500Z", &[])).await.unwrap().job;
     assert!(none.is_none(), "a live lease is not claimable twice");
 
-    let retried = engine.evaluation(MemoryEvaluationRequest::FailEvalJob { id: "evaljob_1".into(), worker_id: "w1".into(), error_code: "EVAL_FAILED".into(), retryable: Some(true), retry_after_ms: Some(5000) }, ctx(), rt("2026-03-01T00:00:10.600Z", &[])).await.unwrap().job.unwrap();
+    let retried = engine.evaluation(MemoryEvaluationRequest::FailEvalJob { id: "evaljob_1".into(), worker_id: "w1".into(), lease_token: claimed.lease_token.clone(), error_code: "EVAL_FAILED".into(), retryable: Some(true), retry_after_ms: Some(5000) }, ctx(), rt("2026-03-01T00:00:10.600Z", &[])).await.unwrap().job.unwrap();
     assert_eq!(retried.status, EvalJobStatus::Pending);
     assert_eq!(retried.error_code.as_deref(), Some("EVAL_FAILED"));
     assert_eq!(retried.next_attempt_at.as_deref(), Some("2026-03-01T00:00:15.600Z"));
@@ -266,7 +266,7 @@ async fn eval_jobs_lease_failure_recovery_budget_and_execution() {
     assert!(too_early.is_none(), "backoff is honored");
     let second_claim = engine.evaluation(MemoryEvaluationRequest::ClaimEvalJob { worker_id: "w2".into(), lease_ms: Some(1000), kind: None }, ctx(), rt("2026-03-01T00:00:16.000Z", &[])).await.unwrap().job.unwrap();
     assert_eq!(second_claim.attempts, 2);
-    let completed = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_1".into(), worker_id: "w2".into(), result: Some(json!({"ok": true})) }, ctx(), rt("2026-03-01T00:00:16.500Z", &[])).await.unwrap().job.unwrap();
+    let completed = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_1".into(), worker_id: "w2".into(), lease_token: second_claim.lease_token.clone(), result: Some(json!({"ok": true})) }, ctx(), rt("2026-03-01T00:00:16.500Z", &[])).await.unwrap().job.unwrap();
     assert_eq!(completed.status, EvalJobStatus::Completed);
     assert!(completed.lease_until.is_none());
 
@@ -275,7 +275,7 @@ async fn eval_jobs_lease_failure_recovery_budget_and_execution() {
     assert_eq!(exhausted.id, "evaljob_2");
     let c2 = engine.evaluation(MemoryEvaluationRequest::ClaimEvalJob { worker_id: "w1".into(), lease_ms: Some(1000), kind: None }, ctx(), rt("2026-03-01T00:00:20.000Z", &[])).await.unwrap().job.unwrap();
     assert_eq!(c2.id, "evaljob_2");
-    let failed = engine.evaluation(MemoryEvaluationRequest::FailEvalJob { id: "evaljob_2".into(), worker_id: "w1".into(), error_code: "EVAL_FAILED".into(), retryable: Some(true), retry_after_ms: None }, ctx(), rt("2026-03-01T00:00:20.100Z", &[])).await.unwrap().job.unwrap();
+    let failed = engine.evaluation(MemoryEvaluationRequest::FailEvalJob { id: "evaljob_2".into(), worker_id: "w1".into(), lease_token: c2.lease_token.clone(), error_code: "EVAL_FAILED".into(), retryable: Some(true), retry_after_ms: None }, ctx(), rt("2026-03-01T00:00:20.100Z", &[])).await.unwrap().job.unwrap();
     assert_eq!(failed.status, EvalJobStatus::Failed);
 
     // A crashed lease is recovered after expiry.
@@ -432,4 +432,69 @@ async fn strategy_assessments_compute_in_rust() {
     assert_eq!(listed.len(), 4);
     let foreign = engine.evaluation(MemoryEvaluationRequest::ListStrategyAssessments { task_id: Some("task-1".into()), limit: None }, ctx_for(&foreign_actor()), rt(T0, &[])).await.unwrap_err();
     assert_eq!(foreign.code, DomainErrorCode::Forbidden);
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eval_job_lease_is_fenced_by_owner_and_token_after_reclaim() {
+    let (_dir, engine) = open("lease-fencing").await;
+    let input = EvalJobInput { job_key: Some("fence-job".into()), kind: "turn_evaluation".into(), task_id: Some("task-1".into()), session_id: None, turn: None, priority: None, payload: None, max_attempts: Some(5), budget_tokens: None, next_attempt_at: None };
+    let job = engine.evaluation(MemoryEvaluationRequest::EnqueueEvalJob { input }, ctx(), rt(T0, &["evaljob_f1"])).await.unwrap().job.unwrap();
+    assert!(job.lease_owner.is_none() && job.lease_token.is_none(), "a pending job has no lease");
+
+    let first = engine.evaluation(MemoryEvaluationRequest::ClaimEvalJob { worker_id: "w1".into(), lease_ms: Some(1000), kind: None }, ctx(), rt("2026-03-01T00:00:10.000Z", &[])).await.unwrap().job.unwrap();
+    assert_eq!(first.lease_owner.as_deref(), Some("w1"));
+    let old_token = first.lease_token.clone().expect("claim returns a fencing token");
+    assert!(!old_token.is_empty());
+
+    // The lease expires; another worker reclaims it. The new owner gets a new fencing token.
+    let second = engine.evaluation(MemoryEvaluationRequest::ClaimEvalJob { worker_id: "w2".into(), lease_ms: Some(5000), kind: None }, ctx(), rt("2026-03-01T00:00:12.000Z", &[])).await.unwrap().job.unwrap();
+    assert_eq!(second.lease_owner.as_deref(), Some("w2"));
+    assert_eq!(second.attempts, 2);
+    let new_token = second.lease_token.clone().unwrap();
+    assert_ne!(old_token, new_token);
+
+    // The stale worker is rejected: both an old token and a missing token cannot overwrite the new lease.
+    let stale_complete = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_f1".into(), worker_id: "w1".into(), lease_token: Some(old_token.clone()), result: None }, ctx(), rt("2026-03-01T00:00:12.500Z", &[])).await.unwrap_err();
+    assert_eq!(stale_complete.code, DomainErrorCode::Conflict);
+    let stale_fail = engine.evaluation(MemoryEvaluationRequest::FailEvalJob { id: "evaljob_f1".into(), worker_id: "w1".into(), lease_token: Some(old_token.clone()), error_code: "EVAL_FAILED".into(), retryable: Some(false), retry_after_ms: None }, ctx(), rt("2026-03-01T00:00:12.600Z", &[])).await.unwrap_err();
+    assert_eq!(stale_fail.code, DomainErrorCode::Conflict);
+    let borrowed_token = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_f1".into(), worker_id: "w1".into(), lease_token: Some(new_token.clone()), result: None }, ctx(), rt("2026-03-01T00:00:12.700Z", &[])).await.unwrap_err();
+    assert_eq!(borrowed_token.code, DomainErrorCode::Conflict);
+    let missing_token = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_f1".into(), worker_id: "w2".into(), lease_token: None, result: None }, ctx(), rt("2026-03-01T00:00:12.800Z", &[])).await.unwrap_err();
+    assert_eq!(missing_token.code, DomainErrorCode::MemoryInvalidInput);
+
+    let still = engine.evaluation(MemoryEvaluationRequest::GetEvalJob { id_or_key: "evaljob_f1".into() }, ctx(), rt("2026-03-01T00:00:12.900Z", &[])).await.unwrap().job.unwrap();
+    assert_eq!(still.status, EvalJobStatus::Leased, "stale worker did not change status");
+    assert_eq!(still.lease_owner.as_deref(), Some("w2"));
+
+    let done = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_f1".into(), worker_id: "w2".into(), lease_token: Some(new_token.clone()), result: Some(json!({"ok": true})) }, ctx(), rt("2026-03-01T00:00:13.000Z", &[])).await.unwrap().job.unwrap();
+    assert_eq!(done.status, EvalJobStatus::Completed);
+    // Idempotent retry by the same owner+token is allowed; the stale token is still rejected.
+    let replay = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_f1".into(), worker_id: "w2".into(), lease_token: Some(new_token), result: None }, ctx(), rt("2026-03-01T00:00:13.100Z", &[])).await.unwrap().job.unwrap();
+    assert_eq!(replay.status, EvalJobStatus::Completed);
+    let after_done_stale = engine.evaluation(MemoryEvaluationRequest::CompleteEvalJob { id: "evaljob_f1".into(), worker_id: "w1".into(), lease_token: Some(old_token), result: None }, ctx(), rt("2026-03-01T00:00:13.200Z", &[])).await.unwrap_err();
+    assert_eq!(after_done_stale.code, DomainErrorCode::Conflict);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eval_job_idempotent_job_key_never_returns_a_hidden_job() {
+    let (_dir, engine) = open("job-key-scope").await;
+    let secret_payload = json!({ "taskId": "task-1", "secret": "owner-only-note" });
+    let owner_job = engine.evaluation(MemoryEvaluationRequest::EnqueueEvalJob { input: EvalJobInput { job_key: Some("shared-key".into()), kind: "turn_evaluation".into(), task_id: Some("task-1".into()), session_id: None, turn: None, priority: None, payload: Some(secret_payload), max_attempts: None, budget_tokens: None, next_attempt_at: None } }, ctx(), rt(T0, &["evaljob_s1"])).await.unwrap().job.unwrap();
+    assert_eq!(owner_job.id, "evaljob_s1");
+
+    // A foreign actor that guesses the jobKey must not receive the owner's job/payload and must not
+    // have its own enqueue silently treated as an idempotent success.
+    let hidden = engine.evaluation(MemoryEvaluationRequest::EnqueueEvalJob { input: EvalJobInput { job_key: Some("shared-key".into()), kind: "turn_evaluation".into(), task_id: None, session_id: None, turn: None, priority: None, payload: Some(json!({"other": true})), max_attempts: None, budget_tokens: None, next_attempt_at: None } }, ctx_for(&foreign_actor()), rt(T0, &["evaljob_s2"])).await.unwrap_err();
+    assert_eq!(hidden.code, DomainErrorCode::Forbidden);
+    let visible = engine.evaluation(MemoryEvaluationRequest::GetEvalJob { id_or_key: "shared-key".into() }, ctx_for(&foreign_actor()), rt(T0, &[])).await.unwrap_err();
+    assert_eq!(visible.code, DomainErrorCode::MemoryNotFound);
+    let foreign_list = engine.evaluation(MemoryEvaluationRequest::ListEvalJobs { filter: EvalJobFilter::default() }, ctx_for(&foreign_actor()), rt(T0, &[])).await.unwrap().jobs.unwrap();
+    assert!(foreign_list.is_empty(), "foreign actor sees no job");
+
+    // The owner still owns exactly the original job and its payload.
+    let jobs = engine.evaluation(MemoryEvaluationRequest::ListEvalJobs { filter: EvalJobFilter::default() }, ctx(), rt(T0, &[])).await.unwrap().jobs.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].payload, json!({ "taskId": "task-1", "secret": "owner-only-note" }));
 }

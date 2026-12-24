@@ -509,7 +509,7 @@ impl JsMemoryCore {
         let ctx = parse(&ctx_json, "invalid memory call context")?;
         let runtime = parse_runtime(runtime_json)?;
         let port = NapiVerificationCommands { callback: commands };
-        let result = self.inner.verification_run(request, ctx, runtime, Some(&port)).await.map_err(to_napi)?;
+        let result = self.inner.verification_run(request, ctx, runtime, cancel_token, Some(&port)).await.map_err(to_napi)?;
         encode_result(&result)
     }
 }

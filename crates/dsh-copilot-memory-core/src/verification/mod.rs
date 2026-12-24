@@ -1,10 +1,10 @@
 //! Rust-owned verification domain: validation contracts bound to real memory claims, host
 //! verification runs (executed only through the explicit VerificationCommands port), invalidation
 //! cascade, revalidation writeback, skill dependencies and content-free audit events.
-use crate::evaluation::{db_read, db_write, sha256_hex, task_authorized};
+use crate::evaluation::{db_read, db_write, sha256_hex, task_authorized, task_writable};
 use crate::error::{error, invalid};
 use crate::runtime::{CallRuntime, IdBag};
-use crate::scopes::{actor_authorizes, scope_kind_str, validate_scope};
+use crate::scopes::{actor_can_read, actor_can_write, scope_kind_str, validate_scope};
 use crate::timeutil;
 use crate::world::scope_from_row;
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
@@ -160,13 +160,18 @@ fn scope_for_logical(conn: &Connection, logical_id: &str) -> Result<Option<Scope
 }
 
 fn scope_visible(conn: &Connection, scope: &ScopeRef, ctx: &CallCtx) -> bool {
-    admin(ctx) || actor_authorizes(&ctx.actor, scope)
+    admin(ctx) || actor_can_read(conn, &ctx.actor, scope)
+}
+
+/// Write authorization: owner-console or the live team role writer+ / explicit non-team scope.
+fn scope_writable(conn: &Connection, scope: &ScopeRef, ctx: &CallCtx) -> bool {
+    admin(ctx) || actor_can_write(conn, &ctx.actor, scope)
 }
 
 fn contract_visible(conn: &Connection, contract: &ValidationContract, ctx: &CallCtx) -> bool {
     if admin(ctx) { return true; }
     match resolve_binding(conn, &contract.memory_version_id) {
-        Ok(Some(binding)) => actor_authorizes(&ctx.actor, &binding.scope),
+        Ok(Some(binding)) => actor_can_read(conn, &ctx.actor, &binding.scope),
         _ => false,
     }
 }
@@ -283,7 +288,7 @@ fn suspend_stale_contract(conn: &Connection, contract: &ValidationContract, now:
 
 fn register_scope_root(conn: &Connection, input: VerificationScopeRootInput, ctx: &CallCtx, now: &str) -> Result<VerificationScopeRoot, DomainErrorInfo> {
     validate_scope(&input.scope)?;
-    if !scope_visible(conn, &input.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "verification scope root is not authorized")); }
+    if !scope_writable(conn, &input.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "verification scope root is not authorized")); }
     let root = absolute_path(&input.root_dir)?;
     let root_string = root.to_string_lossy().to_string();
     conn.execute(
@@ -313,7 +318,7 @@ fn register_validation_contract(conn: &Connection, input: ValidationContractInpu
     let memory_version_id = input.memory_version_id.trim().to_string();
     if memory_version_id.is_empty() || memory_version_id.chars().count() > 256 { return Err(invalid("memoryVersionId is required")); }
     let binding = resolve_binding(conn, &memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
-    if !scope_visible(conn, &binding.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "validation contract scope is not authorized")); }
+    if !scope_writable(conn, &binding.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "validation contract scope is not authorized")); }
     let claim = input.claim.trim().to_string();
     if claim.is_empty() || claim.chars().count() > 2000 { return Err(invalid("claim must be a non-empty bounded string")); }
     let normalized_claim = collapse_whitespace(&claim);
@@ -375,7 +380,7 @@ fn link_skill_dependency(conn: &Connection, input: VerificationSkillDependencyIn
     let skill_id = input.skill_id.trim().to_string();
     if skill_id.is_empty() || skill_id.chars().count() > 128 { return Err(invalid("skillId is required")); }
     let binding = resolve_binding(conn, &memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
-    if !scope_visible(conn, &binding.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "skill dependency scope is not authorized")); }
+    if !scope_writable(conn, &binding.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "skill dependency scope is not authorized")); }
     let existing: Option<VerificationSkillDependency> = conn.query_row(
         "SELECT * FROM verification_skill_dependencies WHERE logical_id = ?1 AND skill_id = ?2", params![binding.logical_id, skill_id], dependency_from_row,
     ).optional().map_err(db_read)?;
@@ -400,7 +405,7 @@ fn list_dependencies(conn: &Connection, filter: &VerificationSkillDependencyFilt
         if let Some(status) = filter.status { if dependency.status != status { continue; } }
         if !admin(ctx) {
             let scope = scope_for_logical(conn, &dependency.logical_id)?;
-            if !scope.as_ref().is_some_and(|scope| actor_authorizes(&ctx.actor, scope)) { continue; }
+            if !scope.as_ref().is_some_and(|scope| actor_can_read(conn, &ctx.actor, scope)) { continue; }
         }
         out.push(dependency);
         if out.len() >= limit { break; }
@@ -461,7 +466,7 @@ pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInpu
     if let Some(contract_id) = input.contract_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         let contract = load_contract(conn, contract_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "validation contract not found"))?;
         let binding = resolve_binding(conn, &contract.memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
-        if !scope_visible(conn, &binding.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "validation contract scope is not authorized")); }
+        if !scope_writable(conn, &binding.scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "validation contract scope is not authorized")); }
         if contract.status == ValidationContractStatus::Revoked { return Err(error(DomainErrorCode::MemoryInvalidTransition, "a revoked validation contract cannot run")); }
         if command_id != contract.command_id { return Err(invalid("verification command template does not match the validation contract commandId")); }
         if !binding_current(conn, &binding)? {
@@ -492,7 +497,7 @@ pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInpu
             .ok_or_else(|| invalid("cwd is required for a direct verification run"))?;
         cwd = absolute_path(&raw_cwd)?;
         scope = find_scope_for_cwd(conn, &cwd)?.ok_or_else(|| error(DomainErrorCode::Forbidden, "verification cwd must stay inside a registered scope root"))?;
-        if !scope_visible(conn, &scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "verification scope is not authorized")); }
+        if !scope_writable(conn, &scope, ctx) { return Err(error(DomainErrorCode::Forbidden, "verification scope is not authorized")); }
         timeout_ms = match input.timeout_ms {
             Some(value) => { if value == 0 { return Err(invalid("timeoutMs must be a positive integer")); } value.min(template_timeout) }
             None => template_timeout,
@@ -504,7 +509,7 @@ pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInpu
     }
     let task_id = input.task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
     if let Some(task) = task_id.as_deref() {
-        if !task_authorized(ctx, task) { return Err(error(DomainErrorCode::Forbidden, "verification taskId is not authorized")); }
+        if !task_writable(conn, ctx, task) { return Err(error(DomainErrorCode::Forbidden, "verification taskId is not authorized")); }
     }
     Ok(PreparedVerification {
         contract: contract_snapshot, command_id, argv: input.command.argv.clone(),
@@ -538,7 +543,7 @@ fn code_string(code: DomainErrorCode) -> String {
     serde_json::to_value(code).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_else(|| "verification_host_error".into())
 }
 
-pub(crate) fn record_verification_outcome(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag) -> Result<VerificationRunResult, DomainErrorInfo> {
+fn record_verification_outcome_in_tx(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag) -> Result<VerificationRunResult, DomainErrorInfo> {
     if let Some(snapshot) = prepared.contract.as_ref() {
         let contract = load_contract(conn, &snapshot.id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "validation contract not found"))?;
         let binding = resolve_binding(conn, &contract.memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
@@ -623,7 +628,7 @@ fn invalidate_runs(conn: &Connection, input: VerificationInvalidationInput, ctx:
     let commit = input.commit.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
     if fingerprint.is_none() && commit.is_none() { return Err(invalid("a current workspaceFingerprint or commit is required to invalidate verifications")); }
     let task_id = input.task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
-    if let Some(task) = task_id.as_deref() { if !task_authorized(ctx, task) { return Err(error(DomainErrorCode::Forbidden, "verification taskId is not authorized")); } }
+    if let Some(task) = task_id.as_deref() { if !task_writable(conn, ctx, task) { return Err(error(DomainErrorCode::Forbidden, "verification taskId is not authorized")); } }
     let reason_note = input.reason.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(|value| value.chars().take(500).collect::<String>());
     let mut statement = conn.prepare("SELECT * FROM verification_runs WHERE invalidated = 0 ORDER BY created_at ASC, rowid ASC").map_err(db_read)?;
     let rows: Vec<VerificationRun> = statement.query_map([], run_from_row).map_err(db_read)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db_read)?;
@@ -636,7 +641,7 @@ fn invalidate_runs(conn: &Connection, input: VerificationInvalidationInput, ctx:
     let mut contract_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for row in rows {
         if let Some(task) = task_id.as_deref() { if row.task_id.as_deref() != Some(task) { continue; } }
-        if !scope_visible(conn, &row.scope, ctx) { continue; }
+        if !scope_writable(conn, &row.scope, ctx) { continue; }
         let mut codes: Vec<String> = Vec::new();
         let fingerprint_unbound = row.workspace_fingerprint.as_deref().unwrap_or("").is_empty();
         let commit_unbound = row.commit.as_deref().unwrap_or("").is_empty();
@@ -772,8 +777,53 @@ fn list_audit(conn: &Connection, filter: &VerificationAuditFilter, ctx: &CallCtx
 // Dispatch
 // ---------------------------------------------------------------------------
 
+pub(crate) fn is_read_only(request: &MemoryVerificationRequest) -> bool {
+    matches!(
+        request,
+        MemoryVerificationRequest::ListScopeRoots
+            | MemoryVerificationRequest::GetValidationContract { .. }
+            | MemoryVerificationRequest::ListValidationContracts { .. }
+            | MemoryVerificationRequest::GetVerificationRun { .. }
+            | MemoryVerificationRequest::ListVerificationRuns { .. }
+            | MemoryVerificationRequest::ListVerificationRevalidations { .. }
+            | MemoryVerificationRequest::ListSkillDependencies { .. }
+            | MemoryVerificationRequest::ListVerificationAudit { .. }
+    )
+}
+
+/// Read-only verification use cases: executed on a reader connection without any write
+/// transaction. The connection is opened read-only with query_only=ON.
+pub(crate) fn execute_verification_read(
+    conn: &Connection,
+    request: MemoryVerificationRequest,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+) -> Result<MemoryVerificationResult, DomainErrorInfo> {
+    if !is_read_only(&request) {
+        return Err(error(DomainErrorCode::Internal, "write verification request reached a read connection"));
+    }
+    dispatch_verification(conn, request, ctx, runtime)
+}
+
+/// Every write verification use case runs in one explicit IMMEDIATE transaction on the single
+/// writer thread; a failure midway rolls back every row/audit written by the use case.
 pub(crate) fn execute_verification(
     conn: &mut Connection,
+    request: MemoryVerificationRequest,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+) -> Result<MemoryVerificationResult, DomainErrorInfo> {
+    if is_read_only(&request) {
+        return dispatch_verification(conn, request, ctx, runtime);
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_write)?;
+    let result = dispatch_verification(&tx, request, ctx, runtime)?;
+    tx.commit().map_err(db_write)?;
+    Ok(result)
+}
+
+fn dispatch_verification(
+    conn: &Connection,
     request: MemoryVerificationRequest,
     ctx: &CallCtx,
     runtime: CallRuntime,
@@ -802,4 +852,41 @@ pub(crate) fn execute_verification(
         MemoryVerificationRequest::ListVerificationAudit { filter } => out.audit = Some(list_audit(conn, &filter, ctx)?),
     }
     Ok(out)
+}
+
+/// Prepare one verification run in its own explicit IMMEDIATE transaction. A stale contract
+/// suspension (UPDATE + audit) is deliberately committed even though prepare then returns
+/// MEMORY_INVALID_TRANSITION; every other error rolls back.
+pub(crate) fn execute_verification_prepare(
+    conn: &mut Connection,
+    input: VerificationRunInput,
+    ctx: &CallCtx,
+    now: &str,
+    ids: &mut IdBag,
+) -> Result<PreparedVerification, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_write)?;
+    let outcome = prepare_verification(&tx, input, ctx, now, ids);
+    match outcome {
+        Ok(prepared) => { tx.commit().map_err(db_write)?; Ok(prepared) }
+        Err(failure) => {
+            // Only the deliberate stale-contract suspension is committed alongside its error;
+            // every other failure rolls back by dropping the transaction.
+            if failure.code == DomainErrorCode::MemoryInvalidTransition { let _ = tx.commit(); }
+            Err(failure)
+        }
+    }
+}
+
+/// Record one verification run (run row + audit + contract/revalidation/skill writes) atomically.
+pub(crate) fn execute_verification_record(
+    conn: &mut Connection,
+    prepared: PreparedVerification,
+    outcome: VerificationOutcome,
+    now: &str,
+    ids: &mut IdBag,
+) -> Result<VerificationRunResult, DomainErrorInfo> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_write)?;
+    let result = record_verification_outcome_in_tx(&tx, prepared, outcome, now, ids)?;
+    tx.commit().map_err(db_write)?;
+    Ok(result)
 }

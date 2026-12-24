@@ -226,7 +226,7 @@ async fn verification_runs_use_host_port_and_propagate_failures_with_revalidatio
         contract_id: Some("vcon_1".into()), command: template(), cwd: None, timeout_ms: None, output_cap: None,
         task_id: Some("task-1".into()), outcome_ref: None,
     };
-    let passed = engine.verification_run(run_input.clone(), ctx(), rt("2026-03-01T00:00:10.000Z", &["vrun_1", "vaud_2"]), Some(&pass_port)).await.unwrap();
+    let passed = engine.verification_run(run_input.clone(), ctx(), rt("2026-03-01T00:00:10.000Z", &["vrun_1", "vaud_2"]), None, Some(&pass_port)).await.unwrap();
     assert!(passed.executed);
     assert!(passed.verification_path_enabled);
     assert_eq!(passed.outcome_class, TaskOutcomeClass::VerifiedSuccess);
@@ -312,7 +312,7 @@ async fn verification_runs_use_host_port_and_propagate_failures_with_revalidatio
         output: "ok".into(), output_hash: None, workspace_fingerprint: Some("fp-2".into()),
         commit: Some("abc123".into()), host_service_version: Some("host-verification/1".into()),
     }));
-    let revalidated = engine.verification_run(run_input.clone(), ctx(), rt("2026-03-01T00:00:31.000Z", &["vrun_2", "vaud_7", "vaud_8"]), Some(&revalidate_port)).await.unwrap();
+    let revalidated = engine.verification_run(run_input.clone(), ctx(), rt("2026-03-01T00:00:31.000Z", &["vrun_2", "vaud_7", "vaud_8"]), None, Some(&revalidate_port)).await.unwrap();
     assert_eq!(revalidated.outcome_class, TaskOutcomeClass::VerifiedSuccess);
     let active = engine.verification(MemoryVerificationRequest::GetValidationContract { id: "vcon_1".into() }, ctx(), rt(T0, &[])).await.unwrap().contract.unwrap();
     assert_eq!(active.status, ValidationContractStatus::Active);
@@ -328,7 +328,7 @@ async fn verification_runs_use_host_port_and_propagate_failures_with_revalidatio
     // Host port failure is persisted as a failed run, never thrown away.
     let failed_port = FakePort::new(Err(DomainErrorInfo { code: DomainErrorCode::HostPortFailed, message: "spawn failed".into(), retryable: true, details: None }));
     let direct = VerificationRunInput { contract_id: None, command: template(), cwd: Some(project_dir.to_string_lossy().to_string()), timeout_ms: None, output_cap: None, task_id: None, outcome_ref: None };
-    let failed = engine.verification_run(direct.clone(), ctx(), rt("2026-03-01T00:00:40.000Z", &["vrun_3", "vaud_9"]), Some(&failed_port)).await.unwrap();
+    let failed = engine.verification_run(direct.clone(), ctx(), rt("2026-03-01T00:00:40.000Z", &["vrun_3", "vaud_9"]), None, Some(&failed_port)).await.unwrap();
     assert!(failed.executed);
     assert_eq!(failed.outcome_class, TaskOutcomeClass::Failed);
     assert_eq!(failed.reason.as_deref(), Some("HOST_PORT_FAILED"));
@@ -338,17 +338,17 @@ async fn verification_runs_use_host_port_and_propagate_failures_with_revalidatio
     assert_eq!(failed_run.scope, project_scope());
 
     let timeout_port = FakePort::new(Err(DomainErrorInfo { code: DomainErrorCode::DeadlineExceeded, message: "timed out".into(), retryable: true, details: None }));
-    let timed_out = engine.verification_run(direct.clone(), ctx(), rt("2026-03-01T00:00:50.000Z", &["vrun_4", "vaud_10"]), Some(&timeout_port)).await.unwrap();
+    let timed_out = engine.verification_run(direct.clone(), ctx(), rt("2026-03-01T00:00:50.000Z", &["vrun_4", "vaud_10"]), None, Some(&timeout_port)).await.unwrap();
     assert_eq!(timed_out.outcome_class, TaskOutcomeClass::Timeout);
 
     // A pass without fingerprint/commit stays completed_unverified even with a pass_supports_claim contract.
     let unbound_port = FakePort::new(Ok(host_pass(None, None)));
-    let unbound = engine.verification_run(run_input.clone(), ctx(), rt("2026-03-01T00:01:00.000Z", &["vrun_5", "vaud_11"]), Some(&unbound_port)).await.unwrap();
+    let unbound = engine.verification_run(run_input.clone(), ctx(), rt("2026-03-01T00:01:00.000Z", &["vrun_5", "vaud_11"]), None, Some(&unbound_port)).await.unwrap();
     assert_eq!(unbound.outcome_class, TaskOutcomeClass::CompletedUnverified);
     assert_eq!(unbound.run.unwrap().workspace_fingerprint, None);
 
     // Without a host port the path is explicitly disabled and the run is recorded unverified.
-    let disabled = engine.verification_run(direct.clone(), ctx(), rt("2026-03-01T00:01:10.000Z", &["vrun_6", "vaud_12"]), None::<&FakePort>).await.unwrap();
+    let disabled = engine.verification_run(direct.clone(), ctx(), rt("2026-03-01T00:01:10.000Z", &["vrun_6", "vaud_12"]), None, None::<&FakePort>).await.unwrap();
     assert!(!disabled.executed);
     assert!(!disabled.verification_path_enabled);
     assert_eq!(disabled.reason.as_deref(), Some("verification_path_disabled"));
@@ -359,10 +359,10 @@ async fn verification_runs_use_host_port_and_propagate_failures_with_revalidatio
     let outside_dir = dir.join("outside");
     std::fs::create_dir_all(&outside_dir).unwrap();
     let outside_run = VerificationRunInput { cwd: Some(outside_dir.to_string_lossy().to_string()), ..direct.clone() };
-    let out_of_scope = engine.verification_run(outside_run, ctx(), rt(T0, &[]), None::<&FakePort>).await.unwrap_err();
+    let out_of_scope = engine.verification_run(outside_run, ctx(), rt(T0, &[]), None, None::<&FakePort>).await.unwrap_err();
     assert_eq!(out_of_scope.code, DomainErrorCode::Forbidden);
     let mismatched = VerificationRunInput { command: HostVerificationCommandTemplate { command_id: "other".into(), ..template() }, ..run_input.clone() };
-    let mismatch = engine.verification_run(mismatched, ctx(), rt(T0, &[]), None::<&FakePort>).await.unwrap_err();
+    let mismatch = engine.verification_run(mismatched, ctx(), rt(T0, &[]), None, None::<&FakePort>).await.unwrap_err();
     assert_eq!(mismatch.code, DomainErrorCode::MemoryInvalidInput);
 
     let audit = engine.verification(

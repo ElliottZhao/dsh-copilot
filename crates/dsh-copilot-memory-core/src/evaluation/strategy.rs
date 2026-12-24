@@ -1,7 +1,7 @@
 //! Strategy assessment persistence over real evaluation math. Each estimator boundary is computed
 //! in Rust (see math.rs); rows are stored with their observed evidence and never claim causality.
 use super::math::{evaluate_strategy, StrategyEvaluation};
-use super::{authorize_task, db_read, db_write, task_authorized};
+use super::{authorize_task_write, db_read, db_write, task_authorized};
 use crate::error::invalid;
 use crate::runtime::IdBag;
 use crate::scopes::{scope_kind_str, validate_scope};
@@ -101,7 +101,7 @@ pub(crate) fn insert_strategy_with_id(
 ) -> Result<StrategyAssessment, DomainErrorInfo> {
     let task_id = input.task_id.trim().to_string();
     if task_id.is_empty() { return Err(invalid("strategy assessment taskId is required")); }
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let scope = scope_override.unwrap_or(ScopeRef { kind: ScopeKind::Task, id: task_id.clone() });
     validate_scope(&scope)?;
     let evaluation = evaluate_strategy(&input);
@@ -111,7 +111,7 @@ pub(crate) fn insert_strategy_with_id(
 pub(crate) fn record_strategy(conn: &Connection, input: StrategyAssessmentInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<StrategyAssessment, DomainErrorInfo> {
     let task_id = input.task_id.trim().to_string();
     if task_id.is_empty() { return Err(invalid("strategy assessment taskId is required")); }
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let id = ids.next()?;
     let scope = ScopeRef { kind: ScopeKind::Task, id: task_id };
     let evaluation = evaluate_strategy(&input);
@@ -134,7 +134,7 @@ pub(crate) fn list_strategies(conn: &Connection, task_id: Option<&str>, limit: u
 pub(crate) fn list_strategies_visible(conn: &Connection, task_id: Option<&str>, limit: u32, ctx: &CallCtx) -> Result<Vec<StrategyAssessment>, DomainErrorInfo> {
     let mut out = Vec::new();
     for strategy in list_strategies(conn, task_id, 1000)? {
-        if !task_authorized(ctx, &strategy.task_id) { continue; }
+        if !task_authorized(conn, ctx, &strategy.task_id) { continue; }
         out.push(strategy);
         if out.len() >= limit as usize { break; }
     }

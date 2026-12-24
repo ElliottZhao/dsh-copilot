@@ -7,7 +7,8 @@ pub(crate) mod strategy;
 
 use crate::error::{self, error, invalid};
 use crate::runtime::IdBag;
-use crate::scopes::{actor_authorizes, scope_kind_str, validate_scope};
+use crate::scopes::{actor_authorizes_with, actor_can_read, actor_can_write, scope_kind_str, validate_scope};
+use dsh_copilot_contracts::memory::MemorySpaceRole;
 use crate::timeutil;
 use crate::world::scope_from_row;
 use chrono::Utc;
@@ -105,19 +106,30 @@ fn severity_str(value: CriterionSeverity) -> &'static str {
 
 /// Task identities of the form "<sessionId>:turn:<n>" are authorized by the actor's session scope;
 /// explicit task scopes are also accepted. Owner-console (host admin) may address every task.
-pub(crate) fn task_authorized(ctx: &CallCtx, task_id: &str) -> bool {
+/// Team scopes are resolved through the live persisted MemorySpace membership at the required
+/// role (reader for reads, writer for writes), never through Actor.scopes.
+fn task_authorized_with(conn: &Connection, ctx: &CallCtx, task_id: &str, minimum: MemorySpaceRole) -> bool {
     if ctx.actor.roles.iter().any(|role| role == "owner-console") { return true; }
-    if actor_authorizes(&ctx.actor, &ScopeRef { kind: ScopeKind::Task, id: task_id.to_string() }) { return true; }
+    if actor_authorizes_with(conn, &ctx.actor, &ScopeRef { kind: ScopeKind::Task, id: task_id.to_string() }, minimum) { return true; }
     if let Some((session_id, turn)) = task_id.rsplit_once(":turn:") {
         if !session_id.is_empty() && turn.parse::<i64>().is_ok()
-            && actor_authorizes(&ctx.actor, &ScopeRef { kind: ScopeKind::Session, id: session_id.to_string() }) {
+            && actor_authorizes_with(conn, &ctx.actor, &ScopeRef { kind: ScopeKind::Session, id: session_id.to_string() }, minimum) {
             return true;
         }
     }
     false
 }
-pub(crate) fn authorize_task(ctx: &CallCtx, task_id: &str) -> Result<(), DomainErrorInfo> {
-    if task_authorized(ctx, task_id) { Ok(()) } else { Err(error(DomainErrorCode::Forbidden, "task is not authorized for this actor")) }
+pub(crate) fn task_authorized(conn: &Connection, ctx: &CallCtx, task_id: &str) -> bool {
+    task_authorized_with(conn, ctx, task_id, MemorySpaceRole::Reader)
+}
+pub(crate) fn task_writable(conn: &Connection, ctx: &CallCtx, task_id: &str) -> bool {
+    task_authorized_with(conn, ctx, task_id, MemorySpaceRole::Writer)
+}
+pub(crate) fn authorize_task(conn: &Connection, ctx: &CallCtx, task_id: &str) -> Result<(), DomainErrorInfo> {
+    if task_authorized(conn, ctx, task_id) { Ok(()) } else { Err(error(DomainErrorCode::Forbidden, "task is not authorized for this actor")) }
+}
+pub(crate) fn authorize_task_write(conn: &Connection, ctx: &CallCtx, task_id: &str) -> Result<(), DomainErrorInfo> {
+    if task_writable(conn, ctx, task_id) { Ok(()) } else { Err(error(DomainErrorCode::Forbidden, "task is not authorized for this actor")) }
 }
 
 fn bounded_text(value: &str, field: &str, max: usize) -> Result<String, DomainErrorInfo> {
@@ -173,7 +185,7 @@ use rusqlite::OptionalExtension;
 
 fn load_goal_checked(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<GoalSpec, DomainErrorInfo> {
     let goal = load_goal(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "goal spec is unavailable"))?;
-    if !task_authorized(ctx, &goal.task_id) { return Err(error(DomainErrorCode::MemoryNotFound, "goal spec is unavailable")); }
+    if !task_authorized(conn, ctx, &goal.task_id) { return Err(error(DomainErrorCode::MemoryNotFound, "goal spec is unavailable")); }
     Ok(goal)
 }
 
@@ -234,7 +246,7 @@ fn checker_version_of(criteria: &[GoalCriterion], explicit: Option<&str>) -> Str
 
 fn create_goal_spec(conn: &Connection, input: GoalSpecInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<GoalSpec, DomainErrorInfo> {
     let task_id = bounded_text(&input.task_id, "taskId", 256)?;
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let statement = bounded_text(&input.statement, "statement", 2000)?;
     let criteria = normalize_criteria(input.criteria)?;
     let inferred_fields: Vec<String> = if input.inferred_fields.is_empty() {
@@ -250,7 +262,7 @@ fn create_goal_spec(conn: &Connection, input: GoalSpecInput, ctx: &CallCtx, now:
     let scope = match input.scope {
         Some(scope) => {
             validate_scope(&scope)?;
-            if !actor_authorizes(&ctx.actor, &scope) { return Err(error(DomainErrorCode::Forbidden, "goal scope is not authorized")); }
+            if !actor_can_write(conn, &ctx.actor, &scope) { return Err(error(DomainErrorCode::Forbidden, "goal scope is not authorized")); }
             scope
         }
         None => ScopeRef { kind: ScopeKind::Task, id: task_id.clone() },
@@ -263,8 +275,7 @@ fn create_goal_spec(conn: &Connection, input: GoalSpecInput, ctx: &CallCtx, now:
     let max_version: i64 = conn.query_row("SELECT COALESCE(MAX(version), 0) FROM goal_specs WHERE task_id = ?1", [&task_id], |row| row.get(0)).map_err(db_read)?;
     let active = active_goal_for_task(conn, &task_id)?;
     let supersedes_id = if status == GoalSpecStatus::Active { active.map(|goal| goal.id) } else { None };
-    let tx = conn.unchecked_transaction().map_err(db_write)?;
-    tx.execute(
+    conn.execute(
         "INSERT INTO goal_specs(id, task_id, task_tree_id, scope_type, scope_id, version, statement, criteria_json, constraints_json, source_refs_json, goal_authority, inferred_fields_json, inferred, checker_version, plan_json, effective_from_seq, supersedes_id, status, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
         params![
             id, task_id, optional_bounded(input.task_tree_id.as_deref(), "taskTreeId", 256)?, scope_kind_str(scope.kind), scope.id,
@@ -280,9 +291,8 @@ fn create_goal_spec(conn: &Connection, input: GoalSpecInput, ctx: &CallCtx, now:
         ],
     ).map_err(db_write)?;
     if status == GoalSpecStatus::Active {
-        tx.execute("UPDATE goal_specs SET status = 'replaced' WHERE task_id = ?1 AND status = 'active' AND id <> ?2", params![task_id, id]).map_err(db_write)?;
+        conn.execute("UPDATE goal_specs SET status = 'replaced' WHERE task_id = ?1 AND status = 'active' AND id <> ?2", params![task_id, id]).map_err(db_write)?;
     }
-    tx.commit().map_err(db_write)?;
     load_goal(conn, &id)?.ok_or_else(|| error(DomainErrorCode::Internal, "goal spec was not persisted"))
 }
 
@@ -292,10 +302,8 @@ fn activate_goal_spec(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<Goal
     if ctx.actor.principal.kind == PrincipalKind::Agent { return Err(error(DomainErrorCode::MemoryInvalidTransition, "agent-proposed GoalSpec cannot be activated directly")); }
     if goal.status == GoalSpecStatus::Replaced { return Err(error(DomainErrorCode::MemoryInvalidTransition, "replaced GoalSpec cannot be activated")); }
     if goal.status != GoalSpecStatus::Active {
-        let tx = conn.unchecked_transaction().map_err(db_write)?;
-        tx.execute("UPDATE goal_specs SET status = 'replaced' WHERE task_id = ?1 AND status = 'active' AND id <> ?2", params![goal.task_id, id]).map_err(db_write)?;
-        tx.execute("UPDATE goal_specs SET status = 'active' WHERE id = ?1", [id]).map_err(db_write)?;
-        tx.commit().map_err(db_write)?;
+        conn.execute("UPDATE goal_specs SET status = 'replaced' WHERE task_id = ?1 AND status = 'active' AND id <> ?2", params![goal.task_id, id]).map_err(db_write)?;
+        conn.execute("UPDATE goal_specs SET status = 'active' WHERE id = ?1", [id]).map_err(db_write)?;
     }
     load_goal(conn, id)?.ok_or_else(|| error(DomainErrorCode::Internal, "goal spec was not persisted"))
 }
@@ -343,7 +351,7 @@ fn list_progress(conn: &Connection, task_id: Option<&str>, batch_id: Option<&str
         let state = row.map_err(db_read)?;
         if let Some(task) = task_id { if state.task_id != task { continue; } }
         if let Some(batch) = batch_id { if state.batch_id != batch { continue; } }
-        if !task_authorized(ctx, &state.task_id) { continue; }
+        if !task_authorized(conn, ctx, &state.task_id) { continue; }
         out.push(state);
         if out.len() >= limit as usize { break; }
     }
@@ -352,7 +360,7 @@ fn list_progress(conn: &Connection, task_id: Option<&str>, batch_id: Option<&str
 
 fn record_progress(conn: &Connection, input: ProgressInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<ProgressState, DomainErrorInfo> {
     let task_id = bounded_text(&input.task_id, "taskId", 256)?;
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let goal = match input.goal_spec_id.as_deref() {
         Some(id) => {
             let goal = load_goal(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "goal spec is not available"))?;
@@ -527,7 +535,7 @@ fn verification_runs_for_task(conn: &Connection, task_id: &str) -> Result<Vec<St
 
 fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<EvaluateTaskResult, DomainErrorInfo> {
     let task_id = bounded_text(&input.task_id, "taskId", 256)?;
-    authorize_task(ctx, &task_id)?;
+    authorize_task_write(conn, ctx, &task_id)?;
     let goal = match input.goal_spec_id.as_deref() {
         Some(id) => {
             let goal = load_goal(conn, id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "goal spec is not available"))?;
@@ -646,9 +654,8 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
         checker_version: checker_version.clone(), method: "rule-based-shadow-evaluation-v1".into(), created_at: now.to_string(),
     };
 
-    let tx = conn.unchecked_transaction().map_err(db_write)?;
-    insert_progress(&tx, &progress_state)?;
-    tx.execute(
+    insert_progress(conn, &progress_state)?;
+    conn.execute(
         "INSERT INTO trajectory_assessments(id, batch_id, task_id, goal_spec_id, goal_spec_version, session_id, turn, end_seq, terminal_outcome, outcome_class, criteria_met_json, progress_ratio, progress_ratio_reason, utility, outcome_vector_json, tokens_json, harm_json, safety_veto, hard_gate_json, steps, valid_steps, wall_ms, method, status, assessor_version, rubric_version, checker_version, source_hash, evidence_refs_json, idempotency_key, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)",
         params![
             trajectory.id, trajectory.batch_id, trajectory.task_id, trajectory.goal_spec_id,
@@ -668,7 +675,7 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
             trajectory.idempotency_key, trajectory.created_at,
         ],
     ).map_err(db_write)?;
-    tx.execute(
+    conn.execute(
         "INSERT INTO task_outcomes(id, batch_id, task_id, session_id, turn, outcome_class, stop_reason, verification_run_ids_json, summary, ended_at, scope_type, scope_id, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
         params![
             outcome.id, outcome.batch_id, outcome.task_id, outcome.session_id, outcome.turn, outcome_class_str(outcome.outcome_class),
@@ -676,7 +683,6 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
             outcome.summary, outcome.ended_at, scope_kind_str(outcome.scope.kind), outcome.scope.id, outcome.created_at,
         ],
     ).map_err(db_write)?;
-    tx.commit().map_err(db_write)?;
 
     let strategy_input = StrategyAssessmentInput {
         task_id: task_id.clone(), batch_id: Some(batch_id.clone()), plan_ref: goal.as_ref().map(|goal| goal.id.clone()),
@@ -703,7 +709,7 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
 }
 
 fn get_task_evaluation(conn: &Connection, task_id: &str, ctx: &CallCtx) -> Result<TaskEvaluation, DomainErrorInfo> {
-    authorize_task(ctx, task_id)?;
+    authorize_task(conn, ctx, task_id)?;
     let goal_specs = list_goal_rows(conn, Some(task_id))?;
     let goal_spec = active_goal_for_task(conn, task_id)?.or_else(|| goal_specs.last().cloned());
     let outcome = conn.query_row("SELECT * FROM task_outcomes WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1", [task_id], outcome_from_row).optional().map_err(db_read)?;
@@ -733,7 +739,7 @@ fn list_evaluation_runs(conn: &Connection, filter: &EvaluationRunFilter, ctx: &C
         if let Some(task) = filter.task_id.as_deref() { if run.task_id.as_deref() != Some(task) { continue; } }
         if let Some(job) = filter.job_id.as_deref() { if run.job_id.as_deref() != Some(job) { continue; } }
         if let Some(batch) = filter.batch_id.as_deref() { if run.batch_id.as_deref() != Some(batch) { continue; } }
-        if let Some(task) = run.task_id.as_deref() { if !task_authorized(ctx, task) { continue; } }
+        if let Some(task) = run.task_id.as_deref() { if !task_authorized(conn, ctx, task) { continue; } }
         else if !ctx.actor.roles.iter().any(|role| role == "owner-console") && !ctx.actor.scopes.iter().any(|scope| scope.kind == ScopeKind::User) { continue; }
         out.push(run);
         if out.len() >= limit { break; }
@@ -741,8 +747,54 @@ fn list_evaluation_runs(conn: &Connection, filter: &EvaluationRunFilter, ctx: &C
     Ok(out)
 }
 
+pub(crate) fn is_read_only(request: &MemoryEvaluationRequest) -> bool {
+    matches!(
+        request,
+        MemoryEvaluationRequest::GetGoalSpec { .. }
+            | MemoryEvaluationRequest::ListGoalSpecs { .. }
+            | MemoryEvaluationRequest::ListProgress { .. }
+            | MemoryEvaluationRequest::GetTaskEvaluation { .. }
+            | MemoryEvaluationRequest::ListEvaluationRuns { .. }
+            | MemoryEvaluationRequest::GetEvalJob { .. }
+            | MemoryEvaluationRequest::ListEvalJobs { .. }
+            | MemoryEvaluationRequest::ListInferenceCosts { .. }
+            | MemoryEvaluationRequest::InferenceCostSummary { .. }
+            | MemoryEvaluationRequest::ListStrategyAssessments { .. }
+    )
+}
+
+/// Read-only evaluation use cases run on a reader connection without a write transaction.
+pub(crate) fn execute_evaluation_read(
+    conn: &Connection,
+    request: MemoryEvaluationRequest,
+    ctx: &CallCtx,
+    runtime: crate::runtime::CallRuntime,
+) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
+    if !is_read_only(&request) {
+        return Err(error(DomainErrorCode::Internal, "write evaluation request reached a read connection"));
+    }
+    dispatch_evaluation(conn, request, ctx, runtime)
+}
+
+/// Every write evaluation use case runs in one explicit IMMEDIATE transaction: goal specs,
+/// progress/task evaluation rows, strategy rows, eval jobs and inference costs commit together.
 pub(crate) fn execute_evaluation(
     conn: &mut Connection,
+    request: MemoryEvaluationRequest,
+    ctx: &CallCtx,
+    runtime: crate::runtime::CallRuntime,
+) -> Result<MemoryEvaluationResult, DomainErrorInfo> {
+    if is_read_only(&request) {
+        return dispatch_evaluation(conn, request, ctx, runtime);
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| db_write(err))?;
+    let out = dispatch_evaluation(&tx, request, ctx, runtime)?;
+    tx.commit().map_err(db_write)?;
+    Ok(out)
+}
+
+fn dispatch_evaluation(
+    conn: &Connection,
     request: MemoryEvaluationRequest,
     ctx: &CallCtx,
     runtime: crate::runtime::CallRuntime,
@@ -755,14 +807,14 @@ pub(crate) fn execute_evaluation(
         MemoryEvaluationRequest::ActivateGoalSpec { id } => out.goal_spec = Some(activate_goal_spec(conn, &id, ctx)?),
         MemoryEvaluationRequest::GetGoalSpec { id } => out.goal_spec = Some(load_goal_checked(conn, &id, ctx)?),
         MemoryEvaluationRequest::ListGoalSpecs { task_id } => {
-            if let Some(task) = task_id.as_deref() { authorize_task(ctx, task)?; }
+            if let Some(task) = task_id.as_deref() { authorize_task(conn, ctx, task)?; }
             let mut goals = list_goal_rows(conn, task_id.as_deref())?;
-            if task_id.is_none() { goals.retain(|goal| task_authorized(ctx, &goal.task_id)); }
+            if task_id.is_none() { goals.retain(|goal| task_authorized(conn, ctx, &goal.task_id)); }
             out.goal_specs = Some(goals);
         }
         MemoryEvaluationRequest::RecordProgress { input } => out.progress_state = Some(record_progress(conn, input, ctx, &now, &mut ids)?),
         MemoryEvaluationRequest::ListProgress { task_id, batch_id, limit } => {
-            if let Some(task) = task_id.as_deref() { authorize_task(ctx, task)?; }
+            if let Some(task) = task_id.as_deref() { authorize_task(conn, ctx, task)?; }
             out.progress_states = Some(list_progress(conn, task_id.as_deref(), batch_id.as_deref(), limit.unwrap_or(200).clamp(1, 1000), ctx)?);
         }
         MemoryEvaluationRequest::EvaluateTask { input } => out.evaluate = Some(evaluate_task(conn, input, ctx, &now, &mut ids)?),
@@ -772,8 +824,8 @@ pub(crate) fn execute_evaluation(
         MemoryEvaluationRequest::GetEvalJob { id_or_key } => out.job = Some(jobs::get_job(conn, &id_or_key, ctx)?),
         MemoryEvaluationRequest::ListEvalJobs { filter } => out.jobs = Some(jobs::list_jobs(conn, &filter, ctx)?),
         MemoryEvaluationRequest::ClaimEvalJob { worker_id, lease_ms, kind } => out.job = jobs::claim_job(conn, &worker_id, lease_ms, kind.as_deref(), ctx, &now)?,
-        MemoryEvaluationRequest::CompleteEvalJob { id, worker_id, result } => out.job = Some(jobs::complete_job(conn, &id, &worker_id, result, ctx, &now)?),
-        MemoryEvaluationRequest::FailEvalJob { id, worker_id, error_code, retryable, retry_after_ms } => out.job = Some(jobs::fail_job(conn, &id, &worker_id, &error_code, retryable, retry_after_ms, ctx, &now)?),
+        MemoryEvaluationRequest::CompleteEvalJob { id, worker_id, lease_token, result } => out.job = Some(jobs::complete_job(conn, &id, &worker_id, lease_token.as_deref().unwrap_or(""), result, ctx, &now)?),
+        MemoryEvaluationRequest::FailEvalJob { id, worker_id, lease_token, error_code, retryable, retry_after_ms } => out.job = Some(jobs::fail_job(conn, &id, &worker_id, lease_token.as_deref().unwrap_or(""), &error_code, retryable, retry_after_ms, ctx, &now)?),
         MemoryEvaluationRequest::RecoverEvalJobs => out.recovered = Some(jobs::recover_jobs(conn, ctx, &now)?),
         MemoryEvaluationRequest::RunEvalJobs { worker_id, max_jobs, lease_ms, kind } => out.run_report = Some(jobs::run_jobs(conn, &worker_id, max_jobs, lease_ms, kind.as_deref(), ctx, &now, &mut ids)?),
         MemoryEvaluationRequest::RecordInferenceCost { input } => out.cost = Some(costs::record_cost(conn, input, ctx, &now, &mut ids)?),
@@ -781,7 +833,7 @@ pub(crate) fn execute_evaluation(
         MemoryEvaluationRequest::InferenceCostSummary { filter } => out.cost_summary = Some(costs::summarize_costs(conn, &filter, ctx)?),
         MemoryEvaluationRequest::RecordStrategyAssessment { input } => out.strategy = Some(strategy::record_strategy(conn, input, ctx, &now, &mut ids)?),
         MemoryEvaluationRequest::ListStrategyAssessments { task_id, limit } => {
-            if let Some(task) = task_id.as_deref() { authorize_task(ctx, task)?; }
+            if let Some(task) = task_id.as_deref() { authorize_task(conn, ctx, task)?; }
             out.strategies = Some(strategy::list_strategies_visible(conn, task_id.as_deref(), limit.unwrap_or(200).clamp(1, 1000), ctx)?);
         }
     }

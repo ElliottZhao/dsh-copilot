@@ -5,7 +5,7 @@ pub(crate) mod math;
 use crate::error::{self, error, forbidden, invalid};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{contains_secret_like_text, hash_text};
-use crate::scopes::{actor_authorizes, parse_scope_kind, validate_scope};
+use crate::scopes::{actor_can_read, actor_can_write, parse_scope_kind, validate_scope};
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -68,7 +68,7 @@ fn optional_nonnegative(value: Option<i64>, field: &str) -> Result<Option<i64>, 
     }
 }
 
-fn resolve_receipt_scope(scope: Option<&ScopeRef>, task_id: Option<&str>, session_id: Option<&str>, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
+fn resolve_receipt_scope(conn: &Connection, scope: Option<&ScopeRef>, task_id: Option<&str>, session_id: Option<&str>, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
     let scope = if let Some(scope) = scope {
         scope.clone()
     } else if let Some(task_id) = task_id {
@@ -79,7 +79,7 @@ fn resolve_receipt_scope(scope: Option<&ScopeRef>, task_id: Option<&str>, sessio
         ScopeRef { kind: ScopeKind::User, id: "owner".to_string() }
     };
     validate_scope(&scope)?;
-    if !actor_authorizes(&ctx.actor, &scope) {
+    if !actor_can_write(conn, &ctx.actor, &scope) {
         return Err(forbidden("recall receipt scope is not authorized"));
     }
     Ok(scope)
@@ -157,7 +157,7 @@ fn record_receipt(conn: &Connection, input: &RecallReceiptInput, ctx: &CallCtx, 
         None => RECALL_POLICY_VERSION.to_string(),
     };
     let rendered_chars = input.rendered_chars.unwrap_or_else(|| injected.iter().map(|item| item.rendered_chars.unwrap_or(0)).sum());
-    let scope = resolve_receipt_scope(input.scope.as_ref(), task_id.as_deref(), session_id.as_deref(), ctx)?;
+    let scope = resolve_receipt_scope(conn, input.scope.as_ref(), task_id.as_deref(), session_id.as_deref(), ctx)?;
     let now = timeutil::format_iso(runtime.clock_now()?);
     let mut ids = runtime.ids();
     let recall_event_id = ids.next()?;
@@ -198,7 +198,7 @@ pub(crate) fn record_recall_receipt_from_items(
     let session_id = optional_ref(context.session_id.as_deref(), "sessionId")?;
     let turn = optional_nonnegative(context.turn, "turn")?;
     let step = optional_nonnegative(context.step, "step")?;
-    let scope = resolve_receipt_scope(context.scope.as_ref(), task_id.as_deref(), session_id.as_deref(), ctx)?;
+    let scope = resolve_receipt_scope(conn, context.scope.as_ref(), task_id.as_deref(), session_id.as_deref(), ctx)?;
     let now = timeutil::format_iso(runtime.clock_now()?);
     let mut ids = runtime.ids();
     let recall_event_id = ids.next()?;
@@ -344,7 +344,7 @@ fn slot_matches(left_task: Option<&str>, left_session: Option<&str>, left_turn: 
 fn find_exposed_receipt(conn: &Connection, ctx: &CallCtx, logical_id: &str, version_id: &str, task_id: Option<&str>, session_id: Option<&str>, turn: Option<i64>) -> Result<Option<RecallReceipt>, DomainErrorInfo> {
     let receipts = load_receipts(conn)?;
     for receipt in receipts {
-        if !actor_authorizes(&ctx.actor, &receipt.scope) {
+        if !actor_can_read(conn, &ctx.actor, &receipt.scope) {
             continue;
         }
         if !slot_matches(task_id, session_id, turn, receipt.task_id.as_deref(), receipt.session_id.as_deref(), receipt.turn) {
@@ -387,7 +387,7 @@ fn record_use(conn: &Connection, input: &MemoryUseInput, ctx: &CallCtx, runtime:
         let Some(receipt) = load_receipt(conn, recall_id)? else {
             return Ok(MemoryUseResult { recorded: false, code: Some("MEMORY_USE_NOT_EXPOSED".to_string()), reason: Some("recall receipt not found".to_string()), r#use: None });
         };
-        if !actor_authorizes(&ctx.actor, &receipt.scope) {
+        if !actor_can_write(conn, &ctx.actor, &receipt.scope) {
             return Ok(MemoryUseResult { recorded: false, code: Some("MEMORY_USE_NOT_EXPOSED".to_string()), reason: Some("recall receipt not found".to_string()), r#use: None });
         }
         if logical_id.is_none() || version_id.is_none() {
@@ -452,7 +452,7 @@ fn list_uses(conn: &Connection, filter: &MemoryUseFilter, ctx: &CallCtx) -> Resu
     let limit = filter.limit.unwrap_or(200).clamp(1, 5_000) as usize;
     let mut out: Vec<MemoryUseRecord> = load_uses(conn)?
         .into_iter()
-        .filter(|record| actor_authorizes(&ctx.actor, &record.scope))
+        .filter(|record| actor_can_read(conn, &ctx.actor, &record.scope))
         .filter(|record| filter.recall_event_id.as_deref().is_none_or(|value| record.recall_event_id == value))
         .filter(|record| filter.task_id.as_deref().is_none_or(|value| record.task_id.as_deref() == Some(value)))
         .filter(|record| filter.session_id.as_deref().is_none_or(|value| record.session_id.as_deref() == Some(value)))
@@ -726,7 +726,7 @@ fn record_attribution(conn: &Connection, input: &RecallAttributionInput, ctx: &C
     let Some(receipt) = load_receipt(conn, &recall_event_id)? else {
         return Err(invalid("recall receipt not found"));
     };
-    if !actor_authorizes(&ctx.actor, &receipt.scope) {
+    if !actor_can_write(conn, &ctx.actor, &receipt.scope) {
         return Err(invalid("recall receipt not found"));
     }
     let mut logical_id = optional_ref(input.logical_id.as_deref(), "logicalId")?;
@@ -758,7 +758,7 @@ fn record_attribution(conn: &Connection, input: &RecallAttributionInput, ctx: &C
         let Some(run) = load_counterfactual_runs(conn)?.into_iter().find(|run| run.id == *run_id) else {
             return Err(invalid("counterfactual run not found"));
         };
-        if !actor_authorizes(&ctx.actor, &run.scope) {
+        if !actor_can_read(conn, &ctx.actor, &run.scope) {
             return Err(invalid("counterfactual run not found"));
         }
         counterfactual_qualified = Some(run.causal && run.reset_ok && run.replay_ok && run.replay_failures == 0 && run.irreversible_actions == 0);
@@ -821,12 +821,12 @@ fn record_attribution(conn: &Connection, input: &RecallAttributionInput, ctx: &C
     }
     let all_uses = load_uses(conn)?;
     let mut uses: Vec<MemoryUseRecord> = all_uses.into_iter().filter(|record| {
-        actor_authorizes(&ctx.actor, &record.scope)
+        actor_can_read(conn, &ctx.actor, &record.scope)
             && slot_matches(task_id.as_deref(), session_id.as_deref(), turn, record.task_id.as_deref(), record.session_id.as_deref(), record.turn)
             && record.logical_id == logical_id && record.version_id == version_id
     }).collect();
     if uses.is_empty() {
-        uses = load_uses(conn)?.into_iter().filter(|record| record.recall_event_id == recall_event_id && record.logical_id == logical_id && record.version_id == version_id && actor_authorizes(&ctx.actor, &record.scope)).collect();
+        uses = load_uses(conn)?.into_iter().filter(|record| record.recall_event_id == recall_event_id && record.logical_id == logical_id && record.version_id == version_id && actor_can_read(conn, &ctx.actor, &record.scope)).collect();
     }
     let mut use_evidence = RecallUseEvidence::NoneObserved;
     for record in &uses {
@@ -904,7 +904,7 @@ fn list_attributions(conn: &Connection, filter: &RecallAttributionFilter, ctx: &
     let limit = filter.limit.unwrap_or(200).clamp(1, 5_000) as usize;
     let mut out: Vec<RecallAttribution> = load_attributions(conn)?
         .into_iter()
-        .filter(|record| actor_authorizes(&ctx.actor, &record.scope))
+        .filter(|record| actor_can_read(conn, &ctx.actor, &record.scope))
         .filter(|record| filter.recall_event_id.as_deref().is_none_or(|value| record.recall_event_id == value))
         .filter(|record| filter.task_id.as_deref().is_none_or(|value| record.task_id.as_deref() == Some(value)))
         .filter(|record| filter.session_id.as_deref().is_none_or(|value| record.session_id.as_deref() == Some(value)))
@@ -985,7 +985,7 @@ fn record_counterfactual_run(conn: &Connection, input: &CounterfactualRunInput, 
         None => ScopeRef { kind: ScopeKind::Task, id: task_id.clone() },
     };
     validate_scope(&scope)?;
-    if !actor_authorizes(&ctx.actor, &scope) {
+    if !actor_can_write(conn, &ctx.actor, &scope) {
         return Err(forbidden("counterfactual run scope is not authorized"));
     }
     let status = match &input.status {
@@ -1034,7 +1034,7 @@ fn list_counterfactual_runs(conn: &Connection, filter: &CounterfactualRunFilter,
     let limit = filter.limit.unwrap_or(200).clamp(1, 5_000) as usize;
     let mut out: Vec<CounterfactualRun> = load_counterfactual_runs(conn)?
         .into_iter()
-        .filter(|record| actor_authorizes(&ctx.actor, &record.scope))
+        .filter(|record| actor_can_read(conn, &ctx.actor, &record.scope))
         .filter(|record| filter.target_memory_version.as_deref().is_none_or(|value| record.target_memory_version == value))
         .filter(|record| filter.task_id.as_deref().is_none_or(|value| record.task_id == value))
         .collect();
@@ -1075,7 +1075,7 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
             let Some(row) = all_attributions.iter().find(|record| record.id == id) else {
                 return Err(invalid("attribution not found"));
             };
-            if !actor_authorizes(&ctx.actor, &row.scope) {
+            if !actor_can_write(conn, &ctx.actor, &row.scope) {
                 return Err(invalid("attribution not found"));
             }
             selected.push(row.clone());
@@ -1086,12 +1086,12 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
             .iter()
             .filter(|record| record.outcome_ref.as_deref() == Some(outcome_ref.as_str()) && record.execution_context == execution_context)
             .filter(|record| explicit_task_id.as_deref().is_none_or(|value| record.task_id.as_deref() == Some(value)))
-            .filter(|record| actor_authorizes(&ctx.actor, &record.scope))
+            .filter(|record| actor_can_write(conn, &ctx.actor, &record.scope))
             .cloned()
             .collect()
     };
     let scoped: Vec<RecallAttribution> = attributions.drain(..).filter(|record| record.execution_context == execution_context).collect();
-    let existing: Vec<MemoryCreditRecord> = load_credits(conn)?.into_iter().filter(|record| record.outcome_ref == outcome_ref && record.context == execution_context && actor_authorizes(&ctx.actor, &record.scope)).collect();
+    let existing: Vec<MemoryCreditRecord> = load_credits(conn)?.into_iter().filter(|record| record.outcome_ref == outcome_ref && record.context == execution_context && actor_can_write(conn, &ctx.actor, &record.scope)).collect();
     if !existing.is_empty() {
         let method = plain(&existing[0].method);
         let y = existing[0].polarity;
@@ -1216,7 +1216,7 @@ fn list_credits(conn: &Connection, filter: &MemoryCreditFilter, ctx: &CallCtx) -
     let limit = filter.limit.unwrap_or(200).clamp(1, 5_000) as usize;
     let mut out: Vec<MemoryCreditRecord> = load_credits(conn)?
         .into_iter()
-        .filter(|record| actor_authorizes(&ctx.actor, &record.scope))
+        .filter(|record| actor_can_read(conn, &ctx.actor, &record.scope))
         .filter(|record| filter.memory_version_id.as_deref().is_none_or(|value| record.memory_version_id == value))
         .filter(|record| filter.logical_id.as_deref().is_none_or(|value| record.logical_id == value))
         .filter(|record| filter.outcome_ref.as_deref().is_none_or(|value| record.outcome_ref == value))
@@ -1231,7 +1231,7 @@ fn get_posterior(conn: &Connection, memory_version_id: &str, options: &MemoryVal
     let version_id = bounded_ref(memory_version_id, "memoryVersionId")?;
     let attributions: Vec<RecallAttribution> = load_attributions(conn)?
         .into_iter()
-        .filter(|record| record.version_id == version_id && actor_authorizes(&ctx.actor, &record.scope))
+        .filter(|record| record.version_id == version_id && actor_can_read(conn, &ctx.actor, &record.scope))
         .collect();
     math::compute_memory_value_posterior(&version_id, &attributions, options)
 }
@@ -1248,7 +1248,7 @@ fn link_skill_rule(conn: &Connection, skill_id: &str, rule_logical_id: &str, rul
         return Err(error(DomainErrorCode::MemoryNotFound, "memory skill not found"));
     };
     let scope = ScopeRef { kind: parse_scope_kind(&scope_type), id: scope_id };
-    if !actor_authorizes(&ctx.actor, &scope) {
+    if !actor_can_write(conn, &ctx.actor, &scope) {
         return Err(error(DomainErrorCode::MemoryNotFound, "memory skill not found"));
     }
     let rule_scope: Option<(String, String)> = conn
@@ -1259,7 +1259,7 @@ fn link_skill_rule(conn: &Connection, skill_id: &str, rule_logical_id: &str, rul
         return Err(error(DomainErrorCode::MemoryNotFound, "memory rule not found"));
     };
     let rule_scope = ScopeRef { kind: parse_scope_kind(&rule_scope_type), id: rule_scope_id };
-    if !actor_authorizes(&ctx.actor, &rule_scope) {
+    if !actor_can_write(conn, &ctx.actor, &rule_scope) {
         return Err(error(DomainErrorCode::MemoryNotFound, "memory rule not found"));
     }
     let version_id = match rule_version_id {
@@ -1280,8 +1280,8 @@ fn link_skill_rule(conn: &Connection, skill_id: &str, rule_logical_id: &str, rul
 }
 
 fn build_receipt_view(receipt: RecallReceipt, ctx: &CallCtx, conn: &Connection) -> Result<RecallReceiptView, DomainErrorInfo> {
-    let attributions: Vec<RecallAttribution> = load_attributions(conn)?.into_iter().filter(|record| actor_authorizes(&ctx.actor, &record.scope) && (record.recall_event_id == receipt.recall_event_id || slot_matches(receipt.task_id.as_deref(), receipt.session_id.as_deref(), receipt.turn, record.task_id.as_deref(), record.session_id.as_deref(), record.turn))).filter(|record| receipt.injected.iter().any(|item| item.logical_id == record.logical_id && item.version_id == record.version_id)).collect();
-    let all_uses: Vec<MemoryUseRecord> = load_uses(conn)?.into_iter().filter(|record| actor_authorizes(&ctx.actor, &record.scope) && (record.recall_event_id == receipt.recall_event_id || slot_matches(receipt.task_id.as_deref(), receipt.session_id.as_deref(), receipt.turn, record.task_id.as_deref(), record.session_id.as_deref(), record.turn))).collect();
+    let attributions: Vec<RecallAttribution> = load_attributions(conn)?.into_iter().filter(|record| actor_can_read(conn, &ctx.actor, &record.scope) && (record.recall_event_id == receipt.recall_event_id || slot_matches(receipt.task_id.as_deref(), receipt.session_id.as_deref(), receipt.turn, record.task_id.as_deref(), record.session_id.as_deref(), record.turn))).filter(|record| receipt.injected.iter().any(|item| item.logical_id == record.logical_id && item.version_id == record.version_id)).collect();
+    let all_uses: Vec<MemoryUseRecord> = load_uses(conn)?.into_iter().filter(|record| actor_can_read(conn, &ctx.actor, &record.scope) && (record.recall_event_id == receipt.recall_event_id || slot_matches(receipt.task_id.as_deref(), receipt.session_id.as_deref(), receipt.turn, record.task_id.as_deref(), record.session_id.as_deref(), record.turn))).collect();
     let header = format!("recalled by {} under policy {} for {} turn={} step={} queryHash={}", plain(&receipt.surface), receipt.policy_version, receipt.task_id.clone().or_else(|| receipt.session_id.clone()).unwrap_or_else(|| "unscoped-task".to_string()), receipt.turn.map(|value| value.to_string()).unwrap_or_else(|| "n/a".to_string()), receipt.step.map(|value| value.to_string()).unwrap_or_else(|| "n/a".to_string()), receipt.query_hash.clone().unwrap_or_else(|| "none".to_string()));
     let outcome_summary = |attribution: &RecallAttribution| RecallReceiptOutcomeSummary {
         attribution_id: attribution.id.clone(),
@@ -1384,7 +1384,7 @@ fn dispatch(conn: &Connection, request: MemoryCreditRequest, ctx: &CallCtx, runt
         }
         MemoryCreditRequest::GetReceipt { recall_event_id } => {
             let id = bounded_ref(&recall_event_id, "recallEventId")?;
-            if let Some(receipt) = load_receipt(conn, &id)?.filter(|receipt| actor_authorizes(&ctx.actor, &receipt.scope)) {
+            if let Some(receipt) = load_receipt(conn, &id)?.filter(|receipt| actor_can_read(conn, &ctx.actor, &receipt.scope)) {
                 result.receipt_view = Some(build_receipt_view(receipt, ctx, conn)?);
             }
         }
@@ -1392,7 +1392,7 @@ fn dispatch(conn: &Connection, request: MemoryCreditRequest, ctx: &CallCtx, runt
             let limit = filter.limit.unwrap_or(200).clamp(1, 5_000) as usize;
             let mut receipts: Vec<RecallReceipt> = load_receipts(conn)?
                 .into_iter()
-                .filter(|receipt| actor_authorizes(&ctx.actor, &receipt.scope))
+                .filter(|receipt| actor_can_read(conn, &ctx.actor, &receipt.scope))
                 .filter(|receipt| filter.task_id.as_deref().is_none_or(|value| receipt.task_id.as_deref() == Some(value)))
                 .filter(|receipt| filter.session_id.as_deref().is_none_or(|value| receipt.session_id.as_deref() == Some(value)))
                 .filter(|receipt| filter.turn.is_none_or(|value| receipt.turn == Some(value)))
@@ -1437,6 +1437,33 @@ fn dispatch(conn: &Connection, request: MemoryCreditRequest, ctx: &CallCtx, runt
     Ok(result)
 }
 
+pub(crate) fn is_read_only(request: &MemoryCreditRequest) -> bool {
+    matches!(
+        request,
+        MemoryCreditRequest::GetReceipt { .. }
+            | MemoryCreditRequest::ListReceipts { .. }
+            | MemoryCreditRequest::ListUses { .. }
+            | MemoryCreditRequest::ListAttributions { .. }
+            | MemoryCreditRequest::ListCounterfactualRuns { .. }
+            | MemoryCreditRequest::ListCredits { .. }
+            | MemoryCreditRequest::GetMemoryValuePosterior { .. }
+    )
+}
+
+/// Read-only credit use cases: reader connection, no BEGIN IMMEDIATE, no write lock.
+pub(crate) fn execute_credit_read(
+    conn: &Connection,
+    request: MemoryCreditRequest,
+    ctx: &CallCtx,
+    runtime: CallRuntime,
+    control: &JobControl,
+) -> Result<MemoryCreditResult, DomainErrorInfo> {
+    if !is_read_only(&request) {
+        return Err(error(DomainErrorCode::Internal, "write credit request reached a read connection"));
+    }
+    dispatch(conn, request, ctx, runtime, control)
+}
+
 pub(crate) fn execute_credit(
     conn: &mut Connection,
     request: MemoryCreditRequest,
@@ -1451,7 +1478,3 @@ pub(crate) fn execute_credit(
     Ok(result)
 }
 
-#[allow(dead_code)]
-fn _keep_contains_secret_linked() -> bool {
-    contains_secret_like_text("probe")
-}

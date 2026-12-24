@@ -151,20 +151,21 @@ fn write_failure(err: &rusqlite::Error) -> DomainErrorInfo {
 /// team-space membership at the required role. Team membership is re-read from SQLite every call.
 fn authorize_scope(conn: &Connection, scope: &ScopeRef, actor: &dsh_copilot_contracts::core::Actor, minimum: MemorySpaceRole) -> Result<(), DomainErrorInfo> {
     scopes::validate_scope(scope)?;
-    if scopes::actor_authorizes(actor, scope) {
-        return Ok(());
-    }
-    if scope.kind == ScopeKind::Team && spaces::has_role(conn, actor, &scope.id, minimum)? {
+    // Shared live helper: team scopes require current membership/role, never Actor.scopes.
+    if scopes::actor_authorizes_with(conn, actor, scope, minimum) {
         return Ok(());
     }
     Err(forbidden("requested scope is not authorized"))
 }
 
 fn can_read_scope(_conn: &Connection, scope: &ScopeRef, actor: &dsh_copilot_contracts::core::Actor, roles: &std::collections::HashMap<String, MemorySpaceRole>) -> bool {
-    if scopes::actor_authorizes(actor, scope) {
+    if actor.roles.iter().any(|role| role == "owner-console") {
         return true;
     }
-    scope.kind == ScopeKind::Team && roles.contains_key(&scope.id)
+    if scope.kind == ScopeKind::Team {
+        return roles.contains_key(&scope.id);
+    }
+    scopes::actor_authorizes(actor, scope)
 }
 
 fn time_range_to_json(range: &Option<MemoryMediaTimeRange>) -> Option<String> {

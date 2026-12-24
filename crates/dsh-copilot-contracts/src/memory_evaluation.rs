@@ -440,6 +440,12 @@ pub struct EvalJob {
     pub max_attempts: u32,
     pub next_attempt_at: Option<String>,
     pub lease_until: Option<String>,
+    /// Owner that received the current lease; cleared when the lease is released or recovered.
+    #[serde(default)]
+    pub lease_owner: Option<String>,
+    /// Fencing token returned by claim-eval-job; complete/fail must present the same owner + token.
+    #[serde(default)]
+    pub lease_token: Option<String>,
     pub budget_tokens: Option<u64>,
     pub used_tokens: u64,
     pub estimated_tokens: Option<u64>,
@@ -837,8 +843,8 @@ pub enum MemoryEvaluationRequest {
     GetEvalJob { id_or_key: String },
     ListEvalJobs { #[serde(default)] filter: EvalJobFilter },
     ClaimEvalJob { worker_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] lease_ms: Option<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] kind: Option<String> },
-    CompleteEvalJob { id: String, worker_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] result: Option<Value> },
-    FailEvalJob { id: String, worker_id: String, error_code: String, #[serde(default, skip_serializing_if = "Option::is_none")] retryable: Option<bool>, #[serde(default, skip_serializing_if = "Option::is_none")] retry_after_ms: Option<u64> },
+    CompleteEvalJob { id: String, worker_id: String, #[serde(default)] lease_token: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] result: Option<Value> },
+    FailEvalJob { id: String, worker_id: String, #[serde(default)] lease_token: Option<String>, error_code: String, #[serde(default, skip_serializing_if = "Option::is_none")] retryable: Option<bool>, #[serde(default, skip_serializing_if = "Option::is_none")] retry_after_ms: Option<u64> },
     RecoverEvalJobs,
     RunEvalJobs { worker_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] max_jobs: Option<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] lease_ms: Option<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] kind: Option<String> },
     RecordInferenceCost { input: InferenceCostInput },

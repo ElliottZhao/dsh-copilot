@@ -67,6 +67,26 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
          CREATE INDEX IF NOT EXISTS idx_memory_outbox_due ON memory_outbox(status, available_at);"
     )
     .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory maintenance tables are unavailable"))?;
+    ensure_eval_job_lease_columns(conn)?;
+    Ok(())
+}
+
+/// Lease fencing columns on the v10 eval_jobs queue. They are added idempotently (like the team
+/// ACL columns) so existing v10 ledgers upgrade in place without re-numbering the schema version.
+fn ensure_eval_job_lease_columns(conn: &Connection) -> Result<(), DomainErrorInfo> {
+    let mut statement = conn
+        .prepare("PRAGMA table_info(eval_jobs)")
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    for column in ["lease_owner", "lease_token"] {
+        if names.iter().any(|name| name == column) { continue; }
+        conn.execute_batch(&format!("ALTER TABLE eval_jobs ADD COLUMN {column} TEXT"))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "eval job lease columns are unavailable"))?;
+    }
     Ok(())
 }
 
