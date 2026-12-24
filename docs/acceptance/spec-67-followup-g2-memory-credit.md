@@ -13,7 +13,7 @@
 - **decision runs / outcome / 成本**：走单写者，写入既有 `decision_runs`（raw/calibrated 分开、content-free state hash、input hash、usage、latency、gate/applied/applyReason、failure code、fallback）；每次 judge（成功/失败/跳过）写一条 `inference_costs(purpose='decision_model')`（cache hit 不产生成本，本实现未启用 cache）。outcome 校验按题型（noul bool/0/1；choice 必须在 closed label；score 数值；ordinal 必须整数 level index），更新 observed/split/cluster/independence/contamination，并重建 derived calibration；scope 可见性隔离（foreign actor 不能 list/get/record outcome）。
 - **proper score / 校准 / 状态**（`decision/scoring.rs`、`decision/calibration.rs`）：
   - noul：Brier、log loss、base rate、Brier skill score、ECE/10 个 reliability bins；choice：multiclass Brier、log loss、BSS、ECE/reliability bins；ordinal score：ordinal Brier（cumulative）、MAE、interval coverage；continuous score：MAE、RMSE、interval coverage（CRPS 字段按旧 TS 点预测语义等于 MAE，非完整预测分布 CRPS）。
-  - fit-only 校准器：`binary-histogram-beta2-pav`、`multiclass-histogram-beta2-pav`、`affine-least-squares`；只使用 fit split、未被污染、已观察 outcome 的行；按 task/cluster+independence key 去重；输出 `calibration_state` 的 n/nTasks/nEff/abstainCount/window/estimator/properScore/properScoreValue 等；新 question/rubric version 会把旧版 caribration state 标成 `invalidated`。
+  - fit-only 校准器：`binary-histogram-beta2-pav`、`multiclass-histogram-beta2-pav`、`affine-least-squares`；只使用 fit split、未被污染、已观察 outcome 的行；按 task/cluster+independence key 去重；输出 `calibration_state` 的 n/nTasks/nEff/abstainCount/window/estimator/properScore/properScoreValue 等；新 question/rubric version 会把旧版 calibration state 标成 `invalidated`。
   - 显式冻结门控：`DecisionCalibrationPolicy` 持久化在既有 `memory_meta`（固定 id `decision_calibration_policy`）；默认 `structural-r0-not-frozen` 不门控。只有 frozen policy 且 calibrated state 满足 required split、样本数/任务数/nEff、proper score、BSS、ECE 条件才 `gateEligible`；只有 `intendedUse='gate'` 且 eligible 才 `applied=true` 并给 `effectiveDecision`；`analysis/display` 始终只是 advisory。
   - `GetRun/ListRuns/ListCalibration/GetCalibration/RebuildCalibration/GetPolicy/SetPolicy` 全部走真实表、按 Actor scope 过滤。
 
@@ -76,8 +76,8 @@ TypeScript contracts / thin adapters：
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test decision --test recall_credit` | exit 0；decision 2 passed / recall_credit 3 passed，0 failed |
 | `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory build` | exit 0；release addon 构建成功（首次约 8m35s），TS dist 更新 |
 | `node --test`（packages/memory，含新测试） | exit 0；30 tests，30 pass / 0 fail（新 memory-decision-credit 1 条通过） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | **待合并后最终复跑记录**（详见 §6） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | **待合并后最终复跑记录**（详见 §6） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | exit 0；合并后复跑：contracts 11、architecture 11、memory 32（含新增真实 napi 往返 1 条）、media 50，合计 104 tests 全部 pass / 0 fail |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；合并后复跑：34 个 test-result 块合计 **142 passed / 0 failed / 0 ignored**（contracts + memory-core（含新增 decision 2、recall_credit 3）+ media-worker；也包含 integration 新合入的 evaluation/verification 测试） |
 
 新增测试实际断言覆盖（非占位）：
 - 决策：judge 成功归一化/usage 推断/provider/decision/advisory/effective 分离；abstain 与 unknown 保持 null 而非 0；非法模型答案落 failure run；无 port 落 skipped provider-unavailable；fallback 规则；阈值/空 question/criteria 类型/secret state 拒绝；scope 隔离；fit-only calibrator 拟合、heldout 校准、proper score（Brier=0.1、BSS=0.6、ECE=0.3 等）、冻结 policy 门控 applied 仅 gate 使用、新 version invalidation、outcome 类型校验/foreign 拒绝；quality 真实计数。
@@ -104,6 +104,12 @@ TypeScript contracts / thin adapters：
 9. **验证缺口**：只有 win32-x64 Node 26 本机测试；未跑真实 DSH/Electron、设置页、真实模型供应商、性能基准、跨平台/Node 22.18、CI、代码签名/打包；golden/旧 342 条等价迁移（H-05）、H-06、H-07、L-01 等 blocker 不受本切片影响。
 10. **维护性**：仍有既有 Rust dead-code/unused 警告；新增代码沿用该仓库单写者通道与既有表，无新 SQL 连接；未来若迁移 cache/预算/外部推理门控，需要把这些配置显式放入 host runtime/policy，而不是在 TS 写业务 SQL。
 
-## 6. 最终合并与复跑结果（待填）
+## 6. 最终合并与复跑结果
 
-（合并 `integration/spec-67-rust-core` 最新 tip 后补记实际 merge commit、最终 commit hash 与实跑计数。）
+- 完成实现提交 `610da03`（feat(memory): migrate decision runs/calibration and recall credit to Rust (C-01 slice)）后，合并 `integration/spec-67-rust-core` 最新 tip `cc3e7f6`（Merge branch 'g2-memory-eval-verify' into integration/spec-67-rust-core）；合并提交 `5757b47`。
+- 冲突解决均保留双方新增：`crates/dsh-copilot-contracts/src/ports.rs`（IdPrefix 双方全部保留）、`packages/contracts/src/ports.ts`（ID_PREFIXES 双方全部保留）、`crates/dsh-copilot-memory-core/src/engine.rs`（decision/credit 方法与 evaluation/verification 方法都保留）、`src/napi_bridge.rs`（decision/credit 方法与 evaluation/verification 方法都保留，NapiDecisionModel 与 NapiVerificationCommands 都保留）、`packages/contracts/src/memory.ts`（四条 export 都保留）、`packages/memory/src/adapters/napi-memory-module.ts`（NativeMethod/implements 合并双方接口）。
+- 合并后重新 `pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11`：exit 0（lockfile 由 integration 带入变更，本分支未手改锁文件）。
+- 合并后 `pnpm typecheck`：exit 0。
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11（8 条具名 + 3 个类型探针）、architecture 11、memory 32、media 50；合计 **104 tests，104 pass / 0 fail**。
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；34 个 test-result 块合计 **142 passed / 0 failed / 0 ignored**。
+- 合并后保留的 integration 能力（evaluation/verification）测试同样全部通过；本分支未修改其实现。最终 HEAD 为本文档随后的小提交（父为 `5757b47`）；未 push、未合并回 integration、未关闭 issue、未修改标签。
