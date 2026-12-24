@@ -106,14 +106,14 @@ fn default_budget_usage(level: MemoryReflectionBudget) -> MemoryReflectionBudget
     }
 }
 
-struct EpisodeRow {
+pub(crate) struct EpisodeRow {
     id: String,
     scope_type: String,
     scope_id: String,
     trigger_kind: String,
     mode: String,
     query_hash: Option<String>,
-    status: String,
+    pub(crate) status: String,
     budget_level: String,
     budget_used_json: Option<String>,
     degraded_json: String,
@@ -124,7 +124,7 @@ struct EpisodeRow {
     created_at: String,
 }
 
-fn episode_by_trigger(
+pub(crate) fn episode_by_trigger(
     conn: &Connection,
     trigger_ref: &str,
     generator_version: &str,
@@ -158,7 +158,7 @@ fn episode_by_trigger(
         .map_err(|err| read_failure(&err))
 }
 
-fn result_from_episode(row: &EpisodeRow) -> MemoryReflectResult {
+pub(crate) fn result_from_episode(row: &EpisodeRow) -> MemoryReflectResult {
     let level = parse_budget(&row.budget_level);
     let citations: Vec<MemoryReflectionCitation> = parse_json(Some(&row.citations_json));
     let degraded: Vec<String> = parse_json(Some(&row.degraded_json));

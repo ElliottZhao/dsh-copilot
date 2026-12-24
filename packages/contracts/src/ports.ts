@@ -140,6 +140,24 @@ export interface MemoryExtractionResult {
   readonly candidates: readonly ExtractedCandidate[];
 }
 
+/** Bounded host-model synthesis over cited excerpts. The domain owns budgets and validation. */
+export interface MemorySynthesisRequest {
+  readonly operation: string;
+  readonly sourceText: string;
+  readonly maxChars: number;
+  readonly scopes: readonly ScopeRef[];
+  readonly citations: readonly string[];
+}
+
+export interface MemorySynthesisResult {
+  readonly text: string;
+  readonly model?: string;
+  readonly provider?: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly totalTokens?: number;
+}
+
 export interface EmbedRequest {
   readonly texts: readonly string[];
   readonly model?: ModelTarget;
@@ -166,6 +184,8 @@ export interface MemoryModels {
   extractCandidates(request: MemoryExtractionRequest, ctx: CallCtx): Promise<MemoryExtractionResult>;
   embed(request: EmbedRequest, ctx: CallCtx): Promise<EmbedResult>;
   rerank(request: RerankRequest, ctx: CallCtx): Promise<RerankResult>;
+  /** Optional bounded synthesis for background consolidation/reflection. */
+  synthesize?(request: MemorySynthesisRequest, ctx: CallCtx): Promise<MemorySynthesisResult>;
 }
 
 export interface OutboundCheckRequest {

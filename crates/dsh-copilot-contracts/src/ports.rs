@@ -204,6 +204,34 @@ pub struct MemoryExtractionResult {
     pub candidates: Vec<ExtractedCandidate>,
 }
 
+/// Bounded host-model synthesis over cited memory excerpts. The host only produces text; the
+/// domain decides the budget, validates the output and decides whether it may be persisted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySynthesisRequest {
+    pub operation: String,
+    pub source_text: String,
+    pub max_chars: u32,
+    pub scopes: Vec<ScopeRef>,
+    pub citations: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemorySynthesisResult {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EmbedRequest {
@@ -458,6 +486,17 @@ pub trait MemoryModels {
     async fn extract_candidates(&self, request: MemoryExtractionRequest, ctx: CallCtx) -> Result<MemoryExtractionResult, DomainErrorInfo>;
     async fn embed(&self, request: EmbedRequest, ctx: CallCtx) -> Result<EmbedResult, DomainErrorInfo>;
     async fn rerank(&self, request: RerankRequest, ctx: CallCtx) -> Result<RerankResult, DomainErrorInfo>;
+    /// Optional bounded synthesis over already-cited memory excerpts. Ports that do not implement
+    /// it keep this default error; the domain then degrades honestly to deterministic local text.
+    async fn synthesize(&self, request: MemorySynthesisRequest, ctx: CallCtx) -> Result<MemorySynthesisResult, DomainErrorInfo> {
+        let _ = (request, ctx);
+        Err(DomainErrorInfo {
+            code: DomainErrorCode::Unsupported,
+            message: "memory synthesis is not supported by this model port".to_string(),
+            retryable: false,
+            details: None,
+        })
+    }
 }
 
 #[allow(async_fn_in_trait)]

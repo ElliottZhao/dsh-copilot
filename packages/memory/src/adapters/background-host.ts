@@ -134,6 +134,35 @@ function failureInfo(error: unknown): { code: string; message: string; retryable
 }
 
 /**
+ * While a host handler runs, renew the Rust-owned lease with bounded heartbeats. Lease ownership
+ * and expiry fencing remain in Rust; a lost lease simply makes completion fail with CONFLICT.
+ */
+async function withLeaseHeartbeat<T>(
+  queue: MemoryBackgroundQueue,
+  job: MemoryBackgroundJob,
+  workerId: string,
+  leaseMs: number,
+  ctx: CallCtx,
+  run: () => Promise<T>,
+): Promise<T> {
+  const leaseToken = job.leaseToken;
+  if (leaseToken === undefined) return run();
+  const intervalMs = Math.max(100, Math.floor(leaseMs / 3));
+  let stopped = false;
+  const timer = setInterval(() => {
+    if (stopped) return;
+    void queue.background({ action: 'heartbeat', id: job.id, workerId, leaseToken, leaseMs }, ctx).catch(() => { /* Rust rejects a lost lease; completion fences it too */ });
+  }, intervalMs);
+  timer.unref?.();
+  try {
+    return await run();
+  } finally {
+    stopped = true;
+    clearInterval(timer);
+  }
+}
+
+/**
  * One bounded pass: claim due jobs and outbox intents, run injected host handlers/ports, report results back to Rust.
  * Leases, attempts, backoff, recovery and deduplication live in the Rust queue; this function never loops on failure.
  */
@@ -164,7 +193,7 @@ export async function runMemoryBackgroundPass(
       continue;
     }
     try {
-      const result = await handler(job, ctx);
+      const result = await withLeaseHeartbeat(queue, job, options.workerId, leaseMs, ctx, () => handler(job, ctx));
       await queue.background({ action: 'complete', id: job.id, workerId: options.workerId, leaseToken, result }, ctx);
       completedJobs += 1;
     } catch (error) {

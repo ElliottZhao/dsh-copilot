@@ -106,8 +106,9 @@ pub(crate) fn validate_extracted_candidates(candidates: &[ExtractedCandidate], e
 }
 
 /// Atomically stamp durable production work with the envelope insert. Capture is ready now; the
-/// consolidation and reflection intents are durable pending work for their domain passes (which
-/// are owned by the remaining C-01 migration), never fabricated as completed results.
+/// consolidation and reflection intents are durable pending work consumed by the Rust background
+/// domain passes (see `background_jobs.rs`), never fabricated as completed results. Derived jobs get
+/// one retry attempt so transient host-model failures can converge without a retry storm.
 pub(crate) fn enqueue_capture_jobs(conn: &Connection, envelope: &CaptureEnvelope, now: &str) -> Result<(), DomainErrorInfo> {
     if envelope.source_kind != "session_log" { return Ok(()); }
     // Learning pause is enforced in the domain: no capture/consolidate/reflect work is queued.
@@ -120,7 +121,7 @@ pub(crate) fn enqueue_capture_jobs(conn: &Connection, envelope: &CaptureEnvelope
         "envelopeId": envelope.id, "sourceKind": envelope.source_kind, "sourceId": envelope.source_id,
         "scope": envelope.scope, "blockCount": envelope.blocks.len()
     }).to_string();
-    for (kind, key_prefix, max_attempts) in [("capture", "capture", 2i64), ("consolidate", "consolidate", 1), ("reflect", "reflect", 1)] {
+    for (kind, key_prefix, max_attempts) in [("capture", "capture", 2i64), ("consolidate", "consolidate", 2), ("reflect", "reflect", 2)] {
         let id = format!("job_{}_{}", key_prefix, envelope.id);
         let key = format!("{}:{}", key_prefix, envelope.id);
         conn.execute(

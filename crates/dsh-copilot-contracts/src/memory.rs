@@ -575,6 +575,7 @@ pub enum MemoryMaintainAction {
     VerifyIndex,
     Storage,
     Status,
+    BackgroundRetention,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,6 +603,23 @@ pub struct MemoryRetentionSummary {
     pub expired_evidence: u32,
     pub expired_envelopes: u32,
     pub expired_records: u32,
+}
+
+/// Rust-owned retention policy for the durable background job queue. Pending derived work is
+/// bounded per kind (oldest excess is cancelled, never deleted silently) and terminal rows are
+/// pruned after their TTL; pending capture work is protected while its envelope is still active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryBackgroundRetentionSummary {
+    pub ran_at: String,
+    pub terminal_ttl_days: u32,
+    pub max_pending_per_kind: u32,
+    pub expired_terminal_removed: u32,
+    pub excess_pending_cancelled: u32,
+    pub orphaned_capture_cancelled: u32,
+    pub recovered_leases: u32,
+    pub pending_remaining: u32,
+    pub capture_pending_remaining: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -640,6 +658,8 @@ pub struct MemoryMaintainResult {
     pub maintenance: Option<MemoryStorageMaintenanceSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<MemoryIndexReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<MemoryBackgroundRetentionSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

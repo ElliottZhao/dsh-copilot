@@ -8,7 +8,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { DomainError, isDomainErrorCode, type CallCtx, type Clock, type Ids, type IdPrefix } from 'dsh-copilot-contracts';
-import type { EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
+import type { EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, MemorySynthesisRequest, ModelTarget, RerankRequest } from 'dsh-copilot-contracts/ports';
 import type {
   MemoryCaptureRequest, MemoryCaptureResult, MemoryGovernRequest, MemoryGovernResult, MemoryIngestRequest, MemoryIngestResult, MemoryMaintainRequest,
   MemoryMaintainResult, MemoryModelOrchestration, MemoryModule, MemoryPolicyModule, MemoryPolicyRequest, MemoryPolicyResult,
@@ -34,8 +34,8 @@ import type {
   MemoryPageQueryResult, MemoryReflectRequest, MemoryReflectResult,
 } from 'dsh-copilot-contracts/memory-derived';
 import type {
-  MemoryBackgroundQueue, MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest,
-  MemoryOutboxResult,
+  MemoryBackgroundQueue, MemoryBackgroundRequest, MemoryBackgroundResult, MemoryBackgroundRunRequest,
+  MemoryConsolidateResult, MemoryOutboxRequest, MemoryOutboxResult,
 } from 'dsh-copilot-contracts/background';
 
 interface NativeMemoryCore {
@@ -44,6 +44,10 @@ interface NativeMemoryCore {
   recallWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   extractCandidates(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   capture(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  consolidateBackground(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  consolidateBackgroundWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
+  reflectBackground(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  reflectBackgroundWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   remember(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   govern(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   transfer(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
@@ -151,7 +155,7 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'derived' | 'world' | 'evaluation' | 'verification';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'derived' | 'world' | 'consolidateBackground' | 'reflectBackground' | 'evaluation' | 'verification';
 
 export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryWorldModule, MemoryEvaluationModule, MemoryVerificationModule {
   private readonly native: NativeMemoryCore;
@@ -228,6 +232,10 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     }
     if (parsed.operation === 'extract' && parsed.request !== undefined && parsed.request !== null) {
       return JSON.stringify(await models.extractCandidates(parsed.request as unknown as MemoryExtractionRequest, ctx));
+    }
+    if (parsed.operation === 'synthesize' && parsed.request !== undefined && parsed.request !== null) {
+      if (typeof models.synthesize !== 'function') throw new Error('memory synthesis port is unavailable');
+      return JSON.stringify(await models.synthesize(parsed.request as unknown as MemorySynthesisRequest, ctx));
     }
     throw new Error('unsupported memory model operation');
   }
@@ -357,8 +365,8 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       }
       let resultJson: string;
       if (withModels) {
-        const nativeName = method === 'recall' || method === 'maintain' ? method + 'WithModels' : method;
-        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture'];
+        const nativeName = method === 'recall' || method === 'maintain' || method === 'consolidateBackground' || method === 'reflectBackground' ? method + 'WithModels' : method;
+        const call = native[nativeName as 'recallWithModels' | 'maintainWithModels' | 'extractCandidates' | 'capture' | 'consolidateBackgroundWithModels' | 'reflectBackgroundWithModels'];
         resultJson = await call.call(native, JSON.stringify(request), ctxJson(ctx), runtimeJson, token, (operationJson: string) => this.hostModels(operationJson, ctx));
       } else {
         const call = native[method] as (requestJson: string, contextJson: string, runtime: string | undefined, cancelToken: number | undefined) => Promise<string>;
@@ -419,6 +427,22 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       throw new DomainError('HOST_PORT_FAILED', 'memory model port is not configured', { retryable: false });
     }
     return this.invoke<MemoryCaptureResult>('capture', request, ctx, this.runtimeJsonForNow(), true);
+  }
+
+  /** Run one leased consolidate domain pass. Rust owns budgets, synthesis validation and derived writes. */
+  async consolidateBackground(request: MemoryBackgroundRunRequest, ctx: CallCtx): Promise<MemoryConsolidateResult> {
+    if (this.models?.synthesize !== undefined) {
+      return this.invoke<MemoryConsolidateResult>('consolidateBackground', request, ctx, this.runtimeJsonForNow(), true);
+    }
+    return this.invoke<MemoryConsolidateResult>('consolidateBackground', request, ctx, this.runtimeJsonForNow());
+  }
+
+  /** Run one leased reflect domain pass. Without a synthesis port Rust records a degraded local episode. */
+  async reflectBackground(request: MemoryBackgroundRunRequest, ctx: CallCtx): Promise<MemoryReflectResult> {
+    if (this.models?.synthesize !== undefined) {
+      return this.invoke<MemoryReflectResult>('reflectBackground', request, ctx, this.runtimeJsonForNow(), true);
+    }
+    return this.invoke<MemoryReflectResult>('reflectBackground', request, ctx, this.runtimeJsonForNow());
   }
 
   private transferStreamRequest(request: MemoryTransferStreamRequest, ctx: CallCtx): Promise<MemoryTransferStreamResult> {

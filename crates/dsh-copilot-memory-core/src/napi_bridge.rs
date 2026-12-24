@@ -4,7 +4,7 @@ use crate::error::{self, encode_native_error, error};
 use crate::runtime::{CallRuntime, OpenOptions};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
-use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryOutboxRequest};
+use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroundRunRequest, MemoryOutboxRequest};
 use dsh_copilot_contracts::memory::{
     MemoryCaptureRequest, MemoryGovernRequest, MemoryIngestRequest, MemoryMaintainRequest, MemoryPolicyRequest,
     MemoryRecallRequest, MemoryRememberRequest, MemoryTransferRequest,
@@ -16,7 +16,7 @@ use dsh_copilot_contracts::memory_world::MemoryWorldRequest;
 use dsh_copilot_contracts::portability::MemoryTransferStreamRequest;
 use dsh_copilot_contracts::ports::{
     EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels,
-    RerankRequest, RerankResult, VerificationCommands,
+    MemorySynthesisRequest, MemorySynthesisResult, RerankRequest, RerankResult, VerificationCommands,
 };
 use napi::bindgen_prelude::Promise;
 use napi::threadsafe_function::ThreadsafeFunction;
@@ -129,6 +129,19 @@ impl MemoryModels for NapiModels {
             error(
                 DomainErrorCode::HostPortFailed,
                 "memory model returned an invalid rerank order",
+            )
+        })
+    }
+    async fn synthesize(
+        &self,
+        request: MemorySynthesisRequest,
+        _ctx: CallCtx,
+    ) -> Result<MemorySynthesisResult, DomainErrorInfo> {
+        let json = self.invoke("synthesize", &request).await?;
+        serde_json::from_str(&json).map_err(|_| {
+            error(
+                DomainErrorCode::HostPortFailed,
+                "memory model returned an invalid synthesis result",
             )
         })
     }
@@ -286,6 +299,44 @@ impl JsMemoryCore {
         let runtime = parse_runtime(runtime_json)?;
         let port = NapiModels { callback: models };
         let result = self.inner.capture_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn consolidate_background(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryBackgroundRunRequest = parse(&request_json, "invalid memory background run request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.consolidate_background_local(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn consolidate_background_with_models(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryBackgroundRunRequest = parse(&request_json, "invalid memory background run request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self.inner.consolidate_background_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn reflect_background(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>) -> napi::Result<String> {
+        let request: MemoryBackgroundRunRequest = parse(&request_json, "invalid memory background run request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let result = self.inner.reflect_background_local(request, ctx, runtime, cancel_token).await.map_err(to_napi)?;
+        encode_result(&result)
+    }
+
+    #[napi]
+    pub async fn reflect_background_with_models(&self, request_json: String, ctx_json: String, runtime_json: Option<String>, cancel_token: Option<u32>, models: ModelsCallback) -> napi::Result<String> {
+        let request: MemoryBackgroundRunRequest = parse(&request_json, "invalid memory background run request")?;
+        let ctx = parse(&ctx_json, "invalid memory call context")?;
+        let runtime = parse_runtime(runtime_json)?;
+        let port = NapiModels { callback: models };
+        let result = self.inner.reflect_background_with_models(request, ctx, runtime, cancel_token, &port).await.map_err(to_napi)?;
         encode_result(&result)
     }
 

@@ -57,8 +57,8 @@ export interface ReflectionCitation {
 
 /** Read-only derived reflection result. It is never evidence, active memory or instructions. */
 export interface MemoryReflectResult {
-  readonly mode: 'explicit';
-  readonly trigger: 'explicit';
+  readonly mode: 'explicit' | 'background';
+  readonly trigger: 'explicit' | 'background';
   readonly derived: true;
   readonly evidence: false;
   readonly active: false;

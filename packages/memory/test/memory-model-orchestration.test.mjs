@@ -89,10 +89,22 @@ test('default plugin drains a Rust capture job through a host MemoryModels port 
     assert.match(requests[0].sourceText, /Rust-owned validation/);
     assert.deepEqual(requests[0].scopes, [{ kind: 'task', id: 'session-model-host:turn:1' }]);
 
-    const jobs = (await module.background({ action: 'list', limit: 20 }, ownerCtx())).jobs;
+    const jobs = await waitFor(async () => {
+      const listed = (await module.background({ action: 'list', limit: 20 }, ownerCtx())).jobs;
+      const consolidate = listed.find((job) => job.kind === 'consolidate');
+      const reflect = listed.find((job) => job.kind === 'reflect');
+      return consolidate?.status === 'completed' && reflect?.status === 'completed' ? listed : undefined;
+    }, 'consolidate/reflect jobs to complete');
     assert.equal(jobs.find((job) => job.kind === 'capture')?.status, 'completed');
-    assert.equal(jobs.find((job) => job.kind === 'consolidate')?.status, 'pending');
-    assert.equal(jobs.find((job) => job.kind === 'reflect')?.status, 'pending');
+    // This host models port has no synthesize method, so Rust completes the derived jobs on its
+    // deterministic local path and honestly marks the missing synthesis instead of faking LLM output.
+    const completedConsolidate = jobs.find((job) => job.kind === 'consolidate');
+    const completedReflect = jobs.find((job) => job.kind === 'reflect');
+    assert.equal(completedConsolidate.result.derived, true);
+    assert.equal(completedConsolidate.result.active, false);
+    assert.equal(completedReflect.result.mode, 'background');
+    assert.equal(completedReflect.result.active, false);
+    assert.ok(['no-context-llm-skipped', 'llm-runtime-unavailable'].some((reason) => completedReflect.result.degraded.includes(reason)));
     assert.ok(jobs.every((job) => job.payload.envelopeId), 'production jobs point at the captured Rust envelope');
 
     // The napi extraction method now calls the host port (it no longer throws Unsupported).

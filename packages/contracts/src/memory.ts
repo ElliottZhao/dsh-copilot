@@ -368,7 +368,7 @@ export interface MemoryTransferResult {
   readonly reason?: string;
 }
 
-export const MEMORY_MAINTAIN_ACTIONS = ['retention', 'rebuild-index', 'verify-index', 'storage', 'status'] as const;
+export const MEMORY_MAINTAIN_ACTIONS = ['retention', 'rebuild-index', 'verify-index', 'storage', 'status', 'background-retention'] as const;
 export type MemoryMaintainAction = (typeof MEMORY_MAINTAIN_ACTIONS)[number];
 
 export interface MemoryMaintainRequest {
@@ -389,6 +389,19 @@ export interface MemoryRetentionSummary {
   readonly expiredEvidence: number;
   readonly expiredEnvelopes: number;
   readonly expiredRecords: number;
+}
+
+/** Rust-owned retention policy summary for the durable background job queue. */
+export interface MemoryBackgroundRetentionSummary {
+  readonly ranAt: string;
+  readonly terminalTtlDays: number;
+  readonly maxPendingPerKind: number;
+  readonly expiredTerminalRemoved: number;
+  readonly excessPendingCancelled: number;
+  readonly orphanedCaptureCancelled: number;
+  readonly recoveredLeases: number;
+  readonly pendingRemaining: number;
+  readonly capturePendingRemaining: number;
 }
 
 export interface MemoryStorageMaintenanceSummary {
@@ -417,6 +430,7 @@ export interface MemoryMaintainResult {
   readonly retention?: MemoryRetentionSummary;
   readonly maintenance?: MemoryStorageMaintenanceSummary;
   readonly index?: MemoryIndexReport;
+  readonly background?: MemoryBackgroundRetentionSummary;
 }
 
 /** Common model/tool use-case surface. This is deliberately not a single execute(command) union. */
