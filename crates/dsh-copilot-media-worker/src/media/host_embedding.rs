@@ -68,3 +68,50 @@ pub fn request_host_embedding(port: &dyn HostInferPort, task: &str, media_id: Op
     let output = port.infer(HostInferCall { operation: HostInferOperation::Embed, input, timeout_ms: Some(EMBED_TIMEOUT_MS) }, ctx)?;
     validate_host_embedding_output(&output, texts.len())
 }
+
+/// Split embedding texts into ordered host-inference batches that respect both the document-count
+/// cap (512) and the request byte budget (256 KiB serialized JSON). A single text that alone
+/// exceeds the byte budget is an explicit MEDIA_BUDGET_EXCEEDED error, never silently truncated.
+pub fn embedding_batches(task: &str, media_id: Option<&str>, texts: &[String]) -> MediaResult<Vec<Vec<String>>> {
+    if texts.is_empty() { return Err(MediaError::new(DomainErrorCode::MediaBudgetExceeded, "embedding batch size is outside the configured budget")); }
+    let mut batches: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    for text in texts {
+        let mut candidate = current.clone();
+        candidate.push(text.clone());
+        let size = serde_json::to_vec(&json!({ "task": task, "schemaVersion": 1, "mediaId": media_id, "texts": candidate })).map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+        let fits = size <= super::host_infer::MAX_HOST_INFER_REQUEST_BYTES && candidate.len() <= MAX_EMBEDDING_DOCUMENTS_PER_REQUEST;
+        if fits { current = candidate; continue; }
+        if current.is_empty() { return Err(MediaError::new(DomainErrorCode::MediaBudgetExceeded, "one embedding document exceeds the host inference request byte budget")); }
+        batches.push(std::mem::take(&mut current));
+        let single_size = serde_json::to_vec(&json!({ "task": task, "schemaVersion": 1, "mediaId": media_id, "texts": [text] })).map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+        if single_size > super::host_infer::MAX_HOST_INFER_REQUEST_BYTES { return Err(MediaError::new(DomainErrorCode::MediaBudgetExceeded, "one embedding document exceeds the host inference request byte budget")); }
+        current.push(text.clone());
+    }
+    if !current.is_empty() { batches.push(current); }
+    Ok(batches)
+}
+
+/// Embed every text through ordered bounded host-inference batches. The batch boundaries are
+/// deterministic (greedy in input order); every batch must report the exact same embedding model
+/// identity, otherwise the whole result is rejected as MEDIA_ANALYSIS_FAILED and nothing is written.
+pub fn request_host_embedding_batched(port: &dyn HostInferPort, task: &str, media_id: Option<&str>, texts: &[String], ctx: &CallCtx) -> MediaResult<(MediaEmbeddingModelInfo, Vec<Vec<f64>>)> {
+    let batches = embedding_batches(task, media_id, texts)?;
+    let mut combined: Option<MediaEmbeddingModelInfo> = None;
+    let mut vectors: Vec<Vec<f64>> = Vec::with_capacity(texts.len());
+    for batch in batches {
+        if ctx.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+        let (model, mut batch_vectors) = request_host_embedding(port, task, media_id, &batch, ctx)?;
+        match &combined {
+            None => combined = Some(model),
+            Some(first) if first.embedding_key != model.embedding_key || first.dimension != model.dimension => {
+                return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "host inference returned inconsistent embedding identities across batches"));
+            }
+            Some(_) => {}
+        }
+        vectors.append(&mut batch_vectors);
+    }
+    let model = combined.ok_or_else(|| MediaError::new(DomainErrorCode::MediaAnalysisFailed, "host inference returned no embedding result"))?;
+    if vectors.len() != texts.len() { return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "host inference returned an invalid embedding result")); }
+    Ok((model, vectors))
+}

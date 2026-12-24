@@ -515,6 +515,7 @@ export class MediaWorkerSupervisor implements MediaWorker {
     const operations = config.operations;
     if (capability === 'host-infer.classify') return operations === undefined || operations.includes('classify');
     if (capability === 'host-infer.embed') return operations === undefined || operations.includes('embed');
+    if (capability === 'host-infer.complete') return operations === undefined || operations.includes('complete');
     return false;
   }
 

@@ -31,8 +31,8 @@ pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 pub const DEFAULT_PULL_MAX_BYTES: u32 = 256 * 1024;
 pub const MAX_PULL_MAX_BYTES: u32 = 512 * 1024;
 pub const MAX_ERROR_MESSAGE_CHARS: usize = 256;
-pub const SUPPORTED_CAPABILITIES: [&str; 10] =
-    ["status", "ping", "cancel", "credit", "events", "artifacts", "media", "host-infer", "host-infer.classify", "host-infer.embed"];
+pub const SUPPORTED_CAPABILITIES: [&str; 11] =
+    ["status", "ping", "cancel", "credit", "events", "artifacts", "media", "host-infer", "host-infer.classify", "host-infer.embed", "host-infer.complete"];
 pub const REQUIRED_CAPABILITIES: [&str; 2] = ["status", "ping"];
 /// Method names defined by the versioned media worker method manifest (#75 slice).
 pub const MEDIA_METHODS: [&str; 8] = [

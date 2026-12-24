@@ -73,6 +73,7 @@ pub struct InferChannel {
     max_frame_bytes: usize,
     classify_enabled: AtomicBool,
     embed_enabled: AtomicBool,
+    complete_enabled: AtomicBool,
     next_id: AtomicU32,
 }
 
@@ -85,17 +86,19 @@ impl InferChannel {
             max_frame_bytes,
             classify_enabled: AtomicBool::new(false),
             embed_enabled: AtomicBool::new(false),
+            complete_enabled: AtomicBool::new(false),
             next_id: AtomicU32::new(1),
         })
     }
 
     /// Enable only after the worker negotiated the `host-infer` capability with the host.
-    pub fn set_operations(&self, classify: bool, embed: bool) {
+    pub fn set_operations(&self, classify: bool, embed: bool, complete: bool) {
         self.classify_enabled.store(classify, Ordering::Release);
         self.embed_enabled.store(embed, Ordering::Release);
+        self.complete_enabled.store(complete, Ordering::Release);
     }
 
-    pub fn is_enabled(&self) -> bool { self.classify_enabled.load(Ordering::Acquire) || self.embed_enabled.load(Ordering::Acquire) }
+    pub fn is_enabled(&self) -> bool { self.classify_enabled.load(Ordering::Acquire) || self.embed_enabled.load(Ordering::Acquire) || self.complete_enabled.load(Ordering::Acquire) }
 
     /// Deliver a host inferRes/inferFail payload. Returns false for a genuinely unknown id.
     pub fn complete(&self, id: u32, outcome: Result<HostInferResult, DomainErrorInfo>) -> bool {
@@ -150,6 +153,7 @@ impl HostInferPort for InferChannel {
         match operation {
             HostInferOperation::Classify => self.classify_enabled.load(Ordering::Acquire),
             HostInferOperation::Embed => self.embed_enabled.load(Ordering::Acquire),
+            HostInferOperation::Complete => self.complete_enabled.load(Ordering::Acquire),
             _ => false,
         }
     }

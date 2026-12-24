@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::*;
 use dsh_copilot_contracts::ports::HostInferOperation;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::media::error::{MediaError, MediaResult};
@@ -807,9 +807,18 @@ impl MediaCore {
         if requested_mode == MediaSearchMode::Lexical { return self.search_with_embedding(input, ctx, None); }
         let Some(port) = self.host_infer.clone().filter(|port| port.supports(HostInferOperation::Embed)) else { return self.search_with_embedding(input, ctx, None); };
         if input.query.is_empty() || input.query.len() > 500 { return self.search_with_embedding(input, ctx, None); }
+        // Query embedding cache: keyed by the media's current embedding index identity + query text,
+        // so rebuilding the index under a different model identity invalidates it naturally.
+        let index_key: Option<String> = { let conn = self.conn.lock().map_err(|_| MediaError::storage())?; conn.query_row("SELECT embedding_key FROM media_embedding_index_meta WHERE media_id=?1", [&input.media_id], |row| row.get(0)).optional().map_err(|_| MediaError::storage())? };
+        let cache_key = format!("{}\u{0}{}\u{0}{}", input.media_id, index_key.unwrap_or_default(), input.query);
+        if let Some(entry) = self.query_embedding_cache.lock().map_err(|_| MediaError::storage())?.get(&cache_key) {
+            let embedding = SearchEmbeddingQuery { model: entry.model, query_vector: entry.vector };
+            return self.search_with_embedding(input, ctx, Some(&embedding));
+        }
         let texts = vec![input.query.clone()];
         let (model, mut vectors) = crate::media::host_embedding::request_host_embedding(port.as_ref(), "media_query_embedding", Some(&input.media_id), &texts, &ctx.call)?;
         let Some(query_vector) = vectors.pop() else { return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "host embedding returned no query vector")); };
+        self.query_embedding_cache.lock().map_err(|_| MediaError::storage())?.insert(cache_key, crate::media::QueryEmbeddingCacheEntry { model: model.clone(), vector: query_vector.clone() });
         let embedding = SearchEmbeddingQuery { model, query_vector };
         self.search_with_embedding(input, ctx, Some(&embedding))
     }

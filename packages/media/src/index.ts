@@ -114,12 +114,17 @@ interface InjectHostLike {
 
 const WHISPER_INFERENCE_ENV = ['DSH_MEDIA_WHISPER_CLI', 'DSH_MEDIA_WHISPER_MODEL', 'DSH_MEDIA_WHISPER_MODEL_ID', 'DSH_MEDIA_WHISPER_LANGUAGE', 'DSH_MEDIA_WHISPER_THREADS', 'DSH_MEDIA_WHISPER_RESOURCE'] as const;
 
-function workerEnvironment(dataDir: string, maxSourceBytes: number, overrides: Readonly<Record<string, string>>): Record<string, string> {
+function workerEnvironment(dataDir: string, resolvedConfig: MediaConfig, overrides: Readonly<Record<string, string>>): Record<string, string> {
   const manifest = fileURLToPath(new URL('../model-manifest.json', import.meta.url));
   const env: Record<string, string> = {
     DSH_MEDIA_DB_PATH: join(dataDir, 'media.sqlite'),
     DSH_MEDIA_MODEL_MANIFEST: manifest,
-    DSH_MEDIA_MAX_SOURCE_BYTES: String(maxSourceBytes),
+    DSH_MEDIA_MAX_SOURCE_BYTES: String(resolvedConfig.sourceMaxBytes),
+    // Ownership stays in the Rust worker: retention TTL, background sweep interval and batch size
+    // are resolved from plugin config here and applied by worker-owned maintenance.
+    DSH_MEDIA_RETENTION_TTL_MS: String(resolvedConfig.retentionTtlMs),
+    DSH_MEDIA_MAINTENANCE_INTERVAL_MS: String(resolvedConfig.maintenanceIntervalMs),
+    DSH_MEDIA_MAINTENANCE_BATCH_SIZE: String(resolvedConfig.maintenanceBatchSize),
     ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
     ...(process.env.DSH_MEDIA_FFMPEG === undefined ? {} : { DSH_MEDIA_FFMPEG: process.env.DSH_MEDIA_FFMPEG }),
     ...(process.env.DSH_MEDIA_FFPROBE === undefined ? {} : { DSH_MEDIA_FFPROBE: process.env.DSH_MEDIA_FFPROBE }),
@@ -150,7 +155,7 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
   // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
   const mediaWorker = new MediaWorkerSupervisor({
-    env: workerEnvironment(dataDir, resolvedConfig.sourceMaxBytes, runtimeOptions.workerEnvironment ?? {}),
+    env: workerEnvironment(dataDir, resolvedConfig, runtimeOptions.workerEnvironment ?? {}),
     ...(runtimeOptions.hostInfer === undefined ? {} : { hostInfer: runtimeOptions.hostInfer }),
   });
   const mediaModule = new RustMediaModule(mediaWorker);
