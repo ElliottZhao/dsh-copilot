@@ -189,6 +189,11 @@ fn shell_spec(script: &str, gpu_required: bool) -> dsh_copilot_media_worker::run
     }
 }
 
+/// A shell script that keeps the child alive for far longer than the test timeouts on both Windows and Unix.
+fn long_running_script() -> &'static str {
+    if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" }
+}
+
 fn hw_with_free_mib(free_mib: u64) -> dsh_copilot_media_worker::runtime::hardware::HardwareSnapshot {
     dsh_copilot_media_worker::runtime::hardware::HardwareSnapshot {
         probed_at: "t".into(), platform: "win32".into(), arch: "x64".into(), ram_total_bytes: 1, ram_free_bytes: 1,
@@ -235,7 +240,7 @@ fn runtime_supervisor_timeout_and_cancel_terminate_the_child_and_idle_ttl_unload
     use dsh_copilot_media_worker::runtime::supervisor::RuntimeSupervisor;
     let supervisor = std::sync::Arc::new(RuntimeSupervisor::new(Box::new(|| Some(hw_with_free_mib(3072)))));
     let cancel = CancelSignal::new();
-    let sleeper = shell_spec("ping -n 30 127.0.0.1 > nul", false);
+    let sleeper = shell_spec(long_running_script(), false);
     let timed_out = supervisor.run(&sleeper, 200, &cancel).unwrap_err();
     assert_eq!(timed_out.code, DomainErrorCode::MediaTimeout);
 
@@ -249,14 +254,17 @@ fn runtime_supervisor_timeout_and_cancel_terminate_the_child_and_idle_ttl_unload
     let cancelled = handle.join().unwrap().unwrap_err();
     assert_eq!(cancelled.code, DomainErrorCode::MediaCancelled);
 
-    let lease = supervisor.acquire(&shell_spec("ping -n 30 127.0.0.1 > nul", false), &cancel).expect("acquires");
+    // Use a generous TTL so a slow CI scheduler (macOS runners) cannot turn the 10ms sleep into a >40ms delay and trip the "still inside the TTL" assertion.
+    let mut ttl_spec = shell_spec(long_running_script(), false);
+    ttl_spec.idle_ttl_ms = 1_000;
+    let lease = supervisor.acquire(&ttl_spec, &cancel).expect("acquires");
     assert!(lease.pid.is_some());
     assert_eq!(supervisor.snapshot().state, "running");
     supervisor.release(lease);
     assert!(!supervisor.tick_idle(), "not yet due");
-    std::thread::sleep(Duration::from_millis(10));
-    assert!(!supervisor.tick_idle(), "still inside the configured 40ms idle TTL, not reclaimed just because a millisecond passed");
-    std::thread::sleep(Duration::from_millis(80));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!supervisor.tick_idle(), "still inside the configured 1000ms idle TTL, not reclaimed just because a short time passed");
+    std::thread::sleep(Duration::from_millis(1_100));
     assert!(supervisor.tick_idle(), "idle TTL expiry unloads the child");
     assert_eq!(supervisor.snapshot().state, "idle");
     assert!(supervisor.snapshot().pid.is_none());
@@ -457,12 +465,16 @@ fn runtime_service_smoke_test_runs_the_installed_runtime_and_records_last_smoke(
     use dsh_copilot_contracts::error::DomainErrorCode;
     let dir = std::env::temp_dir().join(format!("dsh-runtime-service-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir); std::fs::create_dir_all(&dir).unwrap();
-    let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string());
-    let runtime_bytes = std::fs::read(&comspec).expect("cmd.exe is readable for the smoke harness");
+    let (runtime_path, runtime_args) = if cfg!(windows) {
+        (std::env::var("COMSPEC").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".to_string()), vec!["/C".to_string(), "echo whisper.cpp version: 1.9.2".to_string()])
+    } else {
+        ("/bin/sh".to_string(), vec!["-c".to_string(), "echo whisper.cpp version: 1.9.2".to_string()])
+    };
+    let runtime_bytes = std::fs::read(&runtime_path).expect("the shell executable is readable for the smoke harness");
     let model_bytes = b"model-content".to_vec();
     let install = json!({"kind": "file", "fileName": "test-runtime.bin", "installedBytes": runtime_bytes.len()});
     let mut manifest = service_manifest(&runtime_bytes, &model_bytes, install);
-    manifest.runtimes[0].runtime_args = vec!["/C".into(), "echo whisper.cpp version: 1.9.2".into()];
+    manifest.runtimes[0].runtime_args = runtime_args;
     let fetcher = std::sync::Arc::new(FakeFetcher::new(&[("https://example.invalid/test-runtime", runtime_bytes.as_slice()), ("https://example.invalid/test-model", model_bytes.as_slice())]));
     let probe = std::sync::Arc::new(FakeProbe::new(Some(hw_with_free_mib(3072))));
     let service = RuntimeService::new(&dir, Some(manifest), RuntimeServiceOptions { tuning: RuntimeTuning::default(), fetcher, probe: probe.clone() });
@@ -472,6 +484,13 @@ fn runtime_service_smoke_test_runs_the_installed_runtime_and_records_last_smoke(
         service.runtime_admin(request, &ctx).unwrap();
     }
     service.select_tier("balanced").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let installed = dir.join("artifacts/runtime/test-runtime/test-runtime.bin");
+        let mode = std::fs::metadata(&installed).expect("installed runtime entry exists").permissions().mode();
+        assert_ne!(mode & 0o111, 0, "installed runtime entry must be executable on unix");
+    }
     service.runtime_admin(admin_request(MediaRuntimeAdminAction::SmokeTest), &ctx).expect("smoke passes");
     let smoke = service.smoke_state();
     assert_eq!(smoke.status, "passed");
