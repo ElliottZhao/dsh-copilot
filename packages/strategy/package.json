@@ -1,0 +1,49 @@
+{
+  "name": "dsh-copilot-strategy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DeepSeek Harness 副驾驶的原生策略研究子插件：Rust 直取同花顺金融数据、DuckDB 数据库、因果回测与决策引擎，并与记忆世界模型联动进行策略假设、观察与迭代。",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "locale/*.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18.0",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:worker": "node scripts/build-strategy-worker.mjs --release",
+    "build:worker:debug": "node scripts/build-strategy-worker.mjs",
+    "test": "pnpm build && node scripts/ensure-strategy-worker.mjs && node --test"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-error": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.20.1",
+    "dsh-copilot-contracts": "workspace:*",
+    "dsh-copilot-memory": "workspace:*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-error": "0.3.0-rc.4"
+  }
+}

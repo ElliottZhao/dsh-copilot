@@ -9,6 +9,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::core::ScopeRef;
+use crate::memory_evaluation::TaskOutcomeClass;
+use crate::memory_promotion::PromotionEvidenceResult;
+use crate::memory_verification::HostVerificationCommandTemplate;
 
 pub const WORLD_POLICY_VERSION: &str = "memory-world-model-policy/v1";
 pub const WORLD_GENERATOR_VERSION: &str = "dsh-copilot-memory/world-model-1";
@@ -352,6 +355,9 @@ pub struct WorldPredictionProcessReport {
     pub settled: Vec<WorldPrediction>,
     pub unscorable: Vec<WorldPrediction>,
     pub skipped: Vec<String>,
+    /// Trigger refs of automatic prediction reflections scheduled by this pass.
+    #[serde(default)]
+    pub reflections_scheduled: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -475,6 +481,10 @@ pub struct WorldPredictionSelectionOptions {
     pub limit: Option<u32>,
     #[serde(default)]
     pub source: Option<String>,
+    /// When present, predictions already injected into this session on an earlier turn are
+    /// excluded (persistent cross-turn injection dedup owned by Rust).
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -913,6 +923,36 @@ pub struct WorldExperimentInput {
     pub signal: Option<WorldExperimentSignalValue>,
 }
 
+/// Outcome of one attempt to run an experiment through a host-registered verification command.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorldExperimentRunResult {
+    pub experiment: WorldExperiment,
+    pub executed: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub outcome_class: TaskOutcomeClass,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub passed: Option<bool>,
+    /// Promotion evidence written back for the experiment's hypothesis refs (only real memory
+    /// commitments with the same scope are evidence targets).
+    #[serde(default)]
+    pub verification_evidence: Vec<PromotionEvidenceResult>,
+}
+
+/// Input for running one experiment. The host supplies the current registered verification
+/// command templates; Rust never stores or invents argv, and only the experiment's own
+/// allowedCommandId can be selected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorldExperimentRunInput {
+    pub id: String,
+    #[serde(default)]
+    pub commands: Vec<HostVerificationCommandTemplate>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorldExperimentListFilter {
@@ -1045,4 +1085,6 @@ pub struct MemoryWorldResult {
     pub experiment: Option<WorldExperiment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiments: Option<Vec<WorldExperiment>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflections_scheduled: Option<Vec<String>>,
 }

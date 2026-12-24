@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Strategy Lab",
+    "description": "Native Rust strategy research in DeepSeek Harness: direct Hithink A-share daily data into DuckDB, causal next-open backtests, structured analysis, versioned iteration, and memory-world-model hypotheses/results."
+  }
+}

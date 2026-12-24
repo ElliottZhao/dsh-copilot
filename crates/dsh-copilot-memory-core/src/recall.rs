@@ -399,7 +399,7 @@ pub(crate) fn execute_recall(
     // prediction still has to be reported as world-injection-budget-exhausted instead of vanishing.
     control.checkpoint()?;
     let mut world_ids = runtime.clone().ids();
-    let selection = crate::world::select_injectable_for_recall(conn, ctx, &now, &mut world_ids, query, &allowed_scopes)?;
+    let selection = crate::world::select_injectable_for_recall(conn, ctx, &now, &mut world_ids, query, &allowed_scopes, request.session_id.as_deref())?;
     for prediction in selection.predictions {
         let injection = render_world_prediction(&prediction);
         let tokens = estimate_tokens(&injection.text);

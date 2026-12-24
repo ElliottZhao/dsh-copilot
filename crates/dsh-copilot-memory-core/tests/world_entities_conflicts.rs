@@ -192,11 +192,11 @@ async fn world_predictions_calibration_gating_invalidation_and_expiry() {
     assert_eq!(calibrated.reliability_bins.len(), 10);
 
     let open = engine.world(MemoryWorldRequest::RegisterPrediction { input: prediction_input("Widget deploy prediction open", 0.7, "2026-03-10T00:00:00.000Z", "deploy_ok") }, ctx(), rt("2026-03-01T00:00:04.000Z", &["pred_open"])).await.unwrap().prediction.unwrap();
-    let selection = engine.world(MemoryWorldRequest::SelectInjectable { options: WorldPredictionSelectionOptions { query: Some("widget deploy prediction".into()), source: None, limit: None } }, ctx(), rt("2026-03-01T00:00:05.000Z", &[])).await.unwrap().selection.unwrap();
+    let selection = engine.world(MemoryWorldRequest::SelectInjectable { options: WorldPredictionSelectionOptions { query: Some("widget deploy prediction".into()), source: None, limit: None, session_id: None } }, ctx(), rt("2026-03-01T00:00:05.000Z", &[])).await.unwrap().selection.unwrap();
     assert_eq!(selection.predictions.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec![open.id.as_str()]);
     assert_eq!(selection.quota.quota, 3);
     assert_eq!(selection.candidates, 1);
-    let irrelevant = engine.world(MemoryWorldRequest::SelectInjectable { options: WorldPredictionSelectionOptions { query: Some("unrelated term".into()), source: None, limit: None } }, ctx(), rt("2026-03-01T00:00:05.000Z", &[])).await.unwrap().selection.unwrap();
+    let irrelevant = engine.world(MemoryWorldRequest::SelectInjectable { options: WorldPredictionSelectionOptions { query: Some("unrelated term".into()), source: None, limit: None, session_id: None } }, ctx(), rt("2026-03-01T00:00:05.000Z", &[])).await.unwrap().selection.unwrap();
     assert!(irrelevant.predictions.is_empty());
     assert!(irrelevant.excluded.iter().any(|entry| entry.reason == "not-relevant"));
 
@@ -210,7 +210,7 @@ async fn world_predictions_calibration_gating_invalidation_and_expiry() {
     assert_eq!(stale.invalidation_reason.as_deref(), Some("question-model-version-changed"));
     assert_eq!(stale.gate_reason, "calibration-invalidated");
     assert!(!stale.gate_eligible);
-    let after_invalidation = engine.world(MemoryWorldRequest::SelectInjectable { options: WorldPredictionSelectionOptions { query: Some("widget deploy prediction".into()), source: None, limit: None } }, ctx(), rt("2026-03-01T00:00:07.000Z", &[])).await.unwrap().selection.unwrap();
+    let after_invalidation = engine.world(MemoryWorldRequest::SelectInjectable { options: WorldPredictionSelectionOptions { query: Some("widget deploy prediction".into()), source: None, limit: None, session_id: None } }, ctx(), rt("2026-03-01T00:00:07.000Z", &[])).await.unwrap().selection.unwrap();
     assert!(after_invalidation.predictions.is_empty(), "an invalidated bucket does not inject");
     let other = engine.world(MemoryWorldRequest::ListPredictions { filter: Default::default() }, ctx_for(&foreign_actor()), rt("2026-03-01T00:00:07.000Z", &[])).await.unwrap().predictions.unwrap();
     assert!(other.is_empty(), "predictions are scope isolated");

@@ -93,16 +93,48 @@ test('Cordis entries and future adapter folders contain no business SQL, spawn, 
   const adapterFiles = [
     // Every thin host-adapter module is covered, not only index.ts and src/adapters/**. The separately named
     // media worker infrastructure runtime (process supervision/transport) has its own isolation test below.
-    ...['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src']
+    ...['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src', 'packages/strategy/src']
       .flatMap((dir) => walk(dir))
-      .filter((file) => file.endsWith('.ts') && !file.startsWith('packages/media/src/infrastructure/media-worker/')),
+      .filter((file) => file.endsWith('.ts') && !file.startsWith('packages/media/src/infrastructure/media-worker/') && !file.startsWith('packages/strategy/src/infrastructure/strategy-worker/')),
   ];
   assert.ok(adapterFiles.length >= 3, 'host adapter entries must be scanned');
   assert.ok(adapterFiles.includes('packages/media/src/tools.ts'), 'host tool definitions must be scanned');
   assert.ok(adapterFiles.includes('packages/media/src/host.ts'), 'host authorization helpers must be scanned');
+  assert.ok(adapterFiles.includes('packages/strategy/src/tools.ts'), 'strategy tool definitions must be scanned');
+  assert.ok(adapterFiles.includes('packages/strategy/src/memory-bridge.ts'), 'strategy memory bridge must be scanned');
   assert.ok(adapterFiles.includes('packages/memory/src/adapters/memory-host-service.ts'), 'memory host service must be scanned');
   for (const file of adapterFiles) {
     assert.deepEqual(scanAdapterSource(read(file)), [], file + ' contains an adapter boundary violation');
+  }
+});
+
+test('strategy worker infrastructure is the only strategy module allowed to spawn, and its RPC stays fixed-binary/local', () => {
+  const files = walk('packages/strategy/src/infrastructure/strategy-worker').filter((file) => file.endsWith('.ts'));
+  assert.ok(files.some((file) => file.endsWith('/supervisor.ts')), 'strategy supervisor must be a named infrastructure module');
+  for (const file of files) {
+    const source = read(file);
+    const clean = stripComments(source);
+    assert.doesNotMatch(clean, WORKER_SQL, file + ' must not contain business SQL');
+    assert.doesNotMatch(clean, /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\s*\(/, file + ' must not use network APIs');
+    const imports = importSpecifiers(source);
+    for (const specifier of imports) {
+      const allowed = specifier.startsWith('./') || specifier === '../../contracts.ts' || specifier.startsWith('node:');
+      assert.ok(allowed, file + ' imports unexpected module ' + specifier);
+    }
+  }
+  const supervisor = read('packages/strategy/src/infrastructure/strategy-worker/supervisor.ts');
+  assert.match(supervisor, /spawn\(this\.binaryPath, \[\]/, 'the supervisor spawns only the fixed packaged worker path with no arguments');
+  assert.match(supervisor, /existsSync\(this\.binaryPath\)/, 'the fixed binary must exist before spawn');
+  assert.match(supervisor, /Strategy Lab request timed out; the worker was stopped/, 'timeouts must kill stuck work rather than leaving it behind a resolved promise');
+  const entry = stripComments(read('packages/strategy/src/index.ts'));
+  assert.match(entry, /new StrategyWorkerSupervisor\(/, 'plugin entry owns one worker supervisor');
+  assert.doesNotMatch(entry, /from\s+['"](?:node:)?child_process['"]/, 'plugin entry must not import child_process');
+  const cargo = read('crates/dsh-copilot-strategy-worker/Cargo.toml');
+  assert.match(cargo, /^duckdb\s*=/m, 'the Rust worker owns DuckDB');
+  assert.match(cargo, /^reqwest\s*=/m, 'the Rust worker performs Hithink HTTP itself');
+  assert.doesNotMatch(cargo, /\b(?:napi|napi-derive|tauri|cordis|dsh-error)\b/i, 'the strategy worker stays a local stdio child, not a host addon');
+  for (const file of walk('crates/dsh-copilot-strategy-worker/src').filter((name) => name.endsWith('.rs'))) {
+    assert.doesNotMatch(read(file), /\b(?:TcpListener|TcpStream|UdpSocket|UnixListener|UnixStream)\b/, file + ' must not open network listeners');
   }
 });
 
@@ -257,7 +289,12 @@ test('packaging keeps the napi addon, pinned sqlite-vec and Rust worker publisha
   assert.match(rootIgnore, /^\/packages\/media\/bin\/$/mu, 'staged worker must stay ignored by git but listed in the media package');
   const media = JSON.parse(read('packages/media/package.json'));
   assert.ok(media.files.includes('bin'), 'worker binary directory must be in package files');
+  const strategy = JSON.parse(read('packages/strategy/package.json'));
+  assert.ok(strategy.files.includes('bin'), 'strategy worker binary directory must be in package files');
+  assert.match(rootIgnore, /^\/packages\/strategy\/bin\/$/mu, 'staged strategy worker must stay ignored by git but listed in the strategy package');
   const root = JSON.parse(read('package.json'));
+  assert.match(root.scripts['build:strategy-worker'] ?? '', /build-strategy-worker\.mjs(?: --release)?$/, 'root exposes a real strategy worker build command');
+  assert.ok(root.dependencies['dsh-copilot-strategy'] === 'workspace:*', 'root bundle depends on its strategy child package');
   assert.match(root.scripts['verify:package'] ?? '', /verify-package-contents\.mjs$/, 'root exposes a real tarball content check');
 });
 
@@ -266,14 +303,14 @@ test('final legacy audit: no deleted TS domain, SQLite runtime driver, throwaway
   for (const removed of removedMedia) assert.equal(exists('packages/media/src/' + removed), false, 'legacy media domain source must stay deleted: ' + removed);
   assert.equal(exists('packages/memory/prototype'), false, 'the throwaway node:sqlite prototype must be removed with the final storage cutover');
   const driverImport = /(?:from\s+|require\(\s*|import\(\s*)['"](?:node:sqlite|better-sqlite3|sqlite3|node-sqlite3-wasm)['"]/;
-  const runtimeDirs = ['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src', 'packages/memory/scripts', 'packages/media/scripts'];
+  const runtimeDirs = ['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src', 'packages/strategy/src', 'packages/memory/scripts', 'packages/media/scripts', 'packages/strategy/scripts'];
   for (const dir of runtimeDirs) {
     for (const file of walk(dir).filter((name) => /\.(?:ts|mjs|js|cjs)$/.test(name))) {
       const clean = stripComments(read(file));
       assert.doesNotMatch(clean, driverImport, file + ' must not import a JavaScript SQLite driver; only Rust opens SQLite');
     }
   }
-  const manifests = ['package.json', 'packages/contracts/package.json', 'packages/memory/package.json', 'packages/media/package.json'];
+  const manifests = ['package.json', 'packages/contracts/package.json', 'packages/memory/package.json', 'packages/media/package.json', 'packages/strategy/package.json'];
   for (const file of manifests) {
     const manifest = JSON.parse(read(file));
     for (const group of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
@@ -285,7 +322,7 @@ test('final legacy audit: no deleted TS domain, SQLite runtime driver, throwaway
   const lock = read('pnpm-lock.yaml');
   for (const banned of ['better-sqlite3', 'node-sqlite3-wasm']) assert.equal(lock.includes(banned), false, 'lockfile must not contain removed SQLite runtime driver ' + banned);
   const fallbackEnv = /process\.env\.[A-Z0-9_]*(?:LEGACY|FALLBACK|ROLLBACK|USE_TS|OLD_IMPL)[A-Z0-9_]*/;
-  for (const dir of ['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src']) {
+  for (const dir of ['src', 'packages/contracts/src', 'packages/memory/src', 'packages/media/src', 'packages/strategy/src']) {
     for (const file of walk(dir).filter((name) => name.endsWith('.ts'))) {
       assert.doesNotMatch(stripComments(read(file)), fallbackEnv, file + ' must not contain a production legacy/fallback switch');
     }

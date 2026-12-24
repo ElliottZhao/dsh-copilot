@@ -23,7 +23,7 @@ use dsh_copilot_contracts::memory::{
     MemoryRememberRequest, MemoryRememberResult, MemorySensitivity, MemoryStatus, MemoryTransferRequest,
     MemoryTransferResult, WorldRecallPrediction,
 };
-use dsh_copilot_contracts::memory_world::{MemoryWorldRequest, MemoryWorldResult};
+use dsh_copilot_contracts::memory_world::{MemoryWorldRequest, MemoryWorldResult, WorldExperimentRunInput, WorldExperimentRunResult};
 use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, MemoryCreditResult, RecallReceiptContext};
 use dsh_copilot_contracts::memory_promotion::{MemoryPromotionRequest, MemoryPromotionResult};
 use dsh_copilot_contracts::memory_decision::{MemoryDecisionModel, MemoryDecisionRequest, MemoryDecisionResult};
@@ -112,6 +112,9 @@ pub(crate) enum WriteCommand {
     },
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     World { request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime },
+    WorldInjectionMark { session_id: String, predictions: Vec<WorldRecallPrediction>, runtime: CallRuntime },
+    WorldExperimentPrepare { id: String, input: WorldExperimentRunInput, ctx: CallCtx, runtime: CallRuntime },
+    WorldExperimentRecord { prepared: crate::world::PreparedExperimentRun, outcome: VerificationOutcome, ctx: CallCtx, runtime: CallRuntime },
     BackgroundConsolidateCommit { input: crate::background_jobs::ConsolidateCommitInput, ctx: CallCtx, runtime: CallRuntime },
     BackgroundReflectCommit { input: crate::background_jobs::ReflectCommitInput, ctx: CallCtx, runtime: CallRuntime },
     Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
@@ -149,6 +152,9 @@ pub(crate) enum WriteReply {
     Verification(MemoryVerificationResult),
     VerificationPrepared(PreparedVerification),
     VerificationRun(VerificationRunResult),
+    WorldInjectionMarked,
+    WorldExperimentPrepared(crate::world::PreparedExperimentRun),
+    WorldExperimentRan(WorldExperimentRunResult),
     Vectors(VectorWriteReply),
 }
 
@@ -620,7 +626,11 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Credit),
                 WriteCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Promotion),
                 WriteCommand::RecallReceipt { context, items, query, rendered_chars, budget_chars, world_predictions, ctx, runtime } => {
+                    let injected_at = timeutil::format_iso(runtime.clock_now()?);
                     let receipt = crate::credit::record_recall_receipt_from_items(&conn, &context, &items, &world_predictions, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
+                    if let Some(session_id) = receipt.session_id.as_deref() {
+                        crate::world::mark_predictions_injected(&conn, session_id, &world_predictions, &injected_at)?;
+                    }
                     Ok(WriteReply::Receipt(receipt.recall_event_id))
                 }
                 WriteCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived(&mut conn, request, &ctx, &runtime, &control).map(WriteReply::Derived),
@@ -628,6 +638,19 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     let value = crate::world::execute_world(&mut conn, request, &ctx, runtime)?;
                     sync_after_mutation(&conn)?;
                     Ok(WriteReply::World(value))
+                }
+                WriteCommand::WorldInjectionMark { session_id, predictions, runtime } => {
+                    let injected_at = timeutil::format_iso(runtime.clock_now()?);
+                    crate::world::mark_predictions_injected(&conn, &session_id, &predictions, &injected_at)?;
+                    Ok(WriteReply::WorldInjectionMarked)
+                }
+                WriteCommand::WorldExperimentPrepare { id, input, ctx, runtime } => {
+                    let now = timeutil::format_iso(runtime.clock_now()?);
+                    crate::world::prepare_experiment_run(&mut conn, &id, &input, &ctx, runtime, &now).map(WriteReply::WorldExperimentPrepared)
+                }
+                WriteCommand::WorldExperimentRecord { prepared, outcome, ctx, runtime } => {
+                    let now = timeutil::format_iso(runtime.clock_now()?);
+                    crate::world::record_experiment_run(&mut conn, prepared, outcome, &ctx, runtime, &now).map(WriteReply::WorldExperimentRan)
                 }
                 WriteCommand::BackgroundConsolidateCommit { input, ctx, runtime } => {
                     crate::background_jobs::commit_consolidate(&mut conn, input, &ctx, &runtime, &control).map(WriteReply::Consolidate)
@@ -1414,6 +1437,49 @@ impl MemoryEngine {
         Ok(result)
     }
 
+    /// Run one world experiment through the explicit host VerificationCommands port. Rust owns
+    /// budget/terminal checks, cwd/scope containment, run recording, experiment result and
+    /// hypothesis promotion-evidence writeback; the host callback only executes one argv template.
+    pub async fn world_experiment_run<P: VerificationCommands + Send + Sync>(
+        &self, input: WorldExperimentRunInput, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>, port: Option<&P>,
+    ) -> Result<WorldExperimentRunResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let control = JobControl { cancel, deadline_at };
+        let prepared = match self.submit_write(
+            WriteCommand::WorldExperimentPrepare { id: input.id.clone(), input, ctx: ctx.clone(), runtime: runtime.clone() },
+            control.clone(),
+        ).await? {
+            WriteReply::WorldExperimentPrepared(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        let Some(request) = prepared.prepared.as_ref().map(|entry| entry.host_request()) else {
+            drop(registration);
+            drop(guard);
+            return prepared.immediate.ok_or_else(|| error(DomainErrorCode::Internal, "experiment run was not prepared"));
+        };
+        control.checkpoint()?;
+        let outcome = match port {
+            None => VerificationOutcome::Disabled,
+            Some(port) => match port.run(request, ctx.clone()).await {
+                Ok(result) => VerificationOutcome::HostResult(result),
+                Err(failure) => VerificationOutcome::HostError(failure),
+            },
+        };
+        control.checkpoint()?;
+        let reply = self.submit_write(WriteCommand::WorldExperimentRecord { prepared, outcome, ctx, runtime }, control).await?;
+        let result = match reply {
+            WriteReply::WorldExperimentRan(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
+    }
+
     pub async fn transfer_with_token(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryTransferResult, DomainErrorInfo> {
         validate_ctx(&ctx)?;
         let deadline_at = deadline_from_ctx(&ctx)?;
@@ -1579,6 +1645,11 @@ impl MemoryEngine {
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
         let receipt_query = request.query.clone();
+        let request_session = request.session_id.clone();
+        let mut receipt = receipt;
+        if let Some(context) = receipt.as_mut() {
+            if context.session_id.is_none() { context.session_id = request_session.clone(); }
+        }
         let receipt_runtime = runtime.clone();
         let receipt_ctx = ctx.clone();
         let reply = self
@@ -1604,7 +1675,23 @@ impl MemoryEngine {
                 ));
             }
         };
+        let had_receipt = receipt.is_some();
+        let mark_runtime = receipt_runtime.clone();
+        let mark_cancel = cancel.clone();
         self.attach_recall_receipt(&mut result, receipt, &receipt_query, &receipt_ctx, receipt_runtime, JobControl { cancel, deadline_at }).await?;
+        if !had_receipt {
+            if let (Some(session_id), Some(predictions)) = (request_session.filter(|value| !value.trim().is_empty()), result.world_predictions.as_ref()) {
+                if !predictions.is_empty() {
+                    let reply = self.submit_write(
+                        WriteCommand::WorldInjectionMark { session_id, predictions: predictions.clone(), runtime: mark_runtime },
+                        JobControl { cancel: mark_cancel, deadline_at },
+                    ).await?;
+                    if !matches!(reply, WriteReply::WorldInjectionMarked) {
+                        return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply"));
+                    }
+                }
+            }
+        }
         drop(registration);
         drop(guard);
         Ok(result)
@@ -2262,7 +2349,8 @@ impl MemoryEngine {
                     max_chars: Some(100_000),
                     deep: Some(false),
                     as_of: Some(now.clone()),
-                };
+        session_id: None,
+    };
                 match self.recall_with_token(recall_request, ctx.clone(), runtime.clone(), None).await {
                     Ok(result) => crate::background_jobs::collect_records(result.items, &mut records, &mut degraded, max_records),
                     Err(err) => {

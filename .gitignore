@@ -45,6 +45,7 @@ desktop.ini
 
 # Built Rust worker binary staged for packaging
 /packages/media/bin/
+/packages/strategy/bin/
 # Signed release tarballs staged by scripts/release/pack-tarballs.mjs
 release-artifacts/
 

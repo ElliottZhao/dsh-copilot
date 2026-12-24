@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Pack the four publishable tarballs into one directory (used by the signing release workflow). */
+/** Pack the five publishable tarballs into one directory (used by the signing release workflow). */
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -11,7 +11,7 @@ const outIndex = argv.indexOf('--out');
 const relativeOut = outIndex >= 0 ? argv[outIndex + 1] : 'release-artifacts';
 if (!relativeOut) throw new Error('--out requires a directory');
 const outDir = resolve(repoRoot, relativeOut);
-const packages = ['packages/contracts', 'packages/memory', 'packages/media', '.'];
+const packages = ['packages/contracts', 'packages/memory', 'packages/media', 'packages/strategy', '.'];
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 for (const pkg of packages) {

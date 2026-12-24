@@ -8,3 +8,6 @@
     - id: dsh-copilot-media
       name: 'dsh-copilot-media'
       config: {}
+    - id: dsh-copilot-strategy
+      name: 'dsh-copilot-strategy'
+      config: {}
