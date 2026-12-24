@@ -182,6 +182,10 @@ pub struct Fail {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InferReq {
     pub id: InferId,
+    /// The worker-issued request id (`Req::id`) of the request whose handler is waiting for this
+    /// inference. The host binds identity from its own pending-request snapshot for this id and
+    /// never from the untrusted `ctx` payload.
+    pub parent_request_id: ReqId,
     pub operation: HostInferOperation,
     pub input: JsonValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]

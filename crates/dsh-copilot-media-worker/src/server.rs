@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
 use crate::log;
-use crate::infer_channel::InferChannel;
+use crate::infer_channel::{enter_parent_request, InferChannel};
 use crate::media::{MediaCore, MediaCoreConfig, MediaError, SpeechTranscriber, WhisperCppTranscriber};
 use crate::protocol::*;
 use crate::runtime::RuntimeService;
@@ -372,6 +372,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
             }
             let method = req.method.clone();
             std::thread::spawn(move || {
+                let _parent = enter_parent_request(req.id);
                 if method == "status" { handle_status(&shared, &req); } else { handle_ping(&shared, &req); }
             });
         }
@@ -424,7 +425,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                 });
             }
             let job_id_for_thread = job_id.clone();
-            std::thread::spawn(move || handle_stream(&shared, &req, &job_id_for_thread));
+            std::thread::spawn(move || { let _parent = enter_parent_request(req.id); handle_stream(&shared, &req, &job_id_for_thread) });
         }
         "test.effect" if shared.test_hooks => {
             if req.idempotency_key.is_none() {
@@ -454,7 +455,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                     terminal: false,
                 });
             }
-            std::thread::spawn(move || handle_effect(&shared, &req));
+            std::thread::spawn(move || { let _parent = enter_parent_request(req.id); handle_effect(&shared, &req) });
         }
         "test.spawnDescendant" if shared.test_hooks => {
             {
@@ -480,7 +481,7 @@ fn handle_req(shared: Arc<Shared>, req: Req) {
                     terminal: false,
                 });
             }
-            std::thread::spawn(move || handle_spawn_descendant(&shared, &req));
+            std::thread::spawn(move || { let _parent = enter_parent_request(req.id); handle_spawn_descendant(&shared, &req) });
         }
         _ => {
             shared.send_fail(Some(req.id), req.job_id.clone(), DomainErrorCode::Unsupported, "unknown media worker method");
@@ -509,7 +510,7 @@ fn handle_media_req(shared: Arc<Shared>, req: Req) {
             job_id: req.job_id.clone(), cancel_signal: cancel_signal.clone(), cancel_requested: false, deadline, terminal: false,
         });
     }
-    std::thread::spawn(move || run_media_req(&shared, &req, &cancel_signal));
+    std::thread::spawn(move || { let _parent = enter_parent_request(req.id); run_media_req(&shared, &req, &cancel_signal) });
 }
 
 
@@ -560,7 +561,7 @@ fn handle_media_admin_req(shared: Arc<Shared>, req: Req) {
     if let Some(job_id) = accepted_job_id {
         shared.send(WireMessage::Accepted(Accepted { id: req.id, job_id }));
     }
-    std::thread::spawn(move || run_media_admin_req(&shared, &req, &cancel_signal));
+    std::thread::spawn(move || { let _parent = enter_parent_request(req.id); run_media_admin_req(&shared, &req, &cancel_signal) });
 }
 
 fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {

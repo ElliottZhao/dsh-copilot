@@ -295,6 +295,7 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
         |infer| {
             infer_count += 1;
             assert_eq!(infer.operation, HostInferOperation::Classify);
+            assert_eq!(infer.parent_request_id, 3, "inferReq must carry the worker-issued parent request id");
             assert_eq!(infer.input["task"], "media_tag");
             assert_eq!(infer.input["schemaVersion"], 1);
             assert_eq!(infer.ctx.purpose, CallPurpose::Admin);
@@ -321,6 +322,7 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
         req(5, "media.admin.index", media_params(json!({"mediaId": media_id, "index": "embedding", "action": "rebuild"}), admin_rpc_ctx("rpc-embed-rebuild")), None, Some("idem-embed-rebuild"), None),
         move |infer| {
             assert_eq!(infer.operation, HostInferOperation::Embed);
+            assert_eq!(infer.parent_request_id, 5);
             assert_eq!(infer.input["task"], "media_embedding");
             assert_eq!(infer.input["mediaId"], media_id_for_rebuild);
             let texts: Vec<String> = infer.input["texts"].as_array().unwrap().iter().map(|value| value.as_str().unwrap().to_string()).collect();
@@ -346,6 +348,7 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
         req(6, "media.search", media_params(json!({"mediaId": media_id, "query": "Music", "mode": "hybrid"}), ctx(None, "rpc-host-search")), None, None, None),
         move |infer| {
             assert_eq!(infer.operation, HostInferOperation::Embed);
+            assert_eq!(infer.parent_request_id, 6);
             assert_eq!(infer.input["task"], "media_query_embedding");
             assert_eq!(infer.input["texts"], json!(["Music"]));
             Ok(HostInferResult { output: json!({"model": model_for_search, "vectors": [[1.0, 0.0, 0.0, 0.0]]}), usage: None })

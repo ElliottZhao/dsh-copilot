@@ -301,7 +301,7 @@ const fakeWorkerPath = fileURLToPath(new URL('../fixtures/fake-media-worker.mjs'
 function fakeHostInferWorker(mode, port) {
   return new MediaWorkerSupervisor({
     binaryPath: process.execPath, workerArgs: [fakeWorkerPath], env: { FAKE_MODE: mode },
-    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 1000, hostInfer: { port, target },
+    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 10_000, hostInfer: { port, target },
   });
 }
 

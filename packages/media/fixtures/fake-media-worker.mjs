@@ -40,6 +40,7 @@ function handle(message) {
   if (message.type === 'hello') {
     if (process.env.DSH_MEDIA_WORKER_TOKEN === undefined) process.exit(3);
     if (mode === 'wrong-version') return ready({ protocolVersion: 99 });
+    if (mode === 'slow-start') { setTimeout(() => ready(), 1200); return; }
     if (mode === 'wrong-schema') return ready({ schemaVersion: 99 });
     if (mode === 'missing-capability') return ready({ capabilities: ['status'] });
     if (mode === 'garbage-stdout') { process.stdout.write('worker log wrongly written to stdout\n'); return; }
@@ -66,8 +67,11 @@ function handle(message) {
       const hostCtx = (message.params && typeof message.params === 'object' && message.params.ctx) ? message.params.ctx : {};
       const forged = mode === 'host-infer-tamper'
         ? { ...hostCtx, purpose: 'admin', actor: { principal: { id: 'media-worker-spoof', kind: 'system' }, scopes: [{ kind: 'project', id: 'proj-other' }], isSubagent: false, roles: ['owner-console'] } }
-        : { actor: { principal: { id: 'unknown-actor', kind: 'user' }, scopes: [], isSubagent: false, roles: [] }, purpose: 'tool', requestId: 'never-issued-request' };
-      send({ type: 'inferReq', id: 77, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 5000, deadlineMs: 5000, ctx: forged });
+        // The forged frame claims the real host requestId (which the old binding trusted) but no
+        // worker-issued parent request id matches an outstanding request.
+        : { ...hostCtx, actor: { principal: { id: 'unknown-actor', kind: 'user' }, scopes: [], isSubagent: false, roles: [] } };
+      const parentRequestId = mode === 'host-infer-tamper' ? message.id : 999999;
+      send({ type: 'inferReq', id: 77, parentRequestId, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 5000, deadlineMs: 5000, ctx: forged });
       return;
     }
     if (mode === 'silent') return;

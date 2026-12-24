@@ -540,17 +540,11 @@ export class MediaWorkerSupervisor implements MediaWorker {
       this.finishInferFailure(message.id, new DomainError('DEADLINE_EXCEEDED', 'host inference exceeded its deadline', { retryable: true }));
     }, budgetMs);
     entry.timer.unref?.();
-    // Bind by requestId to the host CallCtx snapshot of the outstanding worker request. The
-    // worker's actor/purpose/deadline claims are ignored: a tampered ctx cannot change identity.
-    const raw = message.ctx as { readonly [key: string]: JsonValue };
-    const claimedRequestId = typeof raw['requestId'] === 'string' ? raw['requestId'] : undefined;
-    let snapshot: PendingRequest | undefined;
-    if (claimedRequestId !== undefined) {
-      for (const candidate of this.pending.values()) {
-        if (candidate.kind === 'request' && candidate.hostCtx?.requestId === claimedRequestId) { snapshot = candidate; break; }
-      }
-    }
-    const hostCtx = snapshot?.hostCtx;
+    // Bind by the worker-issued parent request id to our own pending request snapshot. The
+    // actor/purpose/deadline claims inside `ctx` are never trusted: a tampered ctx cannot change
+    // identity, and an unknown or non-request parent id fails closed without calling the port.
+    const snapshot = this.pending.get(message.parentRequestId);
+    const hostCtx = snapshot?.kind === 'request' ? snapshot.hostCtx : undefined;
     if (hostCtx === undefined) {
       this.writeInferFail(message.id, new DomainError('FORBIDDEN', 'host inference is not bound to an authenticated host call'));
       return;
@@ -880,7 +874,8 @@ export class MediaWorkerSupervisor implements MediaWorker {
     pending.id = id;
     pending.generation = this.generation;
     // Snapshot the host-issued CallCtx while the request is still host data. Inferences the worker
-    // asks for later are bound back to this snapshot by requestId, never trusted from the frame.
+    // asks for later are bound back to this snapshot by the worker-issued parent request id (the
+    // supervisor's own `req.id`), never trusted from the frame.
     const hostCtxSnapshot = hostCallCtxFromParams(pending.params);
     if (hostCtxSnapshot === undefined) delete pending.hostCtx;
     else pending.hostCtx = hostCtxSnapshot;
