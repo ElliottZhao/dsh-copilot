@@ -678,7 +678,14 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime } => {
                     let now = timeutil::format_iso(runtime.clock_now()?);
                     let mut ids = runtime.ids();
-                    crate::verification::execute_verification_record(&mut conn, prepared, outcome, &now, &mut ids, &ctx).map(WriteReply::VerificationRun)
+                    let lease_id = prepared.lease_id.clone();
+                    let recorded = crate::verification::execute_verification_record(&mut conn, prepared, outcome, &now, &mut ids, &ctx);
+                    if recorded.is_err() {
+                        // The lease release lives inside the record transaction, so a failed record rolls it back.
+                        // Release the lease on the now-rolled-back connection, otherwise the failed template stays busy.
+                        let _ = crate::verification::release_lease(&conn, &lease_id);
+                    }
+                    recorded.map(WriteReply::VerificationRun)
                 }
                 WriteCommand::VerificationReleaseLease { lease_id } => {
                     crate::verification::release_lease(&conn, &lease_id).map(|_| WriteReply::LeaseReleased)
