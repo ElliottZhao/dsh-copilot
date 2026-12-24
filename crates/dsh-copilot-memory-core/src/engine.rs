@@ -20,7 +20,7 @@ use dsh_copilot_contracts::memory::{
     MemoryIngestResult, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult,
     MemoryPolicyRequest, MemoryPolicyResult, MemoryRecallRequest, MemoryRecallResult, MemoryRecord,
     MemoryRememberRequest, MemoryRememberResult, MemorySensitivity, MemoryStatus, MemoryTransferRequest,
-    MemoryTransferResult,
+    MemoryTransferResult, WorldRecallPrediction,
 };
 use dsh_copilot_contracts::memory_world::{MemoryWorldRequest, MemoryWorldResult};
 use dsh_copilot_contracts::memory_credit::{MemoryCreditRequest, MemoryCreditResult, RecallReceiptContext};
@@ -105,6 +105,7 @@ pub(crate) enum WriteCommand {
         query: String,
         rendered_chars: u32,
         budget_chars: Option<u32>,
+        world_predictions: Vec<WorldRecallPrediction>,
         ctx: CallCtx,
         runtime: CallRuntime,
     },
@@ -615,8 +616,8 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime } => crate::decision::execute_judge_with_model_result(&mut conn, prepared, model_outcome, &ctx, runtime, &control).map(WriteReply::Decision),
                 WriteCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Credit),
                 WriteCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Promotion),
-                WriteCommand::RecallReceipt { context, items, query, rendered_chars, budget_chars, ctx, runtime } => {
-                    let receipt = crate::credit::record_recall_receipt_from_items(&conn, &context, &items, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
+                WriteCommand::RecallReceipt { context, items, query, rendered_chars, budget_chars, world_predictions, ctx, runtime } => {
+                    let receipt = crate::credit::record_recall_receipt_from_items(&conn, &context, &items, &world_predictions, &query, rendered_chars, budget_chars, &ctx, runtime, &control)?;
                     Ok(WriteReply::Receipt(receipt.recall_event_id))
                 }
                 WriteCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived(&mut conn, request, &ctx, &runtime, &control).map(WriteReply::Derived),
@@ -642,10 +643,10 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     let mut ids = runtime.ids();
                     crate::verification::execute_verification_prepare(&mut conn, input, &ctx, &now, &mut ids).map(WriteReply::VerificationPrepared)
                 }
-                WriteCommand::VerificationRecord { prepared, outcome, ctx: _, runtime } => {
+                WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime } => {
                     let now = timeutil::format_iso(runtime.clock_now()?);
                     let mut ids = runtime.ids();
-                    crate::verification::execute_verification_record(&mut conn, prepared, outcome, &now, &mut ids).map(WriteReply::VerificationRun)
+                    crate::verification::execute_verification_record(&mut conn, prepared, outcome, &now, &mut ids, &ctx).map(WriteReply::VerificationRun)
                 }
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
@@ -1625,6 +1626,7 @@ impl MemoryEngine {
                     query: query.to_string(),
                     rendered_chars,
                     budget_chars,
+                    world_predictions: result.world_predictions.clone().unwrap_or_default(),
                     ctx: ctx.clone(),
                     runtime,
                 },
@@ -2015,6 +2017,7 @@ impl MemoryEngine {
             original_max_chars,
             merged,
             reranked,
+            base_result.world_predictions.clone(),
         );
         self.attach_recall_receipt(&mut final_result, receipt, &receipt_query, &receipt_ctx, receipt_runtime, JobControl { cancel: cancel.clone(), deadline_at: hard_deadline }).await?;
         drop(registration);

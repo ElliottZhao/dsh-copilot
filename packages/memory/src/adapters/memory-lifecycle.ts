@@ -304,8 +304,9 @@ export function attachMemoryLifecycle(
             ...(turn >= 0 ? { turn } : {}),
           },
         }, ctx);
-        if (disposed || result.items.length === 0) return decision;
-        const text = [MEMORY_NOTICE, '', ...result.items.map(recordLine)].join('\n');
+        const worldPredictions = result.worldPredictions ?? [];
+        if (disposed || (result.items.length === 0 && worldPredictions.length === 0)) return decision;
+        const text = [MEMORY_NOTICE, '', ...result.items.map(recordLine), ...worldPredictions.map((prediction) => prediction.text)].join('\n');
         const id = options.idGenerator?.('message') ?? ('memory-recall-' + runtime.nextRequestId());
         const outgoing = [...messages, { id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'copilot-memory', form: 'recall' } }];
         return { ...decision, messages: outgoing };

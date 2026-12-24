@@ -240,7 +240,7 @@ async fn world_predictions_calibration_gating_invalidation_and_expiry() {
     let mut expired_input = prediction_input("Widget deploy prediction expiry", 0.5, "2026-03-01T00:00:12.000Z", "expiry_q");
     expired_input.independence_key = None;
     engine.world(MemoryWorldRequest::RegisterPrediction { input: expired_input }, ctx(), rt("2026-03-01T00:00:11.000Z", &["pred_exp"])).await.unwrap();
-    let report = engine.world(MemoryWorldRequest::ProcessPredictions { options: WorldPredictionProcessOptions { limit: None } }, ctx(), rt("2026-03-01T00:00:13.000Z", &[])).await.unwrap().process.unwrap();
+    let report = engine.world(MemoryWorldRequest::ProcessPredictions { options: WorldPredictionProcessOptions { limit: None, ..Default::default() } }, ctx(), rt("2026-03-01T00:00:13.000Z", &[])).await.unwrap().process.unwrap();
     assert!(report.settled.is_empty() && report.unscorable.is_empty());
     assert!(report.expired.iter().any(|prediction| prediction.id == "pred_exp" && prediction.status == WorldPredictionStatus::Expired && prediction.outcome == Some(WorldPredictionOutcome::Expired)));
     let expired_view = engine.world(MemoryWorldRequest::GetPrediction { id: "pred_exp".into() }, ctx(), rt("2026-03-01T00:00:13.000Z", &[])).await.unwrap().prediction.unwrap();

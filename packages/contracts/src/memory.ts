@@ -128,6 +128,18 @@ export interface MemoryRecallBudget {
   readonly usedTokens: number;
 }
 
+/** One calibration-gated world prediction injected into a recall card; text is rendered by Rust. */
+export interface WorldRecallPrediction {
+  readonly predictionId: string;
+  readonly statement: string;
+  readonly rawProbability: number;
+  readonly calibratedProbability: number | null;
+  readonly deadline: string;
+  readonly scope: ScopeRef;
+  readonly text: string;
+  readonly chars: number;
+}
+
 export interface MemoryRecallResult {
   readonly items: readonly MemoryRecord[];
   readonly total: number;
@@ -138,6 +150,8 @@ export interface MemoryRecallResult {
   readonly degraded?: readonly string[];
   /** Present only when the call requested a receipt and the Rust core recorded one. */
   readonly recallEventId?: string;
+  /** Calibrated world predictions injected inside the same character/token budget as memory items. */
+  readonly worldPredictions?: readonly WorldRecallPrediction[];
 }
 
 export interface RememberInput {

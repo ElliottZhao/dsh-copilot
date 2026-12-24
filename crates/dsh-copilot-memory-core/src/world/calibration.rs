@@ -2,7 +2,7 @@
 //! memory_meta. Every value here is recomputed from stored predictions/rules/pages; none is a
 //! caller-authored governance decision.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use dsh_copilot_contracts::core::{Actor, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::DomainErrorInfo;
 use dsh_copilot_contracts::memory_world::*;
@@ -315,6 +315,12 @@ fn tokenize(text: &str) -> Vec<String> {
 }
 
 pub(crate) fn select_injectable(conn: &Connection, env: &WorldEnv<'_>, options: &WorldPredictionSelectionOptions) -> Result<WorldPredictionSelection, DomainErrorInfo> {
+    select_injectable_scoped(conn, env, options, None)
+}
+
+/// Same selection, optionally restricted to the exact scope pairs resolved by a recall request.
+/// This prevents a broader actor scope list from leaking predictions into a narrower recall.
+pub(crate) fn select_injectable_scoped(conn: &Connection, env: &WorldEnv<'_>, options: &WorldPredictionSelectionOptions, allowed_scopes: Option<&HashSet<(String, String)>>) -> Result<WorldPredictionSelection, DomainErrorInfo> {
     let limit = options.limit.unwrap_or(MAX_PREDICTION_INJECTIONS).clamp(1, MAX_PREDICTION_INJECTIONS) as usize;
     let source = options.source.as_deref().map(str::trim).filter(|value| !value.is_empty()).unwrap_or("prediction");
     let query_tokens = tokenize(options.query.as_deref().unwrap_or(""));
@@ -329,6 +335,9 @@ pub(crate) fn select_injectable(conn: &Connection, env: &WorldEnv<'_>, options: 
     let mut qualified: Vec<(u32, WorldPrediction)> = Vec::new();
     for prediction in predictions {
         if prediction.status != WorldPredictionStatus::Open || !is_visible(conn, env.ctx, &prediction.scope) { continue; }
+        if let Some(allowed) = allowed_scopes {
+            if !allowed.contains(&(scope_kind_str(prediction.scope.kind).to_string(), prediction.scope.id.clone())) { continue; }
+        }
         candidates += 1;
         if prediction.deadline.as_str() <= env.now {
             excluded.push(WorldPredictionExclusion { prediction_id: prediction.id, reason: "expired".into() });
