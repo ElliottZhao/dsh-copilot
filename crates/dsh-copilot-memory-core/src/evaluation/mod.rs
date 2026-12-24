@@ -685,6 +685,7 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
             outcome.summary, outcome.ended_at, scope_kind_str(outcome.scope.kind), outcome.scope.id, outcome.created_at,
         ],
     ).map_err(db_write)?;
+    crate::world::auto_settle_task_outcome(conn, ctx, now, ids, &outcome.id)?;
 
     let strategy_input = StrategyAssessmentInput {
         task_id: task_id.clone(), batch_id: Some(batch_id.clone()), plan_ref: goal.as_ref().map(|goal| goal.id.clone()),

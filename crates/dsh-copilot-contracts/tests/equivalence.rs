@@ -210,6 +210,7 @@ fn rust_round2_domain_dtos_match_golden_samples() {
     use dsh_copilot_contracts::memory_decision::DecisionCalibrationPolicy;
     use dsh_copilot_contracts::memory_evaluation::{EvalJobInput, EvalJobRunReport};
     use dsh_copilot_contracts::memory_verification::{VerificationAuditEntry, VerificationScopeRoot, VerificationSkillDependencyInput};
+    use dsh_copilot_contracts::memory_world::WorldPredictionProcessOptions;
     let _: DecisionCalibrationPolicy = assert_sample("DecisionCalibrationPolicy");
     let _: MemoryUseResult = assert_sample("MemoryUseResult");
     let _: EvalJobInput = assert_sample("EvalJobInput");
@@ -222,6 +223,7 @@ fn rust_round2_domain_dtos_match_golden_samples() {
     let _: AutonomyState = assert_sample("AutonomyState");
     let _: PolicyDecision = assert_sample("PolicyDecision");
     let _: PromotionEvidenceRecord = assert_sample("PromotionEvidenceRecord");
+    let _: WorldPredictionProcessOptions = assert_sample("WorldPredictionProcessOptions");
 }
 
 #[test]

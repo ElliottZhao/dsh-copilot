@@ -201,7 +201,13 @@ export interface WorldPredictionListFilter {
   readonly limit?: number;
 }
 
-export interface WorldPredictionProcessOptions { readonly limit?: number }
+export interface WorldPredictionProcessOptions {
+  readonly limit?: number;
+  /** Auto-settle open predictions whose resolver matches this recorded verification run. */
+  readonly verificationRunId?: string;
+  /** Auto-settle open predictions whose resolver matches this recorded task outcome. */
+  readonly taskOutcomeId?: string;
+}
 
 export interface WorldPredictionProcessReport {
   readonly expired: readonly WorldPrediction[];

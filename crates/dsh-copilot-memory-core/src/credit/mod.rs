@@ -9,7 +9,7 @@ use crate::scopes::{actor_can_read, actor_can_write, parse_scope_kind, validate_
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
-use dsh_copilot_contracts::memory::MemoryRecord;
+use dsh_copilot_contracts::memory::{MemoryRecord, WorldRecallPrediction};
 use dsh_copilot_contracts::memory_credit::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -186,6 +186,7 @@ pub(crate) fn record_recall_receipt_from_items(
     conn: &Connection,
     context: &RecallReceiptContext,
     items: &[MemoryRecord],
+    world_predictions: &[WorldRecallPrediction],
     query: &str,
     rendered_chars: u32,
     budget_chars: Option<u32>,
@@ -218,6 +219,18 @@ pub(crate) fn record_recall_receipt_from_items(
             tokens: Some(crate::retrieval::fts::estimate_tokens(&item.excerpt)),
             region: Some("recall".to_string()),
             rendered_chars: Some(item.excerpt.chars().count() as u32),
+        });
+    }
+    for (index, prediction) in world_predictions.iter().enumerate() {
+        injected.push(RecallInjectedItem {
+            logical_id: prediction.prediction_id.clone(),
+            version_id: prediction.prediction_id.clone(),
+            record_kind: Some("world_prediction".to_string()),
+            rank: (items.len() + index + 1) as u32,
+            score: None,
+            tokens: Some(crate::retrieval::fts::estimate_tokens(&prediction.text)),
+            region: Some("world_injection".to_string()),
+            rendered_chars: Some(prediction.chars),
         });
     }
     let receipt = RecallReceipt {

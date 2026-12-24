@@ -3,13 +3,16 @@
 //! score exists and no ordering depends on insertion order.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use dsh_copilot_contracts::error::DomainErrorInfo;
 use dsh_copilot_contracts::memory_world::*;
 use rusqlite::{params, Connection, Row};
 use unicode_normalization::UnicodeNormalization;
 
 use super::*;
+use crate::governance::store::{append_revision, load_commitment, NewRevision};
+use crate::recall::{CommitmentRowData, COMMITMENT_COLUMNS};
+use serde_json::{json, Value};
 
 const POLICY_VERSION: &str = "memory-conflict-policy/v1";
 const MAX_CLAIM_TEXT: usize = 4_000;
@@ -552,6 +555,174 @@ pub(crate) fn list_experiments(conn: &Connection, env: &WorldEnv<'_>, filter: &W
     Ok(out)
 }
 
+fn load_claim_records(
+    conn: &Connection,
+    env: &WorldEnv<'_>,
+    scope: &ScopeRef,
+    claims: &mut [ConflictClaimInput],
+) -> Result<HashMap<String, CommitmentRowData>, DomainErrorInfo> {
+    let mut out: HashMap<String, CommitmentRowData> = HashMap::new();
+    for claim in claims.iter_mut() {
+        let reference = claim.r#ref.clone();
+        let Some(row) = load_commitment(conn, &reference)? else { continue; };
+        let row_scope = scope_from_row(&row.scope_type, &row.scope_id);
+        if !actor_can_read(conn, &env.ctx.actor, &row_scope) {
+            // Hidden records are indistinguishable from unknown refs: no enrichment, no transition, no leak.
+            continue;
+        }
+        if row_scope.kind != scope.kind || row_scope.id != scope.id {
+            return Err(scope_invalid("conflict claims can only be adjudicated within one scope; cross-scope conflicts are never merged"));
+        }
+        if claim.valid_from.is_none() { claim.valid_from = row.valid_from.clone(); }
+        if claim.valid_to.is_none() { claim.valid_to = row.valid_to.clone(); }
+        if claim.asserted_at.is_none() { claim.asserted_at = Some(row.asserted_at.clone()); }
+        out.insert(reference, row);
+    }
+    Ok(out)
+}
+
+fn validity_of(status: &str, valid_to: Option<&str>) -> &'static str {
+    match status {
+        "superseded" => if valid_to.is_some() { "expired" } else { "invalidated" },
+        "retracted" | "archived" | "rejected" => "invalidated",
+        _ => "current",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_governance_decision(
+    conn: &Connection,
+    env: &mut WorldEnv<'_>,
+    now: &str,
+    conflict_id: &str,
+    row: &CommitmentRowData,
+    new_status: &'static str,
+    decision_code: &'static str,
+    new_valid_to: Option<&str>,
+    validity_after: &'static str,
+    reason: &str,
+    evidence_refs: &[String],
+    evaluation: &ConflictEvaluation,
+) -> Result<Option<Value>, DomainErrorInfo> {
+    if !matches!(row.status.as_str(), "candidate" | "active" | "disputed") { return Ok(None); }
+    if row.status == new_status && (new_valid_to.is_none() || row.valid_to.as_deref() == new_valid_to) {
+        return Ok(None);
+    }
+    let scope = scope_from_row(&row.scope_type, &row.scope_id);
+    if !actor_can_write(conn, &env.ctx.actor, &scope) { return Ok(None); }
+    let previous_valid_to = row.valid_to.clone();
+    let from_validity = validity_of(&row.status, row.valid_to.as_deref());
+    if let Some(valid_to) = new_valid_to {
+        conn.execute(
+            "UPDATE commitments SET status = ?1, valid_to = ?2, updated_at = ?3 WHERE id = ?4",
+            params![new_status, valid_to, now, &row.id],
+        ).map_err(db_failure)?;
+    } else {
+        conn.execute(
+            "UPDATE commitments SET status = ?1, updated_at = ?2 WHERE id = ?3",
+            params![new_status, now, &row.id],
+        ).map_err(db_failure)?;
+    }
+    let details = json!({
+        "conflictCaseId": conflict_id,
+        "conflictPolicyVersion": POLICY_VERSION,
+        "adjudicationRule": evaluation.resolution.rule,
+        "previousStatus": row.status,
+        "previousValidTo": previous_valid_to,
+        "closedValidTo": new_valid_to,
+        "evidenceRefs": evidence_refs,
+    });
+    append_revision(conn, row, NewRevision {
+        from_status: Some(&row.status), to_status: new_status, reason, actor: "policy_engine", at: now,
+        policy_version: &row.policy_version, generator_version: &row.generator_version,
+        policy_id: row.policy_id.as_deref(), decision_code: Some(decision_code), details: Some(&details),
+    })?;
+    let decision_id = env.next_id()?;
+    let evidence_json = serde_json::to_string(evidence_refs).unwrap_or_else(|_| "[]".to_string());
+    conn.execute(
+        "INSERT INTO policy_decisions(id, decision_kind, decision_code, applied, policy_version, decided_by, logical_id, memory_version_id, from_version_id, to_version_id, from_evidence_tier, to_evidence_tier, from_governance, to_governance, from_validity, to_validity, trigger_kind, trigger_ref, evidence_refs_json, reason, pinned_protected, autonomy_scale, scope_type, scope_id, created_at) VALUES (?1, 'demotion', ?2, 1, ?3, 'policy_engine', ?4, ?4, ?4, ?4, NULL, NULL, ?5, ?6, ?7, ?8, 'conflict_adjudication', ?9, ?10, ?11, 0, NULL, ?12, ?13, ?14)",
+        params![decision_id, decision_code, POLICY_VERSION, &row.id, &row.status, new_status, from_validity, validity_after, conflict_id, evidence_json, reason, scope_kind_str(scope.kind), &scope.id, now],
+    ).map_err(db_failure)?;
+    Ok(Some(json!({
+        "id": decision_id, "kind": "demotion", "decisionCode": decision_code, "applied": true,
+        "policyVersion": POLICY_VERSION, "decidedBy": "policy_engine",
+        "logicalId": &row.id, "memoryVersionId": &row.id, "fromVersionId": &row.id, "toVersionId": &row.id,
+        "fromEvidenceTier": Value::Null, "toEvidenceTier": Value::Null,
+        "fromGovernance": &row.status, "toGovernance": new_status,
+        "fromValidity": from_validity, "toValidity": validity_after,
+        "triggerKind": "conflict_adjudication", "triggerRef": conflict_id,
+        "evidenceRefs": evidence_refs, "reason": reason, "pinnedProtected": false,
+        "autonomyScale": Value::Null,
+        "scope": { "kind": scope_kind_str(scope.kind), "id": &scope.id },
+        "createdAt": now,
+    })))
+}
+
+fn apply_conflict_decisions(
+    conn: &Connection,
+    env: &mut WorldEnv<'_>,
+    now: &str,
+    conflict_id: &str,
+    normalized: &ConflictAdjudicationInput,
+    evaluation: &ConflictEvaluation,
+    lookups: &HashMap<String, CommitmentRowData>,
+    evidence_refs: &[String],
+) -> Result<Vec<Value>, DomainErrorInfo> {
+    let now_ms = timeutil::parse_iso(now).map(|at| at.timestamp_millis()).unwrap_or(0);
+    let scope_keys = [(scope_kind_str(normalized.scope.kind).to_string(), normalized.scope.id.clone())];
+    if crate::policy::control::is_paused_for_scopes(conn, "learning", &scope_keys, now_ms) {
+        return Ok(Vec::new());
+    }
+    let mut decisions = Vec::new();
+    match evaluation.outcome {
+        ConflictOutcome::Winner => {
+            for claim in &normalized.claims {
+                if evaluation.resolution.winner_ref.as_deref() == Some(claim.r#ref.as_str()) { continue; }
+                let Some(row) = lookups.get(&claim.r#ref) else { continue; };
+                let (code, new_valid_to, validity_after, reason) = if evaluation.r#type == ConflictType::Temporal {
+                    let close_at = evaluation.resolution.closed_valid_to.as_ref().and_then(|value| value.to.clone()).unwrap_or_else(|| now.to_string());
+                    (
+                        "superseded_by_new_valid_observation",
+                        Some(close_at.clone()),
+                        "expired",
+                        format!("new valid observation closed the older validity window at {close_at}; the earlier version and window remain in history"),
+                    )
+                } else {
+                    (
+                        "superseded_by_conflict_adjudication",
+                        Some(now.to_string()),
+                        "invalidated",
+                        format!("conflict adjudication ({}) superseded this record; validTo closed and the version remains in history", type_str(evaluation.r#type)),
+                    )
+                };
+                if let Some(decision) = apply_governance_decision(
+                    conn, env, now, conflict_id, row, "superseded", code, new_valid_to.as_deref(),
+                    validity_after, &reason, evidence_refs, evaluation,
+                )? { decisions.push(decision); }
+            }
+        }
+        ConflictOutcome::Disputed | ConflictOutcome::Tie | ConflictOutcome::Coexist => {
+            let code = match evaluation.outcome {
+                ConflictOutcome::Tie => "conflict_preference_tie_retained_both_marked_conflict",
+                ConflictOutcome::Coexist => "conflict_value_alternatives_retained",
+                _ => "conflict_unresolved_disputed_coexist",
+            };
+            let reason = format!(
+                "{} conflict {}: both sides are retained and marked conflicted; neither is a certain premise and high-impact use is blocked",
+                type_str(evaluation.r#type), outcome_str(evaluation.outcome),
+            );
+            for claim in &normalized.claims {
+                let Some(row) = lookups.get(&claim.r#ref) else { continue; };
+                if let Some(decision) = apply_governance_decision(
+                    conn, env, now, conflict_id, row, "disputed", code, None, "current", &reason, evidence_refs, evaluation,
+                )? { decisions.push(decision); }
+            }
+        }
+        ConflictOutcome::NoConflict => {}
+    }
+    Ok(decisions)
+}
+
 pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, input: &ConflictAdjudicationInput) -> Result<ConflictAdjudicationResult, DomainErrorInfo> {
     let scope = resolve_write_scope(conn, Some(&input.scope), env.ctx)?;
     let mut normalized = input.clone();
@@ -565,6 +736,7 @@ pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, inp
         if claim_text.chars().count() > MAX_CLAIM_TEXT { return Err(invalid("conflict claim text is too long")); }
         claim.claim = claim_text.to_string();
     }
+    let lookups = load_claim_records(conn, env, &scope, &mut normalized.claims)?;
     let evaluation = evaluate_conflict(&normalized)?;
     let now = env.now.to_string();
     let claim_refs: Vec<String> = normalized.claims.iter().map(|claim| claim.r#ref.clone()).collect();
@@ -597,14 +769,17 @@ pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, inp
         experiment_ref = Some(created.id.clone());
         experiment = Some(created);
     }
-    let id = env.next_id()?;
+    let conflict_id = env.next_id()?;
     let resolution_json = serde_json::to_string(&evaluation.resolution).unwrap_or_default();
     conn.execute(
         "INSERT INTO conflict_cases(id, scope_type, scope_id, task_id, type, claim_refs_json, evidence_refs_json, authority_classes_json, relation, outcome, policy_version, resolution_json, residual_risk, experiment_ref, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'policy_engine', ?15)",
-        params![id, scope_kind_str(scope.kind), scope.id, normalized.task_id, type_str(evaluation.r#type), encode_string_list(&claim_refs), encode_string_list(&evidence_refs), encode_string_list(&authority_classes), relation_str(evaluation.relation), outcome_str(outcome), POLICY_VERSION, resolution_json, evaluation.residual_risk, experiment_ref, now],
+        params![conflict_id, scope_kind_str(scope.kind), scope.id, normalized.task_id, type_str(evaluation.r#type), encode_string_list(&claim_refs), encode_string_list(&evidence_refs), encode_string_list(&authority_classes), relation_str(evaluation.relation), outcome_str(outcome), POLICY_VERSION, resolution_json, evaluation.residual_risk, experiment_ref, now],
     ).map_err(db_failure)?;
+    let decisions = if apply {
+        apply_conflict_decisions(conn, env, &now, &conflict_id, &normalized, &evaluation, &lookups, &evidence_refs)?
+    } else { Vec::new() };
     let conflict_case = ConflictCase {
-        id,
+        id: conflict_id,
         scope,
         task_id: normalized.task_id.clone(),
         r#type: evaluation.r#type,
@@ -620,5 +795,5 @@ pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, inp
         created_by: "policy_engine".to_string(),
         created_at: now,
     };
-    Ok(ConflictAdjudicationResult { conflict_case, adjudication: evaluation, decisions: Vec::new(), experiment })
+    Ok(ConflictAdjudicationResult { conflict_case, adjudication: evaluation, decisions, experiment })
 }
