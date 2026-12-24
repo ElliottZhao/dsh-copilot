@@ -149,7 +149,7 @@ test('memory tools translate arguments into MemoryModule use cases and errors ke
     await assert.rejects(search.execute({ query: 'x', scope: 'project' }, { agent: { id: 'a', session: { id: 's2', header: {} } } }), (error) => error.code === 'MEMORY_SCOPE_UNAVAILABLE');
     const forgetResult = await mounted.tools.get('memory_forget').execute({ id, reason: 'test' }, exec);
     assert.equal(forgetResult.denied, true);
-    await assert.rejects(mounted.tools.get('memory_reflect').execute({ query: 'x' }, exec), (error) => error.code === 'MEMORY_UNSUPPORTED');
+    await assert.rejects(mounted.tools.get('memory_list_entities').execute({}, exec), (error) => error.code === 'MEMORY_UNSUPPORTED');
     await mounted.fiber.dispose();
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;

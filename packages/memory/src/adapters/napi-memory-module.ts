@@ -18,6 +18,12 @@ import type {
   MemoryTransferEntry, MemoryTransferStream, MemoryTransferStreamRequest, MemoryTransferStreamResult,
 } from 'dsh-copilot-contracts/portability';
 import type {
+  MemoryDerivedModule, MemoryDerivedReply, MemoryDerivedRequest, MemoryObservation, MemoryObservationGetResult,
+  MemoryObservationInput, MemoryObservationListRequest, MemoryObservationListResult, MemoryObservationRebuildReport,
+  MemoryObservationRebuildRequest, MemoryPage, MemoryPageCreateInput, MemoryPageEditRequest, MemoryPageQueryRequest,
+  MemoryPageQueryResult, MemoryReflectRequest, MemoryReflectResult,
+} from 'dsh-copilot-contracts/memory-derived';
+import type {
   MemoryBackgroundQueue, MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest,
   MemoryOutboxResult,
 } from 'dsh-copilot-contracts/background';
@@ -39,6 +45,7 @@ interface NativeMemoryCore {
   background(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   outbox(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   policy(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  derived(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
 }
@@ -132,9 +139,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'derived';
 
-export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule {
+export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -416,5 +423,72 @@ export class NapiMemoryModule implements MemoryModule, MemoryTransferStream, Mem
 
   policy(input: MemoryPolicyRequest, ctx: CallCtx): Promise<MemoryPolicyResult> {
     return this.invoke<MemoryPolicyResult>('policy', input, ctx, this.runtimeForPolicy(input));
+  }
+
+  private runtimeForDerived(request: MemoryDerivedRequest): string {
+    switch (request.action) {
+      case 'reflect':
+        return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('reflect')] });
+      case 'record-observation':
+        return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('obs')] });
+      case 'create-page':
+        return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('page'), this.ids.next('pagerev')] });
+      case 'edit-page':
+        return JSON.stringify({ now: this.clock.now(), ids: [this.ids.next('pagerev')] });
+      default:
+        return this.runtimeJsonForNow();
+    }
+  }
+
+  private derived(request: MemoryDerivedRequest, ctx: CallCtx): Promise<MemoryDerivedReply> {
+    return this.invoke<MemoryDerivedReply>('derived', request, ctx, this.runtimeForDerived(request));
+  }
+
+  async reflect(input: MemoryReflectRequest, ctx: CallCtx): Promise<MemoryReflectResult> {
+    const reply = await this.derived({ action: 'reflect', input }, ctx);
+    if (reply.kind !== 'reflect') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.result;
+  }
+
+  async listObservations(input: MemoryObservationListRequest, ctx: CallCtx): Promise<MemoryObservationListResult> {
+    const reply = await this.derived({ action: 'list-observations', input }, ctx);
+    if (reply.kind !== 'observations') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.result;
+  }
+
+  async getObservation(input: { readonly id: string }, ctx: CallCtx): Promise<MemoryObservationGetResult> {
+    const reply = await this.derived({ action: 'get-observation', input }, ctx);
+    if (reply.kind !== 'observation') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.result;
+  }
+
+  async recordObservation(input: MemoryObservationInput, ctx: CallCtx): Promise<MemoryObservation> {
+    const reply = await this.derived({ action: 'record-observation', input }, ctx);
+    if (reply.kind !== 'observation-recorded') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.observation;
+  }
+
+  async rebuildObservations(input: MemoryObservationRebuildRequest, ctx: CallCtx): Promise<MemoryObservationRebuildReport> {
+    const reply = await this.derived({ action: 'rebuild-observations', input }, ctx);
+    if (reply.kind !== 'observations-rebuilt') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.report;
+  }
+
+  async queryPages(input: MemoryPageQueryRequest, ctx: CallCtx): Promise<MemoryPageQueryResult> {
+    const reply = await this.derived({ action: 'query-pages', input }, ctx);
+    if (reply.kind !== 'pages') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.result;
+  }
+
+  async createPage(input: MemoryPageCreateInput, ctx: CallCtx): Promise<MemoryPage> {
+    const reply = await this.derived({ action: 'create-page', input }, ctx);
+    if (reply.kind !== 'page') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.page;
+  }
+
+  async editPage(input: MemoryPageEditRequest, ctx: CallCtx): Promise<MemoryPage> {
+    const reply = await this.derived({ action: 'edit-page', input }, ctx);
+    if (reply.kind !== 'page') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
+    return reply.page;
   }
 }

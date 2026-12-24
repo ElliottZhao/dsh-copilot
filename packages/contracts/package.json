@@ -15,6 +15,7 @@
     "./worker": { "types": "./dist/worker.d.ts", "default": "./dist/worker.js" },
     "./portability": { "types": "./dist/portability.d.ts", "default": "./dist/portability.js" },
     "./background": { "types": "./dist/background.d.ts", "default": "./dist/background.js" },
+    "./memory-derived": { "types": "./dist/memory-derived.d.ts", "default": "./dist/memory-derived.js" },
     "./package.json": "./package.json"
   },
   "files": ["dist", "golden", "README.md"],
