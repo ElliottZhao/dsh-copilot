@@ -720,6 +720,103 @@ fn evaluate_task(conn: &Connection, input: EvaluateTaskInput, ctx: &CallCtx, now
     Ok(EvaluateTaskResult { batch_id, created: true, trajectory, outcome, progress_state: Some(progress_state), strategy_assessment: Some(strategy_assessment), evaluation_run: Some(evaluation_run) })
 }
 
+fn step_from_row(row: &Row<'_>) -> rusqlite::Result<StepAssessment> {
+    Ok(StepAssessment {
+        id: row.get("id")?, batch_id: row.get("batch_id")?, task_id: row.get("task_id")?,
+        goal_spec_id: row.get("goal_spec_id")?,
+        goal_spec_version: row.get::<_, Option<i64>>("goal_spec_version")?.map(|value| value as u32),
+        session_id: row.get("session_id")?, turn: row.get("turn")?, step_ordinal: row.get("step_ordinal")?,
+        first_seq: row.get("first_seq")?, last_seq: row.get("last_seq")?, closure: row.get("closure")?, source_hash: row.get("source_hash")?,
+        before_state_id: row.get("before_state_id")?, after_state_id: row.get("after_state_id")?,
+        delta_low: row.get("delta_low")?, delta_high: row.get("delta_high")?, direction: row.get("direction")?,
+        epsilon: row.get("epsilon")?, se_pair: row.get("se_pair")?,
+        se_pair_n: row.get::<_, Option<i64>>("se_pair_n")?.map(|value| value as u32),
+        alpha: row.get("alpha")?, coverage: row.get("coverage")?, before_coverage: row.get("before_coverage")?, after_coverage: row.get("after_coverage")?,
+        required_regression: serde_json::from_str(&row.get::<_, String>("required_regression_json")?).unwrap_or(Value::Null),
+        regression: serde_json::from_str(&row.get::<_, String>("regression_json")?).unwrap_or(Value::Null),
+        info_gain: row.get("info_gain")?, info_gain_method: row.get("info_gain_method")?, horizon: row.get("horizon")?, method: row.get("method")?,
+        confidence: row.get("confidence")?, predicted_delta: row.get("predicted_delta")?, surprise: row.get("surprise")?,
+        method_change: row.get::<_, i64>("method_change")? != 0, tamper_flag: row.get::<_, i64>("tamper_flag")? != 0,
+        tampered_artifacts: serde_json::from_str(&row.get::<_, String>("tampered_artifacts_json")?).unwrap_or_default(),
+        evaluation_basis: row.get("evaluation_basis")?, included: row.get::<_, i64>("included")? != 0,
+        evidence_refs: serde_json::from_str(&row.get::<_, String>("evidence_refs_json")?).unwrap_or_default(),
+        cost: row.get::<_, Option<String>>("cost_json")?.and_then(|text| serde_json::from_str(&text).ok()),
+        assessor_version: row.get("assessor_version")?, rubric_version: row.get("rubric_version")?, checker_version: row.get("checker_version")?,
+        created_at: row.get("created_at")?, idempotency_key: row.get("idempotency_key")?,
+    })
+}
+
+fn step_by_key(conn: &Connection, key: &str) -> Result<Option<StepAssessment>, DomainErrorInfo> {
+    conn.query_row("SELECT * FROM step_assessments WHERE idempotency_key = ?1", [key], step_from_row).optional().map_err(db_read)
+}
+
+fn step_by_id(conn: &Connection, id: &str) -> Result<Option<StepAssessment>, DomainErrorInfo> {
+    conn.query_row("SELECT * FROM step_assessments WHERE id = ?1", [id], step_from_row).optional().map_err(db_read)
+}
+
+/// Rust-owned writer for one derived trajectory step. The caller supplies the observed step
+/// deltas/coverage produced by its analyzer; Rust validates bounds, authorizes the task, derives
+/// the idempotency key and persists the immutable row (same key returns the stored row).
+fn record_step_assessment(conn: &Connection, input: StepAssessmentInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<StepAssessment, DomainErrorInfo> {
+    let task_id = bounded_text(&input.task_id, "taskId", 256)?;
+    authorize_task_write(conn, ctx, &task_id)?;
+    let batch_id = bounded_text(&input.batch_id, "batchId", 256)?;
+    let closure = bounded_text(&input.closure, "closure", 64)?;
+    let source_hash = bounded_text(&input.source_hash, "sourceHash", 256)?;
+    let direction = bounded_text(&input.direction, "direction", 64)?;
+    let method = bounded_text(&input.method, "method", 128)?;
+    let assessor_version = bounded_text(&input.assessor_version, "assessorVersion", 128)?;
+    let rubric_version = bounded_text(&input.rubric_version, "rubricVersion", 128)?;
+    if input.step_ordinal < 0 || input.first_seq < 0 || input.last_seq < input.first_seq {
+        return Err(invalid("step ordinals and sequence bounds must be non-negative and ordered"));
+    }
+    for value in [input.coverage, input.before_coverage, input.after_coverage] {
+        if !value.is_finite() || !(0.0..=1.0).contains(&value) { return Err(invalid("step coverage must be in [0,1]") ); }
+    }
+    let idempotency_key = match input.idempotency_key.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => bounded_text(value, "idempotencyKey", 512)?,
+        None => sha256_hex(&format!("step|{task_id}|{batch_id}|{}|{}|{}|{}|{source_hash}|{assessor_version}|{rubric_version}", input.turn, input.step_ordinal, input.first_seq, input.last_seq)),
+    };
+    if let Some(existing) = step_by_key(conn, &idempotency_key)? { return Ok(existing); }
+    let id = match input.id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => bounded_text(value, "id", 256)?,
+        None => ids.next()?,
+    };
+    if step_by_id(conn, &id)?.is_some() { return Err(invalid("step assessment id already exists") ); }
+    let cost_json = match &input.cost { Some(value) => Some(serde_json::to_string(value).map_err(|_| invalid("step cost is invalid"))?), None => None };
+    conn.execute(
+        "INSERT INTO step_assessments(id, batch_id, task_id, goal_spec_id, goal_spec_version, session_id, turn, step_ordinal, first_seq, last_seq, closure, source_hash, before_state_id, after_state_id, delta_low, delta_high, direction, epsilon, se_pair, se_pair_n, alpha, coverage, before_coverage, after_coverage, required_regression_json, regression_json, info_gain, info_gain_method, horizon, method, confidence, predicted_delta, surprise, method_change, tamper_flag, tampered_artifacts_json, evaluation_basis, included, evidence_refs_json, cost_json, assessor_version, rubric_version, checker_version, created_at, idempotency_key) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,?42,?43,?44,?45)",
+        params![
+            id, batch_id, task_id, input.goal_spec_id, input.goal_spec_version.map(|value| value as i64), input.session_id, input.turn, input.step_ordinal,
+            input.first_seq, input.last_seq, closure, source_hash, input.before_state_id, input.after_state_id, input.delta_low, input.delta_high, direction,
+            input.epsilon, input.se_pair, input.se_pair_n.map(|value| value as i64), input.alpha, input.coverage, input.before_coverage, input.after_coverage,
+            serde_json::to_string(&input.required_regression).unwrap_or_else(|_| "null".into()),
+            serde_json::to_string(&input.regression).unwrap_or_else(|_| "null".into()),
+            input.info_gain, input.info_gain_method, input.horizon, method, input.confidence, input.predicted_delta, input.surprise,
+            if input.method_change { 1 } else { 0 }, if input.tamper_flag { 1 } else { 0 },
+            serde_json::to_string(&input.tampered_artifacts).unwrap_or_else(|_| "[]".into()),
+            bounded_text(&input.evaluation_basis, "evaluationBasis", 64)?, if input.included { 1 } else { 0 },
+            serde_json::to_string(&input.evidence_refs).unwrap_or_else(|_| "[]".into()), cost_json,
+            assessor_version, rubric_version, input.checker_version, now, idempotency_key,
+        ],
+    ).map_err(db_write)?;
+    step_by_id(conn, &id)?.ok_or_else(|| error(DomainErrorCode::Internal, "step assessment was not persisted"))
+}
+
+fn list_step_assessments(conn: &Connection, task_id: &str, batch_id: Option<&str>, limit: u32, ctx: &CallCtx) -> Result<Vec<StepAssessment>, DomainErrorInfo> {
+    authorize_task(conn, ctx, task_id)?;
+    let mut statement = conn.prepare("SELECT * FROM step_assessments WHERE task_id = ?1 ORDER BY created_at ASC, step_ordinal ASC, rowid ASC").map_err(db_read)?;
+    let rows = statement.query_map([task_id], step_from_row).map_err(db_read)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let step = row.map_err(db_read)?;
+        if batch_id.is_some_and(|batch| step.batch_id != batch) { continue; }
+        out.push(step);
+        if out.len() >= limit as usize { break; }
+    }
+    Ok(out)
+}
+
 fn get_task_evaluation(conn: &Connection, task_id: &str, ctx: &CallCtx) -> Result<TaskEvaluation, DomainErrorInfo> {
     authorize_task(conn, ctx, task_id)?;
     let goal_specs = list_goal_rows(conn, Some(task_id))?;
@@ -772,6 +869,7 @@ pub(crate) fn is_read_only(request: &MemoryEvaluationRequest) -> bool {
             | MemoryEvaluationRequest::ListInferenceCosts { .. }
             | MemoryEvaluationRequest::InferenceCostSummary { .. }
             | MemoryEvaluationRequest::ListStrategyAssessments { .. }
+            | MemoryEvaluationRequest::ListStepAssessments { .. }
     )
 }
 
@@ -847,6 +945,12 @@ fn dispatch_evaluation(
         MemoryEvaluationRequest::ListStrategyAssessments { task_id, limit } => {
             if let Some(task) = task_id.as_deref() { authorize_task(conn, ctx, task)?; }
             out.strategies = Some(strategy::list_strategies_visible(conn, task_id.as_deref(), limit.unwrap_or(200).clamp(1, 1000), ctx)?);
+        }
+        MemoryEvaluationRequest::RecordStepAssessment { input } => {
+            out.step_assessment = Some(record_step_assessment(conn, input, ctx, &now, &mut ids)?);
+        }
+        MemoryEvaluationRequest::ListStepAssessments { task_id, batch_id, limit } => {
+            out.step_assessments = Some(list_step_assessments(conn, &task_id, batch_id.as_deref(), limit.unwrap_or(200).clamp(1, 1000), ctx)?);
         }
     }
     Ok(out)

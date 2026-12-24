@@ -692,6 +692,16 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       case 'record-strategy-assessment':
         ids.push(this.ids.next('strat'));
         break;
+      case 'record-step-assessment':
+        ids.push(this.ids.next('step'));
+        break;
+      case 'run-eval-jobs': {
+        // Every executed turn_evaluation consumes the same six host ids as evaluate-task;
+        // the id bag is consumed in order by the Rust loop, so pre-allocate a bounded pool.
+        const jobs = Math.min(Math.max(0, Math.floor(request.maxJobs ?? 50)), 200);
+        for (let index = 0; index < jobs * 8; index += 1) ids.push(this.ids.next('evaljob'));
+        break;
+      }
       default:
         break;
     }

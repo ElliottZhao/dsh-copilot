@@ -384,3 +384,67 @@ async fn evaluation_verified_outcome_settles_credit_and_writes_evidence_in_the_s
     assert!(credits_b.is_empty());
     assert_eq!(engine.promotion(MemoryPromotionRequest::ListEvidence { filter: PolicyEvidenceFilter { memory_version_id: Some(record_id.clone()), ..Default::default() } }, ctx(), rt(T2, &[])).await.unwrap().evidence_list.unwrap().len(), evidence.len());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn trajectory_step_assessments_round_trip_through_the_rust_writer() {
+    let (_dir, engine) = open("steps").await;
+    let input = StepAssessmentInput {
+        id: Some("step_r4".into()), batch_id: "batch-r4".into(), task_id: "task-alpha".into(),
+        goal_spec_id: Some("goal-r4".into()), goal_spec_version: Some(1), session_id: Some("sess-alpha".into()),
+        turn: 1, step_ordinal: 2, first_seq: 4, last_seq: 7, closure: "tool-loop".into(), source_hash: "hash-r4".into(),
+        before_state_id: Some("prog_before".into()), after_state_id: Some("prog_after".into()),
+        delta_low: Some(0.1), delta_high: Some(0.3), direction: "improving".into(), epsilon: Some(0.05),
+        se_pair: Some(0.02), se_pair_n: Some(2), alpha: Some(0.05), coverage: 0.75, before_coverage: 0.5, after_coverage: 0.9,
+        required_regression: serde_json::json!({"present": false, "required": []}),
+        regression: serde_json::json!({"required": [], "safety": [], "minor": [], "entries": [], "gateVetoed": false}),
+        info_gain: Some(0.2), info_gain_method: Some("entropy".into()), horizon: Some(1), method: "paired-replicate".into(),
+        confidence: Some(0.8), predicted_delta: None, surprise: None, method_change: false, tamper_flag: true,
+        tampered_artifacts: vec!["artifact:1".into()], evaluation_basis: "original-snapshot".into(), included: true,
+        evidence_refs: vec!["evidence:1".into()], cost: None, assessor_version: "assessor/1".into(), rubric_version: "rubric/1".into(),
+        checker_version: Some("checker/1".into()), idempotency_key: None,
+    };
+    let first = engine.evaluation(MemoryEvaluationRequest::RecordStepAssessment { input: input.clone() }, ctx(), rt(T2, &ids("step", 4))).await.unwrap();
+    let step = first.step_assessment.unwrap();
+    assert_eq!(step.id, "step_r4");
+    assert_eq!(step.task_id, "task-alpha");
+    assert_eq!(step.step_ordinal, 2);
+    assert_eq!(step.closure, "tool-loop");
+    assert_eq!(step.direction, "improving");
+    assert_eq!(step.coverage, 0.75);
+    assert!(step.tamper_flag);
+    assert_eq!(step.tampered_artifacts, vec!["artifact:1".to_string()]);
+    assert_eq!(step.evaluation_basis, "original-snapshot");
+    assert!(step.included);
+    assert_eq!(step.evidence_refs, vec!["evidence:1".to_string()]);
+    assert_eq!(step.idempotency_key.len(), 64);
+    assert_eq!(step.created_at, T2);
+    assert_eq!(step.required_regression, serde_json::json!({"present": false, "required": []}));
+
+    // Same idempotency key returns the stored row and allocates nothing new.
+    let replay = engine.evaluation(MemoryEvaluationRequest::RecordStepAssessment { input }, ctx(), rt(T2, &ids("unused", 4))).await.unwrap().step_assessment.unwrap();
+    assert_eq!(replay.id, step.id);
+    let invalid = engine.evaluation(MemoryEvaluationRequest::RecordStepAssessment { input: StepAssessmentInput {
+        id: None, batch_id: "batch-r4".into(), task_id: "task-alpha".into(), goal_spec_id: None, goal_spec_version: None, session_id: None,
+        turn: 2, step_ordinal: 3, first_seq: 8, last_seq: 9, closure: "tool-loop".into(), source_hash: "hash-r4".into(),
+        before_state_id: None, after_state_id: None, delta_low: None, delta_high: None, direction: "unknown".into(), epsilon: None,
+        se_pair: None, se_pair_n: None, alpha: None, coverage: 7.5, before_coverage: 0.5, after_coverage: 0.9,
+        required_regression: serde_json::json!({}), regression: serde_json::json!({}), info_gain: None, info_gain_method: None,
+        horizon: None, method: "step".into(), confidence: None, predicted_delta: None, surprise: None, method_change: false,
+        tamper_flag: false, tampered_artifacts: vec![], evaluation_basis: "live".into(), included: true, evidence_refs: vec![],
+        cost: None, assessor_version: "assessor/1".into(), rubric_version: "rubric/1".into(), checker_version: None, idempotency_key: None,
+    } }, ctx(), rt(T2, &ids("bad", 4))).await.unwrap_err();
+    assert_eq!(invalid.code, DomainErrorCode::MemoryInvalidInput);
+    let foreign = Actor {
+        principal: Principal { id: "other".into(), kind: PrincipalKind::User },
+        scopes: vec![ScopeRef { kind: ScopeKind::Project, id: "proj-beta".into() }],
+        is_subagent: false, agent_id: None, cwd: None, roles: vec!["user".into()],
+    };
+    let foreign_ctx = CallCtx { actor: foreign, purpose: CallPurpose::Evaluation, request_id: "foreign".into(), deadline: None, signal: None };
+    let denied = engine.evaluation(MemoryEvaluationRequest::ListStepAssessments { task_id: "task-alpha".into(), batch_id: None, limit: None }, foreign_ctx, rt(T2, &[])).await.unwrap_err();
+    assert_eq!(denied.code, DomainErrorCode::Forbidden);
+    let listed = engine.evaluation(MemoryEvaluationRequest::ListStepAssessments { task_id: "task-alpha".into(), batch_id: Some("batch-r4".into()), limit: Some(10) }, ctx(), rt(T2, &[])).await.unwrap().step_assessments.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "step_r4");
+    assert!(engine.evaluation(MemoryEvaluationRequest::ListStepAssessments { task_id: "task-alpha".into(), batch_id: Some("other-batch".into()), limit: None }, ctx(), rt(T2, &[])).await.unwrap().step_assessments.unwrap().is_empty());
+}
+
