@@ -35,6 +35,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Fetch locked Rust dependencies (test:cargo runs --offline)
+        run: |
+          cargo fetch --locked --manifest-path crates/dsh-copilot-contracts/Cargo.toml
+          cargo fetch --locked --manifest-path crates/dsh-copilot-memory-core/Cargo.toml
+          cargo fetch --locked --manifest-path crates/dsh-copilot-media-worker/Cargo.toml
       - run: pnpm test:cargo
       - run: pnpm build
       - name: Real addon smoke (Node)
@@ -83,6 +88,11 @@ jobs:
         run: node packages/media/scripts/smoke-media-worker.mjs
       - name: Verify publishable tarballs contain native/worker payloads
         run: pnpm verify:package
+      - name: Fetch locked Rust dependencies (test:cargo runs --offline)
+        run: |
+          cargo fetch --locked --manifest-path crates/dsh-copilot-contracts/Cargo.toml
+          cargo fetch --locked --manifest-path crates/dsh-copilot-memory-core/Cargo.toml
+          cargo fetch --locked --manifest-path crates/dsh-copilot-media-worker/Cargo.toml
       - name: Focused Rust tests for the platform
         run: pnpm test:cargo
 
