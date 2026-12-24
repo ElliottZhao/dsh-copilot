@@ -7,6 +7,7 @@ const read = (relative) => readFileSync(new URL(relative, root), 'utf8');
 
 /** Split a workflow file into top-level job blocks (two-space indented keys under `jobs:`). */
 function jobBlocks(source) {
+  source = source.replace(/\r\n/g, '\n');
   const jobsStart = source.indexOf('\njobs:\n');
   assert.notEqual(jobsStart, -1, 'workflow must declare jobs');
   const jobsText = source.slice(jobsStart + '\njobs:\n'.length);
