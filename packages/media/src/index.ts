@@ -70,7 +70,11 @@ export interface MediaRuntimeOptions {
   readonly outboundPolicy?: OutboundPolicy;
   /** Host audit sink for config-driven operator outbound policy decisions (allow and deny). Never receives frame bytes. */
   readonly outboundPolicyAudit?: (event: OperatorOutboundPolicyAuditEvent) => void;
-  /** Explicit host-owned reverse inference port (tags + embedding generation). Absent keeps both unconfigured. */
+  /**
+   * Explicit host-owned reverse inference port. The port's `operations` declaration decides what is
+   * offered: omitted means classify (tags) + embed (embeddings) only; `complete` (anonymous speaker
+   * diarization) is opt-in and must be listed explicitly. Absent keeps every host analyzer unconfigured.
+   */
   readonly hostInfer?: MediaWorkerHostInferConfig;
 }
 

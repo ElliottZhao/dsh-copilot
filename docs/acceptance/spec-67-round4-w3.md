@@ -1,7 +1,7 @@
 # Spec #67 最终清零轮（Round 4）— W3 媒体分析器与运行时完整化（#106）
 
 - 日期：2026-12-25（Asia/Shanghai）。
-- 分支：`r4-w3-media`；worktree：`.agents/worktrees/r4-w3-media`；基线 `adf8ce9`。
+- 分支：`r4-w3-media`（首轮实现，已并入 integration）→ review-fix 分支 `r4-w3-review-fixes`（worktree `.agents/worktrees/r4-w3-review-fixes`，基线 = `integration/spec-67-rust-core` @ `af10bc7`）。首轮 worktree `.agents/worktrees/r4-w3-media` 基线 `adf8ce9`。
 - 提交：`e04898a`（R3-S03 + handshake flake）、`deb8c55`（W3 实现与测试）、`f2ef871`（merge `integration/spec-67-rust-core` @ `366f7d9`，解 `tests/media_domain.rs` 冲突）、`0e635a8`（merge 后契约 golden/round4 断言对齐修复）、本文件提交。
 - 结论：Issue #106 的 D1–D4 全部在本分支落地并有真实测试；无 deferred/follow-up/partial。D4 采用 lead 明确确认的验收口径：**显式 `host.infer` 生产端口是 tags/embedding/speakers/diarization 的验收路径**，本轮不做本地 ONNX/sherpa/GPU/VRAM 适配器；真实 provider 验证归 W5。未配置时四个分析器均诚实失败（`MEDIA_NOT_INSTALLED`，不建证据）。外部阻塞=0。
 
@@ -10,7 +10,7 @@
 ### 1.1 speakers/diarization 经 `host.infer` 生产路径（`Complete` 操作）
 - 新增 `src/media/admin/speakers.rs`：严格校验 host 输出（`analyzer{id,version,model}` 有界、≤5000 段、区间必须在请求/analyzed 范围内、speakerId 非空 ≤128、confidence ∈[0,1]、basis ∈ observed|inferred、`costUsd` 有界）；原始 cluster id 按首次出现规范化为匿名 `SPEAKER_NN`；实现旧 TS `time_overlap_v1` 对齐数学（默认 `minConfidence=0.25`、`minOverlapMs=100`；单个/冲突/未归属，不猜测）。
 - 新增 `run_diarization_task`（`analyze.rs`）并接通 `MediaAdministration.analyze` 的 `target: speakers` 与 `diarization`（同一执行器/缓存键）：输入 `{task:"media_diarization",schemaVersion:1,mediaId,contentHash,hostPath,streamIndex,range}`，`operation: complete`，timeout 180000ms；产出不可变 `modality=speaker/kind=speaker_turn` 证据（匿名 payload、confidenceProvided、basisNote）、`modality=alignment/kind=speaker_alignment` 时间重叠对齐证据（derivedFrom=transcript+turn ids）、`modality=speaker` `analyzed` coverage、`media_analysis_runs`（balanced/completed/evidence_count）、task `queued→analyzing→commit→complete`/failed/cancelled；支持 rerun/resume/cancel、完成 run 复用（不重复写证据、不再调 host）；无端口/未协商 complete → `MEDIA_NOT_INSTALLED`，任务 failed + 诊断码，0 证据。
-- 能力协商：`SUPPORTED_CAPABILITIES` 与 TS `MEDIA_WORKER_CAPABILITIES` 新增 `host-infer.complete`；supervisor 在 `operations` 省略或包含 `complete` 时宣告；worker `InferChannel` 只在协商成功后支持 `HostInferOperation::Complete`。runtime status 如实反映：`detail.diarization.configured/route=host-infer/analyzerId=host-infer-diarization`、`detail.capabilities.speakerDiarization`；未协商时 `configured=false`/`speakerDiarization=false`。
+- 能力协商：`SUPPORTED_CAPABILITIES` 与 TS `MEDIA_WORKER_CAPABILITIES` 新增 `host-infer.complete`；supervisor 仅在 `operations` 显式包含 `complete` 时宣告该能力（`operations` 省略 = classify + embed，不含 complete；S-R4-14）；worker `InferChannel` 只在协商成功后支持 `HostInferOperation::Complete`。runtime status 如实反映：`detail.diarization.configured/route=host-infer/analyzerId=host-infer-diarization`、`detail.capabilities.speakerDiarization`；未协商时 `configured=false`/`speakerDiarization=false`。
 - 与既有 tags/light/speech 统一：分析期间不持 SQLite 连接；`active_analyses` 跨请求 `analyze action:cancel` 通过任务自有 `CancelSignal` + 请求 signal 组合中断 host 推理并发送 `inferCancel`；取消后不提交半成品；`analyze_admin_with_progress` 发出统一 `AnalysisProgress { taskId, kind:"speaker_diarization", status, progress, stage }` 阶段事件（由 server 的 job event credit 通道输出）。
 - 测试：`media_round4.rs::diarization_executes_through_host_complete_writes_turns_alignment_coverage_run_and_task`、`::diarization_rejects_invalid_host_output_and_host_failures_without_fake_evidence`、`::diarization_progress_cancel_and_resume_share_the_tag_lifecycle`；`media_rpc.rs::host_infer_complete_capability_drives_diarization_through_the_real_worker`（真实 worker 进程 + host complete 帧，`parentRequestId` 校验，read 回 SPEAKER_01/02，别名 diarization 复用）；TS `host-infer.test.mjs` 新增 real-worker diarization 用例；既有未配置期望更新为 `MEDIA_NOT_INSTALLED`。
 
@@ -92,4 +92,35 @@
 
 ## 7. 仍需要 lead/用户裁决
 - 无新增用户裁决项；D4 验收口径按 lead 已确认记录（真实 provider 验证由 W5 执行）。
-- 提醒：本分支 `0e635a8`（contract golden/round4 断言对齐修复）尚未在 integration，需要 lead 合入或同步以免 integration/main 的 contracts 测试失败。
+- 首轮 W3 commits（`e04898a`..`320c874`）已全部在 integration（lead 合并；`0e635a8`/`4f322fe`/`320c874` 已随 480e4fc 合入）。review-fix 提交见分支 `r4-w3-review-fixes`。
+
+## 8. Standards 审查修复（Round 4 review-fixes）
+
+- 分支：`r4-w3-review-fixes`（worktree `.agents/worktrees/r4-w3-review-fixes`，基线 = 最新 `integration/spec-67-rust-core` @ `af10bc7`，已包含 W3 `320c874` 及后续 integration 合入）。
+- 处置：1 High + 3 Medium（含 Low）全部 fixed，无 deferred。
+
+### S-R4-01（High）media.admin.maintain Delete/Purge 路径遍历/任意目录递归删除
+- 根因：`delete_media_with_trigger` 直接用未校验的 `media_id` 做 `artifact_dir.join(media_id)` 并 `remove_dir_all`，资产不存在分支也执行；`../..`、绝对路径、`..\`、`C:` 可逃出 artifact_dir。
+- 修复（Rust `media/mod.rs`，纵深防御）：
+  - 新增 `is_safe_cache_segment(media_id)`：非空且 ≤128 字节，拒绝 `.`/`..`、`/` `\` `:`、控制字符、Windows 尾部 `.`/空格，并要求 `Path::components()` 恰为单个 `Normal` 组件；`validate_media_id` 全局使用该检查（read/overview/inspect/open/search/maintain 等入口一致拒 path traversal）。
+  - `delete_media_with_trigger` 入口先 `validate_media_id`（不合法 → `MEDIA_INVALID_INPUT`，在任何 DB/文件操作前返回）；缓存目录一律经 `safe_media_cache_dir(artifact_dir, media_id)` 解析：必须为 canonical artifact 根的直接子目录，若已存在则 canonicalize 后必须仍是根的 direct child（symlink/junction 逃逸返回 None 不删）。
+  - `remove_media_cache_dir(artifact_dir, dir)` 再做一次 canonical root/parent 校验（防御内部误用）；not-found 幂等重复只在安全解析成功时清理 `<artifact_dir>/<已校验 id>` 残留，不写新 audit；真实资产删除仍走原事务级联 + 真实 cache 计数审计。
+  - 新增安全测试（`tests/media_round4_retention.rs`）：`maintenance_delete_rejects_path_traversal_ids_without_touching_files_outside_the_artifact_root`（Delete/Purge/delete_media 对 `../outside`、`..`、`.`、`med_x/../../outside`、`..\outside`、绝对路径、`sub/child`、`C:evil`、`med_trailing.` 均 `MEDIA_INVALID_INPUT`，artifact_dir 外 sentinel 文件及合法资产不受影响）；`delete_media_only_cleans_cache_directly_beneath_the_artifact_root`（安全不存在 id 的残留清理仍工作；artifact 根内指向外部的 symlink 不被跟随/删除；外部文件保留）。
+
+### S-R4-11（Medium）supervisor FORBIDDEN 路径泄漏 pendingInfers 槽位与 timer
+- 根因：`handleInferRequest` 先 `pendingInfers.set(id, entry)` + `setTimeout`，再按 `parentRequestId` 校验 host 快照；FORBIDDEN 直接 return 未清理，重复伪造可占满 16 槽/泄漏计时器并在到期后重复 `DEADLINE_EXCEEDED`。
+- 修复（`packages/media/src/infrastructure/media-worker/supervisor.ts`）：把 parent 绑定解析与 `hostCtx === undefined → writeInferFail(FORBIDDEN); return` 移到任何 pending entry/AbortController/timer 分配之前；重复 id 与容量检查仍在最前；被拒的伪造帧不占槽位、不建计时器。
+- 测试（`packages/media/test/host-infer.test.mjs`）：新增 fake 模式 `host-infer-unknown-burst`，连续 16 个伪造 parentRequestId 帧（distinct ids、伪造 ctx、短 50ms worker-claim timeout）全部 `FORBIDDEN` 且不达端口；第 17 个有效 parent 的推理仍成功（`infer.output.ok`），等待 150ms 后 worker 仍 `ready`、状态健康。
+
+### S-R4-13（Medium）supervisor 推理计时器用 worker 帧 timeout/deadline 而非 hostCtx.deadline
+- 修复：`inferBudgetMs(message, hostCtx)` — host 快照带 `deadline` 时以 `Date.parse(hostCtx.deadline) - Date.now()` 为计时预算（clamp 0..MAX_HOST_INFER_TIMEOUT_MS），忽略 worker 帧 claims；仅在 host 未给 deadline 时才回退为 worker 声明的有界超时（保留 worker 自报 180s diarization 等场景的既有行为）。supervisor timer 触发 `finishInferFailure(DEADLINE_EXCEEDED)` 并 abort `AbortSignal`。
+- 测试（`host-infer.test.mjs`）：新增 fake 模式 `host-infer-slow-claim`（worker 帧 claims 60s，host `CallCtx.deadline = now+120ms`，端口返回永不 resolve 的 promise 并监听 abort）→ 请求在 <1500ms 内以 `result.fail.code === 'DEADLINE_EXCEEDED'` 结束，端口收到 host deadline，abort 被触发；旧实现会 60s 才超时（测试以 race 1.5s 失败）。
+
+### S-R4-14（LOW）hostInfer operations 缺省语义文档与代码不一致
+- 统一为旧文档语义：`operations` 省略 = 仅 `classify + embed`；`complete`（匿名 speaker diarization）为显式 opt-in，只有 `operations` 明确包含 `'complete'` 时才宣告 `host-infer.complete`。更新 supervisor 类型注释、`packages/media/src/index.ts` hostInfer 注释、`docs/architecture/media-worker-protocol.md` §11 能力协商；修正 `docs/acceptance/spec-67-round4-w3.md` §1.1 描述。历史 `spec-67-followup-g3-media-host-infer.md` 的「省略 = classify + embed」保持正确。
+- 测试（`host-infer.test.mjs`）：默认 hostInfer（无 operations）下断言 `detail.diarization.configured === false` / `capabilities.speakerDiarization === false`，且 `analyze target:speakers` 拒 `MEDIA_NOT_INSTALLED`；diarization 专用用例改为显式 `operations: ['complete']`，断言 `configured === true` + `speakerDiarization === true` + 真实 complete 推理；`['classify']` 用例继续断言 semantic/diarization 均 false。
+
+### Review-fix 验证
+- `cargo test --test media_round4_retention` → **6 passed**（原 4 + 安全 2）；`node --test packages/media/test/host-infer.test.mjs` → **9 passed**（原 7 + S-R4-11/13 2 条，且默认/diarization 用例按 opt-in 语义更新）。
+- 其余相关命令在最终提交前全量复跑（typecheck/test/test:cargo）；结果见交付报告。
+

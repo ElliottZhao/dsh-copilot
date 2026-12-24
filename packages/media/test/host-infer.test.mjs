@@ -122,13 +122,15 @@ test('real worker with a fake HostInfer port drives tags, embedding rebuild, tru
     assert.equal(status.detail.capabilities.semanticSearch, true);
     assert.equal(status.detail.capabilities.soundMusicLabels, true);
     assert.equal(status.detail.tag.configured, true);
-    assert.equal(status.detail.diarization.configured, true, 'the explicit complete operation enables anonymous speaker diarization');
-    assert.equal(status.detail.capabilities.speakerDiarization, true);
+    // Omitting `operations` declares only classify + embed: `complete` (diarization) is opt-in.
+    assert.equal(status.detail.diarization.configured, false, 'complete is not advertised unless explicitly declared');
+    assert.equal(status.detail.capabilities.speakerDiarization, false);
     assert.equal(status.detail.diarization.route, 'host-infer');
     assert.equal(JSON.stringify(status).includes(dir), false, 'status must not leak paths');
 
     const opened = await module.open({ source: { kind: 'local_path', locator: source } }, toolCtx('node-open-1', source));
     assert.equal(opened.status, 'opened');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'speakers', mediaId: opened.mediaId }, adminCtx('node-default-speakers')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
     const analyzed = await admin.analyze({ action: 'rerun', target: 'tags', mediaId: opened.mediaId }, adminCtx('node-tags-1'));
     assert.equal(analyzed.ok, true);
     assert.equal(analyzed.status, 'complete');
@@ -360,7 +362,7 @@ test('real worker with an explicit HostInfer port runs anonymous speaker diariza
   const source = join(dir, 'tiny.mkv');
   copyFileSync(fixture, source);
   const fake = new FakeHostInfer();
-  const worker = makeWorker(dir, { port: fake, target });
+  const worker = makeWorker(dir, { port: fake, target, operations: ['complete'] });
   const admin = new RustMediaAdministration(worker);
   const module = new RustMediaModule(worker);
   try {
@@ -387,5 +389,61 @@ test('real worker with an explicit HostInfer port runs anonymous speaker diariza
   } finally {
     await worker.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('forged parent request ids are rejected without leaking inference slots or timers (S-R4-11)', async () => {
+  const seen = [];
+  const port = { async infer(request, ctx) { seen.push({ request, ctx }); return { output: { ok: true } }; } };
+  const worker = fakeHostInferWorker('host-infer-unknown-burst', port);
+  try {
+    for (let index = 1; index <= 16; index += 1) {
+      const result = await worker.request('test.effect', { ctx: { actor, purpose: 'tool', requestId: `burst-host-${index}` } }, { idempotencyKey: `unknown-burst-${index}` });
+      assert.equal(result.fail.code, 'FORBIDDEN', `forged request ${index} must be rejected without reaching the port`);
+    }
+    assert.equal(seen.length, 0, 'no forged parent request id reaches the host inference port');
+    // The 17th inference has a valid worker-issued parent request id and must still be accepted:
+    // the 16 rejected frames must not have consumed the bounded pending-inference slots.
+    const valid = await worker.request('test.effect', { ctx: { actor, purpose: 'tool', requestId: 'burst-valid-host' } }, { idempotencyKey: 'unknown-burst-valid' });
+    assert.deepEqual(valid.infer.output, { ok: true });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].ctx.requestId, 'burst-valid-host');
+    assert.equal(worker.state, 'ready');
+    // Give any leaked 50ms timer a chance to fire; the worker must still be healthy afterwards.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(worker.state, 'ready');
+  } finally {
+    await worker.close();
+  }
+});
+
+test('host-issued CallCtx deadline governs the supervisor inference timeout, not worker frame claims (S-R4-13)', async () => {
+  const seen = [];
+  const port = {
+    infer(request, ctx) {
+      const entry = { request, ctx, aborted: false };
+      seen.push(entry);
+      return new Promise((_, reject) => {
+        ctx.signal?.addEventListener('abort', () => { entry.aborted = true; reject(new DomainError('CANCELLED', 'host inference cancelled')); }, { once: true });
+      });
+    },
+  };
+  const worker = fakeHostInferWorker('host-infer-slow-claim', port);
+  try {
+    const deadline = new Date(Date.now() + 120).toISOString();
+    const started = Date.now();
+    const result = await Promise.race([
+      worker.request('test.effect', { ctx: { actor, purpose: 'tool', requestId: 'slow-claim-host', deadline } }, { idempotencyKey: 'slow-claim-1' }),
+      new Promise((_, reject) => { setTimeout(() => reject(new Error('supervisor ignored the host-issued deadline')), 1500).unref?.(); }),
+    ]);
+    const elapsed = Date.now() - started;
+    assert.equal(result.fail.code, 'DEADLINE_EXCEEDED', 'the host deadline aborts the inference even though the worker frame claimed 60s');
+    assert.ok(elapsed < 1500, `timeout followed the host deadline (elapsed=${elapsed}ms)`);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].ctx.deadline, deadline, 'the port receives the host-issued deadline');
+    assert.equal(seen[0].aborted, true, 'the supervisor aborts the port signal when the host deadline expires');
+    assert.equal(worker.state, 'ready');
+  } finally {
+    await worker.close();
   }
 });
