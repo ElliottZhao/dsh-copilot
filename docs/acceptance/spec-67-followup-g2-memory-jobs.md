@@ -74,7 +74,15 @@ TypeScript：
 
 ## 4. 最终集成合并记录
 
-（见下节“合并后复跑”；合并 tip 与结果在提交前填入。）
+- 实现提交：`f663150`（feat(memory): consume consolidate/reflect jobs with host synthesis and queue retention）。
+- 随后 `git merge integration/spec-67-rust-core`：集成 tip 已从基线 `326b9dc` 前进到 **`cc3e7f6`**（Merge branch 'g2-memory-eval-verify' into integration/spec-67-rust-core，含 g2-memory-eval-verify 的 evaluation/verification 与 g2-media-operator-policy）。
+- 冲突仅在 3 个文件且均为两侧新增内容：`crates/dsh-copilot-memory-core/src/engine.rs`（imports、WriteCommand/WriteReply 变体、writer_loop 分支）、`crates/dsh-copilot-memory-core/src/napi_bridge.rs`（ports imports）、`packages/memory/src/adapters/napi-memory-module.ts`（NativeMethod 联合）。按“保留两侧能力”解决：我的 background jobs 方法与集成分支的 evaluation/verification 方法并存；未删除任何一侧功能。`pnpm-lock.yaml` 由集成合并带入（本票实现本身未改锁文件）。
+- 合并后（同一 worktree）复跑：
+  - `pnpm typecheck` → exit 0。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory build` → exit 0；release addon 重建（4m30s），sqlite-vec staged。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` → exit 0；Node 合计 **106 条目全部 pass / 0 fail**：contracts 11、architecture 11、memory **34**（含本票 3 条 + 集成 evaluation/verification 1 条口径变化）、media 50。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` → exit 0；**33 个 test-result 块，合计 141 passed / 0 failed / 0 ignored**：contracts 6、memory-core **65**（含本票 `background_jobs` 4 条与集成分支新增 evaluation/verification 测试）、media-worker 70。
+- 合并提交：本文件更新后与上述冲突解决一起形成最终的 merge commit（见最终报告/分支 HEAD）。
 
 ## 5. 仍未达成 / 风险（不夸大）
 

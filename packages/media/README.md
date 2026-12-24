@@ -26,9 +26,39 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 
 - 五个工具名与 `host:'independent'`、`isConcurrencySafe:false` 不变；参数验证、结构化错误码（`MEDIA_*`）、`coverageUnknown` 规则与不泄露原路径的边界保留。
 - `media_open` 只做当前 turn 来源授权、哈希/去重与 worker 轻量结构探测；不跑语音/标签/embedding。
-- `media_overview` 返回 worker 的时长、覆盖摘要、结构/语义存在状态与任务；`media_read` 返回时间排序证据与不透明 cursor；`media_search` 经 worker 的 FTS/可选 embedding 混合检索，无 embedding 时显式降级；`media_inspect` 通过 `ArtifactRef` 拉取并校验帧字节，仅在图像能力为 supported、宿主注入的 `OutboundPolicy.check`（图像同意/许可）明确返回 `allowed: true` 且宿主 `attachments.saveImages` 接受后附加 host image 块。未配置策略、拒绝或异常时一帧都不拉取/上传，结果明确 `text_degraded`（默认插件不内置策略，因此默认降级）。
+- `media_overview` 返回 worker 的时长、覆盖摘要、结构/语义存在状态与任务；`media_read` 返回时间排序证据与不透明 cursor；`media_search` 经 worker 的 FTS/可选 embedding 混合检索，无 embedding 时显式降级；`media_inspect` 通过 `ArtifactRef` 拉取并校验帧字节，仅在图像能力为 supported、`OutboundPolicy.check`（图像同意/许可）明确返回 `allowed: true` 且宿主 `attachments.saveImages` 接受后附加 host image 块。未配置策略、拒绝或异常时一帧都不拉取/上传，结果明确 `text_degraded`（默认插件不启用 operator 策略，因此默认降级；显式 opt-in 见下节）。
 - 授权只由 `host.ts` 从 live Session 当前 turn 的直接用户消息/附件派生；模型给出的 `mediaId`、路径、attachmentId 不能提升权限。跨 turn 或伪造来源由 worker 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝。
 - renderer 将转写/标签/流元数据当作不可信文本（换行/控制字符转义），时间、evidence/artifact id 与覆盖 unknown 语义保持显式。
+
+## 派生图像出站许可（operator 显式 opt-in）
+
+`media_inspect` 的派生帧图像仍由 `OutboundPolicy` 门控，默认 **fail-closed**：未配置策略、拒绝或异常时不会拉取帧字节、不会调用 `attachments.saveImages`，结果明确 `imageDelivery: 'text_degraded'`。默认插件不会自动启用任何许可。
+
+宿主/operator 可通过插件 config 显式启用内置的 operator 同意/许可策略（`src/outbound-policy.ts`，宿主适配器职责，不含媒体领域规则、不拉帧、不写附件）。配置经 `Config`（Cordis 插件 config schema）与 `resolveMediaConfig` 透传：
+
+```yaml
+# dsh-copilot-media 插件 config
+outboundOperatorPolicy:
+  enabled: true                              # 必须显式为 true 才 opt-in
+  consentRecordId: consent-2026-12-24-001    # operator/用户同意记录标识（必填）
+  licenseRecordId: license-2026-12-24-001    # license 声明记录标识（必填）
+  purposes: [display_inline]                 # purpose 白名单（必填）
+  sourceKinds: [derived_artifact]            # sourceKind 白名单（必填）
+  mediaTypes: [image/jpeg, image/png]        # MIME 白名单（必填，大小写不敏感）
+  principalIds: [session-1]                  # 可选；省略 = 任意已认证 principal
+  expiresAt: '2099-01-01T00:00:00.000Z'      # 必填 ISO-8601 带时区；now >= expiresAt 即拒绝
+```
+
+评估规则（全部 fail-closed，拒绝码 `MEDIA_CONFIRMATION_REQUIRED`，原因写入 `decision.reason` 与审计事件）：
+
+- 未配置、`outboundOperatorPolicy: {}`、`enabled !== true`、缺字段、类型错误、未知字段、非法 `expiresAt`、到期、未覆盖的 principal/purpose/sourceKind/mediaType、请求缺少 `mediaType`、`kind !== 'image'` 或缺 principal/purpose/sourceKind 都拒绝。`principalIds` 省略时不按 principal 限制；一旦提供必须是非空数组且覆盖请求 principal。
+- 非法配置不会让插件启动失败，也不会回退为允许：策略变为 deny-all（`configValid: false`），每次检查都拒绝并审计原因；其他媒体工具照常可用。
+- 只有全部覆盖且未过期才返回 `allowed: true`。`media_inspect` 仍先 `check`，仅在 `allowed === true` 后才 `pullInspectArtifact` → `attachments.saveImages` → host image 块；检查顺序未放宽。
+- 审计：宿主通过 `MediaRuntimeOptions.outboundPolicyAudit(event)` 注入回调，每次 allow/deny 都收到 `kind:'operator_outbound_policy'`、`at`、`allowed`、`reason`、`code?`、`configValid`、`requestId?`、`principalId?`、`purpose?`、`sourceKind?`、`mediaType?`、`mediaId?`、`consentRecordId?`、`licenseRecordId?`、`expiresAt?`。回调抛错不会改变决定。插件不持久化审计事件，也不把帧字节放进事件。
+- 显式宿主注入的 `MediaRuntimeOptions.outboundPolicy` 优先于 config 中的 operator 策略。
+- 每个 `media_inspect` 上传批次按现有工具契约只以首个帧的 `mediaType` 做一次检查；混合 mediaType 批次不逐帧判定。
+
+**风险与责任**：该策略只核对 operator 自声明的记录标识与覆盖范围，不验证 consent/license 文本或外部记录的法律效力，也不读取任何外部记录系统。`consentRecordId`/`licenseRecordId` 是可审计引用。启用即表示 operator 确认自己拥有相应权利，并接受派生帧可能被送往所选模型供应商的风险。请使用最小白名单（principal/purpose/sourceKind/mediaType）与合理的 `expiresAt`，不要把 principal 限制或 mediaType 白名单留空放行。本仓库未在本分支复验真实 DSH clean-profile 图像链路（由 lead 统一复验后另行记录）。
 
 ## 验证命令
 

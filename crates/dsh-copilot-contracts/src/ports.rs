@@ -49,6 +49,20 @@ pub enum IdPrefix {
     Skill,
     Attachment,
     Snapshot,
+    Goal,
+    Prog,
+    EvalBatch,
+    Traj,
+    Outcome,
+    Strat,
+    EvalRun,
+    EvalJob,
+    Cost,
+    VCon,
+    VAud,
+    VDep,
+    VRun,
+    VReval,
 }
 
 pub trait Clock {
@@ -498,6 +512,17 @@ pub trait PublicationGate {
 #[allow(async_fn_in_trait)]
 pub trait AttachmentSink {
     async fn save_images(&self, request: SaveImagesRequest, ctx: CallCtx) -> Result<Vec<SavedAttachment>, DomainErrorInfo>;
+}
+
+/// Explicit host command port for verification runs. Rust validates the template and decides the
+/// lifecycle; the host adapter only executes argv and reports observed process facts.
+#[allow(async_fn_in_trait)]
+pub trait VerificationCommands {
+    async fn run(
+        &self,
+        request: crate::memory_verification::HostVerificationRunRequest,
+        ctx: CallCtx,
+    ) -> Result<crate::memory_verification::HostVerificationRunResult, DomainErrorInfo>;
 }
 
 #[allow(async_fn_in_trait)]

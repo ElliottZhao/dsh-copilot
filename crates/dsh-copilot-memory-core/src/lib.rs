@@ -3,6 +3,7 @@ pub mod background;
 mod background_jobs;
 pub mod derived;
 pub mod engine;
+pub mod evaluation;
 pub mod error;
 mod ingest;
 mod governance;
@@ -21,6 +22,7 @@ pub mod store;
 pub mod timeutil;
 pub mod transfer;
 pub mod transfer_stream;
+pub mod verification;
 pub mod world;
 
 pub use engine::MemoryEngine;
