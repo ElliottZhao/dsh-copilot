@@ -128,5 +128,12 @@ TS：`packages/contracts/src/memory-promotion.ts`、`memory-evaluation.ts`、`po
 
 ## 10. 最终实跑（commit 959e8d0 之后）
 
-（待完成全量 test/test:cargo 后填写）
+- `pnpm typecheck`（commit 959e8d0 之后）：exit 0。
+- `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test round4_closure`：exit 0，**9 passed / 0 failed**（文件列表见 §2 + §9）。
+- `cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline --test round4_golden`：exit 0，**2 passed / 0 failed**（617 samples，IdPrefix/所有 enumValues 与 Rust 枚举一致）。
+- `node --test packages/contracts/test/schema.test.mjs`：exit 0，**6 passed / 0 failed**（全 contracts zero-uncovered，含本 WP 新增 DTO/action/field）。
+- `pnpm test`（03:0x 运行，commit fa161d5 前，代码同 959e8d0+fa161d5）：contracts 16/16、下一组 17/17、memory 46/46、media 64/64 全部通过；**strategy 包在构建 Rust strategy worker（libduckdb-sys）时因 D: 磁盘写满（os error 112）失败**，与 W1 代码无关。重试 `pnpm --filter dsh-copilot-strategy test` 同样在写 `libdsh_copilot_strategy_worker-*.rlib` 时因磁盘不足（15M free）失败。
+- `pnpm test:cargo`：因 D: 盘被并行构建占满（全量 debug target 需 ~9G，多次清理自己的 target 后仍不足）**未能在本机完成**；本轮在合并前（adf8ce3 基线子树）的 memory-core 全量 cargo test 曾全绿，合并后的 contracts/golden 与 round4_closure 测试均通过。建议 lead 在空闲盘环境复跑 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`。
+- 磁盘说明：测试期间 D: 多次 100% 满；已清理本 worktree 全部 target（memory-core/media-worker/contracts/strategy-worker）；未触碰其它 worktree 的 target（除 lead 指示的清理）。
+
 
