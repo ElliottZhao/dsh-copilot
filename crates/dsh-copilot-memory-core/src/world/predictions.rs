@@ -1,9 +1,9 @@
 //! Preregistered world predictions: immutable pre-registration, terminal settlement, expiry and
 //! intervention contamination. Calibration is derived in calibration.rs.
 
-use dsh_copilot_contracts::error::DomainErrorInfo;
+use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory_world::*;
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::*;
 
@@ -255,9 +255,178 @@ pub(crate) fn mark_contaminated(conn: &Connection, env: &mut WorldEnv<'_>, id: &
     require_visible_prediction(conn, env, id)
 }
 
-pub(crate) fn process_predictions(conn: &Connection, env: &WorldEnv<'_>, options: &WorldPredictionProcessOptions) -> Result<WorldPredictionProcessReport, DomainErrorInfo> {
+fn empty_report() -> WorldPredictionProcessReport {
+    WorldPredictionProcessReport { expired: Vec::new(), settled: Vec::new(), unscorable: Vec::new(), skipped: Vec::new() }
+}
+
+struct VerificationRunLite {
+    id: String,
+    task_id: Option<String>,
+    scope: ScopeRef,
+    contract_id: Option<String>,
+    passed: Option<bool>,
+}
+
+fn load_verification_run_lite(conn: &Connection, id: &str) -> Result<Option<VerificationRunLite>, DomainErrorInfo> {
+    conn.query_row(
+        "SELECT id, task_id, scope_type, scope_id, contract_id, passed FROM verification_runs WHERE id = ?1",
+        [id],
+        |row| {
+            let scope_type: String = row.get(2)?;
+            let scope_id: String = row.get(3)?;
+            let passed: Option<i64> = row.get(5)?;
+            Ok(VerificationRunLite {
+                id: row.get(0)?, task_id: row.get(1)?,
+                scope: scope_from_row(&scope_type, &scope_id),
+                contract_id: row.get(4)?,
+                passed: passed.map(|value| value != 0),
+            })
+        },
+    ).optional().map_err(db_failure)
+}
+
+struct TaskOutcomeLite {
+    id: String,
+    task_id: String,
+    scope: ScopeRef,
+    outcome_class: String,
+}
+
+fn load_task_outcome_lite(conn: &Connection, id: &str) -> Result<Option<TaskOutcomeLite>, DomainErrorInfo> {
+    conn.query_row(
+        "SELECT id, task_id, scope_type, scope_id, outcome_class FROM task_outcomes WHERE id = ?1",
+        [id],
+        |row| {
+            let scope_type: String = row.get(2)?;
+            let scope_id: String = row.get(3)?;
+            Ok(TaskOutcomeLite { id: row.get(0)?, task_id: row.get(1)?, scope: scope_from_row(&scope_type, &scope_id), outcome_class: row.get(4)? })
+        },
+    ).optional().map_err(db_failure)
+}
+
+fn open_predictions_matching(
+    conn: &Connection,
+    env: &WorldEnv<'_>,
+    scope: &ScopeRef,
+    matches: impl Fn(&WorldPrediction) -> bool,
+) -> Result<Vec<WorldPrediction>, DomainErrorInfo> {
+    let mut out = Vec::new();
+    for prediction in all_predictions(conn)? {
+        if prediction.status != WorldPredictionStatus::Open { continue; }
+        if prediction.scope.kind != scope.kind || prediction.scope.id != scope.id { continue; }
+        if !is_visible(conn, env.ctx, &prediction.scope) { continue; }
+        if !matches(&prediction) { continue; }
+        out.push(prediction);
+    }
+    Ok(out)
+}
+
+fn apply_auto_settlement(
+    conn: &Connection,
+    env: &mut WorldEnv<'_>,
+    prediction: &WorldPrediction,
+    observed: Option<bool>,
+    outcome_ref: Option<&str>,
+    verification_run_id: Option<&str>,
+    report: &mut WorldPredictionProcessReport,
+) -> Result<bool, DomainErrorInfo> {
+    if prediction_paused(conn, env, &prediction.scope) {
+        report.skipped.push(format!("{}:paused", prediction.id));
+        return Ok(false);
+    }
+    if let Some(observed_true) = observed {
+        let input = WorldPredictionSettlement {
+            observed_true, observed_at: None,
+            outcome_ref: outcome_ref.map(str::to_string),
+            verification_run_id: verification_run_id.map(str::to_string),
+            intervention_contaminated: None, contaminated_reason: None, via: Some("auto".into()),
+        };
+        match settle_prediction(conn, env, &prediction.id, &input) {
+            Ok(fresh) => { report.settled.push(fresh); Ok(true) }
+            Err(failure) if matches!(failure.code, DomainErrorCode::MemoryInvalidTransition | DomainErrorCode::MemoryNotFound) => {
+                report.skipped.push(format!("{}:{:?}", prediction.id, failure.code));
+                Ok(false)
+            }
+            Err(failure) => Err(failure),
+        }
+    } else {
+        // A verification without a pass/fail verdict or a non-terminal outcome class is never
+        // reported as observed true or false: it settles as explicitly unscorable.
+        let changed = conn.execute(
+            "UPDATE world_predictions SET status = 'unscorable', outcome = 'unscorable', observed_true = NULL, brier = NULL, raw_brier = NULL, settled_at = ?1, outcome_ref = COALESCE(?2, outcome_ref), verification_run_id = COALESCE(?3, verification_run_id), updated_at = ?1 WHERE id = ?4 AND status = 'open'",
+            params![env.now, outcome_ref, verification_run_id, &prediction.id],
+        ).map_err(db_failure)?;
+        if changed == 1 {
+            if let Some(fresh) = load_prediction(conn, &prediction.id)? { report.unscorable.push(fresh); }
+            Ok(true)
+        } else { Ok(false) }
+    }
+}
+
+fn settle_from_verification_run(
+    conn: &Connection,
+    env: &mut WorldEnv<'_>,
+    run_id: &str,
+    report: &mut WorldPredictionProcessReport,
+) -> Result<bool, DomainErrorInfo> {
+    let Some(run) = load_verification_run_lite(conn, run_id)? else {
+        report.skipped.push("verification_run_not_found".to_string());
+        return Ok(false);
+    };
+    let candidates = open_predictions_matching(conn, env, &run.scope.clone(), |prediction| {
+        let resolver = prediction.resolver.trim();
+        let implicit = matches!(resolver.to_ascii_lowercase().as_str(), "verification" | "verification_run" | "host_verification" | "verification_pass")
+            || resolver == format!("verification:{}", run.id);
+        if !implicit { return false; }
+        match prediction.resolver_ref.as_deref() {
+            None => true,
+            Some(reference) => reference == run.id
+                || run.contract_id.as_deref() == Some(reference)
+                || run.task_id.as_deref() == Some(reference),
+        }
+    })?;
+    let mut changed = false;
+    for prediction in candidates {
+        changed |= apply_auto_settlement(conn, env, &prediction, run.passed, None, Some(&run.id), report)?;
+    }
+    Ok(changed)
+}
+
+fn settle_from_task_outcome(
+    conn: &Connection,
+    env: &mut WorldEnv<'_>,
+    outcome_id: &str,
+    report: &mut WorldPredictionProcessReport,
+) -> Result<bool, DomainErrorInfo> {
+    let Some(outcome) = load_task_outcome_lite(conn, outcome_id)? else {
+        report.skipped.push("task_outcome_not_found".to_string());
+        return Ok(false);
+    };
+    let candidates = open_predictions_matching(conn, env, &outcome.scope.clone(), |prediction| {
+        let resolver = prediction.resolver.trim();
+        let implicit = matches!(resolver.to_ascii_lowercase().as_str(), "task_outcome" | "outcome" | "task_result")
+            || resolver == format!("outcome:{}", outcome.id);
+        if !implicit { return false; }
+        match prediction.resolver_ref.as_deref() {
+            None => true,
+            Some(reference) => reference == outcome.id || reference == outcome.task_id,
+        }
+    })?;
+    let observed = match outcome.outcome_class.as_str() {
+        "verified_success" => Some(true),
+        "failed" => Some(false),
+        _ => None,
+    };
+    let mut changed = false;
+    for prediction in candidates {
+        changed |= apply_auto_settlement(conn, env, &prediction, observed, Some(&outcome.id), None, report)?;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn process_predictions(conn: &Connection, env: &mut WorldEnv<'_>, options: &WorldPredictionProcessOptions) -> Result<WorldPredictionProcessReport, DomainErrorInfo> {
     let limit = clamp_limit(options.limit, 100, 500);
-    let mut report = WorldPredictionProcessReport { expired: Vec::new(), settled: Vec::new(), unscorable: Vec::new(), skipped: Vec::new() };
+    let mut report = empty_report();
     let open = all_predictions(conn)?;
     for prediction in open {
         if report.expired.len() >= limit { break; }
@@ -275,5 +444,44 @@ pub(crate) fn process_predictions(conn: &Connection, env: &WorldEnv<'_>, options
             }
         }
     }
+    let mut changed = !report.expired.is_empty();
+    if let Some(run_id) = options.verification_run_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        changed |= settle_from_verification_run(conn, env, run_id, &mut report)?;
+    }
+    if let Some(outcome_id) = options.task_outcome_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        changed |= settle_from_task_outcome(conn, env, outcome_id, &mut report)?;
+    }
+    if changed {
+        super::calibration::rebuild_calibration(conn, env)?;
+        super::calibration::rebuild_meta(conn, env)?;
+    }
     Ok(report)
+}
+
+/// Automatic settlement triggered by the verification write transaction itself.
+pub(crate) fn auto_settle_verification_run(
+    conn: &Connection, ctx: &CallCtx, now: &str, ids: &mut IdBag, run_id: &str,
+) -> Result<(), DomainErrorInfo> {
+    let mut env = WorldEnv { ctx, now, ids };
+    let mut report = empty_report();
+    let changed = settle_from_verification_run(conn, &mut env, run_id, &mut report)?;
+    if changed {
+        super::calibration::rebuild_calibration(conn, &env)?;
+        super::calibration::rebuild_meta(conn, &env)?;
+    }
+    Ok(())
+}
+
+/// Automatic settlement triggered by the task-outcome write transaction itself.
+pub(crate) fn auto_settle_task_outcome(
+    conn: &Connection, ctx: &CallCtx, now: &str, ids: &mut IdBag, outcome_id: &str,
+) -> Result<(), DomainErrorInfo> {
+    let mut env = WorldEnv { ctx, now, ids };
+    let mut report = empty_report();
+    let changed = settle_from_task_outcome(conn, &mut env, outcome_id, &mut report)?;
+    if changed {
+        super::calibration::rebuild_calibration(conn, &env)?;
+        super::calibration::rebuild_meta(conn, &env)?;
+    }
+    Ok(())
 }

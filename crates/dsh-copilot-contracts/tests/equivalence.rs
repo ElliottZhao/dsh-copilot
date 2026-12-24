@@ -207,6 +207,7 @@ fn rust_default_retryability_agrees_with_golden() {
 #[test]
 fn rust_round2_domain_dtos_match_golden_samples() {
     use dsh_copilot_contracts::memory_credit::{MemoryUseResult};
+    use dsh_copilot_contracts::memory_world::WorldPredictionProcessOptions;
     use dsh_copilot_contracts::memory_decision::DecisionCalibrationPolicy;
     use dsh_copilot_contracts::memory_evaluation::{EvalJobInput, EvalJobRunReport};
     use dsh_copilot_contracts::memory_verification::{VerificationAuditEntry, VerificationScopeRoot, VerificationSkillDependencyInput};
@@ -217,4 +218,5 @@ fn rust_round2_domain_dtos_match_golden_samples() {
     let _: VerificationScopeRoot = assert_sample("VerificationScopeRoot");
     let _: VerificationAuditEntry = assert_sample("VerificationAuditEntry");
     let _: VerificationSkillDependencyInput = assert_sample("VerificationSkillDependencyInput");
+    let _: WorldPredictionProcessOptions = assert_sample("WorldPredictionProcessOptions");
 }

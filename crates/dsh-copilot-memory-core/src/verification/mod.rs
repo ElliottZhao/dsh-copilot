@@ -543,7 +543,7 @@ fn code_string(code: DomainErrorCode) -> String {
     serde_json::to_value(code).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_else(|| "verification_host_error".into())
 }
 
-fn record_verification_outcome_in_tx(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag) -> Result<VerificationRunResult, DomainErrorInfo> {
+fn record_verification_outcome_inner(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag) -> Result<VerificationRunResult, DomainErrorInfo> {
     if let Some(snapshot) = prepared.contract.as_ref() {
         let contract = load_contract(conn, &snapshot.id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "validation contract not found"))?;
         let binding = resolve_binding(conn, &contract.memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
@@ -617,6 +617,15 @@ fn record_verification_outcome_in_tx(conn: &Connection, prepared: PreparedVerifi
             Ok(VerificationRunResult { executed: true, verification_path_enabled: true, reason: None, outcome_class, run: Some(run) })
         }
     }
+}
+
+/// Record the run and, in the same transaction, auto-settle matching open predictions.
+fn record_verification_outcome_in_tx(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag, ctx: &CallCtx) -> Result<VerificationRunResult, DomainErrorInfo> {
+    let result = record_verification_outcome_inner(conn, prepared, outcome, now, ids)?;
+    if let Some(run) = result.run.as_ref() {
+        crate::world::auto_settle_verification_run(conn, ctx, now, ids, &run.id)?;
+    }
+    Ok(result)
 }
 
 // ---------------------------------------------------------------------------
@@ -884,9 +893,10 @@ pub(crate) fn execute_verification_record(
     outcome: VerificationOutcome,
     now: &str,
     ids: &mut IdBag,
+    ctx: &CallCtx,
 ) -> Result<VerificationRunResult, DomainErrorInfo> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db_write)?;
-    let result = record_verification_outcome_in_tx(&tx, prepared, outcome, now, ids)?;
+    let result = record_verification_outcome_in_tx(&tx, prepared, outcome, now, ids, ctx)?;
     tx.commit().map_err(db_write)?;
     Ok(result)
 }

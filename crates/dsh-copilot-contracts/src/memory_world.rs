@@ -337,6 +337,12 @@ pub struct WorldPredictionListFilter {
 pub struct WorldPredictionProcessOptions {
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Auto-settle open predictions whose resolver matches this recorded verification run.
+    #[serde(default)]
+    pub verification_run_id: Option<String>,
+    /// Auto-settle open predictions whose resolver matches this recorded task outcome.
+    #[serde(default)]
+    pub task_outcome_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

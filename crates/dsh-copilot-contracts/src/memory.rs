@@ -183,7 +183,22 @@ pub struct MemoryRecallBudget {
     pub used_tokens: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One calibration-gated world prediction actually injected into a recall card. The Rust core owns
+/// gating, budget accounting and rendering; hosts only forward `text` alongside the recall items.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorldRecallPrediction {
+    pub prediction_id: String,
+    pub statement: String,
+    pub raw_probability: f64,
+    pub calibrated_probability: Option<f64>,
+    pub deadline: String,
+    pub scope: ScopeRef,
+    pub text: String,
+    pub chars: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryRecallResult {
     pub items: Vec<MemoryRecord>,
@@ -198,6 +213,9 @@ pub struct MemoryRecallResult {
     pub degraded: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recall_event_id: Option<String>,
+    /// Calibrated world predictions injected inside the same character/token budget as memory items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_predictions: Option<Vec<WorldRecallPrediction>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

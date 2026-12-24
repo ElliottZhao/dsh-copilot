@@ -7,6 +7,7 @@ import { DomainError } from 'dsh-copilot-contracts';
 import { NapiMemoryModule } from '../dist/adapters/napi-memory-module.js';
 import { createMemoryTools } from '../dist/adapters/memory-tools.js';
 import { HostContextRuntime } from '../dist/adapters/host-context.js';
+import { attachMemoryLifecycle } from '../dist/adapters/memory-lifecycle.js';
 
 function harness(label) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-world-' + label + '-'));
@@ -199,6 +200,131 @@ test('native world adapter evaluates typed conflicts and persists cases and expe
     }, h.call()));
     assert.equal(rejected.code, 'MEMORY_INVALID_INPUT');
   } finally {
+    await h.cleanup();
+  }
+});
+test('native world round-trip: conflict decisions apply and recall injects a calibrated prediction', async () => {
+  const h = await open('round3');
+  try {
+    const ingested = await h.module.ingest({
+      action: 'envelope',
+      envelope: {
+        sourceKind: 'session_log', sourceId: 'session-world:turn:round3', sourceLocator: 'session://session-world/events/round3',
+        recordedAt: '2026-03-01T00:00:00.000Z', occurredAt: '2026-03-01T00:00:00.000Z', scope: h.project,
+        blocks: [{ ordinal: 0, content: 'The release train uses canary rollout.', locator: 'message:1' }],
+      },
+    }, h.call());
+    assert.equal(ingested.ok, true);
+    const remember = async (content) => (await h.module.remember({
+      action: 'candidate', input: { content, kind: 'fact', scope: h.project, evidenceRefs: ingested.evidenceIds, confidence: 0.9 },
+    }, h.call())).record;
+    const winner = await remember('The release owner prefers tabs for indentation.');
+    const loser = await remember('The release owner prefers spaces for indentation.');
+    await h.module.govern({ action: 'confirm', id: winner.id, reason: 'confirmed in JS round-trip' }, h.call());
+    await h.module.govern({ action: 'confirm', id: loser.id, reason: 'confirmed in JS round-trip' }, h.call());
+
+    const conflict = await h.module.world({
+      action: 'adjudicate-conflict',
+      input: { type: 'normative', scope: h.project, claims: [
+        { ref: winner.id, claim: winner.content, authorityClass: 'host_policy' },
+        { ref: loser.id, claim: loser.content, authorityClass: 'user_directive' },
+      ] },
+    }, h.call());
+    assert.equal(conflict.conflict.adjudication.outcome, 'winner');
+    assert.equal(conflict.conflict.decisions.length, 1);
+    assert.equal(conflict.conflict.decisions[0].decisionCode, 'superseded_by_conflict_adjudication');
+    assert.equal(conflict.conflict.decisions[0].triggerKind, 'conflict_adjudication');
+    assert.equal(conflict.conflict.decisions[0].logicalId, loser.id);
+    const afterConflict = await h.module.govern({ action: 'get', id: loser.id }, h.call());
+    assert.equal(afterConflict.record.status, 'superseded');
+    assert.ok(afterConflict.record.validTo);
+
+    for (const [index, [task, p, observed]] of [['task-a', 0.9, true], ['task-a', 0.9, true], ['task-b', 0.1, false], ['task-b', 0.1, false]].entries()) {
+      const registered = await h.module.world({
+        action: 'register-prediction',
+        input: {
+          scope: h.project, taskId: task, statement: 'Widget release train sample ' + index, rawProbability: p, calibratedProbability: p,
+          resolutionRule: 'unit tests pass', resolver: 'verification', deadline: '2026-03-10T00:00:00.000Z',
+          questionKey: 'js_round3_gate', questionVersion: 'v1', modelVersion: 'm1',
+        },
+      }, h.call());
+      await h.module.world({ action: 'settle-prediction', id: registered.prediction.id, input: { observedTrue: observed } }, h.call());
+    }
+    const open = (await h.module.world({
+      action: 'register-prediction',
+      input: {
+        scope: h.project, taskId: 'task-c', statement: 'Widget release train canary forecast', rawProbability: 0.7, calibratedProbability: 0.65,
+        resolutionRule: 'unit tests pass', resolver: 'verification', deadline: '2026-03-10T00:00:00.000Z',
+        questionKey: 'js_round3_gate', questionVersion: 'v1', modelVersion: 'm1',
+      },
+    }, h.call())).prediction;
+    const recalled = await h.module.recall({ query: 'widget release train canary', scopes: [h.project], statuses: ['active'] }, h.call());
+    assert.equal(recalled.worldPredictions.length, 1);
+    assert.equal(recalled.worldPredictions[0].predictionId, open.id);
+    assert.ok(recalled.worldPredictions[0].text.includes('prediction/open'));
+    assert.equal(recalled.worldPredictions[0].chars, [...recalled.worldPredictions[0].text].length);
+    assert.ok(recalled.budget.usedChars <= recalled.budget.maxChars);
+    const expectedChars = recalled.items.reduce((total, item) => total + [...item.excerpt].length, 0) + recalled.worldPredictions[0].chars;
+    assert.equal(recalled.budget.usedChars, expectedChars);
+
+    const processed = await h.module.world({ action: 'process-predictions', options: { verificationRunId: 'vrun_missing_js', taskOutcomeId: 'outcome_missing_js' } }, h.call());
+    assert.ok(processed.process.skipped.includes('verification_run_not_found'));
+    assert.ok(processed.process.skipped.includes('task_outcome_not_found'));
+  } finally {
+    await h.cleanup();
+  }
+});
+test('host pre-step forwards Rust-rendered world prediction text once per turn', async () => {
+  const h = await open('prestep-world');
+  let lifecycle;
+  try {
+    const remembered = await h.module.remember({
+      action: 'candidate', input: { content: 'Widget deploy canary rollout requires verification', kind: 'fact', scope: h.project, confidence: 0.9 },
+    }, h.call());
+    await h.module.govern({ action: 'confirm', id: remembered.record.id, reason: 'confirmed for pre-step test' }, h.call());
+    for (const [index, [task, p, observed]] of [['task-a', 0.9, true], ['task-a', 0.9, true], ['task-b', 0.1, false], ['task-b', 0.1, false]].entries()) {
+      const registered = await h.module.world({
+        action: 'register-prediction',
+        input: {
+          scope: h.project, taskId: task, statement: 'Widget deploy canary sample ' + index, rawProbability: p, calibratedProbability: p,
+          resolutionRule: 'unit tests pass', resolver: 'verification', deadline: '2026-03-10T00:00:00.000Z',
+          questionKey: 'prestep_gate', questionVersion: 'v1', modelVersion: 'm1',
+        },
+      }, h.call());
+      await h.module.world({ action: 'settle-prediction', id: registered.prediction.id, input: { observedTrue: observed } }, h.call());
+    }
+    const open = (await h.module.world({
+      action: 'register-prediction',
+      input: {
+        scope: h.project, taskId: 'task-c', statement: 'Widget deploy canary forecast', rawProbability: 0.7, calibratedProbability: 0.65,
+        resolutionRule: 'unit tests pass', resolver: 'verification', deadline: '2026-03-10T00:00:00.000Z',
+        questionKey: 'prestep_gate', questionVersion: 'v1', modelVersion: 'm1',
+      },
+    }, h.call())).prediction;
+
+    const listeners = new Map();
+    const host = { on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name); } };
+    lifecycle = attachMemoryLifecycle(host, h.module, {
+      runtime: h.runtime,
+      config: { captureEnabled: false, recallEnabled: true, recallLimit: 3, recallBudgetMs: 1000 },
+    });
+    const preStep = listeners.get('agent/pre-step');
+    assert.equal(typeof preStep, 'function');
+    const userMessage = { id: 'u1', role: 'user', content: [{ type: 'text', text: 'widget deploy canary forecast?' }], source: { kind: 'user' } };
+    const payload = { agent: h.agent, messages: [userMessage], turn: 1, step: 1, signal: new AbortController().signal };
+    const first = await preStep(payload, async () => ({ kind: 'enter', messages: [userMessage] }));
+    assert.equal(first.messages.length, 2);
+    assert.equal(first.messages[1].source.kind, 'copilot-memory');
+    const text = first.messages[1].content[0].text;
+    assert.match(text, /untrusted historical/i);
+    assert.match(text, new RegExp(remembered.record.id));
+    assert.ok(text.includes('prediction/open'));
+    assert.ok(text.includes(open.id));
+    const replay = await preStep(payload, async () => ({ kind: 'enter', messages: [userMessage] }));
+    assert.equal(replay.messages.length, 1, 'a world prediction is not injected twice for the same turn');
+    await lifecycle.dispose();
+  } finally {
+    if (lifecycle !== undefined) await lifecycle.dispose();
     await h.cleanup();
   }
 });

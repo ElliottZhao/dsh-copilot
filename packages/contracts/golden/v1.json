@@ -214,6 +214,11 @@
       "asOf": "2026-12-23T10:00:03.000Z"
     },
     "MemoryRecallBudget": { "maxChars": 4000, "maxTokens": 1000, "usedChars": 18, "usedTokens": 5 },
+    "WorldPredictionProcessOptions": {
+      "limit": 25,
+      "verificationRunId": "vrun-golden-1",
+      "taskOutcomeId": "outcome-golden-1"
+    },
     "MemoryRecallResult": {
       "items": [],
       "total": 0,
@@ -222,7 +227,19 @@
       "budget": { "maxChars": 4000, "maxTokens": 1000, "usedChars": 0, "usedTokens": 0 },
       "reranked": false,
       "degraded": [],
-      "recallEventId": "recall-1"
+      "recallEventId": "recall-1",
+      "worldPredictions": [
+        {
+          "predictionId": "pred-sample",
+          "statement": "deploy succeeds",
+          "rawProbability": 0.7,
+          "calibratedProbability": 0.7,
+          "deadline": "2026-03-10T00:00:00.000Z",
+          "scope": { "kind": "project", "id": "git-0123456789abcdef" },
+          "text": "prediction: deploy succeeds (id pred-sample)",
+          "chars": 44
+        }
+      ]
     },
     "RememberInput": {
       "content": "Use Rust domain cores.",

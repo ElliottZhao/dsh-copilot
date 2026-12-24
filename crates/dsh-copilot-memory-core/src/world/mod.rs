@@ -11,6 +11,7 @@ mod predictions;
 mod rules;
 
 use chrono::{DateTime, Utc};
+use std::collections::HashSet;
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory_world::*;
@@ -67,6 +68,29 @@ pub(crate) fn execute_world(
     Ok(result)
 }
 
+/// Automatic settlement hooks called inside the verification/task-outcome write transactions.
+pub(crate) fn auto_settle_verification_run(conn: &Connection, ctx: &CallCtx, now: &str, ids: &mut IdBag, run_id: &str) -> Result<(), DomainErrorInfo> {
+    predictions::auto_settle_verification_run(conn, ctx, now, ids, run_id)
+}
+
+/// Automatic settlement hook called inside the task-outcome write transaction.
+pub(crate) fn auto_settle_task_outcome(conn: &Connection, ctx: &CallCtx, now: &str, ids: &mut IdBag, outcome_id: &str) -> Result<(), DomainErrorInfo> {
+    predictions::auto_settle_task_outcome(conn, ctx, now, ids, outcome_id)
+}
+
+/// Calibration-gated prediction selection restricted to the recall request's resolved scopes.
+pub(crate) fn select_injectable_for_recall(
+    conn: &Connection, ctx: &CallCtx, now: &str, ids: &mut IdBag, query: &str,
+    allowed_scopes: &HashSet<(String, String)>,
+) -> Result<WorldPredictionSelection, DomainErrorInfo> {
+    let env = WorldEnv { ctx, now, ids };
+    calibration::select_injectable_scoped(
+        conn, &env,
+        &WorldPredictionSelectionOptions { query: Some(query.to_string()), limit: None, source: None },
+        Some(allowed_scopes),
+    )
+}
+
 fn dispatch(conn: &Connection, request: MemoryWorldRequest, env: &mut WorldEnv<'_>) -> Result<MemoryWorldResult, DomainErrorInfo> {
     let mut out = MemoryWorldResult::default();
     match request {
@@ -101,12 +125,7 @@ fn dispatch(conn: &Connection, request: MemoryWorldRequest, env: &mut WorldEnv<'
             out.prediction = Some(updated);
         }
         MemoryWorldRequest::ProcessPredictions { options } => {
-            let report = predictions::process_predictions(conn, env, &options)?;
-            if !report.expired.is_empty() {
-                calibration::rebuild_calibration(conn, env)?;
-                calibration::rebuild_meta(conn, env)?;
-            }
-            out.process = Some(report);
+            out.process = Some(predictions::process_predictions(conn, env, &options)?);
         }
         MemoryWorldRequest::RebuildCalibration => out.calibration = Some(calibration::rebuild_calibration(conn, env)?),
         MemoryWorldRequest::ListCalibration { filter } => out.calibration = Some(calibration::list_calibration(conn, env, &filter)?),

@@ -4,15 +4,16 @@ use crate::retrieval::fts::estimate_tokens;
 use crate::retrieval::search::{SearchInput, search};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::bounded_text;
-use crate::scopes::{parse_scope_kind, resolve_recall_scopes};
+use crate::scopes::{parse_scope_kind, resolve_recall_scopes, scope_kind_str};
 use crate::timeutil;
 use chrono::{DateTime, Utc};
 use dsh_copilot_contracts::core::{Actor, CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
     MemoryKind, MemoryRecallBudget, MemoryRecallRequest, MemoryRecallResult, MemoryRecord,
-    MemoryRecordFlags, MemorySensitivity, MemoryStatus,
+    MemoryRecordFlags, MemorySensitivity, MemoryStatus, WorldRecallPrediction,
 };
+use dsh_copilot_contracts::memory_world::WorldPrediction;
 use rusqlite::{Connection, OptionalExtension, Row};
 use std::collections::HashSet;
 
@@ -263,6 +264,24 @@ pub(crate) fn record_for_commitment(
     Ok(record)
 }
 
+/// Render the one-line calibrated forecast included in the recall card. Rust owns this formatting
+/// so host adapters only forward the already-budgeted text.
+pub(crate) fn render_world_prediction(prediction: &WorldPrediction) -> WorldRecallPrediction {
+    let statement = prediction.statement.replace(['\n', '\r'], " ");
+    let calibrated = prediction.calibrated_probability.map(|value| format!("{value:.3}")).unwrap_or_else(|| "none".to_string());
+    let text = format!(
+        "- [prediction/open] {} (id {}; p={:.3}; calibrated={}; deadline {}; scope {}:{})",
+        statement, prediction.id, prediction.raw_probability, calibrated, prediction.deadline,
+        scope_kind_str(prediction.scope.kind), prediction.scope.id,
+    );
+    let chars = text.chars().count() as u32;
+    WorldRecallPrediction {
+        prediction_id: prediction.id.clone(), statement: prediction.statement.clone(),
+        raw_probability: prediction.raw_probability, calibrated_probability: prediction.calibrated_probability,
+        deadline: prediction.deadline.clone(), scope: prediction.scope.clone(), text, chars,
+    }
+}
+
 pub(crate) fn execute_recall(
     conn: &Connection,
     request: MemoryRecallRequest,
@@ -316,6 +335,7 @@ pub(crate) fn execute_recall(
         return Ok(paused_recall_result(limit, max_chars));
     }
     let scopes: HashSet<(String, String)> = scope_pairs.into_iter().collect();
+    let allowed_scopes = scopes.clone();
     let embedding = runtime.embedding_space()?;
     let search_input = SearchInput {
         query: query.to_string(),
@@ -373,10 +393,31 @@ pub(crate) fn execute_recall(
         budget_truncated = true;
         break;
     }
-    let truncated = total > items.len() as u32 || budget_truncated;
+    let mut world_predictions: Vec<WorldRecallPrediction> = Vec::new();
+    let mut world_budget_truncated = false;
+    if used_chars < max_chars && used_tokens < max_tokens {
+        control.checkpoint()?;
+        let mut world_ids = runtime.clone().ids();
+        let selection = crate::world::select_injectable_for_recall(conn, ctx, &now, &mut world_ids, query, &allowed_scopes)?;
+        for prediction in selection.predictions {
+            let injection = render_world_prediction(&prediction);
+            let tokens = estimate_tokens(&injection.text);
+            if used_chars + injection.chars <= max_chars && used_tokens + tokens <= max_tokens {
+                used_chars += injection.chars;
+                used_tokens += tokens;
+                world_predictions.push(injection);
+            } else {
+                world_budget_truncated = true;
+            }
+        }
+    }
+    let truncated = total > items.len() as u32 || budget_truncated || world_budget_truncated;
     let mut degraded = outcome.degraded;
     if budget_truncated {
         degraded.push("budget-exhausted".to_string());
+    }
+    if world_budget_truncated {
+        degraded.push("world-injection-budget-exhausted".to_string());
     }
     if deep {
         degraded.push("deep-unavailable".to_string());
@@ -395,6 +436,7 @@ pub(crate) fn execute_recall(
         reranked: Some(false),
         degraded: Some(degraded),
         recall_event_id: None,
+        world_predictions: if world_predictions.is_empty() { None } else { Some(world_predictions) },
     })
 }
 
@@ -412,6 +454,7 @@ pub(crate) fn paused_recall_result(limit: u32, max_chars: u32) -> MemoryRecallRe
         reranked: Some(false),
         degraded: Some(vec!["recall-paused".to_string()]),
         recall_event_id: None,
+        world_predictions: None,
     }
 }
 
@@ -430,6 +473,7 @@ pub(crate) fn finalize_recall(
     max_chars: u32,
     mut degraded: Vec<String>,
     reranked: bool,
+    world_predictions: Option<Vec<WorldRecallPrediction>>,
 ) -> MemoryRecallResult {
     let max_tokens = (max_chars / 4).max(1);
     let mut used_chars = 0u32;
@@ -464,10 +508,25 @@ pub(crate) fn finalize_recall(
         budget_truncated = true;
         break;
     }
+    let mut world_items: Vec<WorldRecallPrediction> = Vec::new();
+    let mut world_budget_truncated = false;
+    for injection in world_predictions.unwrap_or_default() {
+        let tokens = estimate_tokens(&injection.text);
+        if used_chars + injection.chars <= max_chars && used_tokens + tokens <= max_tokens {
+            used_chars += injection.chars;
+            used_tokens += tokens;
+            world_items.push(injection);
+        } else {
+            world_budget_truncated = true;
+        }
+    }
     if budget_truncated && !degraded.iter().any(|entry| entry == "budget-exhausted") {
         degraded.push("budget-exhausted".to_string());
     }
-    let truncated = total > items.len() as u32 || budget_truncated;
+    if world_budget_truncated && !degraded.iter().any(|entry| entry == "world-injection-budget-exhausted") {
+        degraded.push("world-injection-budget-exhausted".to_string());
+    }
+    let truncated = total > items.len() as u32 || budget_truncated || world_budget_truncated;
     MemoryRecallResult {
         items,
         total,
@@ -482,6 +541,7 @@ pub(crate) fn finalize_recall(
         reranked: Some(reranked),
         degraded: Some(degraded),
         recall_event_id: None,
+        world_predictions: if world_items.is_empty() { None } else { Some(world_items) },
     }
 }
 
