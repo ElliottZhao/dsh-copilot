@@ -1,5 +1,6 @@
 /** Public, versioned media domain contract: DTOs, configuration, errors and injectable seams. */
 import { HarnessError } from '@deepseek-ai/dsh-error';
+import Schema from '@deepseek-ai/schemastery';
 
 export const MEDIA_CONTRACT_VERSION = 1 as const;
 export type MediaContractVersion = typeof MEDIA_CONTRACT_VERSION;
@@ -109,6 +110,31 @@ export class MediaError extends HarnessError {
 // Configuration (non-sensitive only; no credentials, paths, model file locations or media content).
 // ---------------------------------------------------------------------------------------------------------------
 
+/**
+ * Explicit operator opt-in for derived image outbound delivery (consent + license declaration).
+ * All fields are validated by the host adapter policy; missing, disabled, malformed, expired or
+ * non-covering values deny. An absent policy (or an empty object) leaves the default fail-closed
+ * behavior: frames are never pulled or uploaded.
+ */
+export interface OperatorOutboundPolicyConfig {
+  /** Must be boolean true to opt in; any other value denies. */
+  readonly enabled?: boolean | undefined;
+  /** Operator/user consent record identifier. */
+  readonly consentRecordId?: string | undefined;
+  /** License declaration record identifier. */
+  readonly licenseRecordId?: string | undefined;
+  /** Allowed outbound purposes (for example display_inline). */
+  readonly purposes?: readonly string[] | undefined;
+  /** Allowed source kinds (for example derived_artifact). */
+  readonly sourceKinds?: readonly string[] | undefined;
+  /** Allowed MIME media types (for example image/jpeg, image/png). */
+  readonly mediaTypes?: readonly string[] | undefined;
+  /** Optional principal allowlist; omitted means any authenticated principal. */
+  readonly principalIds?: readonly string[] | undefined;
+  /** Required ISO-8601 expiry timestamp with a timezone; at/after it every request is denied. */
+  readonly expiresAt?: string | undefined;
+}
+
 export interface MediaConfig {
   readonly busyTimeoutMs?: number | undefined;
   readonly sourceMaxBytes?: number | undefined;
@@ -187,6 +213,8 @@ export interface MediaConfig {
   readonly maintenanceIntervalMs?: number | undefined;
   /** Maximum number of assets inspected by one maintenance run. */
   readonly maintenanceBatchSize?: number | undefined;
+  /** Explicit operator image outbound consent/license policy. Absent or empty keeps the default fail-closed gate. */
+  readonly outboundOperatorPolicy?: OperatorOutboundPolicyConfig | undefined;
 }
 
 export interface ResolvedMediaConfig {
@@ -258,6 +286,8 @@ export interface ResolvedMediaConfig {
   readonly retentionTtlMs: number;
   readonly maintenanceIntervalMs: number;
   readonly maintenanceBatchSize: number;
+  /** Validated pass-through of the operator policy config; undefined means not configured (no policy). */
+  readonly outboundOperatorPolicy?: OperatorOutboundPolicyConfig | undefined;
 }
 
 export const DEFAULT_MEDIA_CONFIG: ResolvedMediaConfig = Object.freeze({
@@ -430,8 +460,43 @@ export function resolveMediaConfig(input: unknown = undefined): ResolvedMediaCon
     retentionTtlMs: configInt(raw.retentionTtlMs, DEFAULT_MEDIA_CONFIG.retentionTtlMs, 0, 3650 * 24 * 60 * 60 * 1000),
     maintenanceIntervalMs: configInt(raw.maintenanceIntervalMs, DEFAULT_MEDIA_CONFIG.maintenanceIntervalMs, 0, 24 * 60 * 60 * 1000),
     maintenanceBatchSize: configInt(raw.maintenanceBatchSize, DEFAULT_MEDIA_CONFIG.maintenanceBatchSize, 1, 1000),
+    ...resolveOutboundOperatorPolicyConfig(raw.outboundOperatorPolicy),
   });
 }
+
+/**
+ * Pass the operator policy object through unchanged for strict host-side validation. An absent
+ * value or an empty object means "not configured" (no policy injected, so no frame is uploaded).
+ * Any other value, including malformed values, is preserved so the policy denies and audits it.
+ */
+function resolveOutboundOperatorPolicyConfig(value: unknown): { readonly outboundOperatorPolicy?: OperatorOutboundPolicyConfig } {
+  const current = unwrapConfigValue(value);
+  if (current === undefined || current === null) return {};
+  if (current !== null && typeof current === 'object' && !Array.isArray(current) && Object.keys(current).length === 0) return {};
+  return { outboundOperatorPolicy: current as OperatorOutboundPolicyConfig };
+}
+
+/**
+ * Cordis plugin config schema. Other media settings remain untouched pass-through fields (validated by
+ * resolveMediaConfig). The operator outbound policy is deliberately permissive at the schema layer so
+ * a malformed policy can never crash plugin startup or be silently defaulted: the host adapter policy
+ * validates it strictly and denies every request with an audited reason until it is valid and explicit.
+ */
+export const Config: Schema<MediaConfig> = Schema.object({
+  outboundOperatorPolicy: Schema.union([
+    Schema.object({
+      enabled: Schema.any().description('Must be boolean true to opt in. Any other value denies.'),
+      consentRecordId: Schema.any().description('Operator/user consent record identifier (required, bounded).'),
+      licenseRecordId: Schema.any().description('License declaration record identifier (required, bounded).'),
+      purposes: Schema.any().description('Allowed outbound purposes, for example ["display_inline"].'),
+      sourceKinds: Schema.any().description('Allowed source kinds, for example ["derived_artifact"].'),
+      mediaTypes: Schema.any().description('Allowed MIME media types, for example ["image/jpeg", "image/png"].'),
+      principalIds: Schema.any().description('Optional principal allowlist; omitted means any authenticated principal.'),
+      expiresAt: Schema.any().description('Required ISO-8601 expiry timestamp with a timezone.'),
+    }).description('Explicit operator image outbound consent/license policy; missing or invalid fields fail closed.'),
+    Schema.any(),
+  ]).description('Opt-in operator image outbound consent/license policy. Absent or empty keeps the default fail-closed gate.'),
+}) as unknown as Schema<MediaConfig>;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Media asset, time mapping, stream metadata
