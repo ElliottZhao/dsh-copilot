@@ -116,6 +116,7 @@ fn recall_request() -> MemoryRecallRequest {
     MemoryRecallRequest {
         query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None,
         statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None,
+        session_id: None,
     }
 }
 
@@ -206,7 +207,7 @@ async fn credit_settlement_feeds_evidence_and_autonomy_window_from_real_trials()
     let (_dir, engine) = open("credit").await;
     let record_id = seed_candidate(&engine, "credit").await;
     let recall = engine.recall_with_receipt(
-        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None },
+        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None, session_id: None },
         Some(receipt_context(None)), ctx(), rt(T0, &ids("rec", 4)),
     ).await.unwrap();
     assert_eq!(recall.items.len(), 1);
@@ -313,7 +314,7 @@ async fn evaluation_verified_outcome_settles_credit_and_writes_evidence_in_the_s
     let (_dir, engine) = open("evaluation").await;
     let record_id = seed_candidate(&engine, "evaluation").await;
     let recall = engine.recall_with_receipt(
-        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None },
+        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None, session_id: None },
         Some(receipt_context(Some("task-alpha"))), ctx(), rt(T0, &ids("rec", 4)),
     ).await.unwrap();
     let receipt = recall.recall_event_id.clone().unwrap();

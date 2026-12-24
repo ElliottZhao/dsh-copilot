@@ -128,7 +128,7 @@ DuckDB 文件默认在 `$DSH_HOME/data/dsh-copilot-strategy/strategy.duckdb`，�
 - 记忆 scope 仅从 live Agent session 派生（优先 project，其次 user）；不会接受模型给的 scope、文件路径或 memory id 来扩大权限。缺 memory 服务、未登录/无 scope、记忆 API 错误都以结构化 `{available:false,reason}` 返回，策略主流程不伪造成功。
 - 不直接打开 memory.sqlite，不复制其规则，不调用任何 memory 私有表。跨账本关联只是不可变字符串 ID/摘要；记忆证据有保留期，本插件不声称永久可验证。
 
-- Windows 上 DuckDB 的 release C++ 编译较重；构建脚本默认使用单任务（`CARGO_BUILD_JOBS=1`），需要更快且内存充足时可由调用方显式覆盖。
+- Windows 上 DuckDB 的 bundled 源码并发构建不可靠（`CARGO_BUILD_JOBS=2` 时解包会 `PermissionDenied`），因此 Windows 上构建与测试脚本**始终强制单任务 `-j 1`**，调用方设置的 `CARGO_BUILD_JOBS` 会被忽略；Linux/macOS 仍默认单任务并可由调用方用 `CARGO_BUILD_JOBS` 覆盖。
 
 ## 数据与许可
 

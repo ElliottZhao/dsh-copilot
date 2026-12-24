@@ -83,7 +83,7 @@ test('team-shared task experiences flow through napi with live writer/reader ACL
   }
 });
 
-async function mount() {
+async function mount(extra = {}) {
   const ctx = new Context();
   const tools = new Map();
   ctx.provide('tools', {
@@ -91,7 +91,7 @@ async function mount() {
     get(name) { return tools.get(name); },
   });
   ctx.provide('skills', { registerProvider() { return () => {}; } });
-  const fiber = ctx.plugin(plugin, { busyTimeoutMs: 300, readers: 2 });
+  const fiber = ctx.plugin(plugin, { busyTimeoutMs: 300, readers: 2, ...extra });
   await fiber;
   return { ctx, fiber, service: ctx.get('copilotMemory'), module: ctx.get('copilotMemoryModule') };
 }
@@ -197,6 +197,64 @@ test('host lifecycle translation records main-agent endings, external runs and d
     assert.equal(replayAgain.data.taskExperience.id, replay.data.taskExperience.id);
     assert.equal(replayAgain.data.taskExperience.resultSummary, 'Direct raw run.');
 
+    await mounted.fiber.dispose();
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;
+    cleanup(home);
+  }
+});
+
+test('host auto-capture honours the configured team scope and list/get/copy/transfer round-trip through napi', async () => {
+  const home = makeTempHome();
+  const previous = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  try {
+    const mounted = await mount({ captureTeamScopeId: 'team-capture-js' });
+    const created = await mounted.module.policy({ action: 'space-create', input: { name: 'Capture Team JS', type: 'team', id: 'team-capture-js' } }, ownerCtx('create-capture-team'));
+    assert.equal(created.space.id, 'team-capture-js');
+    await mounted.module.policy({ action: 'space-grant', spaceId: 'team-capture-js', input: { principalType: 'user', principalId: 'owner', role: 'writer' } }, ownerCtx('grant-owner-writer'));
+    const session = { id: 'sess-team-capture', header: { cwd: home } };
+    mounted.ctx.emit('session/event', session, event(0, 'turn/start', { turn: 1 }));
+    mounted.ctx.emit('session/event', session, event(1, 'user/message', userMessage('team-u1', 'Audit the team capture checklist.')));
+    mounted.ctx.emit('session/event', session, event(2, 'assistant/message', assistantMessage('team-a1', 'Team capture checklist verified.')));
+    mounted.ctx.emit('session/event', session, event(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }));
+    const teamRows = await waitFor(async () => {
+      const listed = await mounted.module.govern({ action: 'list-task-experiences', filter: { scope: 'team:team-capture-js' } }, ownerCtx('list-team-js'));
+      return listed.data.total > 0 ? listed.data : undefined;
+    }, 'team-scoped auto-captured experience');
+    assert.equal(teamRows.total, 1);
+    const captured = teamRows.items[0];
+    assert.equal(captured.scope.kind, 'team');
+    assert.equal(captured.scope.id, 'team-capture-js');
+    assert.equal(captured.sourceKind, 'main_agent');
+    assert.equal(captured.runId, 'main:sess-team-capture:turn:1');
+
+    const got = await mounted.module.govern({ action: 'get-task-experience', id: captured.id }, ownerCtx('get-team-js'));
+    assert.equal(got.data.taskExperience.id, captured.id);
+    const copied = await mounted.module.govern({ action: 'copy-task-experience', id: captured.id, targetScope: { kind: 'project', id: 'proj-alpha' } }, ownerCtx('copy-team-js'));
+    assert.equal(copied.data.taskExperience.scope.kind, 'project');
+    assert.equal(copied.data.taskExperience.scope.id, 'proj-alpha');
+    assert.equal(copied.data.taskExperience.promotion.copiedFrom, captured.id);
+    assert.notEqual(copied.data.taskExperience.id, captured.id);
+
+    const exported = await mounted.module.transfer({ action: 'export' }, ownerCtx('export-team-js'));
+    const rows = exported.document.data.taskExperiences;
+    assert.ok(rows.some((row) => row.id === captured.id && row.scope.type === 'team' && row.scope.id === 'team-capture-js'));
+    assert.equal(exported.document.data.summary.taskExperiences, rows.length);
+    const target = await NapiMemoryModule.open({ databasePath: join(home, 'imported.sqlite'), clock: mutableClock('2026-12-24T11:00:00.000Z'), ids: sequentialIds(), busyTimeoutMs: 300, readers: 2 });
+    try {
+      const imported = await target.transfer({ action: 'import', document: exported.document }, ownerCtx('import-team-js'));
+      assert.equal(imported.imported.taskExperiences, rows.length);
+      const consoleCtx = ctxFor({ principal: { id: 'owner-console', kind: 'owner-console' }, scopes: [{ kind: 'user', id: 'owner' }], isSubagent: false, roles: ['owner-console'] }, 'import-list-js');
+      const listed = await target.govern({ action: 'list-task-experiences', filter: {} }, consoleCtx);
+      const restored = listed.data.items.find((row) => row.id === captured.id);
+      assert.ok(restored, 'imported team experience is listed');
+      assert.equal(restored.scope.kind, 'team');
+      assert.equal(restored.scope.id, 'team-capture-js');
+      assert.equal(restored.resultSummary, 'Team capture checklist verified.');
+    } finally {
+      await target.close();
+    }
     await mounted.fiber.dispose();
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previous;

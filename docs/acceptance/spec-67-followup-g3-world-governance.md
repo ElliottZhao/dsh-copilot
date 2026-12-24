@@ -65,7 +65,7 @@
 
 新增 Rust 测试覆盖：winner 写回 + policy_decisions + revision 审计；tie 双方 disputed 且不绕过 confirm；learning pause/隐藏 ref/foreign ACL 不写回且不伪造决定；temporal 用 `closedValidTo.to` 关闭旧窗口；verification pass/fail/timeout 自动结算且幂等与未找到来源诚实 skipped；task outcome 自动结算且非匹配 resolver 保持 open；recall 注入 + 2400 共享预算 + receipt 预测条目；scope/pause/contamination/relevance/calibration 门控 + 窄 scope 排除；预算不足时不超预算并 degraded 标记。新增 JS 测试覆盖：真实 addon 的 conflict 决定写回（superseded/validTo）、calibrated prediction 经 recall 返回 `worldPredictions`、新 process-predictions 字段经 napi 往返、host pre-step 将 Rust 渲染文本追加到 recall 卡且同 turn 不重复。
 
-## 4. 仍未达成 / 未验证 / 风险（如实清单）
+## 4. Round 3 时未达成 / 未验证 / 风险（Round 4 W2 已清零，见 spec-67-round4-w2.md §1/§4）
 
 1. **C-01 仍未 fully accepted**：本票只交付 #89 的世界治理切片；旧 TS 的 `autoAdjudicateNewRecord`（新记忆准入时自动 temporal 裁决）、world experiment 执行/结果回写（仍仅 create/list/get）、实体抽取/索引（`extractEntityMentions`）等仍未迁；#55–#66 未触碰。
 2. **冲突 claim 解析范围**：只按 commitment id 解析；旧 TS 的 memory versionId（历史快照 id）语义未迁（Rust commitments 没有独立 version id 表，revision 号不等于旧 version id）。Rust commitments 没有 `authority_class` 列，未从存储记录补 authority；调用方未给 authority 时仍按既有默认 `model_inference` 评估，不伪造存储字段。
@@ -74,3 +74,15 @@
 5. **recall 注入边界**：共享预算按既有字符/token 近似，记忆项先占用、预测只使用剩余预算；只能返回 Rust 已渲染的字段（未含 resolutionRule 等全部预测字段）。跨 turn 没有持久“已注入”抑制（与普通记忆一样每 turn 可再次注入），只保留 host 的 per-session/turn 去重与单卡片去重。credit/attribution 流程仅把预测写入 receipt 的 `injected` 观测项（`world_prediction/world_injection`），未扩展预测作为 version 引用参与 credit settlement/负信用等下游归属；`memory_search` 工具不渲染 `worldPredictions`（只有 recall 结果与 pre-step host 转发）。`recallWithModels` 的 rerank + world 预测 re-budget 路径仅有代码路径覆盖，未加专门集成测试（风险项）。
 6. **契约/兼容**：只新增了本次需要的字段与样本；其他 world/recall 复杂 DTO 仍无完整 golden 覆盖。TS `WorldPredictionSelectionOptions.now` 字段仍未在 Rust 实现（既有差异）。未复活或双写任何旧 TS 领域实现；TS 只做薄转发。
 7. **未做真实宿主/跨平台验收**：本轮未跑真实 DSH clean-profile / Electron、设置页 UI、崩溃/热重载/取消故障注入、Linux/macOS/Node 22.18、CI、签名；bootstrap CI 仍为 null（既有）。真实世界模型提供方/凭据未内置。
+
+
+## 5. Round 4 W2 清零记录（#105，2026-12-25）
+
+Round 4 W2（issue #105，worktree r4-w2-world-task）已逐项关闭 §4 中本域缺口，详见 `docs/acceptance/spec-67-round4-w2.md`：
+1. §4.1：world experiment 执行器/验证运行证据回写已实现（host VerificationCommands 端口 + 单事务 verification run/experiment/evidence）；`autoAdjudicateNewRecord`（confirm 后自动 temporal 裁决）与旧 versionId 别名（`<logicalId>@rN`，revision 必须存在）/缺省 authority 从存储记录派生均已实现。实体抽取/索引（`extractEntityMentions`）不属于 #105 列出的 W2 条目（计划 §3 W2 不含）。
+2. §4.2：claim ref 别名与 authority 已补齐；未知/跨 scope/hidden ref 仍不解析不写。
+3. §4.3：保留的治理边界（winner 不自动 confirm/激活、apply=false 不写、重复裁决幂等、learning pause 延迟）为设计语义而非 deferred。
+4. §4.4：`schedulePredictionReflection` 已迁为持久 reflection_episodes 调度（settled/refuted/expired，triggerRef 幂等、可被后续 reflect 复用），见 spec-67-round4-w2 §1.4；`Settlement.via` 非验收承诺字段（调用方提示），不影响 outcome/credit 路径。
+5. §4.5：跨 turn 注入去重已持久化（world_prediction_injections + recall/sessionId）；预测信用下游已接通 attribution→credit→world_prediction_credits 并在 receipt 保留 world_prediction/world_injection 观测；rerank+world 预算路径已有集成测试。memory_search 工具不是自动注入面（仅 recall/pre-step 注入），属设计边界。
+6. §4.6：W2 新增/修改 DTO/action/字段全部补 golden/v1.json 样本与 Rust `round4_golden.rs`/TS `schema.test.mjs` 断言（zero-uncovered 6/6 通过），见 spec-67-round4-w2 §2。
+7. §4.7：真实宿主/跨平台验收归 W5/W7（#108/#110），不再作为 W2 遗留；W2 的 Rust+JS 测试与定向实跑归档于 spec-67-round4-w2。
