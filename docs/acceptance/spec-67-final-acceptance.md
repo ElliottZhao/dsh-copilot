@@ -1,5 +1,7 @@
 # Spec #67 / Issue #79 最终验收报告
 
+> **补齐轮 2 之后**：本文件保留初版与补齐轮 1 的验收记录；#81–#86 与 review-fixes 之后的现状、实跑数字与仍 blocker 见 [spec-67-followup-round-2-summary.md](./spec-67-followup-round-2-summary.md)。
+
 - 日期：2026-12-24（Asia/Shanghai）
 - 初版验收分支：`t79-final-acceptance`，从 `integration/spec-67-rust-core` tip `43b1341` 切出（历史基线；§2–§7 的初版实测与建议保留为当时记录）。
 - 补齐轮修订：验收分支 `g-acceptance`，从已合入六个 follow-up（g-media-infer、g-memory-models、g-memory-policy、g-memory-reflection、g-memory-world、g-media-admin）的 `integration/spec-67-rust-core` tip `157b043` 切出。顶部结论、§1 判定/计数与 §9 按补齐轮实际复验结果更新；原始审查勘误仍保留在 §8。

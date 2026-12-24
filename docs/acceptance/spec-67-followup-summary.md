@@ -1,5 +1,7 @@
 # Spec #67 补齐轮验收汇总（g-acceptance）
 
+> **补齐轮 2 之后**：本文件保留补齐轮 1（tip 157b043→326b9dc）时点的记录；其后 #81–#86 与 review-fixes 已合入，最新状态见 [spec-67-followup-round-2-summary.md](./spec-67-followup-round-2-summary.md) 与 [spec-67-code-review-round-2.md](./spec-67-code-review-round-2.md)。
+
 - 日期：2026-12-24（Asia/Shanghai）
 - 验收工作树：`D:\workspace\项目\dsh-copilot\.agents\worktrees\g-acceptance`，分支 `g-acceptance`，从 `integration/spec-67-rust-core` tip `157b043f8baadd93d935a14e54e0a31deb022aee` 切出；该 tip 已依次合入 `g-media-infer`、`g-memory-models`、`g-memory-policy`、`g-memory-reflection`、`g-memory-world`、`g-media-admin`。
 - 结论：**六个 follow-up 的真实 Rust 领域能力、napi/worker 接缝和薄 TS 接线已合入，并在本机集成 worktree 通过类型检查、JS/Cordis/真实二进制测试与 Rust 测试。它们把 C-01、H-01、H-02、H-03、H-04、M-01 从“未修复/仅部分补强”推进为“部分修复（见 followup）”，但没有任何一项可写成 fully fixed；Spec #67 仍不能关闭。#67/#55 issue 未修改，未 push，未触碰 `.local/` 与源 checkout。**

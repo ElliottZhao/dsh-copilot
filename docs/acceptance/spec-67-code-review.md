@@ -1,5 +1,7 @@
 # Spec #67 双轴代码审查与处置记录
 
+> **补齐轮 2 之后**：本文件保留补齐轮 1 时点的双轴审查与处置。补齐轮 2 的独立双轴审查与 review-fixes 处置见 [spec-67-code-review-round-2.md](./spec-67-code-review-round-2.md)，能力/遗留状态见 [spec-67-followup-round-2-summary.md](./spec-67-followup-round-2-summary.md)。
+
 - 审查基线：`integration/spec-67-rust-core` tip `b8d449954cbb3e56d9292bb9ef600e581cca2c5e`（代码审查在仓库外报告 `review-spec.md` 15 条、`review-standards.md` 27 条）。
 - 处置分支：`review-fixes`（从 b8d4499 切出的 worktree；不 push、不改 issue、不碰源 checkout 与其他 worktree/.local）。
 - 结论（补齐轮复验后修订）：**独立可修的安全/正确性/假数据缺陷已修复并加回归测试；六个 follow-up 合入集成分支后，C-01、H-01、H-02、H-03、H-04、M-01 由未修复/部分完成改为“部分修复（见 followup）”，但都不是全量修复。评测/决策/信用/推广/验证/ACL 执行接线、sherpa/ONNX 等推理面、真实 DSH 重验、测试等价迁移、跨平台/签名等仍未达成；Spec #67 仍未完成，不能关闭 #67/#79。**
