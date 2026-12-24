@@ -59,8 +59,12 @@ TS 薄适配器接线：
 - **host 页面 legacy 行为差异**：`applyMemoryControlForPage` 的 `rollback` 返回 `MEMORY_UNSUPPORTED`（未迁回），`correct/delete/retract/export` 走现有 Rust govern/transfer；控制面 legacy 的其它别名/scopeType 形式未全部覆盖；`pendingApprovals` 为页面固定 0。
 - 原有 blocker 不受影响：H-01/H-02/H-03 等及 342 条旧测试等价迁移（H-05）、跨平台（H-06）、性能基线（H-07）等仍未由本 slice 解决。
 
-## 4. 验证命令（最终合并前在本 worktree 的实际结果）
+## 4. 验证命令（最终合并后在本 worktree 的实际结果）
 
 - `CARGO_BUILD_JOBS=2 cargo test --manifest-path crates/dsh-copilot-memory-core/Cargo.toml --offline --test policy`：5 passed / 0 failed。
 - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm --filter dsh-copilot-memory test`：构建 napi addon（release）+ 23 条 memory TS 测试全部 pass（含新增 2 条 policy-switch；此前 21 条保持通过）。
-- 合并集成分支后的 `pnpm typecheck`、`pnpm test`、`CARGO_BUILD_JOBS=2 pnpm test:cargo` 结果见最终报告/提交信息（如两者不一致，以最终合并后复跑为准）。
+- 合并：`git merge integration/spec-67-rust-core` 无冲突，合入 tip `d1c297b`（g-media-infer）；合并提交 `b22e88f`（本文件随后的小提交记录本节数字：以最终 HEAD 为准）。
+- 合并后 `CARGO_BUILD_JOBS=2 pnpm typecheck`：exit 0。
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test`：exit 0；contracts 11、architecture 11、memory 23、media 40，全部 pass、0 fail。
+- 合并后 `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo`：exit 0；23 个 test-result 块合计 **103 passed / 0 failed**（含 memory-core 的 policy 5 条）。
+
