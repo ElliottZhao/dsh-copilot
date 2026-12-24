@@ -84,8 +84,8 @@ fn envelope_request() -> MemoryIngestRequest {
         source_hash: None, recorded_at: None, occurred_at: None, sensitivity: None, source_trust: None,
         scope: Some(ScopeRef { kind: ScopeKind::Project, id: "proj-models".into() }),
         blocks: vec![
-            MemoryEnvelopeBlockInput { ordinal: 0, content: "The user prefers concise answers and Rust-owned governance.".into(), locator: Some("message:u1".into()), occurred_at: None },
-            MemoryEnvelopeBlockInput { ordinal: 1, content: "Release windows are reviewed every Friday.".into(), locator: Some("message:a1".into()), occurred_at: None },
+            MemoryEnvelopeBlockInput { ordinal: 0, content: "The user prefers concise answers and Rust-owned governance.".into(), locator: Some("message:u1".into()), occurred_at: None, media_ref: None },
+            MemoryEnvelopeBlockInput { ordinal: 1, content: "Release windows are reviewed every Friday.".into(), locator: Some("message:a1".into()), occurred_at: None, media_ref: None },
         ],
     } }
 }

@@ -6,14 +6,14 @@ use crate::governance::conflicts::{
 use crate::governance::policy::{get_predicate_policy, GOVERNANCE_POLICY_ID};
 use crate::governance::store::{
     append_revision, audit_entries, find_cross_scope_conflicts, find_same_scope_conflicts,
-    insert_evidence, latest_rev, load_commitment, load_visible_record, normalize_reason,
+    insert_evidence, latest_rev, load_commitment, load_visible_record, load_writable_record, normalize_reason,
     record_with_rev, NewEvidence, NewRevision,
 };
 use crate::governance::write::{insert_superseding_record, NewSupersedingRecord};
 use crate::recall::{commitment_from_row, kind_text, parse_kind, CommitmentRowData, COMMITMENT_COLUMNS};
 use crate::runtime::{CallRuntime, JobControl};
 use crate::safety::{bounded_text, contains_secret_like_text, hash_text};
-use crate::scopes::{actor_authorizes, parse_scope_kind, scope_kind_str};
+use crate::scopes::{actor_can_read, parse_scope_kind, scope_kind_str};
 use crate::timeutil;
 use dsh_copilot_contracts::core::{CallCtx, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
@@ -70,7 +70,7 @@ fn review(conn: &Connection, scopes: Option<&[ScopeRef]>, statuses: Option<&[Mem
     if let Some(scopes) = scopes {
         if scopes.is_empty() { return Err(error::invalid("scopes must contain at least one authorized scope")); }
         for scope in scopes {
-            if !actor_authorizes(&ctx.actor, scope) { return Err(error::forbidden("requested scope is not authorized")); }
+            if !actor_can_read(conn, &ctx.actor, scope) { return Err(error::forbidden("requested scope is not authorized")); }
             let key = (scope_kind_str(scope.kind).to_string(), scope.id.clone());
             if !requested_scopes.contains(&key) { requested_scopes.push(key); }
         }
@@ -91,7 +91,7 @@ fn review(conn: &Connection, scopes: Option<&[ScopeRef]>, statuses: Option<&[Mem
         if scanned % 64 == 0 { control.checkpoint()?; }
         let row = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
         let scope = ScopeRef { kind: parse_scope_kind(&row.scope_type), id: row.scope_id.clone() };
-        if !actor_authorizes(&ctx.actor, &scope) { continue; }
+        if !actor_can_read(conn, &ctx.actor, &scope) { continue; }
         if !requested_scopes.is_empty() && !requested_scopes.contains(&(row.scope_type.clone(), row.scope_id.clone())) { continue; }
         if !wanted_statuses.contains(&row.status) { continue; }
         matched.push(row);
@@ -124,7 +124,7 @@ fn confirm(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u
     let safe_reason = normalize_transition_reason(reason, "user_confirmed")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = load_visible_record(&tx, id, ctx)?;
+    let row = load_writable_record(&tx, id, ctx)?;
     let _rev = check_expected_rev(&tx, id, expected_rev)?;
     if row.status == "active" {
         let record = record_with_rev(&tx, &row, now_dt)?;
@@ -230,7 +230,7 @@ fn reject(conn: &mut Connection, id: &str, reason: &str, expected_rev: Option<u3
     let safe_reason = normalize_transition_reason(reason, "user_rejected")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = load_visible_record(&tx, id, ctx)?;
+    let row = load_writable_record(&tx, id, ctx)?;
     let _ = check_expected_rev(&tx, id, expected_rev)?;
     if row.status == "rejected" {
         let record = record_with_rev(&tx, &row, now_dt)?;
@@ -262,7 +262,7 @@ fn terminal(conn: &mut Connection, id: &str, target: &str, reason: &str, expecte
     let safe_reason = normalize_transition_reason(reason, &fallback)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = load_visible_record(&tx, id, ctx)?;
+    let row = load_writable_record(&tx, id, ctx)?;
     let _ = check_expected_rev(&tx, id, expected_rev)?;
     let allowed: &[&str] = if target == "retracted" {
         &["candidate", "active", "disputed", "retracted"]
@@ -311,7 +311,7 @@ fn supersede(conn: &mut Connection, id: &str, content: &str, reason: &str, expec
     let new_record_id = ids.next()?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = load_visible_record(&tx, id, ctx)?;
+    let row = load_writable_record(&tx, id, ctx)?;
     let _ = check_expected_rev(&tx, id, expected_rev)?;
     if row.status != "candidate" && row.status != "active" && row.status != "disputed" {
         return Err(error(DomainErrorCode::MemoryInvalidTransition, &format!("cannot correct a {} memory", row.status)));
@@ -382,12 +382,16 @@ fn supersede(conn: &mut Connection, id: &str, content: &str, reason: &str, expec
     load_and_finish(conn, &new_record_id, now_dt)
 }
 
-fn scrub_derived(conn: &Connection, commitment_id: &str, deleted_evidence: &[String], now: &str) -> Result<Value, DomainErrorInfo> {
+fn scrub_derived(conn: &Connection, commitment_id: &str, deleted_evidence: &[String], deleted_envelopes: &[String], now: &str) -> Result<Value, DomainErrorInfo> {
     let is_deleted_evidence = |value: &str| deleted_evidence.iter().any(|id| id == value);
     // MediaRef rows are metadata attached to evidence; they inherit deletion with their source evidence.
     let mut media_refs = 0u64;
     for evidence_id in deleted_evidence {
         media_refs += conn.execute("DELETE FROM media_refs WHERE evidence_id = ?1", [evidence_id])
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+    }
+    for envelope_id in deleted_envelopes {
+        media_refs += conn.execute("DELETE FROM media_refs WHERE envelope_id = ?1", [envelope_id])
             .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
     }
     let json_array_hits = |raw: &str| -> bool {
@@ -562,7 +566,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
     let safe_reason = normalize_transition_reason(reason, "user_forgot")?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
-    let row = load_visible_record(&tx, id, ctx)?;
+    let row = load_writable_record(&tx, id, ctx)?;
     let _ = check_expected_rev(&tx, id, expected_rev)?;
     let mut linked: Vec<String> = Vec::new();
     if let Some(primary) = &row.evidence_id { linked.push(primary.clone()); }
@@ -604,6 +608,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
     let mut envelope_blocks = 0u64;
     let mut envelopes = 0u64;
     let mut affected_envelopes: Vec<String> = Vec::new();
+    let mut deleted_envelopes: Vec<String> = Vec::new();
     for evidence_id in &deleted_evidence {
         let ids: Vec<String> = {
             let mut statement = tx.prepare("SELECT envelope_id FROM memory_envelope_blocks WHERE evidence_id = ?1 ORDER BY envelope_id ASC")
@@ -626,6 +631,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
         if remaining == 0 {
             envelopes += tx.execute("DELETE FROM memory_envelopes WHERE id = ?1", [envelope_id])
                 .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
+            deleted_envelopes.push(envelope_id.clone());
         } else {
             tx.execute("UPDATE memory_envelopes SET stale = 1, stale_reason = COALESCE(stale_reason, 'evidence_forgotten'), updated_at = ?1 WHERE id = ?2", params![now, envelope_id])
                 .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
@@ -678,7 +684,7 @@ fn forget_commitment(conn: &mut Connection, id: &str, reason: &str, expected_rev
             }
         }
     }
-    let derived = scrub_derived(&tx, id, &deleted_evidence, &now)?;
+    let derived = scrub_derived(&tx, id, &deleted_evidence, &deleted_envelopes, &now)?;
     scrub_export_copies(&tx, id, &deleted_evidence, &now)?;
     let counts = json!({
         "commitments": 1, "evidence": deleted_evidence.len(), "revisions": target_revisions + other_revisions,
@@ -706,7 +712,7 @@ fn forget_envelope(conn: &mut Connection, id: &str, reason: &str, ctx: &CallCtx,
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
     let Some((scope_type, scope_id)) = found else { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); };
     let scope = ScopeRef { kind: parse_scope_kind(&scope_type), id: scope_id.clone() };
-    if !actor_authorizes(&ctx.actor, &scope) { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); }
+    if !actor_can_read(&tx, &ctx.actor, &scope) { return Err(error(DomainErrorCode::MemoryNotFound, "memory envelope is unavailable")); }
     let evidence_ids: Vec<String> = {
         let mut statement = tx.prepare("SELECT evidence_id FROM memory_envelope_blocks WHERE envelope_id = ?1 ORDER BY ordinal ASC")
             .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
@@ -732,7 +738,8 @@ fn forget_envelope(conn: &mut Connection, id: &str, reason: &str, ctx: &CallCtx,
         evidence_removed += tx.execute("DELETE FROM evidence WHERE id = ?1", [evidence_id])
             .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))? as u64;
     }
-    let derived = scrub_derived(&tx, "", &evidence_ids, &now)?;
+    let deleted_envelopes = vec![id.to_string()];
+    let derived = scrub_derived(&tx, "", &evidence_ids, &deleted_envelopes, &now)?;
     let counts = json!({ "envelopes": envelopes, "envelopeBlocks": blocks, "evidence": evidence_removed, "derived": derived });
     let audit_id = format!("del_{}", &hash_text(&format!("{now}|{id}|{}", ctx.request_id))[..24]);
     tx.execute(

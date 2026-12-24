@@ -145,6 +145,7 @@ pub(crate) enum ReadCommand {
     },
     VerifyMaintenanceIndex,
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
+    RecallPause { requested: Option<Vec<dsh_copilot_contracts::core::ScopeRef>>, ctx: CallCtx, runtime: CallRuntime },
 }
 
 pub(crate) enum ReadReply {
@@ -152,6 +153,7 @@ pub(crate) enum ReadReply {
     Prepared(VectorPreparation),
     Index(MemoryIndexReport),
     Derived(MemoryDerivedResult),
+    Paused(bool),
 }
 
 struct ReadJob {
@@ -677,6 +679,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                     }
                     ReadCommand::VerifyMaintenanceIndex => crate::maintenance::verify_index(&conn, &control).map(ReadReply::Index),
                     ReadCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived_read(&conn, request, &ctx, &runtime, &control).map(ReadReply::Derived),
+                    ReadCommand::RecallPause { requested, ctx, runtime } => crate::recall::is_recall_paused(&conn, requested.as_deref(), &ctx.actor, &runtime).map(ReadReply::Paused),
                 }
             },
         ));
@@ -1374,6 +1377,17 @@ impl MemoryEngine {
         let guard = self.core.begin()?;
         let registration = self.core.register_cancel(token);
         let cancel = self.core.cancel_flag(token);
+        let pause_check = self
+            .submit_read(
+                ReadCommand::RecallPause { requested: request.scopes.clone(), ctx: ctx.clone(), runtime: runtime.clone() },
+                JobControl { cancel: cancel.clone(), deadline_at: hard_deadline },
+            )
+            .await?;
+        if let ReadReply::Paused(true) = pause_check {
+            drop(registration);
+            drop(guard);
+            return Ok(crate::recall::paused_recall_result(original_limit, original_max_chars));
+        }
         let deep = request.deep.unwrap_or(false);
         let budget_ms = if deep { 3000i64 } else { 800i64 };
         let soft_deadline = Utc::now() + ChronoDuration::milliseconds(budget_ms);
@@ -1773,6 +1787,15 @@ impl MemoryEngine {
             found.data.as_ref().unwrap_or(&serde_json::Value::Null),
         )?;
         let mut degraded: Vec<String> = Vec::new();
+        let control_state = self.policy(
+            MemoryPolicyRequest::ControlState { scope: Some(envelope.scope.clone()) },
+            ctx.clone(),
+            runtime.clone(),
+        ).await?;
+        if control_state.state.as_ref().is_some_and(|state| state.paused.get("learning").copied().unwrap_or(false)) {
+            degraded.push("learning-paused".to_string());
+            return Ok(MemoryCaptureResult { ok: true, envelope_id: envelope.id, candidates: vec![], records: vec![], rejected: 0, degraded });
+        }
         if envelope.stale || envelope.retention_status != "active" {
             degraded.push("envelope-not-active".to_string());
             return Ok(MemoryCaptureResult { ok: true, envelope_id: envelope.id, candidates: vec![], records: vec![], rejected: 0, degraded });

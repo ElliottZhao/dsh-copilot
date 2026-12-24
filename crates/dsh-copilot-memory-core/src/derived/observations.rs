@@ -158,7 +158,7 @@ pub(crate) fn execute_list_observations(
 ) -> Result<MemoryObservationListResult, DomainErrorInfo> {
     control.checkpoint()?;
     let _ = runtime.clock_now()?;
-    let pairs = authorized_pairs(input.scope.as_ref(), &ctx.actor)?;
+    let pairs = authorized_pairs(conn, input.scope.as_ref(), &ctx.actor)?;
     let include_stale = input.include_stale.unwrap_or(true);
     let limit = input.limit.unwrap_or(100).clamp(1, 500) as usize;
     if pairs.is_empty() {
@@ -245,7 +245,7 @@ pub(crate) fn execute_get_observation(
         return Ok(not_found(false, None));
     };
     let record = record_from_row(&row);
-    if !actor_sees_scope(&ctx.actor, &record.scope) {
+    if !actor_sees_scope(conn, &ctx.actor, &record.scope) {
         return Ok(not_found(false, None));
     }
     let live = live_observation(conn, &row)?;
@@ -421,14 +421,14 @@ pub(crate) fn execute_record_observation(
     }
     let scope: ScopeRef = match input.scope {
         Some(requested) => {
-            let validated = cropped_scope(requested, ctx)?;
+            let validated = cropped_scope(conn, requested, ctx)?;
             validated
         }
         None => {
             let first = &evidence_ids[0];
             let row = rows.get(first).ok_or_else(|| invalid("observation evidence must reference existing raw evidence only (derived views are not evidence)"))?;
             let scope = scope_from_parts(&row.scope_type, &row.scope_id);
-            if !actor_sees_scope(&ctx.actor, &scope) {
+            if !actor_sees_scope(conn, &ctx.actor, &scope) {
                 return Err(crate::error::error(
                     DomainErrorCode::MemoryScopeUnavailable,
                     "observation evidence is outside the visible scope",
@@ -491,8 +491,8 @@ pub(crate) fn execute_record_observation(
 }
 
 /// Mutation scopes require authorization and reject credential-shaped scope identities.
-fn cropped_scope(scope: ScopeRef, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
-    let scope = crate::scopes::resolve_mutations_scope(&scope, &ctx.actor)?;
+fn cropped_scope(conn: &Connection, scope: ScopeRef, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
+    let scope = crate::scopes::resolve_mutations_scope(conn, &scope, &ctx.actor)?;
     Ok(scope)
 }
 
@@ -504,7 +504,7 @@ pub(crate) fn execute_rebuild_observations(
     control: &JobControl,
 ) -> Result<MemoryObservationRebuildReport, DomainErrorInfo> {
     control.checkpoint()?;
-    let pairs = authorized_pairs(input.scope.as_ref(), &ctx.actor)?;
+    let pairs = authorized_pairs(conn, input.scope.as_ref(), &ctx.actor)?;
     let derive = input.derive.unwrap_or(false);
     let rebuild_now = crate::timeutil::format_iso(runtime.clock_now()?);
     let tx = conn

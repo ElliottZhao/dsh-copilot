@@ -5,7 +5,7 @@ use crate::governance::conflicts::{
 };
 use crate::governance::policy::get_predicate_policy;
 use crate::recall::{commitment_from_row, record_for_commitment, CommitmentRowData, COMMITMENT_COLUMNS};
-use crate::scopes::actor_authorizes;
+use crate::scopes::{actor_can_read, actor_can_write};
 use crate::timeutil;
 use chrono::{DateTime, Utc};
 use dsh_copilot_contracts::core::{Actor, CallCtx, ScopeRef};
@@ -65,8 +65,8 @@ pub(crate) fn record_with_rev(conn: &Connection, row: &CommitmentRowData, now: D
     Ok(record)
 }
 
-pub(crate) fn authorize_record(actor: &Actor, row: &CommitmentRowData) -> bool {
-    actor_authorizes(actor, &row_scope(row))
+pub(crate) fn authorize_record(conn: &Connection, actor: &Actor, row: &CommitmentRowData) -> bool {
+    actor_can_read(conn, actor, &row_scope(row))
 }
 
 /// Missing and out-of-scope ids deliberately share the same error shape so existence never leaks.
@@ -75,7 +75,19 @@ pub(crate) fn load_visible_record(conn: &Connection, id: &str, ctx: &CallCtx) ->
         return Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable"));
     }
     match load_commitment(conn, id)? {
-        Some(row) if authorize_record(&ctx.actor, &row) => Ok(row),
+        Some(row) if authorize_record(conn, &ctx.actor, &row) => Ok(row),
+        _ => Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable")),
+    }
+}
+
+/// Governance mutations require at least writer on a team scope (or an explicitly authorized
+/// host Actor scope). Hidden and unauthorized rows share the same not-found error.
+pub(crate) fn load_writable_record(conn: &Connection, id: &str, ctx: &CallCtx) -> Result<CommitmentRowData, DomainErrorInfo> {
+    if id.is_empty() || id.len() > 128 {
+        return Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable"));
+    }
+    match load_commitment(conn, id)? {
+        Some(row) if actor_can_write(conn, &ctx.actor, &row_scope(&row)) => Ok(row),
         _ => Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable")),
     }
 }
@@ -104,7 +116,7 @@ pub(crate) fn find_cross_scope_conflicts(
         let row = entry.map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed"))?;
         if exclude_id == Some(row.id.as_str()) { continue; }
         let key = row_scope_label(&row);
-        if key == target_key || !actor_authorizes(actor, &row_scope(&row)) { continue; }
+        if key == target_key || !actor_can_read(conn, actor, &row_scope(&row)) { continue; }
         if row.status != "active" && row.status != "disputed" { continue; }
         let right_kind = crate::recall::parse_kind(&row.kind);
         let left = ConflictView { kind, predicate, content };

@@ -6,7 +6,7 @@ use crate::scopes::{resolve_ingest_scope, scope_kind_str};
 use crate::timeutil;
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
-use dsh_copilot_contracts::memory::{MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryIngestRequest, MemoryIngestResult, MemorySensitivity};
+use dsh_copilot_contracts::memory::{MemoryEnvelopeBlockInput, MemoryEnvelopeInput, MemoryIngestRequest, MemoryIngestResult, MemoryMediaRefInput, MemorySensitivity};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -26,6 +26,7 @@ struct NormalizedBlock {
     locator: String,
     occurred_at: Option<String>,
     source_trust: String,
+    media_ref: Option<MemoryMediaRefInput>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +37,7 @@ struct RetainedBlock {
     occurred_at: Option<String>,
     source_trust: String,
     truncated: bool,
+    media_ref: Option<MemoryMediaRefInput>,
 }
 
 #[derive(Serialize)]
@@ -151,7 +153,7 @@ fn normalize_blocks(envelope: &MemoryEnvelopeInput) -> Result<(Vec<NormalizedBlo
             Some(value) => Some(normalized_timestamp(value, "occurredAt")?),
             None => None,
         };
-        normalized.push(NormalizedBlock { content, locator, occurred_at, source_trust: trust.clone() });
+        normalized.push(NormalizedBlock { content, locator, occurred_at, source_trust: trust.clone(), media_ref: block.media_ref.clone() });
     }
     if normalized.is_empty() {
         return Err(error::invalid("envelope must contain at least one non-empty block"));
@@ -201,13 +203,20 @@ fn ingest_envelope(conn: &mut Connection, envelope: &MemoryEnvelopeInput, ctx: &
         MemorySensitivity::Private => "private",
         MemorySensitivity::Secret => return Err(error(DomainErrorCode::MemoryContentBlocked, "secret envelope content is not stored")),
     };
-    let scope = resolve_ingest_scope(envelope.scope.as_ref(), &ctx.actor)?;
+    let scope = resolve_ingest_scope(conn, envelope.scope.as_ref(), &ctx.actor)?;
     let scope_type = scope_kind_str(scope.kind);
     let scope_id = scope.id.as_str();
     let source_id = envelope.source_id.trim();
     let source_locator = envelope.source_locator.trim();
     let source_kind = envelope.source_kind.trim();
     let (normalized, source_hash) = normalize_blocks(envelope)?;
+    // Validate every block MediaRef before the transaction starts; the actual registration is
+    // part of the same ingest transaction below, so a failure leaves no envelope/evidence behind.
+    for block in &normalized {
+        if let Some(media_ref) = &block.media_ref {
+            crate::policy::media_refs::validate_ingest_media_ref(media_ref)?;
+        }
+    }
 
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -238,7 +247,7 @@ fn ingest_envelope(conn: &mut Connection, envelope: &MemoryEnvelopeInput, ctx: &
         let content = if was_truncated { bounded_text(&block.content, budget) } else { block.content.clone() };
         if was_truncated { any_truncated = true; }
         remaining_budget = remaining_budget.saturating_sub(content.chars().count());
-        retained.push(RetainedBlock { ordinal: retained.len() as u32, content, locator: block.locator.clone(), occurred_at: block.occurred_at.clone(), source_trust: block.source_trust.clone(), truncated: was_truncated });
+        retained.push(RetainedBlock { ordinal: retained.len() as u32, content, locator: block.locator.clone(), occurred_at: block.occurred_at.clone(), source_trust: block.source_trust.clone(), truncated: was_truncated, media_ref: block.media_ref.clone() });
     }
 
     let mut ids = runtime.ids();
@@ -249,6 +258,10 @@ fn ingest_envelope(conn: &mut Connection, envelope: &MemoryEnvelopeInput, ctx: &
         let evidence_id = ids.next()?;
         evidence_ids.push(evidence_id);
         block_ids.push(format!("{}:block:{}", envelope_id, block.ordinal));
+    }
+    let mut media_ref_ids: Vec<Option<String>> = Vec::with_capacity(retained.len());
+    for block in &retained {
+        media_ref_ids.push(if block.media_ref.is_some() { Some(ids.next()?) } else { None });
     }
 
     let previous_id: Option<String> = tx
@@ -286,6 +299,11 @@ fn ingest_envelope(conn: &mut Connection, envelope: &MemoryEnvelopeInput, ctx: &
             params![block_ids[index], envelope_id, block.ordinal, block.content, hash_text(&block.content), block.locator, block.occurred_at, block.source_trust, if block.truncated { 1 } else { 0 }, evidence_ids[index], now],
         )
         .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed"))?;
+    }
+    for (index, block) in retained.iter().enumerate() {
+        if let (Some(media_ref), Some(ref_id)) = (&block.media_ref, &media_ref_ids[index]) {
+            crate::policy::media_refs::insert_ingest_media_ref(&tx, ref_id, media_ref, &evidence_ids[index], &envelope_id, &scope, sensitivity, &now)?;
+        }
     }
     let queued_envelope = crate::model_orchestration::CaptureEnvelope {
         id: envelope_id.clone(), source_kind: source_kind.to_string(), source_id: source_id.to_string(),

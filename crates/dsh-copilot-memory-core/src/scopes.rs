@@ -3,6 +3,8 @@ use crate::error::{self, error, forbidden};
 use crate::safety::contains_secret_like_text;
 use dsh_copilot_contracts::core::{Actor, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
+use dsh_copilot_contracts::memory::MemorySpaceRole;
+use rusqlite::Connection;
 
 pub fn scope_kind_str(kind: ScopeKind) -> &'static str {
     match kind {
@@ -37,6 +39,27 @@ pub fn actor_authorizes(actor: &Actor, scope: &ScopeRef) -> bool {
     actor.scopes.iter().any(|candidate| candidate.kind == scope.kind && candidate.id == scope.id)
 }
 
+/// Live authorization: the host-supplied Actor.scopes remain authoritative, and team scopes are
+/// additionally authorized by the current persisted MemorySpace membership at the required role.
+/// Membership is re-read from SQLite on every call, so revocation takes effect immediately.
+pub fn actor_authorizes_with(conn: &Connection, actor: &Actor, scope: &ScopeRef, minimum: MemorySpaceRole) -> bool {
+    if actor_authorizes(actor, scope) {
+        return true;
+    }
+    if scope.kind != ScopeKind::Team {
+        return false;
+    }
+    crate::policy::spaces::has_role(conn, actor, &scope.id, minimum).unwrap_or(false)
+}
+
+pub fn actor_can_read(conn: &Connection, actor: &Actor, scope: &ScopeRef) -> bool {
+    actor_authorizes_with(conn, actor, scope, MemorySpaceRole::Reader)
+}
+
+pub fn actor_can_write(conn: &Connection, actor: &Actor, scope: &ScopeRef) -> bool {
+    actor_authorizes_with(conn, actor, scope, MemorySpaceRole::Writer)
+}
+
 pub fn validate_scope(scope: &ScopeRef) -> Result<(), DomainErrorInfo> {
     if scope.id.trim().is_empty() || scope.id.chars().count() > 512 || scope.id.contains('\0') {
         return Err(error::invalid("scope id must be a non-empty bounded string"));
@@ -44,10 +67,10 @@ pub fn validate_scope(scope: &ScopeRef) -> Result<(), DomainErrorInfo> {
     Ok(())
 }
 
-pub fn resolve_ingest_scope(scope: Option<&ScopeRef>, actor: &Actor) -> Result<ScopeRef, DomainErrorInfo> {
+pub fn resolve_ingest_scope(conn: &Connection, scope: Option<&ScopeRef>, actor: &Actor) -> Result<ScopeRef, DomainErrorInfo> {
     if let Some(scope) = scope {
         validate_scope(scope)?;
-        if !actor_authorizes(actor, scope) {
+        if !actor_can_write(conn, actor, scope) {
             return Err(forbidden("requested scope is not authorized"));
         }
         if contains_secret_like_text(&scope.id) {
@@ -64,9 +87,9 @@ pub fn resolve_ingest_scope(scope: Option<&ScopeRef>, actor: &Actor) -> Result<S
     Err(error(DomainErrorCode::MemoryScopeUnavailable, "no task or session scope is available for this envelope"))
 }
 
-pub fn resolve_mutations_scope(scope: &ScopeRef, actor: &Actor) -> Result<ScopeRef, DomainErrorInfo> {
+pub fn resolve_mutations_scope(conn: &Connection, scope: &ScopeRef, actor: &Actor) -> Result<ScopeRef, DomainErrorInfo> {
     validate_scope(scope)?;
-    if !actor_authorizes(actor, scope) {
+    if !actor_can_write(conn, actor, scope) {
         return Err(forbidden("requested scope is not authorized"));
     }
     if contains_secret_like_text(&scope.id) {
@@ -76,7 +99,7 @@ pub fn resolve_mutations_scope(scope: &ScopeRef, actor: &Actor) -> Result<ScopeR
 }
 
 /// Request scopes can only narrow Actor.scopes; every explicitly requested scope must be authorized.
-pub fn resolve_recall_scopes(requested: Option<&[ScopeRef]>, actor: &Actor) -> Result<Vec<(String, String)>, DomainErrorInfo> {
+pub fn resolve_recall_scopes(conn: &Connection, requested: Option<&[ScopeRef]>, actor: &Actor) -> Result<Vec<(String, String)>, DomainErrorInfo> {
     let mut out: Vec<(String, String)> = Vec::new();
     match requested {
         Some(scopes) => {
@@ -85,7 +108,7 @@ pub fn resolve_recall_scopes(requested: Option<&[ScopeRef]>, actor: &Actor) -> R
             }
             for scope in scopes {
                 validate_scope(scope)?;
-                if !actor_authorizes(actor, scope) {
+                if !actor_can_read(conn, actor, scope) {
                     return Err(forbidden("requested scope is not authorized"));
                 }
                 let key = (scope_kind_str(scope.kind).to_string(), scope.id.clone());
@@ -93,13 +116,22 @@ pub fn resolve_recall_scopes(requested: Option<&[ScopeRef]>, actor: &Actor) -> R
             }
         }
         None => {
-            if actor.scopes.is_empty() {
-                return Err(forbidden("actor has no authorized scopes"));
-            }
             for scope in &actor.scopes {
                 validate_scope(scope)?;
                 let key = (scope_kind_str(scope.kind).to_string(), scope.id.clone());
                 if !out.contains(&key) { out.push(key); }
+            }
+            // Live team memberships also contribute visible team scopes to default reads.
+            if let Ok(roles) = crate::policy::spaces::active_roles(conn, actor) {
+                let mut team_ids: Vec<&String> = roles.keys().collect();
+                team_ids.sort();
+                for id in team_ids {
+                    let key = ("team".to_string(), id.clone());
+                    if !out.contains(&key) { out.push(key); }
+                }
+            }
+            if out.is_empty() {
+                return Err(forbidden("actor has no authorized scopes"));
             }
         }
     }

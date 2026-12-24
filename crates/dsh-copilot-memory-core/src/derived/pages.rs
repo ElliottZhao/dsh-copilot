@@ -308,7 +308,7 @@ pub(crate) fn execute_query_pages(
         }
     }
     let limit = input.limit.unwrap_or(20).clamp(1, 100) as usize;
-    let pairs = authorized_pairs(input.scope.as_ref(), &ctx.actor)?;
+    let pairs = authorized_pairs(conn, input.scope.as_ref(), &ctx.actor)?;
     if pairs.is_empty() {
         return Ok(empty_query_result());
     }
@@ -414,7 +414,7 @@ pub(crate) fn execute_create_page(
     }
     let citations = normalize_citations(input.citations, conn)?;
     let scope = match input.scope {
-        Some(requested) => crate::scopes::resolve_mutations_scope(&requested, &ctx.actor)?,
+        Some(requested) => crate::scopes::resolve_mutations_scope(conn, &requested, &ctx.actor)?,
         None => default_page_scope(&ctx.actor)?,
     };
     let now = timeutil::format_iso(runtime.clock_now()?);
@@ -490,7 +490,7 @@ pub(crate) fn execute_edit_page(
         return Err(crate::error::error(DomainErrorCode::MemoryNotFound, "page not found"));
     };
     let scope = scope_from_parts(&row.scope_type, &row.scope_id);
-    if !actor_sees_scope(&ctx.actor, &scope) {
+    if !actor_sees_scope(conn, &ctx.actor, &scope) {
         return Err(crate::error::error(DomainErrorCode::MemoryNotFound, "page not found"));
     }
     let citations = match input.citations {
