@@ -301,7 +301,6 @@ export interface WorldPredictionSelection {
 
 export interface WorldPredictionSelectionOptions {
   readonly query?: string;
-  readonly now?: string;
   readonly limit?: number;
   readonly source?: string;
 }
@@ -333,7 +332,7 @@ export interface WorldStateCard {
   readonly generatorVersion: string;
 }
 
-export interface WorldStateCardOptions { readonly limit?: number; readonly now?: string }
+export interface WorldStateCardOptions { readonly limit?: number }
 
 export interface MemoryMetaEntry {
   readonly id: string;
