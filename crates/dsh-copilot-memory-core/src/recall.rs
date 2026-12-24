@@ -395,20 +395,20 @@ pub(crate) fn execute_recall(
     }
     let mut world_predictions: Vec<WorldRecallPrediction> = Vec::new();
     let mut world_budget_truncated = false;
-    if used_chars < max_chars && used_tokens < max_tokens {
-        control.checkpoint()?;
-        let mut world_ids = runtime.clone().ids();
-        let selection = crate::world::select_injectable_for_recall(conn, ctx, &now, &mut world_ids, query, &allowed_scopes)?;
-        for prediction in selection.predictions {
-            let injection = render_world_prediction(&prediction);
-            let tokens = estimate_tokens(&injection.text);
-            if used_chars + injection.chars <= max_chars && used_tokens + tokens <= max_tokens {
-                used_chars += injection.chars;
-                used_tokens += tokens;
-                world_predictions.push(injection);
-            } else {
-                world_budget_truncated = true;
-            }
+    // Always run world selection: when memory items already filled the budget exactly, a selected
+    // prediction still has to be reported as world-injection-budget-exhausted instead of vanishing.
+    control.checkpoint()?;
+    let mut world_ids = runtime.clone().ids();
+    let selection = crate::world::select_injectable_for_recall(conn, ctx, &now, &mut world_ids, query, &allowed_scopes)?;
+    for prediction in selection.predictions {
+        let injection = render_world_prediction(&prediction);
+        let tokens = estimate_tokens(&injection.text);
+        if used_chars + injection.chars <= max_chars && used_tokens + tokens <= max_tokens {
+            used_chars += injection.chars;
+            used_tokens += tokens;
+            world_predictions.push(injection);
+        } else {
+            world_budget_truncated = true;
         }
     }
     let truncated = total > items.len() as u32 || budget_truncated || world_budget_truncated;
