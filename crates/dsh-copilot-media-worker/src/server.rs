@@ -972,7 +972,14 @@ fn handle_credit(shared: &Shared, credit: Credit) {
 /// A short bounded wait lets the supervisor's initial credit race settle without stalling the
 /// synchronous analysis when no host is consuming events for this job.
 fn emit_analysis_progress(shared: &Shared, req_id: ReqId, job_id: &str, update: &crate::media::AnalysisProgress) {
-    let data = json!({ "taskId": update.task_id, "kind": update.kind, "status": update.status, "progress": update.progress, "stage": update.stage });
+    let progress = dsh_copilot_contracts::media::MediaAnalysisProgress {
+        task_id: update.task_id.clone(),
+        kind: update.kind.to_string(),
+        status: update.status.to_string(),
+        progress: update.progress,
+        stage: update.stage.to_string(),
+    };
+    let data = match serde_json::to_value(&progress) { Ok(value) => value, Err(_) => return };
     let cost = match canonical_cbor_len(&data) { Ok(cost) => cost as u64, Err(_) => return };
     let deadline = Instant::now() + Duration::from_millis(250);
     let seq = {

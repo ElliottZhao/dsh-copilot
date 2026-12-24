@@ -7,8 +7,46 @@ const srcDir = new URL('../src/', import.meta.url);
 const files = readdirSync(srcDir).filter((name) => name.endsWith('.ts'));
 const sources = new Map(files.map((file) => [file, stripComments(readFileSync(new URL(file, srcDir), 'utf8'))]));
 
-const ROUND3_DOMAIN_FILES = ['memory-decision.ts', 'memory-credit.ts', 'memory-evaluation.ts', 'memory-verification.ts'];
-const TS_ONLY_ALIASES = new Set(['DecisionState', 'DecisionClosedValue', 'DecisionObservedValue']);
+// Explicit runtime-only exemptions for the zero-uncovered contract audit. None of these has a
+// JSON wire shape, so none can (or should) have a golden DTO sample:
+//  - service/module interfaces: method surfaces called in-process or via the host adapter;
+//  - port interfaces: function-valued host seams implemented by the host, never serialized;
+//  - worker runtime types: the supervisor's in-process handle/event/state objects (the worker
+//    protocol frames have their own CBOR golden in crates/dsh-copilot-media-worker/tests);
+//  - callback option bags: only `onProgress: (progress) => void` (the progress payload itself
+//    IS the shared MediaAnalysisProgress DTO with golden + equivalence coverage);
+//  - TypeScript-only utility/validation aliases with no Rust counterpart;
+//  - manifest metadata interfaces (checked field-by-field against the Rust manifest in
+//    manifest.test.mjs and rust_manifest_matches_language_neutral_golden).
+const RUNTIME_ONLY_SERVICE_INTERFACES = new Set([
+  'MemoryModule', 'MemoryAdministration', 'MemoryModelOrchestration', 'MemoryBackgroundQueue',
+  'MemoryDecisionModule', 'MemoryCreditModule', 'MemoryEvaluationModule', 'MemoryVerificationModule',
+  'MemoryPromotionModule', 'MemoryDerivedModule', 'MemoryPolicyModule', 'MemoryWorldModule',
+  'MemoryDecisionModel', 'MediaModule', 'MediaAdministration', 'Reconnaissance', 'MemoryTransferStream',
+]);
+const RUNTIME_ONLY_PORT_INTERFACES = new Set([
+  'Clock', 'Ids', 'StoreFactory', 'SessionEvents', 'MediaInputs', 'HostInfer', 'MemoryModels',
+  'OutboundPolicy', 'PublicationGate', 'AttachmentSink', 'MediaAnalyzers', 'VerificationCommands',
+]);
+const RUNTIME_ONLY_WORKER_TYPES = new Set([
+  'MediaWorker', 'MediaWorkerState', 'MediaWorkerBuildInfo', 'MediaWorkerReady', 'MediaWorkerJobEvent',
+  'MediaWorkerRequestOptions', 'MediaWorkerCancelTarget', 'MediaWorkerCredit', 'MediaWorkerPullOptions',
+  'MediaWorkerExitInfo', 'MediaWorkerSnapshot',
+]);
+const RUNTIME_ONLY_CALLBACK_OPTIONS = new Set(['MediaAnalysisAdminOptions']);
+const RUNTIME_ONLY_TS_ALIASES = new Set([
+  'JsonValue', 'RetryableDomainErrorCode', 'DecisionState', 'DecisionClosedValue', 'DecisionObservedValue',
+]);
+// TypeScript-only adapter shapes: the recall receipt context is stripped before the native
+// MemoryRecallRequest call (both halves have their own goldens), and MemoryMediaRefSearchResult
+// is a host-side convenience wrapper over MemoryPolicyResult {hits,total,truncated} fields.
+const TS_ONLY_ADAPTER_INTERFACES = new Set(['MemoryRecallRequestWithReceipt', 'MemoryMediaRefSearchResult']);
+const MANIFEST_METADATA_INTERFACES = new Set(['ContractManifest', 'ContractVersions']);
+const RUNTIME_ONLY = new Set([
+  ...RUNTIME_ONLY_SERVICE_INTERFACES, ...RUNTIME_ONLY_PORT_INTERFACES, ...RUNTIME_ONLY_WORKER_TYPES,
+  ...RUNTIME_ONLY_CALLBACK_OPTIONS, ...RUNTIME_ONLY_TS_ALIASES, ...TS_ONLY_ADAPTER_INTERFACES,
+  ...MANIFEST_METADATA_INTERFACES,
+]);
 
 function stripComments(source) {
   let out = '';
@@ -173,12 +211,17 @@ function requestVariants() {
       const alternatives = splitTopLevel(declaration.rhs.trim(), '|').map((part) => part.trim());
       const objectAlternatives = alternatives.filter((part) => part.startsWith('{') && part.endsWith('}'));
       if (objectAlternatives.length === 0) continue;
-      const variants = objectAlternatives.filter((part) => /(?:^|[;{,])\s*(?:readonly\s+)?action\s*:\s*['"]/.test(part)).map((part) => {
+      const variants = [];
+      for (const part of objectAlternatives) {
+        if (!/(?:^|[;{])\s*(?:readonly\s+)?action\s*:\s*['"]/.test(part)) continue;
         const members = scanMembers(part.slice(1, -1));
         const actionMember = members.find((member) => member.name === 'action');
-        const action = actionMember ? literalString(actionMember.type) : undefined;
-        return { action, members };
-      }).filter((variant) => variant.action !== undefined);
+        if (!actionMember) continue;
+        // A variant may group several literal actions ('confirm' | 'reject' | ...); each action
+        // is its own wire request and needs its own golden sample.
+        const actions = splitTopLevel(actionMember.type, '|').map((value) => literalString(value.trim())).filter((value) => value !== undefined);
+        for (const action of actions) variants.push({ action, members });
+      }
       if (variants.length > 0) requests.set(match[1], variants);
     }
   }
@@ -241,7 +284,9 @@ function literalStringUnion(rhs) {
   return parts.map(literalString);
 }
 
-function exportedConstStrings(name) {
+function exportedConstStrings(name, seen = new Set()) {
+  if (seen.has(name)) throw new Error('cyclic const ' + name);
+  seen.add(name);
   for (const source of sources.values()) {
     const marker = 'export const ' + name;
     const start = source.indexOf(marker);
@@ -255,7 +300,16 @@ function exportedConstStrings(name) {
       if (c === '[') depth += 1;
       else if (c === ']') { depth -= 1; if (depth === 0) break; }
     }
-    return [...source.slice(open, i + 1).matchAll(/(['"])(.*?)\1/g)].map((m) => m[2]);
+    const out = [];
+    for (const item of splitTopLevel(source.slice(open + 1, i), ',')) {
+      const value = item.trim();
+      if (!value) continue;
+      if (value.startsWith('...')) { out.push(...exportedConstStrings(value.slice(3).trim(), seen)); continue; }
+      const literal = /^(['"])(.*)\1$/.exec(value);
+      if (!literal) throw new Error('cannot resolve const entry ' + value + ' in ' + name);
+      out.push(literal[2]);
+    }
+    return out;
   }
   throw new Error('missing exported const array ' + name);
 }
@@ -288,35 +342,55 @@ test('golden enumValues covers every variant of each sampled TypeScript enum ali
   }
 });
 
-test('the round-3 decision, credit, evaluation and verification domains have zero uncovered DTOs', () => {
+test('every exported contract declaration is covered by golden or an explicit runtime-only exemption', () => {
   const uncovered = [];
-  for (const file of ROUND3_DOMAIN_FILES) {
+  for (const file of files) {
     const source = sources.get(file);
     for (const match of source.matchAll(/^export\s+(interface|type)\s+([A-Za-z0-9_]+)/gm)) {
       const kind = match[1];
       const name = match[2];
-      if (kind === 'interface' && (name.endsWith('Module') || name === 'MemoryDecisionModel')) continue;
+      if (RUNTIME_ONLY.has(name)) continue;
       if (kind === 'interface') {
         if (!(name in golden.samples)) uncovered.push(file + ' interface ' + name);
-      } else if (TS_ONLY_ALIASES.has(name)) {
-        continue;
-      } else if (name in (golden.enumValues ?? {})) {
-        continue;
-      } else if (goldenEntriesFor(name).length > 0) {
+      } else if (name in golden.samples || name in (golden.enumValues ?? {}) || goldenEntriesFor(name).length > 0) {
         continue;
       } else {
         uncovered.push(file + ' type ' + name);
       }
     }
   }
-  assert.deepEqual(uncovered, [], 'round-3 contract DTOs without golden coverage');
+  assert.deepEqual(uncovered, [], 'contract declarations without golden coverage');
+  for (const name of RUNTIME_ONLY) assert.ok(findDeclaration(name), 'stale runtime-only exemption: ' + name);
 });
 
-test('every action of the four new host-only request unions has its own golden sample', () => {
-  for (const base of ['MemoryDecisionRequest', 'MemoryCreditRequest', 'MemoryEvaluationRequest', 'MemoryVerificationRequest']) {
+test('every exported string enum alias has a golden enumValues entry', () => {
+  const missing = [];
+  for (const file of files) {
+    const source = sources.get(file);
+    for (const match of source.matchAll(/^export\s+type\s+([A-Za-z0-9_]+)/gm)) {
+      const name = match[1];
+      if (RUNTIME_ONLY.has(name)) continue;
+      if (name in (golden.enumValues ?? {})) continue;
+      let values;
+      try { values = tsEnumValues(name); } catch { values = undefined; }
+      if (values && values.length > 0) missing.push(file + ' ' + name);
+    }
+  }
+  assert.deepEqual(missing, [], 'string enum aliases without golden enumValues');
+});
+
+test('every action of every exported host request union has its own golden sample', () => {
+  const bases = [...requests.keys()].sort();
+  assert.ok(bases.includes('MemoryDecisionRequest') && bases.includes('MemoryCreditRequest')
+    && bases.includes('MemoryEvaluationRequest') && bases.includes('MemoryVerificationRequest')
+    && bases.includes('MemoryPromotionRequest') && bases.includes('MemoryWorldRequest')
+    && bases.includes('MemoryDerivedRequest') && bases.includes('MemoryBackgroundRequest')
+    && bases.includes('MemoryOutboxRequest') && bases.includes('MemoryGovernRequest')
+    && bases.includes('MemoryTransferRequest') && bases.includes('MemoryIngestRequest')
+    && bases.includes('MemoryRememberRequest'), 'expected host request unions are discovered');
+  for (const base of bases) {
     const variants = requests.get(base);
-    assert.ok(variants && variants.length > 0, 'missing exported request union ' + base);
-    const actions = variants.map((variant) => variant.action).sort();
+    const actions = [...new Set(variants.map((variant) => variant.action))].sort();
     const sampled = goldenEntriesFor(base).map(([name, sample]) => {
       assert.equal(name.slice(base.length + 1), sample.action, 'sample suffix must equal its action tag: ' + name);
       return sample.action;
@@ -331,6 +405,10 @@ test('round-3 richer variant samples carry the requested wire semantics', () => 
   assert.equal(reflect.trigger, 'background');
   assert.equal(golden.samples['MemoryMaintainResult.background-retention'].action, 'background-retention');
   assert.ok(golden.samples['MemoryMaintainResult.background-retention'].background);
+  assert.equal(golden.samples['MemoryMaintainResult.background-retention'].background.tombstonesRecorded, 2);
+  assert.equal(golden.samples['MemoryMaintainResult.background-tombstones'].action, 'background-tombstones');
+  assert.equal(golden.samples['MemoryMaintainResult.background-tombstones'].tombstones.total, 1);
+  assert.equal(golden.samples.MemoryBackgroundJobTombstone.purgeReason, 'terminal-ttl-expired');
   assert.equal(golden.samples['MemoryPolicyRequest.media-ref-record'].action, 'media-ref-record');
   assert.equal(golden.samples['MediaAnalysisAdminRequest.speech'].target, 'speech');
   assert.equal(golden.samples['MediaAnalysisAdminRequest.speech'].action, 'rerun');

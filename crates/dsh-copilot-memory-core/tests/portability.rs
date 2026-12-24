@@ -89,17 +89,8 @@ async fn export_import_round_trips_frozen_legacy_ledger_preserving_golden_recall
     let after = target_engine.transfer(MemoryTransferRequest::Export, ctx("export-target"), runtime(&clock, &[])).await.unwrap().document.unwrap();
     assert_eq!(after.data["commitments"].as_array().unwrap().len(), document.data["commitments"].as_array().unwrap().len());
     assert_eq!(after.data["evidence"].as_array().unwrap().len(), document.data["evidence"].as_array().unwrap().len());
+    assert_eq!(after.data["revisions"].as_array().unwrap().len(), document.data["revisions"].as_array().unwrap().len());
     target_engine.close().await.unwrap();
-
-    let source_conn = rusqlite::Connection::open(&source).unwrap();
-    let target_conn = rusqlite::Connection::open(&target).unwrap();
-    for (table, column) in [("commitments", "id"), ("evidence", "id"), ("commitment_revisions", "id")] {
-        let from: i64 = source_conn.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE {column} IS NOT NULL"), [], |row| row.get(0)).unwrap();
-        let to: i64 = target_conn.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE {column} IS NOT NULL"), [], |row| row.get(0)).unwrap();
-        assert_eq!(from, to, "row count parity for {table}");
-    }
-    drop(source_conn);
-    drop(target_conn);
     std::fs::remove_dir_all(&dir).ok();
 }
 

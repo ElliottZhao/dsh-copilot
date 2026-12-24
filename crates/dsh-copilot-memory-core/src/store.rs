@@ -45,6 +45,18 @@ pub(crate) fn ensure_aux_schema(conn: &Connection) -> Result<(), DomainErrorInfo
              completed_at TEXT
          );
          CREATE INDEX IF NOT EXISTS idx_memory_background_jobs_due ON memory_background_jobs(status, available_at);
+         CREATE TABLE IF NOT EXISTS memory_background_job_tombstones (
+             job_id TEXT PRIMARY KEY,
+             kind TEXT NOT NULL,
+             status TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             completed_at TEXT NOT NULL,
+             purged_at TEXT NOT NULL,
+             purge_reason TEXT NOT NULL,
+             attempts INTEGER NOT NULL DEFAULT 0,
+             last_error_code TEXT
+         );
+         CREATE INDEX IF NOT EXISTS idx_memory_background_job_tombstones_purged ON memory_background_job_tombstones(purged_at DESC, job_id ASC);
          CREATE TABLE IF NOT EXISTS consolidation_artifact_meta (
              artifact_id TEXT PRIMARY KEY,
              meta_json TEXT NOT NULL,

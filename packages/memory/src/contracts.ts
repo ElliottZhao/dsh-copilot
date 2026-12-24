@@ -98,6 +98,8 @@ export interface MemoryConfig {
   readonly maxExcerptChars?: number | undefined;
   /** Explicit team space id for host auto-captured task runs. Absent = project/task only. */
   readonly captureTeamScopeId?: string | undefined;
+  /** Clarification gate setting read by the adapter: true (default) suppresses high-impact questions. */
+  readonly neverAsk?: boolean | undefined;
 }
 
 export interface ResolvedMemoryConfig {
@@ -113,6 +115,7 @@ export interface ResolvedMemoryConfig {
   readonly searchTokenBudget: number;
   readonly maxExcerptChars: number;
   readonly captureTeamScopeId: string | undefined;
+  readonly neverAsk: boolean;
 }
 
 export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
@@ -128,6 +131,7 @@ export const DEFAULT_MEMORY_CONFIG: ResolvedMemoryConfig = {
   searchTokenBudget: 600,
   maxExcerptChars: 500,
   captureTeamScopeId: undefined,
+  neverAsk: true,
 };
 
 function unwrap(value: unknown): unknown {
@@ -171,6 +175,7 @@ export function resolveMemoryConfig(input: MemoryConfig | undefined): ResolvedMe
     searchTokenBudget: int(raw.searchTokenBudget, DEFAULT_MEMORY_CONFIG.searchTokenBudget, 20, 5_000),
     maxExcerptChars: int(raw.maxExcerptChars, DEFAULT_MEMORY_CONFIG.maxExcerptChars, 40, 4_000),
     captureTeamScopeId: optionalString(raw.captureTeamScopeId),
+    neverAsk: bool(raw.neverAsk, DEFAULT_MEMORY_CONFIG.neverAsk),
   };
 }
 
@@ -187,4 +192,5 @@ export const Config: Schema<MemoryConfig> = Schema.object({
   searchTokenBudget: Schema.number().default(DEFAULT_MEMORY_CONFIG.searchTokenBudget).volatile(),
   maxExcerptChars: Schema.number().default(DEFAULT_MEMORY_CONFIG.maxExcerptChars).volatile(),
   captureTeamScopeId: Schema.string(),
+  neverAsk: Schema.boolean().default(DEFAULT_MEMORY_CONFIG.neverAsk),
 }) as unknown as Schema<MemoryConfig>;

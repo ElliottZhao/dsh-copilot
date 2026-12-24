@@ -201,6 +201,66 @@ fn load_commitment_info(conn: &Connection, id: &str) -> Result<Option<Commitment
     .map_err(|err| db_read(&err))
 }
 
+/// Result of resolving a caller-supplied memory version reference.
+enum VersionRefResolution {
+    /// No commitment (or no revision) exists for the reference.
+    Missing,
+    /// The referenced revision exists but is not the latest one.
+    Stale(String),
+    /// The reference names the latest revision; carries the canonical commitment id.
+    Current(String),
+}
+
+/// Policy decisions expose version refs as `<commitmentId>@r<revision>`. Inputs accept that
+/// form alongside the bare commitment id; a revision suffix must name a real revision of the
+/// commitment and is only current while it is the latest stored revision.
+fn resolve_version_ref(conn: &Connection, raw: &str) -> Result<VersionRefResolution, DomainErrorInfo> {
+    let parsed = match raw.rsplit_once("@r") {
+        Some((id, revision))
+            if !id.trim().is_empty() && !revision.is_empty() && revision.chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            revision.parse::<u32>().ok().filter(|value| *value > 0).map(|revision| (id, revision))
+        }
+        _ => None,
+    };
+    match parsed {
+        None => Ok(match load_commitment_info(conn, raw)? {
+            Some(info) => VersionRefResolution::Current(info.id),
+            None => VersionRefResolution::Missing,
+        }),
+        Some((id, revision)) => {
+            let Some(info) = load_commitment_info(conn, id)? else { return Ok(VersionRefResolution::Missing); };
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(1) FROM commitment_revisions WHERE commitment_id = ?1 AND revision = ?2",
+                    params![info.id, revision],
+                    |row| row.get(0),
+                )
+                .map_err(|err| db_read(&err))?;
+            if exists == 0 {
+                return Ok(VersionRefResolution::Missing);
+            }
+            let latest = crate::governance::store::latest_rev(conn, &info.id)?;
+            if revision != latest {
+                return Ok(VersionRefResolution::Stale(info.id));
+            }
+            Ok(VersionRefResolution::Current(info.id))
+        }
+    }
+}
+
+/// Filters compare against the stored canonical (bare) commitment id.
+fn strip_version_ref(raw: &str) -> &str {
+    match raw.rsplit_once("@r") {
+        Some((id, revision))
+            if !id.trim().is_empty() && !revision.is_empty() && revision.chars().all(|ch| ch.is_ascii_digit()) =>
+        {
+            id
+        }
+        _ => raw,
+    }
+}
+
 /// Initial ladder state for a commitment that has never passed through the policy engine.
 fn derive_state(status: &str) -> PolicyStateRow {
     match status {
@@ -422,8 +482,57 @@ fn version_ref_for(id: &str, revision: u32) -> String {
     format!("{id}@r{revision}")
 }
 
+/// The single promotion-evidence writer shared by every domain that observes a hard outcome.
+/// Verification runs, credit settlements and verified evaluations call this inside their own
+/// Immediate transaction, so the evidence row, the ladder transition and its policy decision are
+/// committed or rolled back together with the originating domain write. No TypeScript caller
+/// assembles promotion evidence and no out-of-band event loop is needed.
+pub(crate) fn record_evidence_in_tx(
+    conn: &Connection,
+    ids: &mut IdBag,
+    input: PromotionEvidenceInput,
+    ctx: &CallCtx,
+    now_dt: chrono::DateTime<Utc>,
+    now: &str,
+) -> Result<PromotionEvidenceResult, DomainErrorInfo> {
+    act_on_evidence(conn, ids, input, ctx, now_dt, now)
+}
+
+/// Deterministic id bag for evidence/decisions written automatically by another domain. Seeded
+/// from the originating hard outcome so retries of the same event reproduce the same ids.
+pub(crate) fn auto_evidence_ids(seed: &str) -> IdBag {
+    let hash = hash_text(&format!("auto-promotion:{seed}"));
+    IdBag::from_values(vec![
+        format!("pev_{}", &hash[..24]),
+        format!("pdec_{}", &hash[..24]),
+        format!("pdec_{}b", &hash[..23]),
+        format!("pdec_{}c", &hash[..23]),
+    ])
+}
+
+/// True when the referenced record version is a Rust commitment that is still current. Legacy
+/// `memory_record_versions` ids are deliberately not fed through the commitment ladder.
+pub(crate) fn commitment_evidence_target(conn: &Connection, id: &str) -> Result<bool, DomainErrorInfo> {
+    let row: Option<Option<String>> = conn
+        .query_row("SELECT superseded_by_id FROM commitments WHERE id = ?1", [id], |row| row.get(0))
+        .optional()
+        .map_err(|err| db_read(&err))?;
+    Ok(matches!(row, Some(None)))
+}
+
 fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceInput, ctx: &CallCtx, now_dt: chrono::DateTime<Utc>, now: &str) -> Result<PromotionEvidenceResult, DomainErrorInfo> {
-    let memory_version_id = bounded(&input.memory_version_id, "memoryVersionId")?;
+    let raw_memory_version_id = bounded(&input.memory_version_id, "memoryVersionId")?;
+    let mut stale_revision = false;
+    let info = match resolve_version_ref(conn, &raw_memory_version_id)? {
+        VersionRefResolution::Missing => return Err(error(DomainErrorCode::MemoryNotFound, "memory record version not found")),
+        VersionRefResolution::Stale(id) => {
+            stale_revision = true;
+            load_commitment_info(conn, &id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?
+        }
+        VersionRefResolution::Current(id) => load_commitment_info(conn, &id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?,
+    };
+    // Stored evidence and decisions use the canonical commitment id; the `@rN` form is input-only.
+    let memory_version_id = info.id.clone();
     let independence_key = bounded(&input.independence_key, "independenceKey")?;
     let coverage_path = optional_bounded(input.coverage_path.as_deref(), "coveragePath")?.unwrap_or_else(|| independence_key.clone());
     let source_ref = optional_bounded(input.source_ref.as_deref(), "sourceRef")?;
@@ -436,7 +545,6 @@ fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceI
     let hard_verified = input.hard_verified.unwrap_or(false);
     let kind = input.kind;
 
-    let info = load_commitment_info(conn, &memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
     if !actor_can_write(conn, &ctx.actor, &info.scope) {
         return Err(forbidden("memory record scope is not authorized"));
     }
@@ -481,6 +589,12 @@ fn act_on_evidence(conn: &Connection, ids: &mut IdBag, input: PromotionEvidenceI
             evidence: existing_evidence, decision: decision.clone(), record: before_record,
             applied: false, weak_update_only: false, pinned_protected: decision.pinned_protected, autonomy_denied: false, duplicate: true,
         });
+    }
+
+    // A stale `@rN` ref is only tolerated when it is an idempotent replay of already recorded
+    // evidence; new evidence must target the latest revision.
+    if stale_revision {
+        return Err(error(DomainErrorCode::MemoryInvalidTransition, "verification evidence must target the latest record version"));
     }
 
     let evidence_id = ids.next()?;
@@ -1103,6 +1217,118 @@ fn report_autonomy_state(conn: &Connection, input: AutonomyStateInput, ctx: &Cal
     read_autonomy_state(conn, &scope, &source, now)
 }
 
+/// Host-driven autonomy window feeder. Trials are aggregated from the real settled-credit rows
+/// of the scope (one trial per outcomeRef; a negative credit dominates positive credit for the
+/// same outcome), then the frozen R0 window rules decide scale/freeze/suspension. Nothing is
+/// accepted from the caller except the scope and optional window controls, so a host cannot
+/// forge success trials.
+#[allow(clippy::too_many_arguments)]
+fn feed_autonomy_window(
+    conn: &Connection,
+    scope: ScopeRef,
+    source: Option<String>,
+    window_key: Option<String>,
+    rollback_rate: Option<f64>,
+    calibration_drift: Option<f64>,
+    freeze_factor: Option<f64>,
+    frozen: Option<bool>,
+    limit: Option<u32>,
+    ctx: &CallCtx,
+    ids: &mut IdBag,
+    now: &str,
+) -> Result<AutonomyBudgetWindowApplyResult, DomainErrorInfo> {
+    validate_scope(&scope)?;
+    if !actor_can_write(conn, &ctx.actor, &scope) {
+        return Err(forbidden("autonomy scope is not authorized"));
+    }
+    let limit = limit.unwrap_or(500).clamp(1, 5_000) as usize;
+    let mut statement = conn
+        .prepare("SELECT outcome_ref, polarity, created_at FROM memory_credit WHERE scope_type = ?1 AND scope_id = ?2 ORDER BY created_at ASC, rowid ASC")
+        .map_err(|err| db_read(&err))?;
+    let rows = statement
+        .query_map(params![scope_kind_str(scope.kind), scope.id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+        })
+        .map_err(|err| db_read(&err))?;
+    let mut order: Vec<String> = Vec::new();
+    let mut by_outcome: HashMap<String, u8> = HashMap::new();
+    let mut latest_at: HashMap<String, String> = HashMap::new();
+    for row in rows {
+        let (outcome_ref, polarity, created_at) = row.map_err(|err| db_read(&err))?;
+        let key = outcome_ref.trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let rank: u8 = if polarity < 0 { 3 } else if polarity > 0 { 2 } else { 1 };
+        match by_outcome.get_mut(&key) {
+            Some(existing) => {
+                if rank > *existing {
+                    *existing = rank;
+                }
+            }
+            None => {
+                order.push(key.clone());
+                by_outcome.insert(key.clone(), rank);
+            }
+        }
+        let entry = latest_at.entry(key).or_default();
+        if created_at.as_str() > entry.as_str() {
+            *entry = created_at;
+        }
+    }
+    if order.len() > limit {
+        let mut recent: Vec<String> = order.clone();
+        recent.sort_by(|a, b| latest_at.get(a).cmp(&latest_at.get(b)).then_with(|| a.cmp(b)));
+        recent.truncate(limit);
+        let keep: std::collections::HashSet<String> = recent.into_iter().collect();
+        order.retain(|key| keep.contains(key));
+    }
+    let trials: Vec<AutonomyTrial> = order
+        .iter()
+        .map(|key| {
+            let outcome = match by_outcome.get(key).copied().unwrap_or(0) {
+                3 => AutonomyTrialOutcome::MisledMemoryDefect,
+                2 => AutonomyTrialOutcome::Supported,
+                _ => AutonomyTrialOutcome::Neutral,
+            };
+            AutonomyTrial { trial_key: key.clone(), outcome }
+        })
+        .collect();
+    let default_window_key = {
+        let basis: Vec<String> = trials
+            .iter()
+            .map(|trial| format!("{}:{}", trial.trial_key, serde_json::to_value(trial.outcome).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default()))
+            .collect();
+        format!("autonomy-feed:{}", &hash_text(&basis.join("|"))[..24])
+    };
+    let window_key = window_key
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(default_window_key);
+    let input = AutonomyBudgetWindowInput {
+        trials,
+        frozen,
+        freeze_factor,
+        rollback_rate,
+        calibration_drift,
+        scope: scope.clone(),
+        source: source.clone(),
+        window_key: window_key.clone(),
+    };
+    let window = evaluate_autonomy_budget_window(&input);
+    let state = report_autonomy_state(conn, AutonomyStateInput {
+        scope,
+        source,
+        autonomy_scale: window.autonomy_scale,
+        reliability_lcb: window.reliability_lcb,
+        harm_rate: window.harm_rate,
+        freeze_factor: Some(window.freeze_factor),
+        reliability_threshold: Some(DEFAULT_AUTONOMY_RELIABILITY_THRESHOLD),
+        harm_rate_pause_threshold: Some(AUTONOMY_HARM_RATE_PAUSE_THRESHOLD),
+        window_key: Some(window_key),
+    }, ctx, ids, now)?;
+    Ok(AutonomyBudgetWindowApplyResult { window, state })
+}
+
 // ---------------------------------------------------------------------------
 // Clarification gates (clarification_gates)
 // ---------------------------------------------------------------------------
@@ -1543,7 +1769,10 @@ fn policy_state_for(conn: &Connection, memory_version_id: &str, ctx: &CallCtx) -
     if memory_version_id.trim().is_empty() {
         return Ok(None);
     }
-    let Some(info) = load_commitment_info(conn, memory_version_id)? else {
+    let Some(info) = (match resolve_version_ref(conn, memory_version_id)? {
+        VersionRefResolution::Current(id) | VersionRefResolution::Stale(id) => load_commitment_info(conn, &id)?,
+        VersionRefResolution::Missing => None,
+    }) else {
         return Ok(None);
     };
     if !actor_can_read(conn, &ctx.actor, &info.scope) {
@@ -1575,7 +1804,7 @@ fn list_evidence(conn: &Connection, filter: &PolicyEvidenceFilter, ctx: &CallCtx
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(memory_version_id) = &filter.memory_version_id {
         clauses.push("memory_version_id = ?");
-        values.push(rusqlite::types::Value::Text(memory_version_id.clone()));
+        values.push(rusqlite::types::Value::Text(strip_version_ref(memory_version_id).to_string()));
     }
     if let Some(logical_id) = &filter.logical_id {
         clauses.push("logical_id = ?");
@@ -1615,7 +1844,7 @@ fn list_decisions(conn: &Connection, filter: &PolicyDecisionFilter, ctx: &CallCt
     }
     if let Some(memory_version_id) = &filter.memory_version_id {
         clauses.push("memory_version_id = ?");
-        values.push(rusqlite::types::Value::Text(memory_version_id.clone()));
+        values.push(rusqlite::types::Value::Text(strip_version_ref(memory_version_id).to_string()));
     }
     if let Some(trigger_kind) = &filter.trigger_kind {
         clauses.push("trigger_kind = ?");
@@ -1727,6 +1956,10 @@ fn dispatch(conn: &Connection, request: MemoryPromotionRequest, ctx: &CallCtx, r
                 window_key: Some(input.window_key.clone()),
             }, ctx, &mut ids, &now)?;
             MemoryPromotionResult { autonomy_window: Some(AutonomyBudgetWindowApplyResult { window, state }), ..MemoryPromotionResult::ok() }
+        }
+        MemoryPromotionRequest::FeedAutonomyWindow { scope, source, window_key, rollback_rate, calibration_drift, freeze_factor, frozen, limit } => {
+            let applied = feed_autonomy_window(conn, scope, source, window_key, rollback_rate, calibration_drift, freeze_factor, frozen, limit, ctx, &mut ids, &now)?;
+            MemoryPromotionResult { autonomy_window: Some(applied), ..MemoryPromotionResult::ok() }
         }
         MemoryPromotionRequest::ListAutonomyAudit { filter } => {
             MemoryPromotionResult { decisions: Some(list_autonomy_audit(conn, &filter, ctx)?), ..MemoryPromotionResult::ok() }

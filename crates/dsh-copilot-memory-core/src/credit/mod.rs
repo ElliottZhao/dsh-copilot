@@ -11,6 +11,7 @@ use dsh_copilot_contracts::core::{CallCtx, ScopeKind, ScopeRef};
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{MemoryRecord, WorldRecallPrediction};
 use dsh_copilot_contracts::memory_credit::*;
+use dsh_copilot_contracts::memory_promotion::{PromotionEvidenceInput, PromotionEvidenceKind};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
@@ -1055,8 +1056,7 @@ fn list_counterfactual_runs(conn: &Connection, filter: &CounterfactualRunFilter,
     Ok(out)
 }
 
-fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryCreditSettlement, DomainErrorInfo> {
-    control.checkpoint()?;
+fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput, ctx: &CallCtx, now: &str, _ids: &mut crate::runtime::IdBag) -> Result<MemoryCreditSettlement, DomainErrorInfo> {
     let outcome_ref = bounded_ref(&input.outcome_ref, "outcomeRef")?;
     let execution_context = input.execution_context.unwrap_or(RecallExecutionContext::Online);
     let soft = input.soft == Some(true) || input.judge_only == Some(true);
@@ -1172,7 +1172,6 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
             skill_cascade: Vec::new(),
         });
     }
-    let now = timeutil::format_iso(runtime.clock_now()?);
     let mut credits = Vec::new();
     for entry in allocation.entries {
         let attribution = &entry.attribution;
@@ -1199,7 +1198,7 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
             confidence_reduction: entry.confidence_reduction,
             context: attribution.execution_context,
             rationale: entry.rationale,
-            created_at: now.clone(),
+            created_at: now.to_string(),
         };
         insert_credit(conn, &record)?;
         credits.push(record);
@@ -1223,6 +1222,44 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
             skill_cascade.extend(entries);
         }
     }
+    // Settled credit independently feeds the promotion ladder in the same Immediate transaction
+    // (legacy memory-loop semantics): only a positive credit whose posterior clears the
+    // promotion thresholds is `reuse_success`; a negative misled-memory-defect credit whose
+    // posterior clears the degradation threshold is `negative_evidence`. Soft/judge-only and
+    // neutral settlements never reach this branch and therefore never write evidence.
+    let now_dt = timeutil::parse_iso(now).unwrap_or_else(chrono::Utc::now);
+    let mut evidence_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for credit in &credits {
+        if !evidence_seen.insert(credit.logical_id.clone()) {
+            continue;
+        }
+        if !crate::promotion::commitment_evidence_target(conn, &credit.logical_id)? {
+            continue;
+        }
+        let posterior = get_posterior(conn, &credit.memory_version_id, &MemoryValuePosteriorOptions::default(), ctx)?;
+        let (kind, note) = if credit.polarity > 0 && posterior.promotion_eligible {
+            (PromotionEvidenceKind::ReuseSuccess, "verified outcome credit; posterior nEff/confidence meets promotion thresholds")
+        } else if credit.polarity < 0 && posterior.degradation_eligible {
+            (PromotionEvidenceKind::NegativeEvidence, "misled-memory-defect posterior lower bound meets degradation threshold")
+        } else {
+            continue;
+        };
+        let mut auto_ids = crate::promotion::auto_evidence_ids(&format!("credit:{}:{}", outcome_ref, credit.logical_id));
+        crate::promotion::record_evidence_in_tx(conn, &mut auto_ids, PromotionEvidenceInput {
+            memory_version_id: credit.logical_id.clone(),
+            kind,
+            independence_key: format!("credit:{}", credit.id),
+            coverage_path: Some("verified-outcome-credit".to_string()),
+            hard_verified: Some(true),
+            soft: None,
+            judge_only: None,
+            inferred_criteria: None,
+            source_ref: Some(format!("credit:{}", credit.id)),
+            outcome_ref: Some(outcome_ref.clone()),
+            task_id: credit.task_id.clone(),
+            note: Some(note.to_string()),
+        }, ctx, now_dt, now)?;
+    }
     let method = plain(&credits[0].method);
     Ok(MemoryCreditSettlement {
         outcome_ref,
@@ -1235,6 +1272,37 @@ fn settle_outcome_credit(conn: &Connection, input: &RecallCreditSettlementInput,
         idempotent: false,
         skill_cascade,
     })
+}
+
+/// Same-transaction credit settlement invoked by evaluation when a task outcome is recorded.
+/// This is the production link from a verified evaluation outcome to memory credit and, through
+/// the shared evidence writer, to the promotion ladder.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn settle_outcome_for_evaluation(
+    conn: &Connection,
+    outcome_ref: &str,
+    task_id: Option<&str>,
+    outcome_class: &str,
+    hard_verified_success: bool,
+    ctx: &CallCtx,
+    now: &str,
+    ids: &mut crate::runtime::IdBag,
+) -> Result<MemoryCreditSettlement, DomainErrorInfo> {
+    let input = RecallCreditSettlementInput {
+        outcome_ref: outcome_ref.to_string(),
+        task_id: task_id.map(str::to_string),
+        session_id: None,
+        turn: None,
+        outcome_class: Some(outcome_class.to_string()),
+        hard_verified_success: Some(hard_verified_success),
+        soft: None,
+        judge_only: None,
+        attribution_ids: None,
+        execution_context: None,
+        shared_coalition_shares: None,
+        preregistered_coalition: None,
+    };
+    settle_outcome_credit(conn, &input, ctx, now, ids)
 }
 
 fn list_credits(conn: &Connection, filter: &MemoryCreditFilter, ctx: &CallCtx) -> Result<Vec<MemoryCreditRecord>, DomainErrorInfo> {
@@ -1446,7 +1514,9 @@ fn dispatch(conn: &Connection, request: MemoryCreditRequest, ctx: &CallCtx, runt
             result.counterfactual_runs = Some(list_counterfactual_runs(conn, &filter, ctx)?);
         }
         MemoryCreditRequest::SettleOutcomeCredit { input } => {
-            result.settlement = Some(settle_outcome_credit(conn, &input, ctx, runtime, control)?);
+            let now = timeutil::format_iso(runtime.clock_now()?);
+            let mut ids = runtime.ids();
+            result.settlement = Some(settle_outcome_credit(conn, &input, ctx, &now, &mut ids)?);
         }
         MemoryCreditRequest::ListCredits { filter } => {
             result.credits = Some(list_credits(conn, &filter, ctx)?);

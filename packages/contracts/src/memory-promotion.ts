@@ -355,6 +355,17 @@ export type MemoryPromotionRequest =
   | { readonly action: 'report-autonomy-state'; readonly input: AutonomyStateInput }
   | { readonly action: 'get-autonomy-state'; readonly scope: ScopeRef; readonly source?: string }
   | { readonly action: 'apply-autonomy-budget-window'; readonly input: AutonomyBudgetWindowInput }
+  | {
+      readonly action: 'feed-autonomy-window';
+      readonly scope: ScopeRef;
+      readonly source?: string;
+      readonly windowKey?: string;
+      readonly rollbackRate?: number | null;
+      readonly calibrationDrift?: number | null;
+      readonly freezeFactor?: number | null;
+      readonly frozen?: boolean;
+      readonly limit?: number;
+    }
   | { readonly action: 'list-autonomy-audit'; readonly filter?: AutonomyBudgetAuditFilter }
   | { readonly action: 'request-clarification-gate'; readonly input: ClarificationGateRequest }
   | { readonly action: 'respond-clarification-gate'; readonly id: string; readonly input: ClarificationGateResponseInput }

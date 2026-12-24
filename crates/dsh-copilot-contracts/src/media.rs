@@ -724,6 +724,18 @@ pub struct MediaAnalysisAdminResult {
     pub message: Option<String>,
 }
 
+/// Shared worker-to-host progress payload for a running analysis task (emitted as a credited
+/// worker job event when the host supplies a job id). The TypeScript callback type mirrors it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaAnalysisProgress {
+    pub task_id: String,
+    pub kind: String,
+    pub status: String,
+    pub progress: f64,
+    pub stage: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MediaMaintenanceAdminAction {
