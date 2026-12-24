@@ -38,7 +38,7 @@
 
 ## 4. 合并集成 tip 后的最终验证
 
-（见最终提交说明；运行命令：`pnpm typecheck`、`pnpm test`、`CARGO_BUILD_JOBS=2 pnpm test:cargo`，必要时 `RUST_MIN_STACK=33554432`；本段在合并后按真实输出补记。）
+补齐轮验收（`g-acceptance`，基线 `integration/spec-67-rust-core` tip `157b043` 已含本分支）在隔离 worktree 实际复跑：`pnpm install --frozen-lockfile --offline --store-dir C:\Users\ellio\.dsh\pnpm-store\v11` exit 0（lockfile 未改）；`pnpm typecheck` exit 0；`CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` exit 0（contracts Node 条目 11 = 8 条具名 + 3 类型探针、architecture 11、memory 29、media 41，全部 pass/0 fail）；`CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` exit 0（30 个 test-result 块合计 130 passed / 0 failed：contracts 6、memory-core 54、media-worker 70）。其中 media-worker 的 `media_admin_domain` 5 条与 TS 真实 worker admin/audio/supervision 等回归在本轮全量运行通过；完整命令/遗留见 [spec-67-followup-summary.md](./spec-67-followup-summary.md) §3–§4。
 
 ## 5. 诚实未达成 / 遗留风险
 

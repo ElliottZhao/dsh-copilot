@@ -52,9 +52,9 @@
 - TS 新增 `packages/memory/test/memory-core-world.test.mjs`（3 个 node:test）：经真实 addon `NapiMemoryModule.world` 往返 rules/entities/predictions/conflicts，并从 `createMemoryTools` 的 `memory_list_entities` 工具读 Rust 实体（含 render/校验/错误）。
 - 既有的 memory 测试/架构边界测试全部保持通过（见 §5）。
 
-## 5. 实际验证（最终复跑，实际命令）
+## 5. 最终集成复验
 
-（待最终复跑后填）
+补齐轮验收（`g-acceptance`，基线 `integration/spec-67-rust-core` tip `157b043` 已含本分支）在隔离 worktree 实际复跑：`pnpm install --frozen-lockfile --offline --store-dir C:\Users\ellio\.dsh\pnpm-store\v11` exit 0（lockfile 未改）；`pnpm typecheck` exit 0；`CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` exit 0（contracts Node 条目 11 = 8 条具名 + 3 类型探针、architecture 11、memory 29、media 41，全部 pass/0 fail）；`CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` exit 0（30 个 test-result 块合计 130 passed / 0 failed：contracts 6、memory-core 54、media-worker 70）。其中 world 回归在本轮全量运行通过。唯一测试改动是 `memory-host-switch.test.mjs` 过时地要求 `memory_list_entities` 抛 `MEMORY_UNSUPPORTED`，补齐轮改为断言本分支的真实成功空结果；详见 [spec-67-followup-summary.md](./spec-67-followup-summary.md) §3。真实 DSH/模型/跨平台仍需后续验证。
 
 ## 6. 剩余风险
 
