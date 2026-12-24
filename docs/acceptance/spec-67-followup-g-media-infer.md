@@ -1,7 +1,7 @@
 # Spec #67 follow-up：媒体推理（g-media-infer）
 
 - 分支：`g-media-infer`，基线 `integration/spec-67-rust-core` `47b2461`。
-- 代码提交：`5f09650 feat(media): transcribe audio in the Rust worker`（后续文档与集成分支合并见最终报告）。
+- 代码提交：`5f09650 feat(media): transcribe audio in the Rust worker`；契约 golden 补齐随后提交（最终分支 SHA 见交付报告）。
 - 范围：H-01 的 worker 内推理适配器/audio 分析；H-04 回归保护。H-02 的 MediaAdministration 动作不在本分支。
 - 结论：**H-01 部分修复，仍有未迁移推理面，不能把 H-01 标为全部完成；H-04 维持审查后已有的 fail-closed 图像出站策略，本分支未放宽。**
 
@@ -39,8 +39,9 @@
 | 命令 | 结果 |
 | --- | --- |
 | `pnpm typecheck` | exit 0（contracts/root/memory/media） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 cargo test --manifest-path crates/dsh-copilot-media-worker/Cargo.toml --offline` | exit 0；media-worker 全量 65 passed（含新增 2 个 JSON parser 单测、1 个 worker-core audio 契约测试；runtime_domain 断言 pinned 选中 runtime/model 路径解析） |
-| `pnpm --filter dsh-copilot-media test` | exit 0；40 passed / 0 failed（真实 worker 二进制 + Cordis host-switch；新增渲染测试与 unconfigured audio/host 回归断言） |
+| `pnpm test` | exit 0；contracts 输出 11 条（8 条具名测试 + 3 个类型探针）、architecture 11、memory 21、media 40，共 80 条 JS 具名测试全过；contracts golden 额外覆盖 `MediaInspectAudio*` 字段与 Rust 反序列化等价 |
+| `CARGO_BUILD_JOBS=2 pnpm test:cargo`（`RUST_MIN_STACK=33554432`） | exit 0；全部 110 passed / 0 failed（contracts 6、memory-core 39、media-worker 65；含新增 2 个 JSON parser 单测、1 个 worker-core audio 契约测试；runtime_domain 断言 pinned 选中 runtime/model 路径解析） |
+| `pnpm --filter dsh-copilot-media test`（单独复跑） | exit 0；40 passed / 0 failed（真实 worker 二进制 + Cordis host-switch；新增渲染测试与 unconfigured audio/host 回归断言） |
 | `node packages/media/scripts/smoke-media-speech.mjs`（在 `packages/media`，operator 提供现有本机 whisper.cpp CUDA v1.9.2 `whisper-cli.exe`、large-v3-turbo q5_0 ggml、`DSH_MEDIA_WHISPER_LANGUAGE=en`） | exit 0；真实 Cordis host → 真实 release Rust worker → ffmpeg → whisper-cli。`media_inspect {modalities:['audio'], startMs:0, endMs:10000}` 返回 ok，language en，analyzer `whisper-cpp`，1 段 `[0,4560)ms` 的真实转写；`media_read speech` 可读同 evidenceId；第二次相同调用 `reused=true` 且 evidenceId 相同 |
 
 真实 smoke 实际转写文本（测试语料为仓库内 `lecture-english-events-10s.wav`，模型/二进制来自本机已有环境，未复制进仓库）：
