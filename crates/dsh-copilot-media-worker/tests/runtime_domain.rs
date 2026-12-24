@@ -254,14 +254,17 @@ fn runtime_supervisor_timeout_and_cancel_terminate_the_child_and_idle_ttl_unload
     let cancelled = handle.join().unwrap().unwrap_err();
     assert_eq!(cancelled.code, DomainErrorCode::MediaCancelled);
 
-    let lease = supervisor.acquire(&shell_spec(long_running_script(), false), &cancel).expect("acquires");
+    // Use a generous TTL so a slow CI scheduler (macOS runners) cannot turn the 10ms sleep into a >40ms delay and trip the "still inside the TTL" assertion.
+    let mut ttl_spec = shell_spec(long_running_script(), false);
+    ttl_spec.idle_ttl_ms = 1_000;
+    let lease = supervisor.acquire(&ttl_spec, &cancel).expect("acquires");
     assert!(lease.pid.is_some());
     assert_eq!(supervisor.snapshot().state, "running");
     supervisor.release(lease);
     assert!(!supervisor.tick_idle(), "not yet due");
-    std::thread::sleep(Duration::from_millis(10));
-    assert!(!supervisor.tick_idle(), "still inside the configured 40ms idle TTL, not reclaimed just because a millisecond passed");
-    std::thread::sleep(Duration::from_millis(80));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!supervisor.tick_idle(), "still inside the configured 1000ms idle TTL, not reclaimed just because a short time passed");
+    std::thread::sleep(Duration::from_millis(1_100));
     assert!(supervisor.tick_idle(), "idle TTL expiry unloads the child");
     assert_eq!(supervisor.snapshot().state, "idle");
     assert!(supervisor.snapshot().pid.is_none());
