@@ -16,6 +16,8 @@
     "./portability": { "types": "./dist/portability.d.ts", "default": "./dist/portability.js" },
     "./background": { "types": "./dist/background.d.ts", "default": "./dist/background.js" },
     "./memory-derived": { "types": "./dist/memory-derived.d.ts", "default": "./dist/memory-derived.js" },
+    "./memory-evaluation": { "types": "./dist/memory-evaluation.d.ts", "default": "./dist/memory-evaluation.js" },
+    "./memory-verification": { "types": "./dist/memory-verification.d.ts", "default": "./dist/memory-verification.js" },
     "./package.json": "./package.json"
   },
   "files": ["dist", "golden", "README.md"],
