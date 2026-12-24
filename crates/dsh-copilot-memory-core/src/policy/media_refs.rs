@@ -331,28 +331,7 @@ pub(crate) fn register(
     if sensitivity == "secret" {
         return Err(error(DomainErrorCode::MemoryContentBlocked, "secret evidence does not accept media references"));
     }
-    let transcript_ref = validated.transcript_ref.clone().or_else(|| evidence_id.map(str::to_string));
-    conn.execute(
-        "INSERT INTO media_refs(id, media_id, evidence_id, envelope_id, kind, locator, content_hash, mime, language, time_range_json, transcript_ref, scope_type, scope_id, created_at, updated_at, sensitivity, retention_policy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, 'evidence-30d')",
-        params![
-            ref_id,
-            validated.media_id,
-            evidence_id,
-            envelope_id,
-            validated.kind_str,
-            validated.locator,
-            validated.content_hash,
-            validated.mime,
-            validated.language,
-            time_range_to_json(&validated.time_range),
-            transcript_ref,
-            scope_kind_str(scope.kind),
-            scope.id,
-            now,
-            if sensitivity == "private" { "private" } else { "normal" }
-        ],
-    )
-    .map_err(|err| write_failure(&err))?;
+    insert_row(conn, &ref_id, &validated, evidence_id, envelope_id, &scope, &sensitivity, &now)?;
     let stored = conn
         .query_row(
             &format!("SELECT {SELECT_COLUMNS} FROM media_refs WHERE id = ?1"),
@@ -364,6 +343,55 @@ pub(crate) fn register(
         .ok_or_else(|| error(DomainErrorCode::MemoryLedgerWriteFailed, "media reference was not persisted"))?;
     let media_ref = stored.into_ref();
     Ok(MemoryPolicyResult { media_ref: Some(media_ref), ..MemoryPolicyResult::ok() })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_row(
+    conn: &Connection,
+    ref_id: &str,
+    validated: &Validated,
+    evidence_id: Option<&str>,
+    envelope_id: Option<&str>,
+    scope: &ScopeRef,
+    sensitivity: &str,
+    now: &str,
+) -> Result<(), DomainErrorInfo> {
+    let transcript_ref = validated.transcript_ref.clone().or_else(|| evidence_id.map(str::to_string));
+    conn.execute(
+        "INSERT INTO media_refs(id, media_id, evidence_id, envelope_id, kind, locator, content_hash, mime, language, time_range_json, transcript_ref, scope_type, scope_id, created_at, updated_at, sensitivity, retention_policy) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, 'evidence-30d')",
+        params![
+            ref_id, validated.media_id, evidence_id, envelope_id, validated.kind_str, validated.locator,
+            validated.content_hash, validated.mime, validated.language, time_range_to_json(&validated.time_range),
+            transcript_ref, scope_kind_str(scope.kind), scope.id, now,
+            if sensitivity == "private" { "private" } else { "normal" }
+        ],
+    )
+    .map_err(|err| write_failure(&err))?;
+    Ok(())
+}
+
+/// Validate a MediaRef carried by an envelope block before any ingest writes begin.
+pub(crate) fn validate_ingest_media_ref(input: &MemoryMediaRefInput) -> Result<(), DomainErrorInfo> {
+    validate(input.clone()).map(|_| ())
+}
+
+/// Register a block MediaRef inside the caller's ingest transaction, inheriting envelope scope/sensitivity.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn insert_ingest_media_ref(
+    conn: &Connection,
+    ref_id: &str,
+    input: &MemoryMediaRefInput,
+    evidence_id: &str,
+    envelope_id: &str,
+    scope: &ScopeRef,
+    sensitivity: &str,
+    now: &str,
+) -> Result<(), DomainErrorInfo> {
+    if sensitivity == "secret" {
+        return Err(error(DomainErrorCode::MemoryContentBlocked, "secret evidence does not accept media references"));
+    }
+    let validated = validate(input.clone())?;
+    insert_row(conn, ref_id, &validated, Some(evidence_id), Some(envelope_id), scope, sensitivity, now)
 }
 
 fn scope_filter_keys(conn: &Connection, scopes: Option<&[ScopeRef]>, ctx: &CallCtx) -> Result<Option<HashSet<(String, String)>>, DomainErrorInfo> {
@@ -430,6 +458,84 @@ pub(crate) fn list(
     Ok(MemoryPolicyResult { media_refs: Some(media_refs), total: Some(total), truncated: Some(truncated), ..MemoryPolicyResult::ok() })
 }
 
+/// Reverse lookup: MediaRefs attached to evidence referenced by a memory record (optionally a
+/// specific revision). Hidden/unknown records and versions share MEMORY_NOT_FOUND.
+pub(crate) fn list_for_record(
+    conn: &mut Connection,
+    record_id: &str,
+    record_version: Option<u32>,
+    kind: Option<MemoryMediaRefKind>,
+    limit: Option<u32>,
+    ctx: &CallCtx,
+) -> Result<MemoryPolicyResult, DomainErrorInfo> {
+    if record_id.trim().is_empty() || record_id.len() > 128 {
+        return Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable"));
+    }
+    let found: Option<(String, String)> = conn
+        .query_row("SELECT scope_type, scope_id FROM commitments WHERE id = ?1", [record_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()
+        .map_err(|err| read_failure(&err))?;
+    let Some((scope_type, scope_id)) = found else {
+        return Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable"));
+    };
+    let scope = ScopeRef { kind: scope_kind_str_to_kind(&scope_type), id: scope_id };
+    let roles = spaces::active_roles(conn, &ctx.actor)?;
+    if !can_read_scope(conn, &scope, &ctx.actor, &roles) {
+        return Err(error(DomainErrorCode::MemoryNotFound, "memory record is unavailable"));
+    }
+    let mut evidence_ids: Vec<String> = Vec::new();
+    let revision_at: Option<String> = match record_version {
+        Some(version) => {
+            let at: Option<String> = conn
+                .query_row("SELECT at FROM commitment_revisions WHERE commitment_id = ?1 AND revision = ?2", params![record_id, version], |row| row.get(0))
+                .optional()
+                .map_err(|err| read_failure(&err))?;
+            let Some(at) = at else {
+                return Err(error(DomainErrorCode::MemoryNotFound, "memory record version is unavailable"));
+            };
+            Some(at)
+        }
+        None => None,
+    };
+    if let Some(at) = &revision_at {
+        let mut statement = conn
+            .prepare("SELECT evidence_id FROM commitment_evidence WHERE commitment_id = ?1 AND linked_at <= ?2 ORDER BY evidence_id ASC")
+            .map_err(|err| read_failure(&err))?;
+        let rows = statement.query_map(params![record_id, at], |row| row.get::<_, String>(0)).map_err(|err| read_failure(&err))?;
+        for row in rows {
+            let id = row.map_err(|err| read_failure(&err))?;
+            if !evidence_ids.contains(&id) { evidence_ids.push(id); }
+        }
+    } else {
+        let mut statement = conn
+            .prepare("SELECT evidence_id FROM commitment_evidence WHERE commitment_id = ?1 ORDER BY evidence_id ASC")
+            .map_err(|err| read_failure(&err))?;
+        let rows = statement.query_map([record_id], |row| row.get::<_, String>(0)).map_err(|err| read_failure(&err))?;
+        for row in rows {
+            let id = row.map_err(|err| read_failure(&err))?;
+            if !evidence_ids.contains(&id) { evidence_ids.push(id); }
+        }
+    }
+    let primary: Option<String> = conn
+        .query_row("SELECT evidence_id FROM commitments WHERE id = ?1", [record_id], |row| row.get(0))
+        .optional()
+        .map_err(|err| read_failure(&err))?
+        .flatten();
+    if let Some(primary) = primary {
+        if !evidence_ids.contains(&primary) { evidence_ids.push(primary); }
+    }
+    let rows = visible_refs(conn, None, kind, ctx)?;
+    let filtered: Vec<StoredRef> = rows
+        .into_iter()
+        .filter(|row| row.evidence_id.as_deref().is_some_and(|id| evidence_ids.iter().any(|entry| entry == id)))
+        .collect();
+    let total = filtered.len() as u32;
+    let bounded = limit.map(|value| value.clamp(1, 1000)).unwrap_or(1000) as usize;
+    let truncated = filtered.len() > bounded;
+    let media_refs: Vec<MemoryMediaRef> = filtered.into_iter().take(bounded).map(StoredRef::into_ref).collect();
+    Ok(MemoryPolicyResult { media_refs: Some(media_refs), total: Some(total), truncated: Some(truncated), ..MemoryPolicyResult::ok() })
+}
+
 fn search_tokens(query: &str) -> Vec<String> {
     let lowered = query.to_lowercase();
     let mut tokens: Vec<String> = Vec::new();
@@ -491,10 +597,31 @@ pub(crate) fn search(
         }
         let evidence_id = stored.evidence_id.clone();
         let envelope_id = stored.envelope_id.clone();
-        hits.push(MemoryMediaRefSearchHit { media_ref: stored.into_ref(), evidence_id, envelope_id });
+        let record_refs = match &evidence_id {
+            Some(id) => record_refs_for_evidence(conn, id, ctx)?,
+            None => Vec::new(),
+        };
+        hits.push(MemoryMediaRefSearchHit { media_ref: stored.into_ref(), evidence_id, envelope_id, record_refs });
     }
     let total = hits.len() as u32;
     let truncated = hits.len() > bounded;
     hits.truncate(bounded);
     Ok(MemoryPolicyResult { hits: Some(hits), total: Some(total), truncated: Some(truncated), ..MemoryPolicyResult::ok() })
+}
+
+fn record_refs_for_evidence(conn: &Connection, evidence_id: &str, ctx: &CallCtx) -> Result<Vec<String>, DomainErrorInfo> {
+    let mut statement = conn
+        .prepare("SELECT DISTINCT c.id, c.scope_type, c.scope_id FROM commitments c WHERE c.status = 'active' AND c.retention_status = 'active' AND (c.evidence_id = ?1 OR c.id IN (SELECT commitment_id FROM commitment_evidence WHERE evidence_id = ?1)) ORDER BY c.id ASC")
+        .map_err(|err| read_failure(&err))?;
+    let rows = statement
+        .query_map([evidence_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))
+        .map_err(|err| read_failure(&err))?;
+    let roles = spaces::active_roles(conn, &ctx.actor)?;
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        let (id, scope_type, scope_id) = row.map_err(|err| read_failure(&err))?;
+        let scope = ScopeRef { kind: scope_kind_str_to_kind(&scope_type), id: scope_id };
+        if can_read_scope(conn, &scope, &ctx.actor, &roles) && !out.contains(&id) { out.push(id); }
+    }
+    Ok(out)
 }

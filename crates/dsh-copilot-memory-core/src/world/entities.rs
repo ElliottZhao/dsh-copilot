@@ -140,7 +140,7 @@ fn ensure_aliases(conn: &Connection, env: &mut WorldEnv<'_>, entity: &MemoryEnti
 }
 
 pub(crate) fn upsert_entity(conn: &Connection, env: &mut WorldEnv<'_>, input: &EntityUpsertInput) -> Result<MemoryEntity, DomainErrorInfo> {
-    let scope = resolve_write_scope(input.scope.as_ref(), env.ctx)?;
+    let scope = resolve_write_scope(conn, input.scope.as_ref(), env.ctx)?;
     let name = validate_name(&input.name, "name")?;
     let entity_type = input.entity_type.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(|value| value.chars().take(60).collect::<String>());
     let language = input.language.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(|value| value.chars().take(32).collect::<String>());
@@ -188,7 +188,7 @@ pub(crate) fn get_entity(conn: &Connection, env: &WorldEnv<'_>, reference: &str)
     let reference = reference.trim();
     if reference.is_empty() || reference.chars().count() > 512 { return Err(not_found("entity not found")); }
     if let Some(entity) = load_entity(conn, reference)? {
-        if is_visible(env.ctx, &entity.scope) { return Ok(entity); }
+        if is_visible(conn, env.ctx, &entity.scope) { return Ok(entity); }
         return Err(not_found("entity not found"));
     }
     let key = normalize_entity_key(reference);
@@ -196,7 +196,7 @@ pub(crate) fn get_entity(conn: &Connection, env: &WorldEnv<'_>, reference: &str)
     let mut rows = stmt.query(params![key]).map_err(db_failure)?;
     while let Some(row) = rows.next().map_err(db_failure)? {
         let mut entity = row_to_entity(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &entity.scope) { continue; }
+        if !is_visible(conn, env.ctx, &entity.scope) { continue; }
         entity.aliases = aliases_for(conn, &entity.id)?;
         return Ok(entity);
     }
@@ -204,7 +204,7 @@ pub(crate) fn get_entity(conn: &Connection, env: &WorldEnv<'_>, reference: &str)
 }
 
 pub(crate) fn list_entities(conn: &Connection, env: &WorldEnv<'_>, filter: &EntityListFilter) -> Result<Vec<MemoryEntity>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 100, 500);
     let include_merged = filter.include_merged.unwrap_or(true);
     let needle = filter.query.as_deref().map(normalize_entity_key);
@@ -213,7 +213,7 @@ pub(crate) fn list_entities(conn: &Connection, env: &WorldEnv<'_>, filter: &Enti
     let mut out = Vec::new();
     while let Some(row) = rows.next().map_err(db_failure)? {
         let mut entity = row_to_entity(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &entity.scope) { continue; }
+        if !is_visible(conn, env.ctx, &entity.scope) { continue; }
         if let Some(scope) = &scope_filter {
             if entity.scope.kind != scope.kind || entity.scope.id != scope.id { continue; }
         }
@@ -241,7 +241,7 @@ pub(crate) fn merge_entities(conn: &Connection, env: &mut WorldEnv<'_>, input: &
     }
     let target = load_entity(conn, target_id)?.ok_or_else(|| not_found("entity not found"))?;
     let source = load_entity(conn, source_id)?.ok_or_else(|| not_found("entity not found"))?;
-    if !is_visible(env.ctx, &target.scope) || !is_visible(env.ctx, &source.scope) {
+    if !is_visible(conn, env.ctx, &target.scope) || !is_visible(conn, env.ctx, &source.scope) {
         return Err(not_found("entity not found"));
     }
     if target.scope.kind != source.scope.kind || target.scope.id != source.scope.id {
@@ -277,7 +277,7 @@ pub(crate) fn merge_entities(conn: &Connection, env: &mut WorldEnv<'_>, input: &
 pub(crate) fn split_entity(conn: &Connection, env: &mut WorldEnv<'_>, entity_id: &str, reason: Option<&str>) -> Result<EntityMergeResult, DomainErrorInfo> {
     if entity_id.trim().is_empty() { return Err(invalid("entityId is required")); }
     let row = load_entity(conn, entity_id.trim())?.ok_or_else(|| not_found("entity not found"))?;
-    if !is_visible(env.ctx, &row.scope) { return Err(not_found("entity not found")); }
+    if !is_visible(conn, env.ctx, &row.scope) { return Err(not_found("entity not found")); }
     let previous_target = row.merged_into_entity_id.clone();
     let changed = previous_target.is_some();
     let audit_id = env.next_id()?;
@@ -301,7 +301,7 @@ pub(crate) fn list_entity_links(conn: &Connection, env: &WorldEnv<'_>, filter: &
     while let Some(row) = rows.next().map_err(db_failure)? {
         let scope_type: String = row.get("scope_type").map_err(db_failure)?;
         let scope_id: String = row.get("scope_id").map_err(db_failure)?;
-        if !is_visible(env.ctx, &scope_from_row(&scope_type, &scope_id)) { continue; }
+        if !is_visible(conn, env.ctx, &scope_from_row(&scope_type, &scope_id)) { continue; }
         let link = MemoryEntityLink {
             id: row.get("id").map_err(db_failure)?,
             entity_id: row.get("entity_id").map_err(db_failure)?,

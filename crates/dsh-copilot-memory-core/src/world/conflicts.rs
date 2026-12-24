@@ -440,19 +440,19 @@ pub(crate) fn get_conflict(conn: &Connection, env: &WorldEnv<'_>, id: &str) -> R
         Some(row) => row_to_case(row).map_err(db_failure)?,
         None => return Err(not_found("conflict case not found")),
     };
-    if !is_visible(env.ctx, &case.scope) { return Err(not_found("conflict case not found")); }
+    if !is_visible(conn, env.ctx, &case.scope) { return Err(not_found("conflict case not found")); }
     Ok(vec![case])
 }
 
 pub(crate) fn list_conflicts(conn: &Connection, env: &WorldEnv<'_>, filter: &ConflictCaseListFilter) -> Result<Vec<ConflictCase>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 100, 500);
     let mut stmt = conn.prepare(&format!("{CASE_SELECT} ORDER BY rowid DESC")).map_err(db_failure)?;
     let mut rows = stmt.query([]).map_err(db_failure)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().map_err(db_failure)? {
         let case = row_to_case(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &case.scope) { continue; }
+        if !is_visible(conn, env.ctx, &case.scope) { continue; }
         if let Some(scope) = &scope_filter { if case.scope.kind != scope.kind || case.scope.id != scope.id { continue; } }
         if let Some(kind) = filter.r#type { if case.r#type != kind { continue; } }
         if let Some(outcome) = filter.outcome { if case.outcome != outcome { continue; } }
@@ -503,7 +503,7 @@ fn load_experiment(conn: &Connection, id: &str) -> Result<Option<WorldExperiment
 
 pub(crate) fn get_experiment(conn: &Connection, env: &WorldEnv<'_>, id: &str) -> Result<WorldExperiment, DomainErrorInfo> {
     match load_experiment(conn, id)? {
-        Some(experiment) if is_visible(env.ctx, &experiment.scope) => Ok(experiment),
+        Some(experiment) if is_visible(conn, env.ctx, &experiment.scope) => Ok(experiment),
         _ => Err(not_found("world experiment not found")),
     }
 }
@@ -528,21 +528,21 @@ fn insert_experiment(conn: &Connection, env: &mut WorldEnv<'_>, input: &WorldExp
 }
 
 pub(crate) fn create_experiment(conn: &Connection, env: &mut WorldEnv<'_>, input: &WorldExperimentInput) -> Result<WorldExperiment, DomainErrorInfo> {
-    let scope = resolve_write_scope(Some(&input.scope), env.ctx)?;
+    let scope = resolve_write_scope(conn, Some(&input.scope), env.ctx)?;
     let mut normalized = input.clone();
     normalized.scope = scope;
     insert_experiment(conn, env, &normalized)
 }
 
 pub(crate) fn list_experiments(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldExperimentListFilter) -> Result<Vec<WorldExperiment>, DomainErrorInfo> {
-    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let scope_filter = resolve_list_scope(conn, filter.scope.as_ref(), env.ctx)?;
     let limit = clamp_limit(filter.limit, 100, 500);
     let mut stmt = conn.prepare(&format!("{EXPERIMENT_SELECT} ORDER BY rowid DESC")).map_err(db_failure)?;
     let mut rows = stmt.query([]).map_err(db_failure)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().map_err(db_failure)? {
         let experiment = row_to_experiment(row).map_err(db_failure)?;
-        if !is_visible(env.ctx, &experiment.scope) { continue; }
+        if !is_visible(conn, env.ctx, &experiment.scope) { continue; }
         if let Some(scope) = &scope_filter { if experiment.scope.kind != scope.kind || experiment.scope.id != scope.id { continue; } }
         if let Some(status) = &filter.status { if &experiment.status != status { continue; } }
         if let Some(task_id) = &filter.task_id { if experiment.task_id.as_deref() != Some(task_id.as_str()) { continue; } }
@@ -553,7 +553,7 @@ pub(crate) fn list_experiments(conn: &Connection, env: &WorldEnv<'_>, filter: &W
 }
 
 pub(crate) fn adjudicate_conflict(conn: &Connection, env: &mut WorldEnv<'_>, input: &ConflictAdjudicationInput) -> Result<ConflictAdjudicationResult, DomainErrorInfo> {
-    let scope = resolve_write_scope(Some(&input.scope), env.ctx)?;
+    let scope = resolve_write_scope(conn, Some(&input.scope), env.ctx)?;
     let mut normalized = input.clone();
     normalized.scope = scope.clone();
     for claim in &mut normalized.claims {

@@ -19,7 +19,7 @@ use rusqlite::Connection;
 use crate::error::{self, error, invalid};
 use crate::runtime::{CallRuntime, IdBag};
 use crate::safety::contains_secret_like_text;
-use crate::scopes::{actor_authorizes, scope_kind_str, validate_scope};
+use crate::scopes::{actor_can_read, actor_can_write, scope_kind_str, validate_scope};
 use crate::timeutil;
 
 pub(crate) fn invalid_transition(message: &str) -> DomainErrorInfo {
@@ -162,13 +162,13 @@ pub(crate) fn default_scope(ctx: &CallCtx) -> Option<ScopeRef> {
     None
 }
 
-pub(crate) fn resolve_write_scope(requested: Option<&ScopeRef>, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
+pub(crate) fn resolve_write_scope(conn: &Connection, requested: Option<&ScopeRef>, ctx: &CallCtx) -> Result<ScopeRef, DomainErrorInfo> {
     let scope = match requested {
         Some(scope) => scope.clone(),
         None => default_scope(ctx).ok_or_else(|| error(DomainErrorCode::MemoryScopeUnavailable, "no memory scope is available for this actor"))?,
     };
     validate_scope(&scope)?;
-    if !actor_authorizes(&ctx.actor, &scope) {
+    if !actor_can_write(conn, &ctx.actor, &scope) {
         return Err(error(DomainErrorCode::Forbidden, "requested scope is not authorized"));
     }
     if contains_secret_like_text(&scope.id) {
@@ -177,18 +177,24 @@ pub(crate) fn resolve_write_scope(requested: Option<&ScopeRef>, ctx: &CallCtx) -
     Ok(scope)
 }
 
-pub(crate) fn is_visible(ctx: &CallCtx, scope: &ScopeRef) -> bool {
-    actor_authorizes(&ctx.actor, scope)
+pub(crate) fn is_visible(conn: &Connection, ctx: &CallCtx, scope: &ScopeRef) -> bool {
+    actor_can_read(conn, &ctx.actor, scope)
+}
+
+/// Domain execution hook for `pause:prediction` (exact scope, scope-type wildcard or global).
+pub(crate) fn prediction_paused(conn: &Connection, env: &WorldEnv<'_>, scope: &ScopeRef) -> bool {
+    let now_ms = timeutil::parse_iso(env.now).map(|at| at.timestamp_millis()).unwrap_or(0);
+    crate::policy::control::is_paused_for_scopes(conn, "prediction", &[(scope_kind_str(scope.kind).to_string(), scope.id.clone())], now_ms)
 }
 
 /// Validate an optional list scope filter against the actor. An unauthorized filter is an error,
 /// never a silent widening or narrowing.
-pub(crate) fn resolve_list_scope(requested: Option<&ScopeRef>, ctx: &CallCtx) -> Result<Option<ScopeRef>, DomainErrorInfo> {
+pub(crate) fn resolve_list_scope(conn: &Connection, requested: Option<&ScopeRef>, ctx: &CallCtx) -> Result<Option<ScopeRef>, DomainErrorInfo> {
     match requested {
         None => Ok(None),
         Some(scope) => {
             validate_scope(scope)?;
-            if !actor_authorizes(&ctx.actor, scope) {
+            if !actor_can_read(conn, &ctx.actor, scope) {
                 return Err(error(DomainErrorCode::Forbidden, "requested scope filter is not authorized"));
             }
             Ok(Some(scope.clone()))
