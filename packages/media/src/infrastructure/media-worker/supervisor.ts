@@ -881,7 +881,9 @@ export class MediaWorkerSupervisor implements MediaWorker {
     pending.generation = this.generation;
     // Snapshot the host-issued CallCtx while the request is still host data. Inferences the worker
     // asks for later are bound back to this snapshot by requestId, never trusted from the frame.
-    pending.hostCtx = hostCallCtxFromParams(pending.params);
+    const hostCtxSnapshot = hostCallCtxFromParams(pending.params);
+    if (hostCtxSnapshot === undefined) delete pending.hostCtx;
+    else pending.hostCtx = hostCtxSnapshot;
     this.pending.set(id, pending);
     let job: JobContext | undefined;
     if (pending.jobId !== undefined) {

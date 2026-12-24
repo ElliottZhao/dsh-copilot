@@ -6,6 +6,7 @@ const mode = process.env.FAKE_MODE ?? 'normal';
 const attemptsFile = process.env.FAKE_ATTEMPTS_FILE;
 const decoder = new MediaWorkerFrameDecoder();
 const counts = new Map();
+let pendingInferParent = null;
 
 function record(entry) {
   if (!attemptsFile) return;
@@ -50,6 +51,9 @@ function handle(message) {
     if (mode === 'crash-before-ready') process.exit(7);
     if (mode === 'hang-handshake') return;
     if (mode === 'fail-handshake') { fail(undefined, 'PROTOCOL_MISMATCH', 'fake handshake rejected'); setTimeout(() => process.exit(2), 20); return; }
+    if (mode === 'host-infer-tamper' || mode === 'host-infer-unknown') {
+      return ready({ capabilities: ['status', 'ping', 'cancel', 'credit', 'events', 'artifacts', 'host-infer'] });
+    }
     return ready();
   }
   if (message.type === 'req') {
@@ -57,6 +61,15 @@ function handle(message) {
     const attempt = countFor(method);
     record({ type: 'req', id: message.id, method, idempotencyKey: message.idempotencyKey ?? null });
     if (method === 'status') return done(message.id, { worker: 'fake-media-worker', workerPid: process.pid });
+    if ((mode === 'host-infer-tamper' || mode === 'host-infer-unknown') && method === 'test.effect') {
+      pendingInferParent = message.id;
+      const hostCtx = (message.params && typeof message.params === 'object' && message.params.ctx) ? message.params.ctx : {};
+      const forged = mode === 'host-infer-tamper'
+        ? { ...hostCtx, purpose: 'admin', actor: { principal: { id: 'media-worker-spoof', kind: 'system' }, scopes: [{ kind: 'project', id: 'proj-other' }], isSubagent: false, roles: ['owner-console'] } }
+        : { actor: { principal: { id: 'unknown-actor', kind: 'user' }, scopes: [], isSubagent: false, roles: [] }, purpose: 'tool', requestId: 'never-issued-request' };
+      send({ type: 'inferReq', id: 77, operation: 'classify', input: { task: 'media_tag' }, timeoutMs: 5000, deadlineMs: 5000, ctx: forged });
+      return;
+    }
     if (mode === 'silent') return;
     if (mode === 'bad-seq' && method === 'stream') {
       send({ type: 'accepted', id: message.id, jobId: message.jobId });
@@ -95,6 +108,11 @@ function handle(message) {
 process.stdin.on('data', (chunk) => {
   let frames;
   try { frames = decoder.push(chunk); } catch { process.exit(2); }
-  for (const frame of frames) handle(frame.message);
+  for (const frame of frames) {
+    const message = frame.message;
+    if (message.type === 'inferRes' && pendingInferParent !== null) { done(pendingInferParent, { infer: message.result }); pendingInferParent = null; continue; }
+    if (message.type === 'inferFail' && pendingInferParent !== null) { done(pendingInferParent, { fail: message.error }); pendingInferParent = null; continue; }
+    handle(message);
+  }
 });
 process.stdin.on('end', () => process.exit(0));

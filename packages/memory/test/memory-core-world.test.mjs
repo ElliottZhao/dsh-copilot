@@ -328,3 +328,56 @@ test('host pre-step forwards Rust-rendered world prediction text once per turn',
     await h.cleanup();
   }
 });
+
+test('native world tie with an experiment writes two conflict decisions through the real napi adapter', async () => {
+  const h = await open('conflict-two');
+  try {
+    const ingested = await h.module.ingest({
+      action: 'envelope',
+      envelope: {
+        sourceKind: 'session_log', sourceId: 'session-world:turn:tie', sourceLocator: 'session://session-world/events/tie',
+        recordedAt: '2026-03-01T00:00:00.000Z', occurredAt: '2026-03-01T00:00:00.000Z', scope: h.project,
+        blocks: [{ ordinal: 0, content: 'The owner has two equal preferences for release notes.', locator: 'message:tie' }],
+      },
+    }, h.call());
+    const remember = async (content) => (await h.module.remember({
+      action: 'candidate', input: { content, kind: 'fact', scope: h.project, evidenceRefs: ingested.evidenceIds, confidence: 0.9 },
+    }, h.call())).record;
+    const a = await remember('Release notes should prefer concise wording.');
+    const b = await remember('Release notes should prefer detailed wording.');
+    const tie = await h.module.world({
+      action: 'adjudicate-conflict',
+      input: {
+        type: 'normative', scope: h.project, taskId: 'task-conflict-tie',
+        claims: [
+          { ref: a.id, claim: a.content, authorityClass: 'user_preference' },
+          { ref: b.id, claim: b.content, authorityClass: 'user_preference' },
+        ],
+        allowedCommandId: 'unit-tests', discriminatingTest: 'run unit tests',
+      },
+    }, h.call());
+    // An experiment id precedes the conflict case id; two decisions are written without any fixed host id budget.
+    assert.equal(tie.conflict.adjudication.outcome, 'tie');
+    assert.ok(tie.conflict.experiment, 'the tie with an allowed command records an experiment');
+    assert.equal(tie.conflict.decisions.length, 2);
+    const decisionIds = tie.conflict.decisions.map((decision) => decision.id);
+    assert.equal(new Set(decisionIds).size, 2, 'derived decision ids are unique');
+    for (const decision of tie.conflict.decisions) {
+      assert.equal(decision.decisionCode, 'conflict_preference_tie_retained_both_marked_conflict');
+      assert.equal(decision.fromGovernance, 'active');
+      assert.equal(decision.toGovernance, 'disputed');
+      assert.equal(decision.toValidity, 'current');
+    }
+    const typed = await h.module.promotion({ action: 'list-decisions', filter: { triggerKind: 'conflict_adjudication' } }, h.call());
+    assert.equal(typed.decisions.length, 2);
+    assert.ok(typed.decisions.every((decision) => decision.toGovernance === 'disputed' && decision.fromGovernance === 'active' && decision.toValidity === 'current'));
+    for (const id of [a.id, b.id]) {
+      const view = await h.module.govern({ action: 'get', id }, h.call());
+      assert.equal(view.record.status, 'disputed');
+      assert.ok(view.record.flags.disputed);
+      assert.equal(view.record.actionable, false);
+    }
+  } finally {
+    await h.cleanup();
+  }
+});
