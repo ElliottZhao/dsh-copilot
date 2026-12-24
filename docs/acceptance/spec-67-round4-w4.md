@@ -119,7 +119,7 @@ NA 的主要类别（每行矩阵有具体理由）：
 | --- | --- |
 | pnpm typecheck | exit 0（contracts build+typecheck、root tsc、memory/media typecheck） |
 | CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test | exit 0；Node 4 个汇总 16+16+46+62 = **140 pass / 0 fail / 0 cancelled / 0 skipped**（contracts 16、其余为 architecture/release/memory/media 套件；含 native addon 与 media worker release 构建） |
-| CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo | ___CARGO_TEST___ |
+| CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo | exit 0；**44 个 test-result 块，212 passed / 0 failed / 0 ignored**（contracts（含 round4_golden 2 条） + memory-core + media-worker 全量） |
 | cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline --test round4_golden（合并后） | exit 0；2 passed（597 samples + 95 enums registry 双向相等） |
 | node --test packages/contracts/test/schema.test.mjs | 6 passed / 0 failed |
 | 专项：cargo test ... --test promotion version_refs_from_policy_decisions_round_trip_into_promotion_inputs | exit 0；1 passed（实现后绿） |
