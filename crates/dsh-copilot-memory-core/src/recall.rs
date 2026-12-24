@@ -411,6 +411,7 @@ pub(crate) fn paused_recall_result(limit: u32, max_chars: u32) -> MemoryRecallRe
         budget: Some(MemoryRecallBudget { max_chars, max_tokens, used_chars: 0, used_tokens: 0 }),
         reranked: Some(false),
         degraded: Some(vec!["recall-paused".to_string()]),
+        recall_event_id: None,
     }
 }
 
