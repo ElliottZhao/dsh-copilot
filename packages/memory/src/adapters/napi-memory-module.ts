@@ -287,7 +287,11 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       case 'supersede':
         return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
       case 'record-task-experience':
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'record-task-run':
+        // A started observation registers Rust-owned lineage only; no task-experience id is consumed.
+        if (request.input.phase === 'started') return JSON.stringify({ now });
+        return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'draft-skill':
         return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'promote-task-experience':
