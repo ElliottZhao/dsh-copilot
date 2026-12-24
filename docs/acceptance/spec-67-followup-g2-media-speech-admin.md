@@ -36,14 +36,14 @@
 
 ### 1.4 推理期不持 SQLite 连接锁
 
-- `media/mod.rs::inspect` 在音频分支前 `drop(conn)`；`inspect_audio` 现在分三阶段：短锁查 completed run/读取源 locator → **无锁**调用 `speech.transcribe` → 重新短锁复检缓存并以短 `unchecked_transaction` 提交（证据/覆盖/run）。frozen 证据只在提交事务写入；并发相同请求在提交前 recheck completed run 返回 reused，不重复写。
+- `media/mod.rs::inspect` 在音频分支前 `drop(conn)`；`inspect_audio` 现在分三阶段：短锁查 completed run/读取源 locator → **无锁**调用 `speech.transcribe` → 重新短锁复检缓存并以短 `unchecked_transaction` 提交（证据/覆盖/run）。不可变证据只在提交事务写入；并发相同请求在提交前 recheck completed run 返回 reused，不重复写。
 - admin speech 同样：短锁读 asset/stream/source、写任务状态 → 无锁 `speech.transcribe` → 短锁复检 completed run + 单事务写证据/覆盖/run/任务完成。`commit_speech_transcript` 接受调用方事务，`inspect_audio` 与 admin 共用。
 - 测试用阻塞型 adapter 证明：转写被阻塞期间，另一线程的 `media.read` / `media.overview` 在 5 秒内成功返回并读到已提交的结构证据；释放后 inspect/admin analyze 均完成且 status=ok/complete。帧提取路径仍按原实现持锁执行（本轮只要求并交付 Whisper 推理不持锁）。
 
 ## 2. 改动文件
 
 - Rust 契约：`crates/dsh-copilot-contracts/src/core.rs`（`CancelSignal::any_of` + 单测）。
-- Rust media worker：`src/media/mod.rs`（speech 提交/复用 helper、`inspect_audio` 三阶段、`inspect` 释放/重acquire 连接、`active_analyses` 字段、再导出 `AnalysisProgress`）；`src/media/admin/analyze.rs`（speech 真实执行/任务生命周期/取消登记/进度 sink）；`src/media/admin/mod.rs`；`src/media/types.rs`（`StoredStream: Clone`）；`src/server.rs`（analyze job 注册、Accepted、信用制进度事件）。
+- Rust media worker：`src/media/mod.rs`（speech 提交/复用 helper、`inspect_audio` 三阶段、`inspect` 释放/重新获取连接、`active_analyses` 字段、再导出 `AnalysisProgress`）；`src/media/admin/analyze.rs`（speech 真实执行/任务生命周期/取消登记/进度 sink）；`src/media/admin/mod.rs`；`src/media/types.rs`（`StoredStream: Clone`）；`src/server.rs`（analyze job 注册、Accepted、信用制进度事件）。
 - Rust 测试：`crates/dsh-copilot-media-worker/tests/media_admin_domain.rs`（新增 4 条，更新原 analyze 测试的 speech/target 断言）；`tests/media_rpc.rs`（新增 1 条真实 worker 进度事件测试）。
 - TS：`packages/contracts/src/media.ts`（可选 `MediaAnalysisAdminOptions`/`MediaAnalysisProgress`）；`packages/media/src/adapters/rust-media-administration.ts`；`packages/media/src/infrastructure/media-worker/supervisor.ts`；`packages/media/test/rust-media-administration.test.mjs`（真实 worker 的 speech 未配置 `MEDIA_NOT_INSTALLED`、speakers/tags/diarization `MEDIA_NOT_IMPLEMENTED`、可选 `onProgress` 阶段进度断言）。
 - 文档：`docs/architecture/media-worker-protocol.md`、`docs/architecture/media-runtime-migration.md`、`docs/architecture/media-host-switch.md`、本文件。
@@ -77,6 +77,9 @@ TS 真实 worker（41 条，断言更新/新增在既有 `RustMediaAdministratio
 | `pnpm --filter dsh-copilot-media test`（单独复跑） | exit 0；41 passed / 0 failed（构建真实 release worker 二进制后运行） |
 | 定向 Rust：`cargo test --test media_admin_domain analyze_admin -- --test-threads=1` | exit 0；4 passed |
 | 定向 Rust：`cargo test --test media_admin_domain releases_the_sqlite -- --test-threads=1` | exit 0；2 passed |
+
+
+**合并最新 integration tip（`cc3e7f6`）后的最终复验（交付基线）**：`pnpm install --frozen-lockfile --offline --store-dir C:/Users/ellio/.dsh/pnpm-store/v11` exit 0（集成 tip 引入 `@deepseek-ai/schemastery`，lockfile 由集成分支更新，本分支未手改）；`pnpm typecheck` exit 0；`pnpm test` exit 0：contracts 11、architecture 11、memory 31、media 50，共 103 条目（100 条具名 JS 测试 + 3 个类型探针），0 fail；计数增加来自合入的 g2-memory-eval-verify 与 g2-media-operator-policy；`pnpm test:cargo` exit 0：32 个 test-result 块合计 **144 passed / 0 failed / 0 ignored**：contracts 7、memory-core 61、media-worker 76；其中本票相关 `media_admin_domain` 10、`media_rpc` 6 全过。合并提交 `21e27f1`；最终 HEAD 包含本文件的本轮复验记录。
 
 说明：未运行可选的真实 Whisper 模型 smoke（需本机模型/二进制，不属于默认门禁）；默认测试用确定性 `SpeechTranscriber` 端口/阻塞 adapter 驱动真实 worker 二进制与真实 ffmpeg 结构分析。
 
