@@ -94,6 +94,15 @@ crates/dsh-copilot-memory-core/tests/background_jobs.rs (原 db_count / reflecti
 
 红-绿记录：先只改测试（`schema.test.mjs` 新 coverage/enum/action 测试 + `equivalence.rs` round3 断言）——TS 2 失败（0 uncovered/action coverage），Rust 2 失败（`golden sample DecisionTokenUsage is missing`、`golden enumValues is missing DecisionQuestionType`）；补样本/实现后转绿。过程中 TS 测试真实抓到上述 wire 键漂移后才修 DTO。
 
+### 3.1 合并最新 integration 后复验（最终分支树）
+
+- 合并 `integration/spec-67-rust-core` 当时最新 tip `d6434b6`（带入了 `g3-host-auth-repro` 的 media host 路径规范化修复、其验收文档与新的 host-auth-repro 测试）；**无冲突**，merge commit `f4d1774`。
+- 在合并后的树上原样重跑：
+  - `pnpm typecheck` → **exit 0**。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` → **exit 0**；Node 条目 **118 pass / 0 fail / 0 cancelled / 0 skipped**（contracts 15、architecture-boundaries 11、memory 36、media 56 —— media 较合并前 +5 来自合入的 host-auth-repro 测试）。
+  - `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` → **exit 0**；**38 个 test-result 块，173 passed / 0 failed / 0 ignored**。
+- 本轮只改 contracts/memory/docs 与三个 F-10 测试文件；合入的 media host 修复与测试按 integration 原样保留并通过。
+
 ## 4. 残余风险 / 未达成（明确不做夸大）
 
 1. **不是全 contracts 面 0 缺**：本轮保证的是 #91 列出的 decision/credit/evaluation/verification 四域 + 点名 richer variants。全仓库仍缺：memory-derived（含所有 Observation/Page/Reflection 类型，除本轮补的 `MemoryReflectResult` 一条）、memory-world/conflict（数十类型）、background/outbox、memory policy/spaces/quality、media 剩余请求/枚举/admin 细节、core/ports/portability/worker 与 MemoryModule 的旧面样本。审计脚本（未入库的一次性扫描）报告仍有约 140 个导出 interface + 56 个导出 type alias 没有 golden（其中部分是 TS-only host port/函数接口，本不应做 JSON sample）。不能把 H-1 读成整个仓库已 fully covered。
