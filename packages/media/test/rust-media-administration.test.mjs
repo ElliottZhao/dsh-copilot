@@ -97,7 +97,17 @@ test('RustMediaAdministration exposes index, music, inspect delivery and light a
     assert.equal(analysis.ok, true);
     assert.equal(analysis.status, 'complete');
     assert.match(analysis.jobId, /^tsk_/);
-    await assert.rejects(admin.analyze({ action: 'rerun', target: 'speech', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-2')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
+    const progress = [];
+    const progressed = await admin.analyze({ action: 'rerun', target: 'light', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-progress'), { onProgress: (event) => progress.push(event) });
+    assert.equal(progressed.status, 'complete');
+    assert.ok(progress.length > 0, 'a host job credit channel receives real stage progress');
+    assert.ok(progress.every((event) => event.kind === 'light_analysis' && typeof event.taskId === 'string' && event.taskId.startsWith('tsk_') && typeof event.stage === 'string'));
+    assert.equal(progress.at(-1).status, 'complete');
+    assert.equal(progress.at(-1).progress, 1);
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'speech', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-2')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'speakers', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-3')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'tags', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-4')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'diarization', mediaId: opened.mediaId }, adminCtx('node-admin-analyze-5')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
   } finally { await worker.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

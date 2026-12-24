@@ -3,15 +3,24 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
-use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef};
+use dsh_copilot_contracts::core::{Actor, CallCtx, CallPurpose, Principal, PrincipalKind, ScopeKind, ScopeRef, TimeRange};
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::{
-    MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaInspectModality, MediaInspectRequest,
-    MediaMusicAdminAction as MusicAction, MediaMusicAdminRequest, MediaOpenRequest, MediaSourceRequest,
+    MediaAnalysisAdminAction as AnalysisAction, MediaAnalysisAdminRequest as AnalysisRequest,
+    MediaAnalysisTarget as AnalysisTarget, MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind,
+    MediaInspectModality, MediaInspectRequest, MediaInspectStatus, MediaMusicAdminAction as MusicAction,
+    MediaMusicAdminRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSourceRequest,
 };
-use dsh_copilot_media_worker::media::{AppendEvidence, EvidenceTiming, MediaCore};
+use dsh_copilot_media_worker::media::{
+    AppendEvidence, EvidenceTiming, MediaCore, MediaCoreConfig, MediaError, MediaResult, SpeechAnalyzerIdentity,
+    SpeechTranscriber, TranscriptResult, TranscriptSegment,
+};
 use serde_json::{json, Value};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -424,11 +433,17 @@ fn analyze_admin_reruns_light_structure_and_manages_light_task_lifecycle() {
     let terminal_cancel = opened.core.analyze_admin(&cancel_request(&first_job, AnalysisTarget::Light), &call).expect("cancelling a terminal task is a no-op");
     assert_eq!(terminal_cancel.task.expect("terminal task").status, "complete");
 
-    let speech_resume = opened.core.analyze_admin(&resume_request("tsk_manual_speech", AnalysisTarget::Speech), &call).expect_err("speech resume has no executor in this worker");
-    assert_eq!(speech_resume.code, DomainErrorCode::MediaNotImplemented);
+    // The speech task now has a real executor, but this fixture has no configured speech adapter.
+    let speech_resume = opened.core.analyze_admin(&resume_request("tsk_manual_speech", AnalysisTarget::Speech), &call).expect_err("speech resume requires a configured speech analyzer");
+    assert_eq!(speech_resume.code, DomainErrorCode::MediaNotInstalled);
     let speech_rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
-    let speech_error = opened.core.analyze_admin(&speech_rerun, &call).expect_err("speech analysis has no executor in this worker");
-    assert_eq!(speech_error.code, DomainErrorCode::MediaNotImplemented);
+    let speech_error = opened.core.analyze_admin(&speech_rerun, &call).expect_err("speech analysis requires a configured speech analyzer");
+    assert_eq!(speech_error.code, DomainErrorCode::MediaNotInstalled);
+    for target in [AnalysisTarget::Speakers, AnalysisTarget::Tags, AnalysisTarget::Diarization] {
+        let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+        let error = opened.core.analyze_admin(&rerun, &call).expect_err("targets without a real executor stay explicitly unsupported");
+        assert_eq!(error.code, DomainErrorCode::MediaNotImplemented);
+    }
     let invalid = AnalysisRequest { action: AnalysisAction::Cancel, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
     assert_eq!(opened.core.analyze_admin(&invalid, &call).expect_err("cancel requires jobId").code, DomainErrorCode::MediaInvalidInput);
     let missing = opened.core.analyze_admin(&cancel_request("tsk_missing", AnalysisTarget::Light), &call).expect_err("unknown task is rejected");
@@ -436,5 +451,312 @@ fn analyze_admin_reruns_light_structure_and_manages_light_task_lifecycle() {
     let no_media = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Light, media_id: None, job_id: None, input: None };
     assert_eq!(opened.core.analyze_admin(&no_media, &call).expect_err("rerun requires mediaId").code, DomainErrorCode::MediaInvalidInput);
     drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+fn speech_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap()
+        .join("docs").join("implementation").join("media").join("gold").join("fixtures").join("lecture-english-events-10s.wav")
+}
+
+fn open_speech_fixture(speech: Arc<dyn SpeechTranscriber>) -> Opened {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("lecture.wav");
+    fs::copy(speech_fixture(), &source).unwrap();
+    let mut config = MediaCoreConfig::new(&db);
+    config.speech = Some(speech);
+    let core = MediaCore::open_with_config(config).expect("open media core with speech");
+    let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "speech-admin-open")).expect("open speech fixture");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
+    Opened { dir, db, core, media_id: opened.media_id, stream_id }
+}
+
+struct CountingSpeech { calls: Arc<AtomicU64> }
+impl SpeechTranscriber for CountingSpeech {
+    fn identity(&self) -> SpeechAnalyzerIdentity {
+        SpeechAnalyzerIdentity { analyzer_id: "deterministic-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: Some("en".into()) }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, range: TimeRange, _ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let start = range.start_ms as u64;
+        let end = range.end_ms as u64;
+        let mid = start + (end - start) / 2;
+        Ok(TranscriptResult { language: Some("en".into()), segments: vec![
+            TranscriptSegment { start_ms: start, end_ms: mid, text: "A deliberately conspicuous otter teaches geometry.".into() },
+            TranscriptSegment { start_ms: mid, end_ms: end, text: "Second half window text.".into() },
+        ] })
+    }
+}
+
+struct FailingSpeech;
+impl SpeechTranscriber for FailingSpeech {
+    fn identity(&self) -> SpeechAnalyzerIdentity {
+        SpeechAnalyzerIdentity { analyzer_id: "failing-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: None }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, _range: TimeRange, _ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
+        Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "test speech analyzer failed"))
+    }
+}
+
+struct BlockingSpeech {
+    started: Mutex<mpsc::Sender<()>>,
+    release: Mutex<mpsc::Receiver<()>>,
+    calls: Arc<AtomicU64>,
+}
+impl SpeechTranscriber for BlockingSpeech {
+    fn identity(&self) -> SpeechAnalyzerIdentity {
+        SpeechAnalyzerIdentity { analyzer_id: "blocking-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: Some("en".into()) }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, range: TimeRange, ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        let _ = self.started.lock().unwrap().send(());
+        if call_index == 0 {
+            let receiver = self.release.lock().unwrap();
+            loop {
+                if ctx.call.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+                match receiver.try_recv() {
+                    Ok(()) => break,
+                    Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(5)),
+                    Err(mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+            if ctx.call.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+        }
+        Ok(TranscriptResult { language: Some("en".into()), segments: vec![TranscriptSegment { start_ms: range.start_ms as u64, end_ms: range.end_ms as u64, text: "Blocking speech result.".into() }] })
+    }
+}
+
+#[test]
+fn analyze_admin_speech_transcribes_real_adapter_evidence_and_reuses_completed_run() {
+    let calls = Arc::new(AtomicU64::new(0));
+    let opened = open_speech_fixture(Arc::new(CountingSpeech { calls: calls.clone() }));
+    let source = opened.dir.join("lecture.wav");
+    let call = ctx_for(&source, "speech-admin-rerun-1").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: Some(json!({ "range": { "startMs": 1000, "endMs": 3000 } })) };
+    let first = opened.core.analyze_admin(&rerun, &call).expect("speech rerun executes through the configured transcriber");
+    assert!(first.ok);
+    assert_eq!(first.status.as_deref(), Some("complete"));
+    assert_eq!(first.media_id.as_deref(), Some(opened.media_id.as_str()));
+    let first_job = first.job_id.clone().expect("task id");
+    assert!(first_job.starts_with("tsk_"));
+    let task = first.task.expect("task summary");
+    assert_eq!(task.kind, "speech_analysis");
+    assert_eq!(task.status, "complete");
+    assert_eq!(task.progress, Some(1.0));
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "speech rerun runs the configured adapter once");
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let (stored_status, diagnostic): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE task_id=?1", [&first_job], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(stored_status, "complete");
+    assert_eq!(diagnostic, None);
+    let rows: Vec<(String, String, i64, i64, String)> = {
+        let mut stmt = conn.prepare("SELECT evidence_id, payload_json, start_ms, end_ms, analyzer_id FROM media_evidence WHERE media_id=?1 AND modality='speech' AND kind='transcript' ORDER BY start_ms").unwrap();
+        let mapped = stmt.query_map([&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))).unwrap();
+        mapped.map(Result::unwrap).collect()
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].2, 1000);
+    assert_eq!(rows[0].3, 2000);
+    assert_eq!(rows[1].2, 2000);
+    assert_eq!(rows[1].3, 3000);
+    assert_eq!(rows[0].4, "deterministic-test-asr");
+    let payload: Value = serde_json::from_str(&rows[0].1).unwrap();
+    assert_eq!(payload["text"], "A deliberately conspicuous otter teaches geometry.");
+    assert_eq!(payload["language"], "en");
+    assert_eq!(payload["confidenceCalibrated"], false);
+    assert_eq!(payload["analyzer"]["model"], "fixture-asr");
+    let coverage: (String, i64, i64, String) = conn.query_row("SELECT analyzer_id, start_ms, end_ms, modality FROM media_coverage WHERE media_id=?1 AND modality='speech'", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap();
+    assert_eq!(coverage, ("deterministic-test-asr".into(), 1000, 3000, "speech".into()));
+    let runs: (String, i64, String) = conn.query_row("SELECT status, evidence_count, tier FROM media_analysis_runs WHERE media_id=?1 AND analyzer_id='deterministic-test-asr'", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+    assert_eq!(runs, ("completed".into(), 2, "balanced".into()));
+    let read = opened.core.read(MediaReadRequest { media_id: opened.media_id.clone(), range: Some(TimeRange { start_ms: 1000, end_ms: 3000 }), modalities: Some(vec!["speech".into()]), limit: None, max_chars: None, cursor: None, confirm: None }, ctx_for(&source, "speech-admin-read")).unwrap();
+    assert_eq!(read.items.len(), 2);
+    assert!(read.items[0].text.contains("otter"));
+    let evidence_ids: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
+
+    let second = opened.core.analyze_admin(&rerun, &call).expect("identical speech rerun reuses the completed run");
+    assert_eq!(second.status.as_deref(), Some("complete"));
+    assert_ne!(second.job_id.as_deref(), Some(first_job.as_str()), "rerun records a fresh task row");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "completed transcript analysis is reused without another model call");
+    let evidence_count: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence_count, 2, "reuse never duplicates immutable transcript evidence");
+
+    let resume = AnalysisRequest { action: AnalysisAction::Resume, target: AnalysisTarget::Speech, media_id: None, job_id: Some(first_job.clone()), input: Some(json!({ "range": { "startMs": 1000, "endMs": 3000 } })) };
+    let resumed = opened.core.analyze_admin(&resume, &call).expect("resume completed speech task is a no-op");
+    assert_eq!(resumed.job_id.as_deref(), Some(first_job.as_str()));
+    assert_eq!(resumed.status.as_deref(), Some("complete"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let inspect = opened.core.inspect(MediaInspectRequest { media_id: opened.media_id.clone(), range: Some(TimeRange { start_ms: 1000, end_ms: 3000 }), modalities: Some(vec![MediaInspectModality::Audio]), fps: None, resolution: None, size: None, crop: None, defer_delivery: None }, ctx_for(&source, "speech-admin-inspect")).unwrap();
+    assert_eq!(inspect.result.status, MediaInspectStatus::Ok);
+    let audio = inspect.result.audio.expect("audio result reuses admin transcript evidence");
+    assert!(audio.reused);
+    let inspected_ids: Vec<String> = audio.segments.iter().map(|segment| segment.evidence_id.clone()).collect();
+    assert_eq!(inspected_ids, evidence_ids);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "inspect reuses the admin speech run without re-running the model");
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn analyze_admin_speech_reports_unconfigured_no_audio_and_failure_without_fake_success() {
+    let opened = open_fixture();
+    let source = opened.dir.join("tiny.mkv");
+    let call = ctx_for(&source, "speech-admin-unconfigured").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let error = opened.core.analyze_admin(&rerun, &call).expect_err("no speech adapter must not pretend success");
+    assert_eq!(error.code, DomainErrorCode::MediaNotInstalled);
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='speech_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some("MEDIA_NOT_INSTALLED"));
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+
+    let opened = open_speech_fixture(Arc::new(FailingSpeech));
+    let source = opened.dir.join("lecture.wav");
+    let call = ctx_for(&source, "speech-admin-failing").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let error = opened.core.analyze_admin(&rerun, &call).expect_err("adapter failure is propagated");
+    assert_eq!(error.code, DomainErrorCode::MediaAnalysisFailed);
+    let conn = rusqlite::Connection::open(&opened.db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='speech_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some("MEDIA_ANALYSIS_FAILED"));
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&opened.media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 0);
+    drop(conn);
+    drop(opened.core);
+    let _ = fs::remove_dir_all(&opened.dir);
+
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let video = dir.join("video-only.mkv");
+    let status = Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-c:v", "mpeg4", video.to_string_lossy().as_ref()]).status().expect("ffmpeg is available for the video-only fixture");
+    assert!(status.success());
+    let mut config = MediaCoreConfig::new(&db);
+    config.speech = Some(Arc::new(CountingSpeech { calls: Arc::new(AtomicU64::new(0)) }));
+    let core = MediaCore::open_with_config(config).unwrap();
+    let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: video.to_string_lossy().into() } }, ctx_for(&video, "speech-admin-no-audio-open")).unwrap();
+    let call = ctx_for(&video, "speech-admin-no-audio").call;
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
+    let error = core.analyze_admin(&rerun, &call).expect_err("media without audio cannot be transcribed");
+    assert_eq!(error.code, DomainErrorCode::MediaUnavailable);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='speech_analysis' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some("MEDIA_UNAVAILABLE"));
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn analyze_admin_cancel_interrupts_an_inflight_speech_run_and_resume_reuses_the_task() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let (_release_tx, release_rx) = mpsc::channel();
+    let calls = Arc::new(AtomicU64::new(0));
+    let speech = Arc::new(BlockingSpeech { started: Mutex::new(started_tx), release: Mutex::new(release_rx), calls: calls.clone() });
+    let opened = open_speech_fixture(speech);
+    let source = opened.dir.join("lecture.wav");
+    let core = Arc::new(opened.core);
+    let media_id = opened.media_id.clone();
+    let db = opened.db.clone();
+    let dir = opened.dir.clone();
+    let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(media_id.clone()), job_id: None, input: None };
+    let run_core = core.clone();
+    let run_rerun = rerun.clone();
+    let run_ctx = ctx_for(&source, "speech-admin-cancel-run").call;
+    let handle = thread::spawn(move || run_core.analyze_admin(&run_rerun, &run_ctx));
+    started_rx.recv_timeout(Duration::from_secs(10)).expect("transcription started");
+    let task_id: String = {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.query_row("SELECT task_id FROM media_tasks WHERE media_id=?1 AND kind='speech_analysis' AND status='analyzing' ORDER BY created_at DESC LIMIT 1", [&media_id], |row| row.get(0)).unwrap()
+    };
+    let cancel = AnalysisRequest { action: AnalysisAction::Cancel, target: AnalysisTarget::Speech, media_id: None, job_id: Some(task_id.clone()), input: None };
+    let cancelled = core.analyze_admin(&cancel, &ctx_for(&source, "speech-admin-cancel").call).expect("admin cancel request");
+    assert!(cancelled.ok);
+    assert_eq!(cancelled.job_id.as_deref(), Some(task_id.as_str()));
+    assert_eq!(cancelled.task.expect("cancelled task").status, "cancelled");
+    let error = handle.join().unwrap().expect_err("the running speech analysis is interrupted");
+    assert_eq!(error.code, DomainErrorCode::MediaCancelled);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE task_id=?1", [&task_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!(status, "cancelled");
+    assert_eq!(code.as_deref(), Some("MEDIA_CANCELLED"));
+    drop(conn);
+    let resume = AnalysisRequest { action: AnalysisAction::Resume, target: AnalysisTarget::Speech, media_id: None, job_id: Some(task_id.clone()), input: None };
+    let resumed = core.analyze_admin(&resume, &ctx_for(&source, "speech-admin-resume").call).expect("resume cancelled speech task under the same task id");
+    assert_eq!(resumed.job_id.as_deref(), Some(task_id.as_str()));
+    assert_eq!(resumed.status.as_deref(), Some("complete"));
+    assert_eq!(resumed.task.expect("resumed task").status, "complete");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn inspect_audio_releases_the_sqlite_connection_during_speech_inference() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let speech = Arc::new(BlockingSpeech { started: Mutex::new(started_tx), release: Mutex::new(release_rx), calls: Arc::new(AtomicU64::new(0)) });
+    let opened = open_speech_fixture(speech);
+    let source = opened.dir.join("lecture.wav");
+    let core = Arc::new(opened.core);
+    let media_id = opened.media_id.clone();
+    let inspect_core = core.clone();
+    let inspect_media = media_id.clone();
+    let inspect_ctx = ctx_for(&source, "inspect-lock-held");
+    let handle = thread::spawn(move || inspect_core.inspect(MediaInspectRequest { media_id: inspect_media, range: Some(TimeRange { start_ms: 1000, end_ms: 3000 }), modalities: Some(vec![MediaInspectModality::Audio]), fps: None, resolution: None, size: None, crop: None, defer_delivery: None }, inspect_ctx));
+    started_rx.recv_timeout(Duration::from_secs(10)).expect("transcription started");
+    let read_core = core.clone();
+    let read_media = media_id.clone();
+    let read_source = source.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = read_core.read(MediaReadRequest { media_id: read_media, range: None, modalities: None, limit: Some(1), max_chars: None, cursor: None, confirm: None }, ctx_for(&read_source, "read-while-inferring"));
+        let _ = done_tx.send(result.map(|value| value.items.len()));
+    });
+    let read = done_rx.recv_timeout(Duration::from_secs(5)).expect("media.read must not wait for speech inference to finish");
+    assert!(read.expect("read succeeds while inference runs") >= 1, "committed structural evidence stays readable");
+    release_tx.send(()).unwrap();
+    let outcome = handle.join().unwrap().expect("inspect completes after release");
+    assert_eq!(outcome.result.status, MediaInspectStatus::Ok);
+    assert!(outcome.result.audio.is_some());
+    drop(core);
+    let _ = fs::remove_dir_all(&opened.dir);
+}
+
+#[test]
+fn admin_speech_analysis_releases_the_sqlite_connection_during_inference() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let speech = Arc::new(BlockingSpeech { started: Mutex::new(started_tx), release: Mutex::new(release_rx), calls: Arc::new(AtomicU64::new(0)) });
+    let opened = open_speech_fixture(speech);
+    let source = opened.dir.join("lecture.wav");
+    let core = Arc::new(opened.core);
+    let media_id = opened.media_id.clone();
+    let run_core = core.clone();
+    let run_media = media_id.clone();
+    let run_ctx = ctx_for(&source, "speech-admin-lock-held").call;
+    let handle = thread::spawn(move || run_core.analyze_admin(&AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(run_media), job_id: None, input: None }, &run_ctx));
+    started_rx.recv_timeout(Duration::from_secs(10)).expect("speech analysis started");
+    let overview_core = core.clone();
+    let overview_media = media_id.clone();
+    let overview_source = source.clone();
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = overview_core.overview(MediaOverviewRequest { media_id: overview_media, range: None, level: None, limit: None, confirm: None }, ctx_for(&overview_source, "overview-while-speech-admin"));
+        let _ = done_tx.send(result.map(|value| value.duration_ms));
+    });
+    let overview = done_rx.recv_timeout(Duration::from_secs(5)).expect("media.overview must not wait for speech analysis to finish");
+    assert!(overview.expect("overview succeeds while inference runs") > 0);
+    release_tx.send(()).unwrap();
+    let result = handle.join().unwrap().expect("speech analysis completes after release");
+    assert_eq!(result.status.as_deref(), Some("complete"));
+    drop(core);
     let _ = fs::remove_dir_all(&opened.dir);
 }

@@ -33,8 +33,8 @@
 
 ## 诚实未完成
 
-- whisper.cpp inspect audio 已迁入并由真实 worker 验收；sherpa-onnx/ONNX 推理适配器、speaker/diarization、tags、embedding/query embedding 仍未迁入。详见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md)。
-- `MediaAdministration.index/analyze/music/inspectDelivery`。
+- whisper.cpp 已迁入并由真实 worker 验收：`media.inspect` audio 与 `MediaAdministration.analyze target:speech` 都真实转写并共享不可变 transcript run；sherpa-onnx/ONNX 推理适配器、speaker/diarization、tags、embedding/query embedding 仍未迁入。详见 [g-media-infer follow-up](../acceptance/spec-67-followup-g-media-infer.md) 与 [g2-media-speech-admin](../acceptance/spec-67-followup-g2-media-speech-admin.md)。
+- `MediaAdministration.index/music/inspectDelivery` 已实现；`analyze` 的 light 与配置后的 speech 真实执行，speakers/tags/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`。未配置 Whisper 时 speech 返回 `MEDIA_NOT_INSTALLED`；同步 RPC 的进度事件仅在宿主给 analyze 传 `jobId`+授信（TS 适配器通过可选 `onProgress`）时发送。
 - 完整旧 maintenance/retention/一致性修复/framecache 回收、下载进度事件。
 - 上述富工具展示字段兼容投影。
 - 未执行真实 DSH clean-profile 验收；未声称旧 124/150 条逐条等价迁移，旧测试随旧实现删除，改由 Rust 领域/RPC 测试 + TS 真实 worker 适配器/宿主接线契约测试覆盖当前能力。

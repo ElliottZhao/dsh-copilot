@@ -454,6 +454,20 @@ export interface MediaAnalysisAdminResult {
   readonly message?: string;
 }
 
+/** Real worker stage boundary for a running analysis task (no fabricated model percentages). */
+export interface MediaAnalysisProgress {
+  readonly taskId: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly progress: number;
+  readonly stage: string;
+}
+
+export interface MediaAnalysisAdminOptions {
+  /** Receives credited worker progress events when the host supplies a job id for this call. */
+  readonly onProgress?: (progress: MediaAnalysisProgress) => void;
+}
+
 export interface MediaMaintenanceAdminRequest {
   readonly action:
     | 'run-maintenance'
@@ -510,7 +524,7 @@ export interface MediaInspectDeliveryAdminResult {
 export interface MediaAdministration {
   runtime(input: MediaRuntimeAdminRequest, ctx: CallCtx): Promise<MediaRuntimeStatus>;
   index(input: MediaIndexAdminRequest, ctx: CallCtx): Promise<MediaIndexAdminResult>;
-  analyze(input: MediaAnalysisAdminRequest, ctx: CallCtx): Promise<MediaAnalysisAdminResult>;
+  analyze(input: MediaAnalysisAdminRequest, ctx: CallCtx, options?: MediaAnalysisAdminOptions): Promise<MediaAnalysisAdminResult>;
   maintain(input: MediaMaintenanceAdminRequest, ctx: CallCtx): Promise<MediaMaintenanceAdminResult>;
   music(input: MediaMusicAdminRequest, ctx: CallCtx): Promise<MediaMusicAdminResult>;
   inspectDelivery(input: MediaInspectDeliveryAdminRequest, ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult>;
