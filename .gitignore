@@ -45,6 +45,8 @@ desktop.ini
 
 # Built Rust worker binary staged for packaging
 /packages/media/bin/
+# Signed release tarballs staged by scripts/release/pack-tarballs.mjs
+release-artifacts/
 
 # Built napi-rs addon and pinned sqlite-vec extension staged for packaging.
 # These live in the root ignore file only: a nested packages/memory/native/.gitignore
