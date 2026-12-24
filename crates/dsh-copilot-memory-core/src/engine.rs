@@ -121,6 +121,7 @@ pub(crate) enum WriteCommand {
     Verification { request: MemoryVerificationRequest, ctx: CallCtx, runtime: CallRuntime },
     VerificationPrepare { input: VerificationRunInput, ctx: CallCtx, runtime: CallRuntime },
     VerificationRecord { prepared: PreparedVerification, outcome: VerificationOutcome, ctx: CallCtx, runtime: CallRuntime },
+    VerificationReleaseLease { lease_id: String },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
     ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
@@ -155,6 +156,7 @@ pub(crate) enum WriteReply {
     WorldInjectionMarked,
     WorldExperimentPrepared(crate::world::PreparedExperimentRun),
     WorldExperimentRan(WorldExperimentRunResult),
+    LeaseReleased,
     Vectors(VectorWriteReply),
 }
 
@@ -188,6 +190,7 @@ pub(crate) enum ReadCommand {
     /// without a write transaction, so long writes never block them.
     Decision { request: MemoryDecisionRequest, ctx: CallCtx, runtime: CallRuntime },
     DecisionPrepare { input: dsh_copilot_contracts::memory_decision::DecisionInput, ctx: CallCtx },
+    DecisionModelGate { input: dsh_copilot_contracts::memory_decision::DecisionInput, ctx: CallCtx },
     Credit { request: MemoryCreditRequest, ctx: CallCtx, runtime: CallRuntime },
     Promotion { request: MemoryPromotionRequest, ctx: CallCtx, runtime: CallRuntime },
     Evaluation { request: MemoryEvaluationRequest, ctx: CallCtx, runtime: CallRuntime },
@@ -204,6 +207,7 @@ pub(crate) enum ReadReply {
     Paused(bool),
     Decision(MemoryDecisionResult),
     DecisionPrepared(crate::decision::PreparedDecision),
+    DecisionGate(crate::decision::DecisionModelGate),
     Credit(MemoryCreditResult),
     Promotion(MemoryPromotionResult),
     Evaluation(MemoryEvaluationResult),
@@ -676,6 +680,9 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     let mut ids = runtime.ids();
                     crate::verification::execute_verification_record(&mut conn, prepared, outcome, &now, &mut ids, &ctx).map(WriteReply::VerificationRun)
                 }
+                WriteCommand::VerificationReleaseLease { lease_id } => {
+                    crate::verification::release_lease(&conn, &lease_id).map(|_| WriteReply::LeaseReleased)
+                }
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
                     control.checkpoint()?;
@@ -769,6 +776,7 @@ fn reader_loop(conn: Connection, rx: Arc<Mutex<Receiver<ReadJob>>>) {
                     ReadCommand::RecallPause { requested, ctx, runtime } => crate::recall::is_recall_paused(&conn, requested.as_deref(), &ctx.actor, &runtime).map(ReadReply::Paused),
                     ReadCommand::Decision { request, ctx, runtime } => crate::decision::execute_decision_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Decision),
                     ReadCommand::DecisionPrepare { input, ctx } => crate::decision::prepare_decision_input(&conn, &input, &ctx).map(ReadReply::DecisionPrepared),
+                    ReadCommand::DecisionModelGate { input, ctx } => crate::decision::decision_model_gate(&conn, &input, &ctx).map(ReadReply::DecisionGate),
                     ReadCommand::Credit { request, ctx, runtime } => crate::credit::execute_credit_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Credit),
                     ReadCommand::Promotion { request, ctx, runtime } => crate::promotion::execute_promotion_read(&conn, request, &ctx, runtime, &control).map(ReadReply::Promotion),
                     ReadCommand::Evaluation { request, ctx, runtime } => crate::evaluation::execute_evaluation_read(&conn, request, &ctx, runtime).map(ReadReply::Evaluation),
@@ -1291,19 +1299,39 @@ impl MemoryEngine {
         let control = JobControl { cancel, deadline_at };
         let result = match request {
             MemoryDecisionRequest::Judge { input } => {
-                // The decision scope is authorized on a reader connection using the live team ACL;
-                // the normalized input then goes to the host model port before the write command.
-                let prepared = match self.submit_read(ReadCommand::DecisionPrepare { input, ctx: ctx.clone() }, control.clone()).await? {
-                    ReadReply::DecisionPrepared(value) => value,
+                // Rust decides whether the host model may be called: validated cache hit, disabled
+                // decision model, external-inference-off or an exhausted per-task budget all skip
+                // the model and are recorded honestly by the normal decision write path.
+                let gate = match self.submit_read(ReadCommand::DecisionModelGate { input: input.clone(), ctx: ctx.clone() }, control.clone()).await? {
+                    ReadReply::DecisionGate(value) => value,
                     _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
                 };
                 control.checkpoint()?;
-                let model_request = crate::decision::model_request_for(&prepared);
-                let model_outcome = model.judge(model_request, ctx.clone()).await;
-                control.checkpoint()?;
-                match self.submit_write(WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime }, control).await? {
-                    WriteReply::Decision(value) => value,
-                    _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                if let Some(cached) = gate.cached {
+                    drop(registration);
+                    drop(guard);
+                    return Ok(MemoryDecisionResult { result: Some(cached), ..MemoryDecisionResult::ok() });
+                }
+                if !gate.allow_model {
+                    match self.submit_write(WriteCommand::Decision { request: MemoryDecisionRequest::Judge { input }, ctx, runtime }, control).await? {
+                        WriteReply::Decision(value) => value,
+                        _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                    }
+                } else {
+                    // The decision scope is authorized on a reader connection using the live team ACL;
+                    // the normalized input then goes to the host model port before the write command.
+                    let prepared = match self.submit_read(ReadCommand::DecisionPrepare { input, ctx: ctx.clone() }, control.clone()).await? {
+                        ReadReply::DecisionPrepared(value) => value,
+                        _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                    };
+                    control.checkpoint()?;
+                    let model_request = crate::decision::model_request_for(&prepared);
+                    let model_outcome = model.judge(model_request, ctx.clone()).await;
+                    control.checkpoint()?;
+                    match self.submit_write(WriteCommand::DecisionJudge { prepared, model_outcome, ctx, runtime }, control).await? {
+                        WriteReply::Decision(value) => value,
+                        _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+                    }
                 }
             }
             other if crate::decision::is_read_only(&other) => {
@@ -1425,8 +1453,14 @@ impl MemoryEngine {
             WriteReply::VerificationPrepared(value) => value,
             _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
         };
-        // A cancellation that arrives while the host port is awaited must not record a run row.
-        control.checkpoint()?;
+        // A cancellation that arrives while the host port is awaited must not record a run row;
+        // the prepared concurrency lease is released explicitly so other runs are not blocked.
+        if let Err(blocked) = control.checkpoint() {
+            let release_control = JobControl { cancel: self.core.cancel_flag(None), deadline_at: None };
+            let _ = self.submit_write(WriteCommand::VerificationReleaseLease { lease_id: prepared.lease_id.clone() }, release_control).await;
+            drop(registration); drop(guard);
+            return Err(blocked);
+        }
         let outcome = match port {
             None => VerificationOutcome::Disabled,
             Some(port) => match port.run(prepared.host_request(), ctx.clone()).await {
@@ -1434,7 +1468,12 @@ impl MemoryEngine {
                 Err(failure) => VerificationOutcome::HostError(failure),
             },
         };
-        control.checkpoint()?;
+        if let Err(blocked) = control.checkpoint() {
+            let release_control = JobControl { cancel: self.core.cancel_flag(None), deadline_at: None };
+            let _ = self.submit_write(WriteCommand::VerificationReleaseLease { lease_id: prepared.lease_id.clone() }, release_control).await;
+            drop(registration); drop(guard);
+            return Err(blocked);
+        }
         let result = match self.submit_write(
             WriteCommand::VerificationRecord { prepared, outcome, ctx, runtime }, control,
         ).await? {

@@ -109,6 +109,53 @@ fn validate_template(template: &HostVerificationCommandTemplate) -> Result<Strin
     Ok(command_id.to_string())
 }
 
+fn template_kind_str(kind: VerificationCommandKind) -> &'static str {
+    match kind { VerificationCommandKind::Test => "test", VerificationCommandKind::Build => "build", VerificationCommandKind::Lint => "lint", VerificationCommandKind::Typecheck => "typecheck" }
+}
+fn parse_template_kind(value: &str) -> VerificationCommandKind {
+    match value { "build" => VerificationCommandKind::Build, "lint" => VerificationCommandKind::Lint, "typecheck" => VerificationCommandKind::Typecheck, _ => VerificationCommandKind::Test }
+}
+fn template_from_row(row: &Row<'_>) -> rusqlite::Result<HostVerificationCommandTemplate> {
+    let kind: String = row.get("kind")?;
+    Ok(HostVerificationCommandTemplate {
+        command_id: row.get("command_id")?,
+        kind: parse_template_kind(&kind),
+        argv: serde_json::from_str(&row.get::<_, String>("argv_json")?).unwrap_or_default(),
+        cwd: row.get("cwd")?,
+        timeout_ms: row.get::<_, Option<i64>>("timeout_ms")?.map(|value| value.max(0) as u64),
+        output_cap: row.get::<_, Option<i64>>("output_cap")?.map(|value| value.max(0) as u64),
+        max_concurrency: row.get::<_, Option<i64>>("max_concurrency")?.map(|value| value.max(0) as u32),
+        description: row.get("description")?,
+    })
+}
+fn load_registered_template(conn: &Connection, command_id: &str) -> Result<Option<HostVerificationCommandTemplate>, DomainErrorInfo> {
+    conn.query_row("SELECT * FROM verification_command_templates WHERE command_id = ?1", [command_id], template_from_row).optional().map_err(db_read)
+}
+fn save_template(conn: &Connection, template: &HostVerificationCommandTemplate, now: &str) -> Result<(), DomainErrorInfo> {
+    validate_template(template)?;
+    conn.execute(
+        "INSERT INTO verification_command_templates(command_id, kind, argv_json, cwd, timeout_ms, output_cap, max_concurrency, description, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9) ON CONFLICT(command_id) DO UPDATE SET kind = excluded.kind, argv_json = excluded.argv_json, cwd = excluded.cwd, timeout_ms = excluded.timeout_ms, output_cap = excluded.output_cap, max_concurrency = excluded.max_concurrency, description = excluded.description, updated_at = excluded.updated_at",
+        params![template.command_id.trim(), template_kind_str(template.kind), serde_json::to_string(&template.argv).unwrap_or_else(|_| "[]".into()), template.cwd, template.timeout_ms.map(|value| value as i64), template.output_cap.map(|value| value as i64), template.max_concurrency.map(|value| value as i64), template.description, now],
+    ).map_err(db_write)?;
+    Ok(())
+}
+fn registered_templates(conn: &Connection) -> Result<Vec<HostVerificationCommandTemplate>, DomainErrorInfo> {
+    let mut statement = conn.prepare("SELECT * FROM verification_command_templates ORDER BY command_id ASC").map_err(db_read)?;
+    let rows = statement.query_map([], template_from_row).map_err(db_read)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_read)
+}
+fn register_commands(conn: &Connection, templates: Vec<HostVerificationCommandTemplate>, ctx: &CallCtx, now: &str) -> Result<Vec<HostVerificationCommandTemplate>, DomainErrorInfo> {
+    if !admin(ctx) { return Err(error(DomainErrorCode::Forbidden, "verification command templates are owner-console only")); }
+    if templates.is_empty() || templates.len() > 64 { return Err(invalid("templates must contain 1 to 64 host verification command templates")); }
+    for template in &templates { save_template(conn, template, now)?; }
+    registered_templates(conn)
+}
+/// Remove one in-flight run lease (after the run was recorded, or after cancellation aborted it).
+pub(crate) fn release_lease(conn: &Connection, lease_id: &str) -> Result<(), DomainErrorInfo> {
+    conn.execute("DELETE FROM verification_run_leases WHERE lease_id = ?1", [lease_id]).map_err(db_write)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Claim binding: legacy memory_record_versions OR current Rust commitments
 // ---------------------------------------------------------------------------
@@ -435,6 +482,7 @@ pub(crate) struct PreparedContract {
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedVerification {
+    pub lease_id: String,
     pub contract: Option<PreparedContract>,
     pub command_id: String,
     pub argv: Vec<String>,
@@ -463,14 +511,21 @@ pub(crate) enum VerificationOutcome {
 
 pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInput, ctx: &CallCtx, now: &str, ids: &mut IdBag) -> Result<PreparedVerification, DomainErrorInfo> {
     let command_id = validate_template(&input.command)?;
+    // The persisted host-registered template is authoritative when present; otherwise the
+    // validated template supplied with this request is persisted for later runs.
+    let template = match load_registered_template(conn, &command_id)? {
+        Some(registered) => registered,
+        None => { save_template(conn, &input.command, now)?; input.command.clone() }
+    };
+    let template_max_concurrency = template.max_concurrency.unwrap_or(1).max(1);
     let mut contract_snapshot: Option<PreparedContract> = None;
     let mut target_refs: Vec<String> = Vec::new();
     let mut scope: ScopeRef;
     let mut cwd: PathBuf;
     let mut timeout_ms: u64;
     let mut output_cap: u64;
-    let template_timeout = input.command.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-    let template_cap = input.command.output_cap.unwrap_or(DEFAULT_OUTPUT_CAP);
+    let template_timeout = template.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+    let template_cap = template.output_cap.unwrap_or(DEFAULT_OUTPUT_CAP);
     if let Some(contract_id) = input.contract_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         let contract = load_contract(conn, contract_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "validation contract not found"))?;
         let binding = resolve_binding(conn, &contract.memory_version_id)?.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "memory record version not found"))?;
@@ -504,7 +559,7 @@ pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInpu
         });
     } else {
         let raw_cwd = input.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string)
-            .or_else(|| input.command.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string))
+            .or_else(|| template.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string))
             .ok_or_else(|| invalid("cwd is required for a direct verification run"))?;
         cwd = absolute_path(&raw_cwd)?;
         scope = find_scope_for_cwd(conn, &cwd)?.ok_or_else(|| error(DomainErrorCode::Forbidden, "verification cwd must stay inside a registered scope root"))?;
@@ -522,8 +577,19 @@ pub(crate) fn prepare_verification(conn: &Connection, input: VerificationRunInpu
     if let Some(task) = task_id.as_deref() {
         if !task_writable(conn, ctx, task) { return Err(error(DomainErrorCode::Forbidden, "verification taskId is not authorized")); }
     }
+    // Concurrency lease: stale leases older than 15 minutes are reclaimed; a live lease count at
+    // the template maxConcurrency rejects this run before any host command is invoked.
+    let lease_now = timeutil::parse_iso(now).unwrap_or_else(chrono::Utc::now);
+    let cutoff = timeutil::format_iso(lease_now - chrono::Duration::seconds(900));
+    conn.execute("DELETE FROM verification_run_leases WHERE command_id = ?1 AND created_at < ?2", params![command_id, cutoff]).map_err(db_write)?;
+    let in_flight: i64 = conn.query_row("SELECT COUNT(*) FROM verification_run_leases WHERE command_id = ?1", [&command_id], |row| row.get(0)).map_err(db_read)?;
+    if in_flight >= template_max_concurrency as i64 {
+        return Err(error(DomainErrorCode::Conflict, &format!("verification concurrency limit reached for command template {command_id}")));
+    }
+    let lease_id = format!("vlease_{}", &sha256_hex(&format!("{command_id}|{now}|{}|{}", ctx.request_id, ctx.actor.principal.id))[..32]);
+    conn.execute("INSERT INTO verification_run_leases(lease_id, command_id, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(lease_id) DO UPDATE SET created_at = excluded.created_at", params![lease_id, command_id, now]).map_err(db_write)?;
     Ok(PreparedVerification {
-        contract: contract_snapshot, command_id, argv: input.command.argv.clone(),
+        lease_id, contract: contract_snapshot, command_id, argv: template.argv.clone(),
         cwd: cwd.to_string_lossy().to_string(), timeout_ms, output_cap, scope, target_refs, task_id,
     })
 }
@@ -632,6 +698,7 @@ fn record_verification_outcome_inner(conn: &Connection, prepared: PreparedVerifi
 
 /// Record the run and, in the same transaction, auto-settle matching open predictions.
 fn record_verification_outcome_in_tx(conn: &Connection, prepared: PreparedVerification, outcome: VerificationOutcome, now: &str, ids: &mut IdBag, ctx: &CallCtx) -> Result<VerificationRunResult, DomainErrorInfo> {
+    release_lease(conn, &prepared.lease_id)?;
     let evidence_contract = prepared.contract.as_ref().map(|contract| (
         contract.memory_version_id.clone(), contract.independence_key.clone(), contract.coverage_path.clone(), contract.logical_id.clone(),
     ));
@@ -832,6 +899,7 @@ pub(crate) fn is_read_only(request: &MemoryVerificationRequest) -> bool {
     matches!(
         request,
         MemoryVerificationRequest::ListScopeRoots
+            | MemoryVerificationRequest::ListVerificationCommands
             | MemoryVerificationRequest::GetValidationContract { .. }
             | MemoryVerificationRequest::ListValidationContracts { .. }
             | MemoryVerificationRequest::GetVerificationRun { .. }
@@ -884,6 +952,8 @@ fn dispatch_verification(
     let mut out = MemoryVerificationResult::default();
     match request {
         MemoryVerificationRequest::RegisterScopeRoot { input } => out.scope_root = Some(register_scope_root(conn, input, ctx, &now)?),
+        MemoryVerificationRequest::RegisterVerificationCommands { templates } => out.commands = Some(register_commands(conn, templates, ctx, &now)?),
+        MemoryVerificationRequest::ListVerificationCommands => out.commands = Some(registered_templates(conn)?),
         MemoryVerificationRequest::ListScopeRoots => out.scope_roots = Some(list_scope_roots(conn, ctx)?),
         MemoryVerificationRequest::RegisterValidationContract { input } => out.contract = Some(register_validation_contract(conn, input, ctx, &now, &mut ids)?),
         MemoryVerificationRequest::GetValidationContract { id } => {

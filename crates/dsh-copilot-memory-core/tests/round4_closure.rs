@@ -9,9 +9,11 @@ use dsh_copilot_contracts::memory::{
 };
 use dsh_copilot_contracts::memory_credit::*;
 use dsh_copilot_contracts::memory_evaluation::*;
+use dsh_copilot_contracts::memory_decision::*;
 use dsh_copilot_contracts::memory_promotion::*;
+use std::collections::BTreeMap;
 use dsh_copilot_contracts::memory_verification::*;
-use dsh_copilot_contracts::ports::VerificationCommands;
+use dsh_copilot_contracts::ports::{EmbedRequest, EmbedResult, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, RerankRequest, RerankResult, VerificationCommands};
 use dsh_copilot_memory_core::{CallRuntime, MemoryEngine, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -115,7 +117,7 @@ fn host_pass() -> HostVerificationRunResult {
 fn recall_request() -> MemoryRecallRequest {
     MemoryRecallRequest {
         query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None,
-        statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None,
+        statuses: None, include_history: None, limit: None, max_chars: None, deep: None, as_of: None, session_id: None,
     }
 }
 
@@ -206,7 +208,7 @@ async fn credit_settlement_feeds_evidence_and_autonomy_window_from_real_trials()
     let (_dir, engine) = open("credit").await;
     let record_id = seed_candidate(&engine, "credit").await;
     let recall = engine.recall_with_receipt(
-        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None },
+        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None, session_id: None },
         Some(receipt_context(None)), ctx(), rt(T0, &ids("rec", 4)),
     ).await.unwrap();
     assert_eq!(recall.items.len(), 1);
@@ -313,7 +315,7 @@ async fn evaluation_verified_outcome_settles_credit_and_writes_evidence_in_the_s
     let (_dir, engine) = open("evaluation").await;
     let record_id = seed_candidate(&engine, "evaluation").await;
     let recall = engine.recall_with_receipt(
-        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None },
+        MemoryRecallRequest { query: "round four closure claim".into(), scopes: Some(vec![project()]), kinds: None, statuses: Some(vec![MemoryStatus::Candidate]), include_history: Some(true), limit: None, max_chars: None, deep: None, as_of: None, session_id: None },
         Some(receipt_context(Some("task-alpha"))), ctx(), rt(T0, &ids("rec", 4)),
     ).await.unwrap();
     let receipt = recall.recall_event_id.clone().unwrap();
@@ -446,5 +448,314 @@ async fn trajectory_step_assessments_round_trip_through_the_rust_writer() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, "step_r4");
     assert!(engine.evaluation(MemoryEvaluationRequest::ListStepAssessments { task_id: "task-alpha".into(), batch_id: Some("other-batch".into()), limit: None }, ctx(), rt(T2, &[])).await.unwrap().step_assessments.unwrap().is_empty());
+}
+
+
+fn unsupported_port() -> DomainErrorInfo {
+    DomainErrorInfo { code: DomainErrorCode::Unsupported, message: "not used by this test".into(), retryable: false, details: None }
+}
+
+struct EvalModels;
+impl MemoryModels for EvalModels {
+    async fn extract_candidates(&self, _request: MemoryExtractionRequest, _ctx: CallCtx) -> Result<MemoryExtractionResult, DomainErrorInfo> { Err(unsupported_port()) }
+    async fn embed(&self, _request: EmbedRequest, _ctx: CallCtx) -> Result<EmbedResult, DomainErrorInfo> { Err(unsupported_port()) }
+    async fn rerank(&self, _request: RerankRequest, _ctx: CallCtx) -> Result<RerankResult, DomainErrorInfo> { Err(unsupported_port()) }
+    async fn evaluate_criteria(&self, request: EvaluatorModelRequest, _ctx: CallCtx) -> Result<EvaluatorModelResult, DomainErrorInfo> {
+        Ok(EvaluatorModelResult {
+            observations: request.criteria.iter().map(|criterion| CriterionObservation {
+                id: criterion.id.clone(), status: Some(CriterionObservationStatus::Pass), score: Some(1.0),
+                low: Some(1.0), high: Some(1.0), measured: Some(true), replicates: None,
+                evidence_refs: vec!["model-eval:1".into()], method: Some("llm-rubric".into()),
+                assessor_version: Some("model-assessor/1".into()), rubric_version: Some("rubric/1".into()),
+                checker_version: None, confidence: Some(0.9),
+            }).collect(),
+            model: Some("test-model".into()), provider: Some("host".into()), usage: None,
+            rationale: Some("all criteria pass".into()),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_evaluator_model_port_produces_criterion_observations() {
+    let (_dir, engine) = open("evalmodel").await;
+    let created = engine.evaluation(MemoryEvaluationRequest::CreateGoalSpec { input: GoalSpecInput {
+        task_id: "task-alpha".into(), task_tree_id: None, scope: Some(project()), statement: "Round four goal".into(),
+        criteria: vec![GoalCriterion {
+            id: "criterion-1".into(), weight: 1.0, kind: GoalCriterionKind::Rubric, check: "rubric".into(),
+            expected: None, required: Some(true), severity: Some(CriterionSeverity::Required), safety: None,
+            description: None, checker_version: None, test_snapshot: None, threshold: None, rubric_version: None,
+        }],
+        constraints: vec![], source_refs: vec![], goal_authority: GoalAuthority::UserExplicit, inferred: false,
+        inferred_fields: vec![], status: None, actor: None, checker_version: None, plan: GoalEvaluationPlan::default(), effective_from_seq: None,
+    } }, ctx(), rt(T2, &ids("goal", 4))).await.unwrap();
+    let goal = created.goal_spec.unwrap();
+    assert_eq!(goal.status, GoalSpecStatus::Active);
+    let input = EvaluateTaskInput {
+        task_id: "task-alpha".into(), goal_spec_id: Some(goal.id.clone()), batch_id: Some("batch-eval".into()),
+        session_id: Some("sess-alpha".into()), turn: Some(1), terminal_outcome: "completed".into(),
+        outcome_class: TaskOutcomeClass::CompletedUnverified, stop_reason: None, ended_at: None, end_seq: None,
+        observations: vec![], tokens: TokenUsage::default(), harm: HarmObservation::default(), wall_ms: None,
+        assessor_version: None, rubric_version: None, force: false,
+    };
+    let evaluated = engine.evaluation_with_models(MemoryEvaluationRequest::EvaluateTask { input: input.clone() }, ctx(), rt(T2, &ids("em", 16)), None, &EvalModels).await.unwrap().evaluate.unwrap();
+    assert_eq!(evaluated.batch_id, "batch-eval");
+    let met = evaluated.trajectory.criteria_met.iter().find(|entry| entry.id == "criterion-1").expect("criterion-1 is reported");
+    assert_eq!(met.passed, Some(true), "the evaluator model's pass observation drives the trajectory criterion");
+    assert_eq!(met.evidence_refs, vec!["model-eval:1".to_string()]);
+    let progress = evaluated.progress_state.as_ref().expect("terminal progress state is returned");
+    let score = progress.criterion_scores.iter().find(|entry| entry.id == "criterion-1").expect("criterion score exists");
+    assert!(score.measured);
+    assert_eq!(score.evidence_refs, vec!["model-eval:1".to_string()]);
+    assert_eq!(score.method.as_deref(), Some("llm-rubric"));
+    // The same input without a model port stays an honest unknown: no fabricated pass.
+    let local = engine.evaluation(MemoryEvaluationRequest::EvaluateTask { input: EvaluateTaskInput { force: true, batch_id: Some("batch-eval-local".into()), ..input } }, ctx(), rt(T2, &ids("lm", 16))).await.unwrap().evaluate.unwrap();
+    let local_met = local.trajectory.criteria_met.iter().find(|entry| entry.id == "criterion-1").expect("criterion-1 is reported");
+    assert_eq!(local_met.status, CriterionMetStatus::Unknown);
+    assert_eq!(local_met.passed, None);
+}
+
+
+struct BlockingPort {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+impl BlockingPort {
+    fn new() -> Self { Self { entered: tokio::sync::Notify::new(), release: tokio::sync::Notify::new() } }
+}
+impl VerificationCommands for BlockingPort {
+    async fn run(&self, _request: HostVerificationRunRequest, _ctx: CallCtx) -> Result<HostVerificationRunResult, DomainErrorInfo> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(host_pass())
+    }
+}
+
+fn direct_input(template: &HostVerificationCommandTemplate, project_dir: &Path) -> VerificationRunInput {
+    VerificationRunInput {
+        contract_id: None, command: template.clone(), cwd: Some(project_dir.to_string_lossy().to_string()),
+        timeout_ms: Some(5000), output_cap: Some(2000), task_id: None, outcome_ref: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_templates_persist_enforce_concurrency_and_release_on_cancel() {
+    let (dir, engine) = open("vtemplates").await;
+    let project_dir = dir.join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    let console_actor = Actor { roles: vec!["owner-console".into()], ..actor() };
+    let console = CallCtx { actor: console_actor, purpose: CallPurpose::Evaluation, request_id: "console".into(), deadline: None, signal: None };
+    let mut serial = template(); serial.command_id = "serial-tests".into(); serial.max_concurrency = Some(1);
+    let registered = engine.verification(MemoryVerificationRequest::RegisterVerificationCommands { templates: vec![template(), serial.clone()] }, console.clone(), rt(T1, &[])).await.unwrap().commands.unwrap();
+    assert_eq!(registered.len(), 2);
+    let listed = engine.verification(MemoryVerificationRequest::ListVerificationCommands, ctx(), rt(T1, &[])).await.unwrap().commands.unwrap();
+    assert_eq!(listed.len(), 2);
+    let denied = engine.verification(MemoryVerificationRequest::RegisterVerificationCommands { templates: vec![template()] }, ctx(), rt(T1, &[])).await.unwrap_err();
+    assert_eq!(denied.code, DomainErrorCode::Forbidden);
+    engine.verification(MemoryVerificationRequest::RegisterScopeRoot { input: VerificationScopeRootInput { scope: project(), root_dir: project_dir.to_string_lossy().to_string() } }, ctx(), rt(T1, &ids("root", 4))).await.unwrap();
+    // Templates are persisted in the Rust ledger and survive a close + reopen.
+    engine.close().await.unwrap();
+    let reopened = MemoryEngine::open(dir.join("memory.sqlite"), OpenOptions { busy_timeout_ms: Some(500), readers: Some(2), ..Default::default() }).await.unwrap();
+    let persisted = reopened.verification(MemoryVerificationRequest::ListVerificationCommands, ctx(), rt(T1, &[])).await.unwrap().commands.unwrap();
+    assert_eq!(persisted.len(), 2);
+    assert!(persisted.iter().any(|entry| entry.command_id == "serial-tests" && entry.max_concurrency == Some(1)));
+    // The stored template is authoritative: a request cannot inject different argv for a registered commandId.
+    let mut spoofed = template(); spoofed.argv = vec!["spoofed-binary".into()];
+    let first_run = reopened.verification_run(direct_input(&spoofed, &project_dir), ctx(), rt(T1, &ids("vs", 20)), None, Some(&PassPort::new(host_pass()))).await.unwrap();
+    let recorded = reopened.verification(MemoryVerificationRequest::GetVerificationRun { id: first_run.run.unwrap().id }, ctx(), rt(T1, &[])).await.unwrap().run.unwrap();
+    assert_eq!(recorded.command_id, "unit-tests");
+    assert_eq!(recorded.argv, vec!["cargo".to_string(), "test".to_string()]);
+    let engine = std::sync::Arc::new(reopened);
+    // maxConcurrency=1: a second concurrent run of the same template is rejected with Conflict.
+    let port = std::sync::Arc::new(BlockingPort::new());
+    let e1 = engine.clone(); let p1 = port.clone(); let in1 = direct_input(&serial, &project_dir);
+    let first = tokio::spawn(async move { e1.verification_run(in1, ctx(), rt(T1, &ids("vc1", 20)), None, Some(p1.as_ref())).await });
+    port.entered.notified().await;
+    let second = engine.verification_run(direct_input(&serial, &project_dir), ctx(), rt(T1, &ids("vc2", 20)), None, Some(&PassPort::new(host_pass()))).await;
+    assert_eq!(second.unwrap_err().code, DomainErrorCode::Conflict);
+    port.release.notify_one();
+    let first_done = first.await.unwrap().unwrap();
+    assert!(first_done.executed);
+    // After record the lease is released, so the next run of the same template is accepted again.
+    let third = engine.verification_run(direct_input(&serial, &project_dir), ctx(), rt(T1, &ids("vc3", 20)), None, Some(&PassPort::new(host_pass()))).await.unwrap();
+    assert!(third.executed);
+    // Explicit cancellation (host cancel token) returns CANCELLED without recording a run and releases the lease.
+    let cancel_port = std::sync::Arc::new(BlockingPort::new());
+    let e2 = engine.clone(); let p2 = cancel_port.clone(); let in4 = direct_input(&serial, &project_dir);
+    let token = 4242u32;
+    let task = tokio::spawn(async move { e2.verification_run(in4, ctx(), rt(T1, &ids("vc4", 20)), Some(token), Some(p2.as_ref())).await });
+    cancel_port.entered.notified().await;
+    engine.cancel(token);
+    cancel_port.release.notify_one();
+    let cancelled = task.await.unwrap();
+    assert_eq!(cancelled.unwrap_err().code, DomainErrorCode::Cancelled);
+    let after = engine.verification_run(direct_input(&serial, &project_dir), ctx(), rt(T1, &ids("vc5", 20)), None, Some(&PassPort::new(host_pass()))).await.unwrap();
+    assert!(after.executed, "cancelled run released its lease; the template is not blocked forever");
+}
+
+
+struct EchoDecisionModel(DecisionModelResult);
+impl MemoryDecisionModel for EchoDecisionModel {
+    async fn judge(&self, _request: DecisionModelRequest, _ctx: CallCtx) -> Result<DecisionModelResult, DomainErrorInfo> { Ok(self.0.clone()) }
+}
+struct FailingDecisionModel;
+impl MemoryDecisionModel for FailingDecisionModel {
+    async fn judge(&self, _request: DecisionModelRequest, _ctx: CallCtx) -> Result<DecisionModelResult, DomainErrorInfo> {
+        Err(DomainErrorInfo { code: DomainErrorCode::HostPortFailed, message: "model must not be called".into(), retryable: true, details: None })
+    }
+}
+fn decision_input(key: &str) -> DecisionInput {
+    DecisionInput {
+        question_key: key.into(), question_type: DecisionQuestionType::Noul, state: serde_json::json!({"task": key}),
+        instructions: Some("answer with a probability".into()), criteria: None, scale: None, allow_abstain: Some(true),
+        model: Some("m1".into()), generator: Some("test-generator".into()), question_version: Some("1".into()),
+        rubric_version: Some("1".into()), threshold: None, scope: Some(project()), scope_keys: None,
+        task_id: Some("task-alpha".into()), session_id: None, turn: None, recall_event_id: None, trace_id: None,
+        timeout_ms: None, intended_use: Some(DecisionUse::Analysis), fallback: None,
+    }
+}
+fn model_answer() -> DecisionModelResult {
+    let mut answers = BTreeMap::new();
+    answers.insert("q".to_string(), DecisionPrediction {
+        question_type: DecisionQuestionType::Noul, abstain: false, unknown: false,
+        probability: Some(0.8), choice: None, probabilities: None, score: None, distribution: None, interval: None, confidence: Some(0.8),
+    });
+    DecisionModelResult { answers, usage: DecisionTokenUsage { input_tokens: Some(10), output_tokens: Some(2), total_tokens: Some(12) }, model: "m1".into(), provider: "fake".into(), latency_ms: 12, trace_id: None }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn decision_runtime_gate_caches_results_and_enforces_budget_and_external_inference_policy() {
+    let (_dir, engine) = open("decisiongate").await;
+    let model = EchoDecisionModel(model_answer());
+    let first = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("dec", 4)), None, &model).await.unwrap().result.unwrap();
+    assert!(!first.run.cached);
+    assert!(first.run.raw.is_some());
+    // Cache hit: the same normalized input is served without calling the model (a failing model proves it).
+    let cached = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("dec2", 4)), None, &FailingDecisionModel).await.unwrap().result.unwrap();
+    assert!(cached.run.cached, "a validated cache hit is marked cached and never calls the model");
+    assert_eq!(cached.run.id, first.run.id);
+    // Disabling the decision model turns Judge into an honest skipped run without invoking the model.
+    let policy = DecisionRuntimePolicy { decision_disabled: true, ..DecisionRuntimePolicy::default() };
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: policy.clone() }, ctx(), rt(T2, &[])).await.unwrap();
+    let disabled = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q2") }, ctx(), rt(T2, &ids("dec3", 4)), None, &FailingDecisionModel).await.unwrap().result.unwrap();
+    assert_eq!(disabled.run.outcome, DecisionRunOutcome::Skipped);
+    assert_eq!(disabled.run.error_code.as_deref(), Some("decision-provider-unavailable"));
+    // External inference off is a separate gate and also skips the model.
+    let off = DecisionRuntimePolicy { cache_enabled: false, external_inference_allowed: false, ..DecisionRuntimePolicy::default() };
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: off.clone() }, ctx(), rt(T2, &[])).await.unwrap();
+    let external_off = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q3") }, ctx(), rt(T2, &ids("dec4", 4)), None, &FailingDecisionModel).await.unwrap().result.unwrap();
+    assert_eq!(external_off.run.outcome, DecisionRunOutcome::Skipped);
+    // With the cache disabled the previously cached input is not served from cache.
+    let no_cache = DecisionRuntimePolicy { cache_enabled: false, ..DecisionRuntimePolicy::default() };
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: no_cache }, ctx(), rt(T2, &[])).await.unwrap();
+    let uncached = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("dec5", 4)), None, &FailingDecisionModel).await.unwrap().result.unwrap();
+    assert!(!uncached.run.cached);
+    assert_eq!(uncached.run.outcome, DecisionRunOutcome::Skipped, "cache disabled: the model is called and its failure is recorded honestly");
+    // Per-task call budget: three decision runs already exist for task-alpha.
+    let counted = engine.decision(MemoryDecisionRequest::ListRuns { filter: DecisionRunFilter { task_id: Some("task-alpha".into()), ..Default::default() } }, ctx(), rt(T2, &[])).await.unwrap().runs.unwrap();
+    assert!(counted.len() >= 4);
+    let budget = DecisionRuntimePolicy { cache_enabled: false, max_calls_per_task: Some(2), ..DecisionRuntimePolicy::default() };
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: budget }, ctx(), rt(T2, &[])).await.unwrap();
+    let over_budget = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q4") }, ctx(), rt(T2, &ids("dec6", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(over_budget.run.outcome, DecisionRunOutcome::Skipped, "maxCallsPerTask gates the model call");
+    assert_eq!(over_budget.run.raw, None);
+    // Per-task token budget: the first success recorded 12 total tokens for task-alpha.
+    let tokens = DecisionRuntimePolicy { cache_enabled: false, max_tokens_per_task: Some(5), ..DecisionRuntimePolicy::default() };
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: tokens.clone() }, ctx(), rt(T2, &[])).await.unwrap();
+    let over_tokens = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q5") }, ctx(), rt(T2, &ids("dec7", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(over_tokens.run.outcome, DecisionRunOutcome::Skipped, "maxTokensPerTask gates the model call");
+    let read_back = engine.decision(MemoryDecisionRequest::GetRuntimePolicy, ctx(), rt(T2, &[])).await.unwrap().runtime_policy.unwrap();
+    assert_eq!(read_back, tokens);
+    // Raising the budget above current usage lets the model run again.
+    engine.decision(MemoryDecisionRequest::SetRuntimePolicy { policy: DecisionRuntimePolicy { cache_enabled: false, ..DecisionRuntimePolicy::default() } }, ctx(), rt(T2, &[])).await.unwrap();
+    let allowed = engine.decision_with_models(MemoryDecisionRequest::Judge { input: decision_input("q") }, ctx(), rt(T2, &ids("dec8", 4)), None, &EchoDecisionModel(model_answer())).await.unwrap().result.unwrap();
+    assert_eq!(allowed.run.outcome, DecisionRunOutcome::Success);
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forget_request_lifecycle_and_legacy_ops_export_and_skill_recall_surface() {
+    let (dir, engine) = open("c5ops").await;
+    let record = seed_candidate(&engine, "c5").await;
+    // Request -> list -> reject keeps the commitment untouched.
+    let requested = engine.govern(MemoryGovernRequest::RequestForget { logical_id: record.clone(), reason: "user asked".into(), target_version_id: None, task_id: None }, ctx(), rt(T2, &ids("fr", 4))).await.unwrap();
+    let first = requested.data.unwrap();
+    let first_id = first["request"]["id"].as_str().unwrap().to_string();
+    assert_eq!(first["request"]["status"], "pending");
+    assert_eq!(first["request"]["logicalId"], record);
+    let listed = engine.govern(MemoryGovernRequest::ListForgetRequests { status: Some("pending".into()), limit: Some(10) }, ctx(), rt(T2, &[])).await.unwrap().data.unwrap();
+    assert!(listed["requests"].as_array().unwrap().iter().any(|entry| entry["id"] == first_id.as_str()));
+    let got = engine.govern(MemoryGovernRequest::GetForgetRequest { id: first_id.clone() }, ctx(), rt(T2, &[])).await.unwrap().data.unwrap();
+    assert_eq!(got["request"]["id"], first_id.as_str());
+    // a second request for the same record returns the same pending request (idempotent)
+    let duplicate = engine.govern(MemoryGovernRequest::RequestForget { logical_id: record.clone(), reason: "again".into(), target_version_id: None, task_id: None }, ctx(), rt(T2, &ids("fr_dup", 4))).await.unwrap().data.unwrap();
+    assert_eq!(duplicate["request"]["id"], first_id.as_str());
+    let rejected = engine.govern(MemoryGovernRequest::ResolveForgetRequest { id: first_id.clone(), approve: false, reason: Some("not now".into()) }, ctx(), rt(T2, &[])).await.unwrap().data.unwrap();
+    assert_eq!(rejected["request"]["status"], "rejected");
+    assert_eq!(rejected["request"]["decisionCode"], "forget_request_rejected");
+    assert!(engine.govern(MemoryGovernRequest::Get { id: record.clone() }, ctx(), rt(T2, &[])).await.unwrap().record.is_some(), "rejecting a forget request never deletes the commitment");
+    // approve -> the real commitment forget runs and the request is released with the counts
+    let second_id = engine.govern(MemoryGovernRequest::RequestForget { logical_id: record.clone(), reason: "please forget".into(), target_version_id: None, task_id: None }, ctx(), rt(T2, &ids("fr2", 4))).await.unwrap().data.unwrap()["request"]["id"].as_str().unwrap().to_string();
+    let approved = engine.govern(MemoryGovernRequest::ResolveForgetRequest { id: second_id.clone(), approve: true, reason: None }, ctx(), rt(T2, &ids("fr2_exec", 4))).await.unwrap();
+    assert_eq!(approved.data.as_ref().unwrap()["request"]["status"], "released");
+    assert_eq!(approved.data.as_ref().unwrap()["request"]["decisionCode"], "forget_request_approved");
+    assert!(engine.govern(MemoryGovernRequest::Get { id: record.clone() }, ctx(), rt(T2, &[])).await.is_err(), "the approved forget request really deleted the commitment");
+    // Migrated ops-CLI reads: ledger metrics + ACL-filtered viewer over the Rust ledger.
+    let metrics = engine.policy(dsh_copilot_contracts::memory::MemoryPolicyRequest::OpsExport { section: "metrics".into() }, ctx(), rt(T2, &[])).await.unwrap().ops.unwrap();
+    assert!(metrics["commitments"].as_i64().unwrap() >= 0);
+    assert!(metrics["forgetRequests"].as_i64().unwrap() >= 2);
+    let viewer = engine.policy(dsh_copilot_contracts::memory::MemoryPolicyRequest::OpsExport { section: "viewer".into() }, ctx(), rt(T2, &[])).await.unwrap().ops.unwrap();
+    assert!(viewer.is_array());
+    let webhooks = engine.policy(dsh_copilot_contracts::memory::MemoryPolicyRequest::OpsExport { section: "webhooks".into() }, ctx(), rt(T2, &[])).await.unwrap().ops.unwrap();
+    assert!(webhooks.is_array());
+    let deliveries = engine.policy(dsh_copilot_contracts::memory::MemoryPolicyRequest::OpsExport { section: "webhook-deliveries".into() }, ctx(), rt(T2, &[])).await.unwrap().ops.unwrap();
+    assert!(deliveries.is_array());
+    assert_eq!(engine.policy(dsh_copilot_contracts::memory::MemoryPolicyRequest::OpsExport { section: "nope".into() }, ctx(), rt(T2, &[])).await.unwrap_err().code, DomainErrorCode::MemoryInvalidInput);
+    // Skill recall surface: a visible skill is recalled and a real surface=skill receipt is written.
+    {
+        let ledger = rusqlite::Connection::open(dir.join("memory.sqlite")).unwrap();
+        ledger.execute("INSERT INTO memory_skill_records(id, name, description, content, status, version, revision, disable_model_invocation, source_kind, source_task_experience_id, source_metadata_json, scope_type, scope_id, scope_label, file_path, created_at, updated_at, confirmed_at, rejected_at, retracted_at, reason) VALUES ('skill_r4','deploy-checklist','Deploy checklist skill','run tests before deploy','active',2,1,0,'manual',NULL,'{}','project','proj-alpha','Project',NULL,?1,?1,?1,NULL,NULL,NULL)", [T2]).unwrap();
+    }
+    let recalled = engine.govern(MemoryGovernRequest::RecallSkills { query: "deploy".into(), scope: None, limit: None }, ctx(), rt(T2, &ids("skillrecall", 4))).await.unwrap().data.unwrap();
+    assert_eq!(recalled["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(recalled["skills"][0]["id"], "skill_r4");
+    let receipt_id = recalled["recallEventId"].as_str().unwrap().to_string();
+    assert_eq!(receipt_id, "skillrecall_0");
+    let view = engine.credit(MemoryCreditRequest::GetReceipt { recall_event_id: receipt_id.clone() }, ctx(), rt(T2, &[])).await.unwrap().receipt_view.unwrap();
+    assert_eq!(view.surface, RecallSurface::Skill);
+    assert_eq!(view.injected.len(), 1);
+    assert_eq!(view.injected[0].logical_id, "skill_r4");
+    assert_eq!(view.injected[0].version_id, "skill_r4@v2");
+    assert_eq!(view.injected[0].record_kind.as_deref(), Some("skill"));
+    assert!(view.query_hash.as_deref().is_some_and(|hash| hash.len() == 64), "skill recall stores only the query hash");
+    let foreign_actor = Actor { principal: Principal { id: "other".into(), kind: PrincipalKind::User }, scopes: vec![ScopeRef { kind: ScopeKind::Project, id: "proj-beta".into() }], is_subagent: false, agent_id: None, cwd: None, roles: vec!["user".into()] };
+    let foreign = CallCtx { actor: foreign_actor, purpose: CallPurpose::Evaluation, request_id: "foreign".into(), deadline: None, signal: None };
+    let foreign_recall = engine.govern(MemoryGovernRequest::RecallSkills { query: "deploy".into(), scope: None, limit: None }, foreign, rt(T2, &ids("skillrecall_f", 4))).await.unwrap().data.unwrap();
+    assert!(foreign_recall["skills"].as_array().unwrap().is_empty(), "foreign actors never see another scope's skill in the receipt");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rollback_restores_a_historical_version_as_a_new_immutable_revision() {
+    let (_dir, engine) = open("rollback").await;
+    let record = seed_candidate(&engine, "rollback").await;
+    let superseded = engine.govern(MemoryGovernRequest::Supersede { id: record.clone(), content: "round four closure claim rollback v2".into(), reason: "correct it".into(), expected_rev: None }, ctx(), rt(T2, &ids("sup", 4))).await.unwrap().record.unwrap();
+    let new_id = superseded.id.clone();
+    assert_ne!(new_id, record);
+    let before_rev = superseded.rev.unwrap_or(1);
+    let rolled = engine.govern(MemoryGovernRequest::Rollback { id: new_id.clone(), version: Some(1), version_id: None, reason: "restore v1".into(), expected_rev: None }, ctx(), rt(T2, &ids("rb", 4))).await.unwrap();
+    let restored = rolled.record.unwrap();
+    assert_eq!(restored.id, new_id, "rollback keeps the current record id and appends a new revision");
+    assert_eq!(restored.content, "round four closure claim rollback");
+    assert_eq!(restored.actionable, true);
+    assert!(rolled.rev.unwrap() > before_rev, "rollback appends an immutable revision instead of rewriting history");
+    let audited = engine.govern(MemoryGovernRequest::Get { id: new_id.clone() }, ctx(), rt(T2, &[])).await.unwrap();
+    assert!(audited.audit.as_ref().is_some_and(|entries| entries.iter().any(|entry| entry.to_string().contains("user_rollback") || entry.to_string().contains("rollback"))));
+    // rolling back to the same content again is rejected; an unknown version is NOT_FOUND
+    let again = engine.govern(MemoryGovernRequest::Rollback { id: new_id.clone(), version: Some(1), version_id: None, reason: "again".into(), expected_rev: None }, ctx(), rt(T2, &ids("rb2", 4))).await.unwrap_err();
+    assert_eq!(again.code, DomainErrorCode::MemoryInvalidInput);
+    let missing = engine.govern(MemoryGovernRequest::Rollback { id: new_id.clone(), version: Some(99), version_id: None, reason: "missing".into(), expected_rev: None }, ctx(), rt(T2, &ids("rb3", 4))).await.unwrap_err();
+    assert_eq!(missing.code, DomainErrorCode::MemoryNotFound);
+    // the restored content is searchable again (commitment row was really updated, not only a snapshot)
+    let recalled = engine.recall(recall_request(), ctx(), rt(T2, &[])).await.unwrap();
+    assert!(recalled.items.iter().any(|item| item.id == new_id), "the rolled-back record stays recallable");
 }
 

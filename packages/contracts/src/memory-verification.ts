@@ -203,6 +203,8 @@ export interface VerificationAuditFilter {
 export type MemoryVerificationRequest =
   | { readonly action: 'register-scope-root'; readonly input: VerificationScopeRootInput }
   | { readonly action: 'list-scope-roots' }
+  | { readonly action: 'register-verification-commands'; readonly templates: readonly HostVerificationCommandTemplate[] }
+  | { readonly action: 'list-verification-commands' }
   | { readonly action: 'register-validation-contract'; readonly input: ValidationContractInput }
   | { readonly action: 'get-validation-contract'; readonly id: string }
   | { readonly action: 'list-validation-contracts'; readonly filter?: ValidationContractFilter }
@@ -226,6 +228,7 @@ export interface MemoryVerificationResult {
   readonly dependency?: VerificationSkillDependency;
   readonly dependencies?: readonly VerificationSkillDependency[];
   readonly audit?: readonly VerificationAuditEntry[];
+  readonly commands?: readonly HostVerificationCommandTemplate[];
 }
 
 export interface MemoryVerificationModule {

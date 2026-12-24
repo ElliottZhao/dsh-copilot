@@ -307,6 +307,10 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
         return JSON.stringify({ now, ids: [this.ids.next('record')] });
       case 'promote-task-experience':
         return JSON.stringify({ now, ids: [this.ids.next('evidence'), this.ids.next('record')] });
+      case 'request-forget':
+        return JSON.stringify({ now, ids: [this.ids.next('audit')] });
+      case 'recall-skills':
+        return JSON.stringify({ now, ids: [this.ids.next('recall')] });
       default:
         return JSON.stringify({ now });
     }

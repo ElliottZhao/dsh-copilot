@@ -639,3 +639,39 @@ pub(crate) fn cascade_negative_credit(
     }
     Ok(entries)
 }
+/// Host-only skill recall surface. Searches the actor-visible skill records and records a real
+/// Rust recall receipt with surface=skill, one injected item per returned skill version.
+pub(crate) fn recall_skills(conn: &Connection, query: &str, scope: Option<&ScopeRef>, limit: Option<u32>, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryGovernResult, DomainErrorInfo> {
+    control.checkpoint()?;
+    let needle = query.trim().to_lowercase();
+    let limit = limit.unwrap_or(20).clamp(1, 200) as usize;
+    let mut statement = conn.prepare("SELECT id, name, description, content, status, version, scope_type, scope_id FROM memory_skill_records ORDER BY updated_at DESC, id ASC").map_err(|err| crate::evaluation::db_read(err))?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?, row.get::<_, i64>(5)?, row.get::<_, String>(6)?, row.get::<_, String>(7)?))).map_err(|err| crate::evaluation::db_read(err))?;
+    let mut injected = Vec::new();
+    let mut skills = Vec::new();
+    let mut receipt_scope: Option<ScopeRef> = None;
+    for row in rows {
+        let (id, name, description, content, status, version, scope_type, scope_id) = row.map_err(|err| crate::evaluation::db_read(err))?;
+        let skill_scope = ScopeRef { kind: parse_scope_kind(&scope_type), id: scope_id };
+        if scope.is_some_and(|wanted| wanted != &skill_scope) { continue; }
+        if !crate::scopes::actor_can_read(conn, &ctx.actor, &skill_scope) { continue; }
+        if !(needle.is_empty() || name.to_lowercase().contains(&needle) || description.to_lowercase().contains(&needle) || content.to_lowercase().contains(&needle)) { continue; }
+        if receipt_scope.is_none() { receipt_scope = Some(skill_scope.clone()); }
+        injected.push(dsh_copilot_contracts::memory_credit::RecallInjectedItemInput {
+            logical_id: id.clone(), version_id: format!("{id}@v{version}"), record_kind: Some("skill".into()), rank: Some((injected.len() + 1) as u32), score: None, tokens: None, region: Some("skill".into()), rendered_chars: Some(content.chars().count() as u32),
+        });
+        skills.push(serde_json::json!({"id": id, "name": name, "description": description, "status": status, "version": version, "scope": skill_scope}));
+        if skills.len() >= limit { break; }
+    }
+    if skills.is_empty() {
+        // No visible skill matched: nothing was exposed, so no receipt is fabricated.
+        return Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: None, code: None, reason: None, rev: None, audit: None, data: Some(serde_json::json!({"recallEventId": null, "skills": []})) });
+    }
+    let receipt = crate::credit::record_receipt(conn, &dsh_copilot_contracts::memory_credit::RecallReceiptInput {
+        surface: dsh_copilot_contracts::memory_credit::RecallSurface::Skill,
+        task_id: None, session_id: None, turn: None, step: None,
+        query: Some(query.to_string()), query_hash: None, policy_version: None,
+        injected, rendered_chars: None, budget_chars: None, scope: receipt_scope,
+    }, ctx, runtime, control)?;
+    Ok(MemoryGovernResult { ok: true, record: None, records: None, deleted: None, code: None, reason: None, rev: None, audit: None, data: Some(serde_json::json!({"recallEventId": receipt.recall_event_id, "skills": skills})) })
+}

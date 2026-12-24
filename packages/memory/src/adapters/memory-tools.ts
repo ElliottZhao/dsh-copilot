@@ -996,11 +996,28 @@ export function createMemoryTools(module: MemoryModule & MemoryDerivedModule & M
     },
   };
 
-  const unsupportedTools: readonly ToolDefinitionLike[] = [
-    unsupportedTool('memory_forget_request', 'Submit a pending forget request. Unavailable: the pending-request store is not implemented in the Rust memory core yet; the admin review path supports forget for commitments only.', {
-      type: 'object', additionalProperties: false, properties: { id: { type: 'string' }, reason: { type: 'string' } }, required: ['id', 'reason'],
-    }),
-  ];
+  const forgetRequestTool: ToolDefinitionLike = {
+    name: 'memory_forget_request',
+    description: 'Submit a pending forget request for a saved memory record. The request is stored by the Rust core; an authorized user/host must resolve (approve/reject) it before anything is deleted.',
+    parameters: { type: 'object', additionalProperties: false, properties: { id: { type: 'string' }, reason: { type: 'string' }, targetVersionId: { type: 'string' }, taskId: { type: 'string' } }, required: ['id', 'reason'] },
+    host: 'independent',
+    isConcurrencySafe: () => false,
+    output: { schema: { type: 'object', additionalProperties: true }, render: renderMaterialized },
+    async execute(args, exec) {
+      try {
+        const raw = requireObject(args);
+        if (typeof raw.id !== 'string' || raw.id.trim().length === 0 || raw.id.length > 256) throw new MemoryError('MEMORY_INVALID_INPUT', 'id must be a non-empty bounded string');
+        if (typeof raw.reason !== 'string' || raw.reason.trim().length === 0 || raw.reason.length > 500) throw new MemoryError('MEMORY_INVALID_INPUT', 'reason must be a non-empty bounded string');
+        const ctx = makeContext(runtime, exec);
+        const result = await module.govern({
+          action: 'request-forget', logicalId: raw.id, reason: raw.reason.trim(),
+          ...(typeof raw.targetVersionId === 'string' ? { targetVersionId: raw.targetVersionId } : {}),
+          ...(typeof raw.taskId === 'string' ? { taskId: raw.taskId } : {}),
+        }, ctx);
+        return { ok: true, request: result.data ?? null, notice: 'Forget request recorded; nothing was deleted until a user or host approves it.' };
+      } catch (error) { throw toolError(error, 'MEMORY_INVALID_INPUT'); }
+    },
+  };
 
-  return [searchTool, getTool, reflectTool, rememberTool, listObservationsTool, getObservationTool, pageTool, listEntitiesTool, correctTool, retractTool, unsupportedTools[0]!, forgetTool];
+  return [searchTool, getTool, reflectTool, rememberTool, listObservationsTool, getObservationTool, pageTool, listEntitiesTool, correctTool, retractTool, forgetRequestTool, forgetTool];
 }

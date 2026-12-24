@@ -506,10 +506,30 @@ pub struct DecisionCalibrationState {
     pub updated_at: String,
 }
 
+/// Runtime gate for host-model decisions. Rust enforces every field; the host adapter only
+/// forwards `decision_disabled`, `max_*_per_task` and `external_inference_allowed` from settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct DecisionRuntimePolicy {
+    pub decision_disabled: bool,
+    pub cache_enabled: bool,
+    pub max_calls_per_task: Option<u32>,
+    pub max_tokens_per_task: Option<u64>,
+    pub external_inference_allowed: bool,
+}
+
+impl Default for DecisionRuntimePolicy {
+    fn default() -> Self {
+        Self { decision_disabled: false, cache_enabled: true, max_calls_per_task: None, max_tokens_per_task: None, external_inference_allowed: true }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum MemoryDecisionRequest {
     Judge { input: DecisionInput },
+    GetRuntimePolicy,
+    SetRuntimePolicy { policy: DecisionRuntimePolicy },
     GetRun { id: String },
     ListRuns {
         #[serde(default)]
@@ -542,6 +562,8 @@ pub struct MemoryDecisionResult {
     pub calibration_state: Option<DecisionCalibrationState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<DecisionCalibrationPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_policy: Option<DecisionRuntimePolicy>,
 }
 
 impl MemoryDecisionResult {

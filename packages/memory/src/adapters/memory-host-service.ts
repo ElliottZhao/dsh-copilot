@@ -455,7 +455,16 @@ export class MemoryHostService {
         return { ...result, action: 'correct' };
       }
       if (action === 'rollback') {
-        throw new MemoryError('MEMORY_UNSUPPORTED', 'rollback through the legacy control plane was not migrated; use the versioned record APIs', { retryable: false });
+        if (ref.length === 0) throw new MemoryError('MEMORY_INVALID_INPUT', 'a memory reference is required for rollback');
+        const version = typeof raw.version === 'number' && Number.isInteger(raw.version) ? raw.version : undefined;
+        const versionId = typeof raw.versionId === 'string' && raw.versionId.length > 0 ? raw.versionId : undefined;
+        if (version === undefined && versionId === undefined) throw new MemoryError('MEMORY_INVALID_INPUT', 'rollback requires a numeric version or versionId');
+        const result = await this.module.govern({
+          action: 'rollback', id: ref, reason,
+          ...(version === undefined ? {} : { version }),
+          ...(versionId === undefined ? {} : { versionId }),
+        }, this.ctx());
+        return { ...result, action: 'rollback' };
       }
       throw new MemoryError('MEMORY_INVALID_INPUT', action.length === 0 ? 'an action, pause, resume or neverAsk value is required' : 'unsupported control action');
     });
