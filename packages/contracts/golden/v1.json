@@ -49,6 +49,34 @@
     "MediaRuntimeStatus": ["detail"]
   },
   "samples": {
+    "MemoryBackgroundRunRequest": { "jobId": "job_consolidate_env_1", "workerId": "worker-1", "leaseToken": "lease-token-1" },
+    "MemoryConsolidationInputRef": { "id": "mem-1", "updatedAt": "2026-12-23T10:00:03.000Z" },
+    "MemorySynthesisRequest": {
+      "operation": "consolidate",
+      "sourceText": "- [mem-1@mem-1] Rust domain cores. (evidence ev-1; scope project:git-0123456789abcdef)",
+      "maxChars": 1200,
+      "scopes": [{ "kind": "project", "id": "git-0123456789abcdef" }],
+      "citations": ["mem-1@mem-1"]
+    },
+    "MemorySynthesisResult": {
+      "text": "Consolidated derived summary.",
+      "model": "host-model-1", "provider": "host-provider",
+      "inputTokens": 12, "outputTokens": 8, "totalTokens": 20
+    },
+    "MemoryConsolidateResult": {
+      "ok": true, "jobId": "job_consolidate_env_1", "envelopeId": "env-1", "artifactId": "cons_0123456789abcdef01234567",
+      "sessionId": "session-1", "status": "fresh", "summary": "Consolidated derived summary.",
+      "citations": [{ "memoryId": "mem-1", "versionId": "mem-1", "evidenceId": "ev-1", "kind": "fact", "status": "active", "scope": "project:git-0123456789abcdef" }],
+      "inputRefs": [{ "id": "mem-1", "updatedAt": "2026-12-23T10:00:03.000Z" }],
+      "degraded": [], "derived": true, "evidence": false, "active": false, "created": true, "llmCalls": 1,
+      "model": "host-model-1", "provider": "host-provider", "inputTokens": 12, "outputTokens": 8, "totalTokens": 20,
+      "createdAt": "2026-12-23T10:00:03.000Z"
+    },
+    "MemoryBackgroundRetentionSummary": {
+      "ranAt": "2026-12-23T10:00:03.000Z", "terminalTtlDays": 7, "maxPendingPerKind": 32,
+      "expiredTerminalRemoved": 0, "excessPendingCancelled": 1, "orphanedCaptureCancelled": 0,
+      "recoveredLeases": 0, "pendingRemaining": 32, "capturePendingRemaining": 1
+    },
     "Principal": { "id": "owner", "kind": "owner" },
     "ScopeRef": { "kind": "project", "id": "git-0123456789abcdef" },
     "Actor": {
@@ -254,7 +282,12 @@
         "compacted": true, "busy": false, "databaseBytesBefore": 4096, "databaseBytesAfter": 2048,
         "walBytesBefore": 512, "walBytesAfter": 0, "durationMs": 12, "warnings": []
       },
-      "index": { "ok": true, "expected": 10, "indexed": 10, "missing": 0, "repaired": false }
+      "index": { "ok": true, "expected": 10, "indexed": 10, "missing": 0, "repaired": false },
+      "background": {
+        "ranAt": "2026-12-23T10:00:03.000Z", "terminalTtlDays": 7, "maxPendingPerKind": 32,
+        "expiredTerminalRemoved": 0, "excessPendingCancelled": 1, "orphanedCaptureCancelled": 0,
+        "recoveredLeases": 0, "pendingRemaining": 32, "capturePendingRemaining": 1
+      }
     },
     "MemoryAdminQueryRequest": { "query": "Rust", "scopes": [{ "kind": "project", "id": "git-0123456789abcdef" }], "limit": 20, "reviewQueue": false, "includeHistory": true },
     "MemoryAdminQueryResult": { "records": [], "total": 0 },

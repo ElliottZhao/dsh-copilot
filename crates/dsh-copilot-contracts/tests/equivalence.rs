@@ -1,6 +1,7 @@
 use dsh_copilot_contracts::core::{
     Actor, ArtifactRef, CallCtx, Principal, ScopeRef, TimeRange,
 };
+use dsh_copilot_contracts::background::*;
 use dsh_copilot_contracts::error::{DomainErrorInfo, default_retryable};
 use dsh_copilot_contracts::manifest::contract_manifest;
 use dsh_copilot_contracts::media::*;
@@ -78,6 +79,10 @@ fn rust_memory_dtos_match_golden_samples() {
     let _: MemoryMaintainRequest = assert_sample("MemoryMaintainRequest");
     let _: MemoryModuleStatus = assert_sample("MemoryModuleStatus");
     let _: MemoryRetentionSummary = assert_sample("MemoryRetentionSummary");
+    let _: MemoryBackgroundRetentionSummary = assert_sample("MemoryBackgroundRetentionSummary");
+    let _: MemoryConsolidationInputRef = assert_sample("MemoryConsolidationInputRef");
+    let _: MemoryConsolidateResult = assert_sample("MemoryConsolidateResult");
+    let _: MemoryBackgroundRunRequest = assert_sample("MemoryBackgroundRunRequest");
     let _: MemoryStorageMaintenanceSummary = assert_sample("MemoryStorageMaintenanceSummary");
     let _: MemoryIndexReport = assert_sample("MemoryIndexReport");
     let _: MemoryMaintainResult = assert_sample("MemoryMaintainResult");
@@ -152,6 +157,8 @@ fn rust_port_dtos_match_golden_samples() {
     let _: MemoryExtractionRequest = assert_sample("MemoryExtractionRequest");
     let _: ExtractedCandidate = assert_sample("ExtractedCandidate");
     let _: MemoryExtractionResult = assert_sample("MemoryExtractionResult");
+    let _: MemorySynthesisRequest = assert_sample("MemorySynthesisRequest");
+    let _: MemorySynthesisResult = assert_sample("MemorySynthesisResult");
     let _: EmbedRequest = assert_sample("EmbedRequest");
     let _: EmbedResult = assert_sample("EmbedResult");
     let _: RerankRequest = assert_sample("RerankRequest");

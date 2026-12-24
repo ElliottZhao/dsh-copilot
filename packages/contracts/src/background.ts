@@ -2,6 +2,7 @@
 import type { CallCtx } from './core.ts';
 import type { DomainErrorCode } from './error.ts';
 import type { JsonValue } from './json.ts';
+import type { ReflectionCitation } from './memory-derived.ts';
 
 export const MEMORY_BACKGROUND_JOB_KINDS = ['capture', 'consolidate', 'reflect'] as const;
 export type MemoryBackgroundJobKind = (typeof MEMORY_BACKGROUND_JOB_KINDS)[number];
@@ -61,6 +62,43 @@ export interface MemoryBackgroundResult {
   readonly recovered?: number;
   readonly code?: DomainErrorCode;
   readonly reason?: string;
+}
+
+/** Lease identity for a Rust-owned background domain pass (consolidate / reflect). */
+export interface MemoryBackgroundRunRequest {
+  readonly jobId: string;
+  readonly workerId: string;
+  readonly leaseToken: string;
+}
+
+export interface MemoryConsolidationInputRef {
+  readonly id: string;
+  readonly updatedAt: string;
+}
+
+/** A bounded derived consolidation artifact; never evidence and never an active commitment. */
+export interface MemoryConsolidateResult {
+  readonly ok: boolean;
+  readonly jobId: string;
+  readonly envelopeId: string;
+  readonly artifactId?: string;
+  readonly sessionId: string;
+  readonly status: string;
+  readonly summary: string;
+  readonly citations: readonly ReflectionCitation[];
+  readonly inputRefs: readonly MemoryConsolidationInputRef[];
+  readonly degraded: readonly string[];
+  readonly derived: boolean;
+  readonly evidence: boolean;
+  readonly active: boolean;
+  readonly created: boolean;
+  readonly llmCalls: number;
+  readonly model?: string;
+  readonly provider?: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly totalTokens?: number;
+  readonly createdAt: string;
 }
 
 export const MEMORY_OUTBOX_STATUSES = ['pending', 'leased', 'delivered', 'failed'] as const;

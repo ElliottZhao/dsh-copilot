@@ -7,8 +7,8 @@ use crate::runtime::{CallRuntime, JobControl, OpenOptions, deadline_from_ctx};
 use crate::safety::{bounded_text, contains_secret_like_text};
 use crate::timeutil;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use dsh_copilot_contracts::background::{MemoryBackgroundRequest, MemoryBackgroundResult, MemoryOutboxRequest, MemoryOutboxResult};
-use dsh_copilot_contracts::memory_derived::{MemoryDerivedRequest, MemoryDerivedResult};
+use dsh_copilot_contracts::background::{MemoryBackgroundJobKind, MemoryBackgroundRequest, MemoryBackgroundResult, MemoryBackgroundRunRequest, MemoryConsolidateResult, MemoryConsolidationInputRef, MemoryOutboxRequest, MemoryOutboxResult};
+use dsh_copilot_contracts::memory_derived::{MemoryDerivedRequest, MemoryDerivedResult, MemoryReflectResult, MemoryReflectionCitation};
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
@@ -85,6 +85,8 @@ pub(crate) enum WriteCommand {
     Policy { request: MemoryPolicyRequest, ctx: CallCtx, runtime: CallRuntime },
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
     World { request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime },
+    BackgroundConsolidateCommit { input: crate::background_jobs::ConsolidateCommitInput, ctx: CallCtx, runtime: CallRuntime },
+    BackgroundReflectCommit { input: crate::background_jobs::ReflectCommitInput, ctx: CallCtx, runtime: CallRuntime },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
     ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
@@ -106,6 +108,8 @@ pub(crate) enum WriteReply {
     Policy(MemoryPolicyResult),
     Derived(MemoryDerivedResult),
     World(MemoryWorldResult),
+    Consolidate(MemoryConsolidateResult),
+    Reflect(MemoryReflectResult),
     Vectors(VectorWriteReply),
 }
 
@@ -560,6 +564,12 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                     sync_after_mutation(&conn)?;
                     Ok(WriteReply::World(value))
                 }
+                WriteCommand::BackgroundConsolidateCommit { input, ctx, runtime } => {
+                    crate::background_jobs::commit_consolidate(&mut conn, input, &ctx, &runtime, &control).map(WriteReply::Consolidate)
+                }
+                WriteCommand::BackgroundReflectCommit { input, ctx, runtime } => {
+                    crate::background_jobs::commit_reflect(&mut conn, input, &ctx, &runtime, &control).map(WriteReply::Reflect)
+                }
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
                     control.checkpoint()?;
@@ -768,6 +778,11 @@ async fn await_model<T>(
             }
         }
     }
+}
+
+enum BackgroundJobOutcome {
+    Consolidated(MemoryConsolidateResult),
+    Reflected(MemoryReflectResult),
 }
 
 fn engine_read_failure(err: DomainErrorInfo) -> Result<(), DomainErrorInfo> {
@@ -1723,6 +1738,204 @@ impl MemoryEngine {
         })
     }
 
+    /// Rust-owned background pass for a leased consolidate job: reads the captured envelope and
+    /// active commitments in its scope, optionally asks the host MemoryModels port for bounded
+    /// synthesis, validates it and persists only a derived consolidation artifact.
+    pub async fn consolidate_background_local(
+        &self, request: MemoryBackgroundRunRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>,
+    ) -> Result<MemoryConsolidateResult, DomainErrorInfo> {
+        match self.run_background_job(request, ctx, runtime, token, None::<&NoModels>, MemoryBackgroundJobKind::Consolidate).await? {
+            BackgroundJobOutcome::Consolidated(value) => Ok(value),
+            _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        }
+    }
+
+    pub async fn consolidate_background_with_models<M: MemoryModels + Send + Sync>(
+        &self, request: MemoryBackgroundRunRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>, models: &M,
+    ) -> Result<MemoryConsolidateResult, DomainErrorInfo> {
+        match self.run_background_job(request, ctx, runtime, token, Some(models), MemoryBackgroundJobKind::Consolidate).await? {
+            BackgroundJobOutcome::Consolidated(value) => Ok(value),
+            _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        }
+    }
+
+    /// Rust-owned background pass for a leased reflect job. It records a derived reflection episode
+    /// (mode/trigger background) and never writes evidence or active commitments.
+    pub async fn reflect_background_local(
+        &self, request: MemoryBackgroundRunRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>,
+    ) -> Result<MemoryReflectResult, DomainErrorInfo> {
+        match self.run_background_job(request, ctx, runtime, token, None::<&NoModels>, MemoryBackgroundJobKind::Reflect).await? {
+            BackgroundJobOutcome::Reflected(value) => Ok(value),
+            _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        }
+    }
+
+    pub async fn reflect_background_with_models<M: MemoryModels + Send + Sync>(
+        &self, request: MemoryBackgroundRunRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>, models: &M,
+    ) -> Result<MemoryReflectResult, DomainErrorInfo> {
+        match self.run_background_job(request, ctx, runtime, token, Some(models), MemoryBackgroundJobKind::Reflect).await? {
+            BackgroundJobOutcome::Reflected(value) => Ok(value),
+            _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        }
+    }
+
+    async fn run_background_job<M: MemoryModels + Send + Sync>(
+        &self,
+        request: MemoryBackgroundRunRequest,
+        ctx: CallCtx,
+        runtime: CallRuntime,
+        token: Option<u32>,
+        models: Option<&M>,
+        expected: MemoryBackgroundJobKind,
+    ) -> Result<BackgroundJobOutcome, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        if request.job_id.trim().is_empty() || request.worker_id.trim().is_empty() || request.lease_token.trim().is_empty() {
+            return Err(error::invalid("jobId, workerId and leaseToken must be non-empty bounded strings"));
+        }
+        let hard_deadline = deadline_from_ctx(&ctx)?;
+        let _guard = self.core.begin()?;
+        let _registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let now_dt = runtime.clock_now()?;
+        let now = timeutil::format_iso(now_dt);
+
+        let fetched = self.background_with_token(
+            MemoryBackgroundRequest::Get { id: request.job_id.clone() },
+            ctx.clone(), runtime.clone(), None,
+        ).await?;
+        let job = fetched.job.ok_or_else(|| error(DomainErrorCode::MemoryNotFound, "durable work item was not found"))?;
+        crate::background_jobs::validate_run_lease(&job, &request, expected, now_dt)?;
+        let envelope_id = crate::background_jobs::payload_envelope_id(&job)?;
+        let envelope_reply = self.govern_with_token(
+            MemoryGovernRequest::GetEnvelope { id: envelope_id.clone() },
+            ctx.clone(), runtime.clone(), None,
+        ).await?;
+        let envelope = crate::model_orchestration::parse_capture_envelope(
+            envelope_reply.data.as_ref().unwrap_or(&serde_json::Value::Null),
+        )?;
+        if !crate::scopes::actor_authorizes(&ctx.actor, &envelope.scope) {
+            return Err(error(DomainErrorCode::Forbidden, "background job scope is not authorized"));
+        }
+        let consolidate = expected == MemoryBackgroundJobKind::Consolidate;
+        let (max_records, max_chars) = if consolidate {
+            (crate::background_jobs::CONSOLIDATION_MAX_RECORDS, crate::background_jobs::CONSOLIDATION_MAX_CHARS)
+        } else {
+            (crate::background_jobs::BACKGROUND_REFLECT_MAX_RECORDS, crate::background_jobs::BACKGROUND_REFLECT_MAX_CHARS)
+        };
+        let mut degraded: Vec<String> = Vec::new();
+        let mut records: Vec<crate::background_jobs::BackgroundRecord> = Vec::new();
+        if envelope.stale || envelope.retention_status != "active" {
+            degraded.push("envelope-not-active".to_string());
+        } else {
+            let query = crate::background_jobs::envelope_query(&envelope);
+            if query.trim().is_empty() {
+                degraded.push("envelope-empty".to_string());
+            } else {
+                let recall_request = MemoryRecallRequest {
+                    query: query.clone(),
+                    scopes: Some(vec![envelope.scope.clone()]),
+                    kinds: None,
+                    statuses: Some(vec![MemoryStatus::Active]),
+                    include_history: Some(false),
+                    limit: Some((max_records as u32) * 2),
+                    max_chars: Some(100_000),
+                    deep: Some(false),
+                    as_of: Some(now.clone()),
+                };
+                match self.recall_with_token(recall_request, ctx.clone(), runtime.clone(), None).await {
+                    Ok(result) => crate::background_jobs::collect_records(result.items, &mut records, &mut degraded, max_records),
+                    Err(err) => {
+                        if matches!(err.code, DomainErrorCode::Cancelled | DomainErrorCode::DeadlineExceeded) { return Err(err); }
+                        degraded.push("recall-failed".to_string());
+                    }
+                }
+            }
+        }
+        let mut llm_calls = 0u32;
+        let mut model_name: Option<String> = None;
+        let mut provider: Option<String> = None;
+        let mut input_tokens: Option<u64> = None;
+        let mut output_tokens: Option<u64> = None;
+        let mut total_tokens: Option<u64> = None;
+        let mut synthesis_text = String::new();
+        if records.is_empty() {
+            if !degraded.iter().any(|reason| reason == "envelope-not-active" || reason == "envelope-empty") {
+                degraded.push("no-context-llm-skipped".to_string());
+            }
+        } else if let Some(models) = models {
+            let operation = if consolidate { "consolidate" } else { "reflect" };
+            let synthesis_request = crate::background_jobs::synthesis_request(operation, &records, &envelope.scope, max_chars);
+            let soft_deadline = Utc::now() + ChronoDuration::milliseconds(15_000);
+            let effective_deadline = earlier(Some(soft_deadline), hard_deadline).unwrap_or(soft_deadline);
+            match wait_with_budget(models.synthesize(synthesis_request, ctx.clone()), cancel.clone(), effective_deadline).await {
+                Await::Done(Ok(result)) => {
+                    synthesis_text = crate::background_jobs::validate_synthesis_text(&result.text, &records, max_chars)?;
+                    llm_calls = 1;
+                    model_name = result.model;
+                    provider = result.provider;
+                    input_tokens = result.input_tokens;
+                    output_tokens = result.output_tokens;
+                    total_tokens = result.total_tokens;
+                }
+                Await::Done(Err(err)) => {
+                    if matches!(err.code, DomainErrorCode::Cancelled | DomainErrorCode::DeadlineExceeded) { return Err(err); }
+                    return Err(error(DomainErrorCode::HostPortFailed, "memory synthesis model failed"));
+                }
+                Await::Cancelled => return Err(cancelled_error()),
+                Await::TimedOut => {
+                    if hard_deadline.is_some_and(|hard| Utc::now() >= hard) { return Err(deadline_error()); }
+                    return Err(error(DomainErrorCode::HostPortFailed, "memory synthesis model timed out"));
+                }
+            }
+        } else {
+            synthesis_text = crate::background_jobs::local_synthesis(&records, max_chars);
+            degraded.push("llm-runtime-unavailable".to_string());
+        }
+        let citations: Vec<MemoryReflectionCitation> = records.iter().map(|record| MemoryReflectionCitation {
+            memory_id: record.memory_id.clone(),
+            version_id: record.version_id.clone(),
+            evidence_id: record.evidence_id.clone(),
+            kind: Some(record.kind.clone()),
+            status: Some(record.status.clone()),
+            scope: Some(record.scope.clone()),
+        }).collect();
+        if consolidate {
+            let input_refs = records.iter().map(|record| MemoryConsolidationInputRef {
+                id: record.memory_id.clone(), updated_at: record.updated_at.clone(),
+            }).collect();
+            let session_id = bounded_text(
+                if envelope.source_id.trim().is_empty() { &envelope.id } else { &envelope.source_id }, 128,
+            );
+            let input = crate::background_jobs::ConsolidateCommitInput {
+                request, envelope_id: envelope_id.clone(), session_id, citations, input_refs,
+                summary: synthesis_text, degraded, llm_calls, model: model_name, provider,
+                input_tokens, output_tokens, total_tokens,
+            };
+            let control = JobControl { cancel: cancel.clone(), deadline_at: hard_deadline };
+            let reply = self.submit_write(
+                WriteCommand::BackgroundConsolidateCommit { input, ctx: ctx.clone(), runtime: runtime.clone() }, control,
+            ).await?;
+            match reply {
+                WriteReply::Consolidate(value) => Ok(BackgroundJobOutcome::Consolidated(value)),
+                _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        } else {
+            let input = crate::background_jobs::ReflectCommitInput {
+                request, scope: envelope.scope.clone(), query: crate::background_jobs::envelope_query(&envelope),
+                citations, synthesis: synthesis_text, degraded, llm_calls, model: model_name, provider,
+                input_tokens, output_tokens, total_tokens,
+            };
+            let control = JobControl { cancel: cancel.clone(), deadline_at: hard_deadline };
+            let reply = self.submit_write(
+                WriteCommand::BackgroundReflectCommit { input, ctx: ctx.clone(), runtime: runtime.clone() }, control,
+            ).await?;
+            match reply {
+                WriteReply::Reflect(value) => Ok(BackgroundJobOutcome::Reflected(value)),
+                _ => Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+            }
+        }
+    }
+
     pub async fn maintain_with_models<M: MemoryModels + Send + Sync>(
         &self,
         request: MemoryMaintainRequest,
@@ -1791,7 +2004,7 @@ impl MemoryEngine {
                 let reply = self.submit_read(ReadCommand::VerifyMaintenanceIndex, control).await?;
                 let report = match reply { ReadReply::Index(report) => report, _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")) };
                 drop(registration); drop(guard);
-                Ok(MemoryMaintainResult { action, ok: report.ok, status: None, retention: None, maintenance: None, index: Some(report) })
+                Ok(MemoryMaintainResult { action, ok: report.ok, status: None, retention: None, maintenance: None, index: Some(report), background: None })
             }
             _ => {
                 let reply = self.submit_write(WriteCommand::Maintain { request, ctx, runtime }, control).await?;

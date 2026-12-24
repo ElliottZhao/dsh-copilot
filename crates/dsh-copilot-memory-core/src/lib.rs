@@ -1,5 +1,6 @@
 //! dsh-copilot memory domain core: napi-rs binding over an embedded SQLite ledger.
 pub mod background;
+mod background_jobs;
 pub mod derived;
 pub mod engine;
 pub mod error;

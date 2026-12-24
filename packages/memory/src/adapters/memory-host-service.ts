@@ -300,12 +300,15 @@ export class MemoryHostService {
     return this.call(async () => {
       const result = await this.module.maintain({ action: 'retention' }, this.ctx());
       const retention = result.retention;
+      // Rust owns the background queue retention policy; the page action only schedules it.
+      const background = await this.module.maintain({ action: 'background-retention' }, this.ctx());
       return {
-        ok: result.ok,
+        ok: result.ok && background.ok,
         expiredCandidateCount: retention?.expiredCandidates ?? 0,
         expiredEvidenceCount: retention?.expiredEvidence ?? 0,
         expiredEnvelopeCount: retention?.expiredEnvelopes ?? 0,
         expiredRecordCount: retention?.expiredRecords ?? 0,
+        backgroundRetention: background.background ?? null,
       };
     });
   }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::DomainErrorCode;
+use crate::memory_derived::MemoryReflectionCitation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -115,6 +116,56 @@ pub struct MemoryBackgroundResult {
     pub code: Option<DomainErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+/// Identifies the leased durable job a domain pass is allowed to execute. The lease owner/token
+/// must still match the Rust-owned queue row; the host never authors job state directly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryBackgroundRunRequest {
+    pub job_id: String,
+    pub worker_id: String,
+    pub lease_token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryConsolidationInputRef {
+    pub id: String,
+    pub updated_at: String,
+}
+
+/// A bounded derived consolidation artifact. It is never evidence and never an active commitment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryConsolidateResult {
+    pub ok: bool,
+    pub job_id: String,
+    pub envelope_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    pub session_id: String,
+    pub status: String,
+    pub summary: String,
+    pub citations: Vec<MemoryReflectionCitation>,
+    pub input_refs: Vec<MemoryConsolidationInputRef>,
+    pub degraded: Vec<String>,
+    pub derived: bool,
+    pub evidence: bool,
+    pub active: bool,
+    pub created: bool,
+    pub llm_calls: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

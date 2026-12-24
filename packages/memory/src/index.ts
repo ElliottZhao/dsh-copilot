@@ -18,7 +18,7 @@ import { createMemoryTools, type ToolDefinitionLike } from './adapters/memory-to
 import { attachMemoryLifecycle } from './adapters/memory-lifecycle.ts';
 import { MemoryHostService } from './adapters/memory-host-service.ts';
 import { createSkillPublicationGate, type HostSkillPublicationGate } from './adapters/background-host.ts';
-import { runMemoryModelCapturePass } from './adapters/model-background.ts';
+import { runMemoryBackgroundJobsPass } from './adapters/model-background.ts';
 import {
   Config, DEFAULT_MEMORY_CONFIG, MEMORY_NOTICE, MAX_MEMORY_CONTENT_CHARS, MemoryError, resolveMemoryConfig,
   type MemoryConfig, type MemoryErrorCode, type ResolvedMemoryConfig,
@@ -38,8 +38,8 @@ export { HostContextRuntime, resolveProjectId, resolveHostCwd, isSubagentSession
 export { createMemoryTools } from './adapters/memory-tools.ts';
 export { attachMemoryLifecycle } from './adapters/memory-lifecycle.ts';
 export { createSkillPublicationGate, runMemoryBackgroundPass } from './adapters/background-host.ts';
-export { runMemoryModelCapturePass } from './adapters/model-background.ts';
-export type { MemoryModelCapturePassOptions } from './adapters/model-background.ts';
+export { runMemoryBackgroundJobsPass, runMemoryModelCapturePass } from './adapters/model-background.ts';
+export type { MemoryBackgroundJobsModule, MemoryBackgroundJobsPassOptions, MemoryModelCapturePassOptions } from './adapters/model-background.ts';
 
 export const name = 'dsh-copilot-memory';
 
@@ -178,13 +178,15 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
   });
   ctx.effect(() => () => lifecycle.dispose(), 'dsh-copilot-memory: lifecycle');
 
-  // Model-backed capture is opt-in by the host's MemoryModels port. Rust owns the durable queue,
-  // extraction prompt input construction, validation, dedup and governance; this timer only
-  // schedules bounded claims and reports model/port outcomes back to the Rust queue.
-  if (runtimeOptions.models !== undefined) {
+  // Rust owns the durable queue, lease fencing, extraction/synthesis validation, idempotent derived
+  // writes and retention. This timer only schedules bounded claims: with a host MemoryModels port
+  // it also drains capture; without it, consolidate/reflect still run the deterministic local path
+  // (honestly marked llm-runtime-unavailable) and pending capture work is never claimed or dropped.
+  {
     const state = { disposed: false, busy: false };
-    const workerId = 'memory-model-host-' + process.pid + '-' + randomUUID();
-    const runCapturePass = (): void => {
+    const workerId = 'memory-background-host-' + process.pid + '-' + randomUUID();
+    const modelsAvailable = runtimeOptions.models !== undefined;
+    const runBackgroundPass = (): void => {
       if (state.disposed || state.busy) return;
       state.busy = true;
       const actor = {
@@ -192,16 +194,16 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
         scopes: [{ kind: 'user' as const, id: 'owner' }], isSubagent: false, roles: ['owner-console'],
       };
       const workCtx: CallCtx = { actor, purpose: 'maintenance', requestId: ids.next('request') };
-      void runMemoryModelCapturePass(module, { workerId, leaseMs: 60_000, maxJobs: 4 }, workCtx)
-        .catch(() => { /* model/port failures stay durable in the Rust queue; host pass remains fail-open */ })
+      void runMemoryBackgroundJobsPass(module, { workerId, leaseMs: 60_000, maxJobs: 4, modelsAvailable }, workCtx)
+        .catch(() => { /* failures stay durable in the Rust queue; the host pass remains fail-open */ })
         .finally(() => { state.busy = false; });
     };
     ctx.effect(() => {
-      const first = setTimeout(runCapturePass, 250);
-      const interval = setInterval(runCapturePass, 1_000);
+      const first = setTimeout(runBackgroundPass, 250);
+      const interval = setInterval(runBackgroundPass, 1_000);
       first.unref?.(); interval.unref?.();
       return () => { state.disposed = true; clearTimeout(first); clearInterval(interval); };
-    }, 'dsh-copilot-memory: model capture scheduler');
+    }, 'dsh-copilot-memory: background job scheduler');
   }
 
   // Retention sweep is host scheduling only; the Rust core owns all retention rules.
@@ -209,6 +211,7 @@ export async function apply(ctx: Context, config: MemoryConfig = {}, runtimeOpti
     const actor = { principal: { id: 'owner-console', kind: 'owner-console' as const }, scopes: [{ kind: 'user' as const, id: 'owner' }], isSubagent: false, roles: ['owner-console'] };
     const sweep = (): void => {
       void module.maintain({ action: 'retention' }, { actor, purpose: 'maintenance', requestId: ids.next('request') }).catch(() => {});
+      void module.maintain({ action: 'background-retention' }, { actor, purpose: 'maintenance', requestId: ids.next('request') }).catch(() => {});
     };
     const first = setTimeout(sweep, 60_000);
     const interval = setInterval(sweep, 6 * 60 * 60 * 1000);

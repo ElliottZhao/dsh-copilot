@@ -94,6 +94,10 @@ fn job_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(MemoryBackgroundJo
     Ok((job, payload_json, error_message))
 }
 
+pub(crate) fn load_job_for_domain(conn: &Connection, id: &str) -> Result<Option<MemoryBackgroundJob>, DomainErrorInfo> {
+    load_job(conn, id).map(|row| row.map(|(job, _)| job))
+}
+
 fn load_job(conn: &Connection, id: &str) -> Result<Option<(MemoryBackgroundJob, String)>, DomainErrorInfo> {
     conn.query_row(&format!("SELECT {JOB_COLUMNS} FROM memory_background_jobs WHERE id = ?1"), [id], job_from_row)
         .optional()
@@ -101,7 +105,7 @@ fn load_job(conn: &Connection, id: &str) -> Result<Option<(MemoryBackgroundJob, 
         .map_err(|err| read_failure(&err))
 }
 
-fn recover_jobs(conn: &Connection, now_dt: DateTime<Utc>, now: &str) -> Result<u32, DomainErrorInfo> {
+pub(crate) fn recover_jobs(conn: &Connection, now_dt: DateTime<Utc>, now: &str) -> Result<u32, DomainErrorInfo> {
     let mut statement = conn.prepare("SELECT id, attempts, max_attempts FROM memory_background_jobs WHERE status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?1 ORDER BY id ASC").map_err(|err| read_failure(&err))?;
     let rows = statement.query_map([now], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))).map_err(|err| read_failure(&err))?;
     let mut expired: Vec<(String, i64, i64)> = Vec::new();
