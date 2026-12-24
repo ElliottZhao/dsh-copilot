@@ -409,6 +409,7 @@ fn rust_round4_every_golden_sample_round_trips_through_its_contract_type() {
         "MemoryVerificationResult" => dsh_copilot_contracts::memory_verification::MemoryVerificationResult,
         "MemoryReflectResult" => dsh_copilot_contracts::memory_derived::MemoryReflectResult,
         "MemoryMaintainResult.background-retention" => dsh_copilot_contracts::memory::MemoryMaintainResult,
+        "MemoryMaintainResult.background-tombstones" => dsh_copilot_contracts::memory::MemoryMaintainResult,
         "MemoryPolicyRequest.media-ref-record" => dsh_copilot_contracts::memory::MemoryPolicyRequest,
         "MediaAnalysisAdminRequest.speech" => dsh_copilot_contracts::media::MediaAnalysisAdminRequest,
         "MediaAnalysisProgress" => dsh_copilot_contracts::media::MediaAnalysisProgress,
