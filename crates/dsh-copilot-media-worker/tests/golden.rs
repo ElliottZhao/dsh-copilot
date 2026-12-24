@@ -39,7 +39,7 @@ fn message_for(name: &str) -> WireMessage {
         "done" => WireMessage::Done(Done { id: 7, job_id: Some("job-golden-1".into()), result: json!({"artifactId": "artifact-golden-1", "bytes": 4}) }),
         "fail" => WireMessage::Fail(Fail { id: Some(7), job_id: Some("job-golden-1".into()), error: error(DomainErrorCode::Cancelled, "request cancelled") }),
         "inferReq" => WireMessage::InferReq(InferReq {
-            id: 9, operation: HostInferOperation::Classify,
+            id: 9, parent_request_id: 7, operation: HostInferOperation::Classify,
             input: json!({"task":"media_tag","schemaVersion":1,"range":{"startMs":0,"endMs":1000}}),
             timeout_ms: Some(120000), deadline_ms: Some(60000),
             ctx: CallCtx {

@@ -8,7 +8,7 @@ use dsh_copilot_contracts::media::{
 use dsh_copilot_contracts::ports::HostInferOperation;
 use rusqlite::OptionalExtension;
 
-use super::super::host_embedding::{request_host_embedding, MAX_EMBEDDING_DOCUMENTS_PER_REQUEST};
+use super::super::host_embedding::request_host_embedding_batched;
 use super::super::search::expected_embedding_texts;
 use super::super::{MediaCore, MediaError, MediaResult};
 
@@ -56,13 +56,11 @@ impl MediaCore {
                 if docs.is_empty() {
                     return Ok(make(false, &state_before, false, false, Some("media has no embedding documents (no transcript or tag label evidence)")));
                 }
-                if docs.len() > MAX_EMBEDDING_DOCUMENTS_PER_REQUEST {
-                    return Err(MediaError::new(DomainErrorCode::MediaBudgetExceeded, "too many embedding documents for one host inference request"));
-                }
                 let texts: Vec<String> = docs.iter().map(|(_, text)| text.clone()).collect();
                 // The host inference call runs without holding the SQLite connection; cancellation is
-                // observed by the transport and re-checked before any derived index write.
-                let (model, vectors) = request_host_embedding(port.as_ref(), "media_embedding", Some(&input.media_id), &texts, ctx)?;
+                // observed by the transport and re-checked before any derived index write. Large
+                // document sets are split into ordered batches (<=512 docs and <=256 KiB each).
+                let (model, vectors) = request_host_embedding_batched(port.as_ref(), "media_embedding", Some(&input.media_id), &texts, ctx)?;
                 if ctx.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
                 let keyed: Vec<(String, Vec<f64>)> = docs.iter().zip(vectors.into_iter()).map(|((evidence_id, _), vector)| (evidence_id.clone(), vector)).collect();
                 let info = self.put_embedding_vectors(&input.media_id, &model, &keyed)?;

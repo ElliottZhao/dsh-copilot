@@ -82,6 +82,17 @@ class FakeHostInfer {
       const texts = request.input.texts;
       return { output: { model: MODEL, vectors: texts.map((text) => vectorFor(text)) } };
     }
+    if (request.operation === 'complete') {
+      return {
+        output: {
+          analyzer: { id: 'node-fake-diarizer', version: '1', model: 'fixture-diarization' },
+          segments: [
+            { startMs: 0, endMs: 1200, speakerId: 'cluster-a', confidence: 0.8 },
+            { startMs: 500, endMs: 1500, speakerId: 'cluster-b' },
+          ],
+        },
+      };
+    }
     throw new DomainError('UNSUPPORTED', 'unsupported operation');
   }
 }
@@ -111,7 +122,9 @@ test('real worker with a fake HostInfer port drives tags, embedding rebuild, tru
     assert.equal(status.detail.capabilities.semanticSearch, true);
     assert.equal(status.detail.capabilities.soundMusicLabels, true);
     assert.equal(status.detail.tag.configured, true);
-    assert.equal(status.detail.diarization.configured, false);
+    assert.equal(status.detail.diarization.configured, true, 'the explicit complete operation enables anonymous speaker diarization');
+    assert.equal(status.detail.capabilities.speakerDiarization, true);
+    assert.equal(status.detail.diarization.route, 'host-infer');
     assert.equal(JSON.stringify(status).includes(dir), false, 'status must not leak paths');
 
     const opened = await module.open({ source: { kind: 'local_path', locator: source } }, toolCtx('node-open-1', source));
@@ -186,10 +199,12 @@ test('real worker without an explicit HostInfer port stays unconfigured and neve
     assert.equal(status.detail.capabilities.semanticSearch, false);
     assert.equal(status.detail.capabilities.soundMusicLabels, false);
     assert.equal(status.detail.tag.configured, false);
+    assert.equal(status.detail.diarization.configured, false);
+    assert.equal(status.detail.capabilities.speakerDiarization, false);
     const opened = await module.open({ source: { kind: 'local_path', locator: source } }, toolCtx('node-unconfigured-open', source));
     await assert.rejects(admin.analyze({ action: 'rerun', target: 'tags', mediaId: opened.mediaId }, adminCtx('node-unconfigured-tags')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
-    await assert.rejects(admin.analyze({ action: 'rerun', target: 'speakers', mediaId: opened.mediaId }, adminCtx('node-unconfigured-speakers')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
-    await assert.rejects(admin.analyze({ action: 'rerun', target: 'diarization', mediaId: opened.mediaId }, adminCtx('node-unconfigured-diarization')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_IMPLEMENTED');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'speakers', mediaId: opened.mediaId }, adminCtx('node-unconfigured-speakers')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
+    await assert.rejects(admin.analyze({ action: 'rerun', target: 'diarization', mediaId: opened.mediaId }, adminCtx('node-unconfigured-diarization')), (error) => error instanceof DomainError && error.code === 'MEDIA_NOT_INSTALLED');
     const rebuild = await admin.index({ mediaId: opened.mediaId, index: 'embedding', action: 'rebuild' }, adminCtx('node-unconfigured-rebuild'));
     assert.equal(rebuild.ok, false);
     assert.equal(rebuild.rebuilt, false);
@@ -279,6 +294,8 @@ test('per-operation hostInfer declaration keeps semantic availability truthful w
     assert.equal(status.detail.capabilities.soundMusicLabels, true);
     assert.equal(status.detail.capabilities.semanticSearch, false);
     assert.equal(status.detail.tag.configured, true);
+    assert.equal(status.detail.diarization.configured, false, 'complete was not declared');
+    assert.equal(status.detail.capabilities.speakerDiarization, false);
     const opened = await module.open({ source: { kind: 'local_path', locator: source } }, toolCtx('node-classify-only-open', source));
     const analyzed = await admin.analyze({ action: 'rerun', target: 'tags', mediaId: opened.mediaId }, adminCtx('node-classify-only-tags'));
     assert.equal(analyzed.status, 'complete');
@@ -301,7 +318,7 @@ const fakeWorkerPath = fileURLToPath(new URL('../fixtures/fake-media-worker.mjs'
 function fakeHostInferWorker(mode, port) {
   return new MediaWorkerSupervisor({
     binaryPath: process.execPath, workerArgs: [fakeWorkerPath], env: { FAKE_MODE: mode },
-    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 1000, hostInfer: { port, target },
+    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 10_000, hostInfer: { port, target },
   });
 }
 
@@ -334,5 +351,41 @@ test('host inference fails closed when the worker claims a context not issued by
     assert.equal(seen.length, 0, 'a forged requestId never reaches the host inference port');
   } finally {
     await worker.close();
+  }
+});
+
+test('real worker with an explicit HostInfer port runs anonymous speaker diarization via complete', async () => {
+  assert.ok(existsSync(defaultMediaWorkerBinaryPath()), 'test runner builds the real worker binary first');
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-host-infer-diarization-'));
+  const source = join(dir, 'tiny.mkv');
+  copyFileSync(fixture, source);
+  const fake = new FakeHostInfer();
+  const worker = makeWorker(dir, { port: fake, target });
+  const admin = new RustMediaAdministration(worker);
+  const module = new RustMediaModule(worker);
+  try {
+    const status = await admin.runtime({ action: 'status' }, adminCtx('node-diar-status'));
+    assert.equal(status.detail.diarization.configured, true);
+    assert.equal(status.detail.capabilities.speakerDiarization, true);
+    assert.equal(status.detail.diarization.route, 'host-infer');
+    const opened = await module.open({ source: { kind: 'local_path', locator: source } }, toolCtx('node-diar-open', source));
+    const analyzed = await admin.analyze({ action: 'rerun', target: 'speakers', mediaId: opened.mediaId }, adminCtx('node-diar-analyze'));
+    assert.equal(analyzed.status, 'complete');
+    assert.equal(analyzed.task.kind, 'speaker_diarization');
+    assert.equal(fake.calls.filter((call) => call.operation === 'complete').length, 1);
+    const completeCall = fake.calls.find((call) => call.operation === 'complete');
+    assert.equal(completeCall.input.task, 'media_diarization');
+    assert.equal(completeCall.input.schemaVersion, 1);
+    const read = await module.read({ mediaId: opened.mediaId, modalities: ['speaker'], limit: 10 }, toolCtx('node-diar-read', source));
+    const turns = read.items.filter((item) => item.kind === 'speaker_turn');
+    assert.equal(turns.length, 2);
+    assert.deepEqual(turns.map((item) => item.speakerId).sort(), ['SPEAKER_01', 'SPEAKER_02']);
+    const again = await admin.analyze({ action: 'rerun', target: 'diarization', mediaId: opened.mediaId }, adminCtx('node-diar-analyze-2'));
+    assert.equal(again.status, 'complete');
+    assert.equal(again.message, 'reused completed speaker diarization');
+    assert.equal(fake.calls.filter((call) => call.operation === 'complete').length, 1, 'warm reuse does not invoke the host port again');
+  } finally {
+    await worker.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

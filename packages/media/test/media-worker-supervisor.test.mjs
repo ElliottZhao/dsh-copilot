@@ -40,7 +40,11 @@ function fakeWorker(mode, options = {}) {
   const env = { ...(options.env ?? {}), FAKE_MODE: mode };
   return new MediaWorkerSupervisor({
     binaryPath: process.execPath, workerArgs: [fakePath],
-    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 1000, ...options, env,
+    // The fixture is a Node ESM process: interpreter start plus module load takes hundreds of ms
+    // on Windows and can exceed a 1 s handshake budget under parallel build/test load. Keep a wide
+    // budget so a slow spawn is never misreported as DEADLINE_EXCEEDED instead of the actual fault;
+    // the hang-handshake case opts into a short 100 ms budget explicitly.
+    idleTimeoutMs: 0, stopGraceMs: 120, handshakeTimeoutMs: 10_000, ...options, env,
   });
 }
 
@@ -102,6 +106,27 @@ test('handshake negotiation fails closed on mismatched protocol, schema, capabil
       await worker.close();
     }
     assert.equal(worker.state, 'stopped', mode + ' is cleaned after failed handshake');
+  }
+});
+
+test('handshake timeout budget tolerates a slow worker startup and still enforces an explicit short timeout', async () => {
+  const slow = fakeWorker('slow-start');
+  try {
+    const info = await slow.start();
+    assert.equal(info.protocolVersion, MEDIA_WORKER_PROTOCOL_VERSION, 'slow startup reaches ready instead of timing out');
+    assert.equal((await slow.request('ping')).pong, true);
+  } finally {
+    await slow.close();
+  }
+  assert.equal(slow.state, 'stopped');
+  // Deterministic reproduction of the old flake shape: a 10 ms budget cannot cover Node startup
+  // (measured 600-750 ms on this host), so the handshake fails with DEADLINE_EXCEEDED before the
+  // fixture can emit its garbage frame. That is a budget mismatch, not a protocol fault.
+  const shortBudget = fakeWorker('garbage-stdout', { handshakeTimeoutMs: 10 });
+  try {
+    await assert.rejects(() => shortBudget.start(), (error) => error.code === 'DEADLINE_EXCEEDED');
+  } finally {
+    await shortBudget.close();
   }
 });
 

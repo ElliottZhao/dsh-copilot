@@ -280,7 +280,7 @@ fn vector_for_label(text: &str) -> Value {
 #[test]
 fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through_the_real_worker() {
     let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
-    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify", "host-infer.embed"]);
+    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify", "host-infer.embed", "host-infer.complete"]);
     let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-host-infer-open")), None, Some("idem-host-infer-open"), None));
     let media_id = opened["mediaId"].as_str().unwrap().to_string();
     let status = harness.done(req(2, "media.admin.runtime", media_params(json!({"action":"status"}), admin_rpc_ctx("runtime-1")), None, Some("idem-runtime-1"), None));
@@ -289,7 +289,8 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
     assert_eq!(status["detail"]["capabilities"]["semanticSearch"], true);
     assert_eq!(status["detail"]["capabilities"]["soundMusicLabels"], true);
     assert_eq!(status["detail"]["tag"]["configured"], true);
-    assert_eq!(status["detail"]["diarization"]["configured"], false, "diarization is still not wired");
+    assert_eq!(status["detail"]["diarization"]["configured"], true, "host-infer.complete negotiates anonymous diarization");
+    assert_eq!(status["detail"]["capabilities"]["speakerDiarization"], true);
 
     let mut infer_count = 0u64;
     let response = harness.send_req_and_serve_infer(
@@ -297,6 +298,7 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
         |infer| {
             infer_count += 1;
             assert_eq!(infer.operation, HostInferOperation::Classify);
+            assert_eq!(infer.parent_request_id, 3, "inferReq must carry the worker-issued parent request id");
             assert_eq!(infer.input["task"], "media_tag");
             assert_eq!(infer.input["schemaVersion"], 1);
             assert_eq!(infer.ctx.purpose, CallPurpose::Admin);
@@ -323,6 +325,7 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
         req(5, "media.admin.index", media_params(json!({"mediaId": media_id, "index": "embedding", "action": "rebuild"}), admin_rpc_ctx("rpc-embed-rebuild")), None, Some("idem-embed-rebuild"), None),
         move |infer| {
             assert_eq!(infer.operation, HostInferOperation::Embed);
+            assert_eq!(infer.parent_request_id, 5);
             assert_eq!(infer.input["task"], "media_embedding");
             assert_eq!(infer.input["mediaId"], media_id_for_rebuild);
             let texts: Vec<String> = infer.input["texts"].as_array().unwrap().iter().map(|value| value.as_str().unwrap().to_string()).collect();
@@ -348,6 +351,7 @@ fn host_infer_capability_drives_tags_embedding_rebuild_and_hybrid_search_through
         req(6, "media.search", media_params(json!({"mediaId": media_id, "query": "Music", "mode": "hybrid"}), ctx(None, "rpc-host-search")), None, None, None),
         move |infer| {
             assert_eq!(infer.operation, HostInferOperation::Embed);
+            assert_eq!(infer.parent_request_id, 6);
             assert_eq!(infer.input["task"], "media_query_embedding");
             assert_eq!(infer.input["texts"], json!(["Music"]));
             Ok(HostInferResult { output: json!({"model": model_for_search, "vectors": [[1.0, 0.0, 0.0, 0.0]]}), usage: None })
@@ -395,7 +399,7 @@ fn real_worker_without_host_infer_capability_reports_unavailable_and_refuses_tag
 #[test]
 fn host_infer_cancellation_and_deadline_send_infer_cancel_and_fail_honestly() {
     let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
-    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify", "host-infer.embed"]);
+    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify", "host-infer.embed", "host-infer.complete"]);
     let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-cancel-host-open")), None, Some("idem-cancel-host-open"), None));
     let media_id = opened["mediaId"].as_str().unwrap().to_string();
 
@@ -464,5 +468,90 @@ fn host_infer_cancellation_and_deadline_send_infer_cancel_and_fail_honestly() {
     }
     let pong = harness.done(req(4, "ping", json!({"echo":"alive-after-infer-cancel"}), None, None, None));
     assert_eq!(pong["echo"], "alive-after-infer-cancel");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn host_infer_complete_capability_drives_diarization_through_the_real_worker() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.complete"]);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-diar-open")), None, Some("idem-diar-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let status = harness.done(req(2, "media.admin.runtime", media_params(json!({"action":"status"}), admin_rpc_ctx("diar-runtime")), None, Some("idem-diar-runtime"), None));
+    assert_eq!(status["detail"]["diarization"]["configured"], true);
+    assert_eq!(status["detail"]["capabilities"]["speakerDiarization"], true);
+    assert_eq!(status["detail"]["diarization"]["route"], "host-infer");
+    assert_eq!(status["tagAvailable"], false, "no classify capability was negotiated");
+    let mut infer_count = 0u64;
+    let response = harness.send_req_and_serve_infer(
+        req(3, "media.admin.analyze", media_params(json!({"action":"rerun","target":"speakers","mediaId":media_id}), admin_rpc_ctx("rpc-diar-analyze")), None, Some("idem-diar-analyze"), None),
+        |infer| {
+            infer_count += 1;
+            assert_eq!(infer.operation, HostInferOperation::Complete);
+            assert_eq!(infer.parent_request_id, 3);
+            assert_eq!(infer.input["task"], "media_diarization");
+            assert_eq!(infer.input["schemaVersion"], 1);
+            assert!(infer.input["hostPath"].as_str().is_some_and(|path| path.ends_with("tiny.mkv")));
+            Ok(HostInferResult { output: json!({"analyzer": {"id": "rpc-fake-diarizer", "version": "1", "model": "fixture-diarization"}, "segments": [
+                {"startMs": 0, "endMs": 1200, "speakerId": "a", "confidence": 0.8},
+                {"startMs": 500, "endMs": 1500, "speakerId": "b"}
+            ]}), usage: None })
+        },
+    );
+    let result = match response { WireMessage::Done(done) => done.result, other => panic!("analyze speakers failed: {other:?}") };
+    assert_eq!(result["ok"], true); assert_eq!(result["status"], "complete"); assert_eq!(result["task"]["kind"], "speaker_diarization"); assert_eq!(infer_count, 1);
+    let read = harness.done(req(4, "media.read", media_params(json!({"mediaId": media_id, "modalities": ["speaker"], "limit": 10}), ctx(None, "rpc-diar-read")), None, Some("idem-diar-read"), None));
+    let items = read["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "read={read}");
+    assert!(items.iter().any(|item| item["kind"] == "speaker_turn" && item["speakerId"] == "SPEAKER_01"));
+    assert!(items.iter().any(|item| item["kind"] == "speaker_turn" && item["speakerId"] == "SPEAKER_02"));
+    // The diarization target alias reuses the completed run without another host complete call.
+    let second = match harness.send_req_and_serve_infer(
+        req(5, "media.admin.analyze", media_params(json!({"action":"rerun","target":"diarization","mediaId":media_id}), admin_rpc_ctx("rpc-diar-analyze-2")), None, Some("idem-diar-analyze-2"), None),
+        |_infer| panic!("a warm completed diarization run must not invoke the host again"),
+    ) { WireMessage::Done(done) => done.result, other => panic!("analyze diarization failed: {other:?}") };
+    assert_eq!(second["status"], "complete");
+    assert_eq!(second["message"], "reused completed speaker diarization");
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_idempotent_analyze_retry_reuses_the_same_task_row() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn_with_capabilities(&db, &["status", "ping", "media", "credit", "artifacts", "cancel", "events", "host-infer", "host-infer.classify"]);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-tags-retry-open")), None, Some("idem-tags-retry-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let params = media_params(json!({"action":"rerun","target":"tags","mediaId":media_id}), admin_rpc_ctx("rpc-tags-retry"));
+    let mut calls = 0u64;
+    let first = harness.send_req_and_serve_infer(req(2, "media.admin.analyze", params.clone(), None, Some("idem-tags-retry"), None), |infer| {
+        calls += 1;
+        assert_eq!(infer.parent_request_id, 2);
+        Err(dsh_copilot_contracts::error::DomainErrorInfo { code: DomainErrorCode::HostPortFailed, message: "host inference port failed".into(), retryable: true, details: None })
+    });
+    let fail = match first { WireMessage::Fail(fail) => fail, other => panic!("expected retryable fail: {other:?}") };
+    assert!(fail.error.retryable, "HOST_PORT_FAILED is retryable so the supervisor may replay the same idempotency key");
+    // The supervisor auto-retry re-sends the same host idempotency key under a new wire request id.
+    let second = harness.send_req_and_serve_infer(req(3, "media.admin.analyze", params, None, Some("idem-tags-retry"), None), |infer| {
+        calls += 1;
+        assert_eq!(calls, 2);
+        assert_eq!(infer.parent_request_id, 3, "the retry binds to its own wire request id");
+        Ok(HostInferResult { output: tag_output_json(), usage: None })
+    });
+    let done = match second { WireMessage::Done(done) => done, other => panic!("expected retry success: {other:?}") };
+    assert_eq!(done.result["status"], "complete");
+    assert_eq!(calls, 2);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let tasks: Vec<(String, String, String)> = {
+        let mut stmt = conn.prepare("SELECT task_id, status, idempotency_key FROM media_tasks WHERE media_id=?1 ORDER BY created_at").unwrap();
+        let mapped = stmt.query_map([&media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        mapped.map(Result::unwrap).collect()
+    };
+    assert_eq!(tasks.len(), 1, "retryable replay leaves exactly one task row (tasks={tasks:?})");
+    assert_eq!(tasks[0].1, "complete");
+    assert_eq!(tasks[0].2, "analyze:idem-tags-retry");
+    assert_eq!(done.result["jobId"], tasks[0].0.as_str());
+    let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", [&media_id], |row| row.get(0)).unwrap();
+    assert_eq!(evidence, 2);
+    drop(conn);
     harness.close(); let _ = fs::remove_dir_all(&dir);
 }

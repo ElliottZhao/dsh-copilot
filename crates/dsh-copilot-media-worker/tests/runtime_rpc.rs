@@ -78,7 +78,7 @@ fn media_admin_runtime_status_and_tier_switching_roundtrip_through_the_real_work
 
     let maintain = harness.done(req(7, "media.admin.maintain", "migration-status", json!({}), Some("idem-admin-maintain-7")));
     assert_eq!(maintain["ok"], true);
-    assert_eq!(maintain["report"]["schemaVersion"], 7);
+    assert_eq!(maintain["report"]["schemaVersion"], 8);
     let maintenance = harness.done(req(8, "media.admin.maintain", "run-maintenance", json!({}), Some("idem-admin-maintain-8")));
     assert_eq!(maintenance["status"], "completed");
     let audit = harness.done(req(9, "media.admin.maintain", "list-cleanup-audit", json!({}), Some("idem-admin-maintain-9")));

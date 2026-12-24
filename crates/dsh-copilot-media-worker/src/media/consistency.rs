@@ -49,11 +49,24 @@ fn referenced_frame_files(conn: &Connection) -> Vec<(String, String)> {
 }
 
 fn disk_cache_files(dir: &std::path::Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new(); };
-    entries.filter_map(std::result::Result::ok)
-        .filter(|entry| entry.file_type().map(|kind| kind.is_file()).unwrap_or(false))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect()
+    fn walk(root: &std::path::Path, current: &std::path::Path, out: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(current) else { return; };
+        for entry in entries.filter_map(std::result::Result::ok) {
+            let Ok(name) = entry.file_name().into_string() else { continue; };
+            let path = entry.path();
+            if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                // Transient extraction work directories are not cache layers.
+                if current == root && name.starts_with("tmp-") { continue; }
+                walk(root, &path, out);
+            } else if path.is_file() {
+                if let Ok(relative) = path.strip_prefix(root) { out.push(relative.to_string_lossy().replace('\\', "/")); }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
 }
 
 impl MediaCore {
@@ -116,17 +129,19 @@ impl MediaCore {
         }
 
         let referenced = referenced_frame_files(conn);
-        let referenced_names: HashSet<&str> = referenced.iter().map(|(name, _)| name.as_str()).collect();
+        // Layered cache keys are relative to the artifact root: `<mediaId>/<fileName>`.
+        let referenced_names: HashSet<String> = referenced.iter().map(|(name, owner)| format!("{owner}/{name}")).collect();
         let disk_files = disk_cache_files(&self.artifact_dir);
         let orphan_files = disk_files.iter().filter(|name| !referenced_names.contains(name.as_str())).count() as u32;
         if orphan_files > 0 { push_issue("orphan_cache_file", None, true, "warning"); }
         let scoped: HashSet<&str> = assets.iter().map(String::as_str).collect();
         let mut missing_files = 0u32;
-        let mut missing_seen: HashSet<&str> = HashSet::new();
+        let mut missing_seen: HashSet<String> = HashSet::new();
         for (name, owner) in &referenced {
-            if !scoped.contains(owner.as_str()) || missing_seen.contains(name.as_str()) { continue; }
-            if !self.artifact_dir.join(name).is_file() {
-                missing_seen.insert(name.as_str());
+            let relative = format!("{owner}/{name}");
+            if !scoped.contains(owner.as_str()) || missing_seen.contains(&relative) { continue; }
+            if !self.frame_cache_path(owner, name).is_file() {
+                missing_seen.insert(relative);
                 missing_files += 1;
                 push_issue("inspect_frame_file_missing", Some(owner), false, "warning");
             }
@@ -179,10 +194,10 @@ impl MediaCore {
             }
             removed_orphan_embedding_rows += conn.execute("DELETE FROM media_embedding_vectors WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).map_err(|_| MediaError::write_failed())? as u32;
             removed_orphan_embedding_rows += conn.execute("DELETE FROM media_embedding_index_meta WHERE media_id NOT IN (SELECT media_id FROM media_assets)", []).map_err(|_| MediaError::write_failed())? as u32;
-            let referenced: HashSet<String> = referenced_frame_files(&conn).into_iter().map(|(name, _)| name).collect();
-            for name in disk_cache_files(&self.artifact_dir) {
-                if referenced.contains(&name) { continue; }
-                let path = self.artifact_dir.join(&name);
+            let referenced: HashSet<String> = referenced_frame_files(&conn).into_iter().map(|(name, owner)| format!("{owner}/{name}")).collect();
+            for relative in disk_cache_files(&self.artifact_dir) {
+                if referenced.contains(&relative) { continue; }
+                let path = self.artifact_dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
                 if fs::remove_file(&path).is_ok() { removed_orphan_cache_files += 1; }
             }
             let scoped = asset_ids(&conn, media_id);

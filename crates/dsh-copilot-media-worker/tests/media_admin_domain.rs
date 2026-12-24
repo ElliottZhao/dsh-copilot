@@ -462,8 +462,16 @@ fn analyze_admin_reruns_light_structure_and_manages_light_task_lifecycle() {
     assert_eq!(speech_error.code, DomainErrorCode::MediaNotInstalled);
     for target in [AnalysisTarget::Speakers, AnalysisTarget::Diarization] {
         let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
-        let error = opened.core.analyze_admin(&rerun, &call).expect_err("targets without a real executor stay explicitly unsupported");
-        assert_eq!(error.code, DomainErrorCode::MediaNotImplemented);
+        let error = opened.core.analyze_admin(&rerun, &call).expect_err("speaker diarization requires an explicit host inference port");
+        assert_eq!(error.code, DomainErrorCode::MediaNotInstalled);
+    }
+    {
+        let conn = rusqlite::Connection::open(&opened.db).unwrap();
+        let (status, code): (String, Option<String>) = conn.query_row("SELECT status, diagnostic_code FROM media_tasks WHERE media_id=?1 AND kind='speaker_diarization' ORDER BY created_at DESC, task_id DESC LIMIT 1", [&opened.media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(code.as_deref(), Some("MEDIA_NOT_INSTALLED"));
+        let speaker_evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speaker'", [&opened.media_id], |row| row.get(0)).unwrap();
+        assert_eq!(speaker_evidence, 0, "an unconfigured diarization analyzer never fabricates speakers");
     }
     let tags_rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Tags, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
     let tags_error = opened.core.analyze_admin(&tags_rerun, &call).expect_err("tag analysis requires an explicit host inference port");
