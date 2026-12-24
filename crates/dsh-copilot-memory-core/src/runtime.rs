@@ -122,6 +122,13 @@ pub struct IdBag {
 }
 
 impl IdBag {
+    /// Build a deterministic local id bag for ids derived inside Rust (for example automatic
+    /// promotion evidence emitted by a domain transaction). Host-supplied ids keep their fixed
+    /// allocation order untouched by these internal rows.
+    pub(crate) fn from_values(values: Vec<String>) -> Self {
+        IdBag { values, index: 0 }
+    }
+
     pub fn next(&mut self) -> Result<String, dsh_copilot_contracts::error::DomainErrorInfo> {
         let Some(value) = self.values.get(self.index).cloned() else {
             return Err(error(

@@ -827,6 +827,161 @@ pub struct TaskEvaluation {
     pub eval_jobs: Vec<EvalJob>,
 }
 
+
+/// One trajectory step assessment. Rust persists the full row in `step_assessments`; the caller
+/// supplies only observed deltas/coverage evidence, never a reusable verdict.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StepAssessmentInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub batch_id: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_spec_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_spec_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub turn: i64,
+    pub step_ordinal: i64,
+    pub first_seq: i64,
+    pub last_seq: i64,
+    pub closure: String,
+    pub source_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_state_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_state_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_low: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_high: Option<f64>,
+    pub direction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epsilon: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub se_pair: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub se_pair_n: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<f64>,
+    pub coverage: f64,
+    pub before_coverage: f64,
+    pub after_coverage: f64,
+    #[serde(default)]
+    pub required_regression: serde_json::Value,
+    #[serde(default)]
+    pub regression: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_gain: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_gain_method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon: Option<i64>,
+    pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted_delta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surprise: Option<f64>,
+    #[serde(default)]
+    pub method_change: bool,
+    #[serde(default)]
+    pub tamper_flag: bool,
+    #[serde(default)]
+    pub tampered_artifacts: Vec<String>,
+    #[serde(default = "default_evaluation_basis")]
+    pub evaluation_basis: String,
+    #[serde(default = "default_step_included")]
+    pub included: bool,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<serde_json::Value>,
+    pub assessor_version: String,
+    pub rubric_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+fn default_evaluation_basis() -> String { "live".to_string() }
+fn default_step_included() -> bool { true }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StepAssessment {
+    pub id: String,
+    pub batch_id: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_spec_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_spec_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub turn: i64,
+    pub step_ordinal: i64,
+    pub first_seq: i64,
+    pub last_seq: i64,
+    pub closure: String,
+    pub source_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_state_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_state_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_low: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_high: Option<f64>,
+    pub direction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epsilon: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub se_pair: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub se_pair_n: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<f64>,
+    pub coverage: f64,
+    pub before_coverage: f64,
+    pub after_coverage: f64,
+    pub required_regression: serde_json::Value,
+    pub regression: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_gain: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_gain_method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon: Option<i64>,
+    pub method: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted_delta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surprise: Option<f64>,
+    pub method_change: bool,
+    pub tamper_flag: bool,
+    pub tampered_artifacts: Vec<String>,
+    pub evaluation_basis: String,
+    pub included: bool,
+    pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<serde_json::Value>,
+    pub assessor_version: String,
+    pub rubric_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker_version: Option<String>,
+    pub created_at: String,
+    pub idempotency_key: String,
+}
+
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum MemoryEvaluationRequest {
@@ -852,6 +1007,8 @@ pub enum MemoryEvaluationRequest {
     InferenceCostSummary { #[serde(default)] filter: InferenceCostFilter },
     RecordStrategyAssessment { input: StrategyAssessmentInput },
     ListStrategyAssessments { #[serde(default, skip_serializing_if = "Option::is_none")] task_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
+    RecordStepAssessment { input: StepAssessmentInput },
+    ListStepAssessments { task_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] batch_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] limit: Option<u32> },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -895,4 +1052,8 @@ pub struct MemoryEvaluationResult {
     pub recovered: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub evaluate: Option<EvaluateTaskResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_assessment: Option<StepAssessment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_assessments: Option<Vec<StepAssessment>>,
 }

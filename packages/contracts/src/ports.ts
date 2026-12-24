@@ -21,7 +21,7 @@ export const ID_PREFIXES = [
   'reflect', 'obs', 'page', 'pagerev',
   'wrule', 'wpred', 'ent', 'eal', 'emg', 'wexp', 'wconf',
   'decision', 'use', 'attr', 'credit', 'cf',
-  'goal', 'prog', 'evalbatch', 'traj', 'outcome', 'strat', 'evalrun', 'evaljob', 'cost',
+  'goal', 'prog', 'evalbatch', 'traj', 'outcome', 'strat', 'evalrun', 'evaljob', 'cost', 'step',
   'vcon', 'vaud', 'vdep', 'vrun', 'vreval',
   'pev', 'pdec', 'cgate',
 ] as const;

@@ -101,6 +101,8 @@ export interface NapiMemoryModuleOptions {
   readonly embedding?: { readonly model: string; readonly dimension: number; readonly textVersion?: string };
   /** Deep reranking configuration. Credentials stay in the host MemoryModels implementation. */
   readonly rerank?: { readonly model?: ModelTarget; readonly maxCandidates?: number; readonly maxDocumentChars?: number; readonly timeoutMs?: number };
+  /** Plugin setting read by the adapter: the promotion clarification gate is off unless this is explicitly false. */
+  readonly neverAsk?: boolean;
 }
 
 const NATIVE_ERROR_PREFIX = 'DSH_MEMORY_ERROR:';
@@ -176,6 +178,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
   private readonly decisionModel: MemoryDecisionModel | undefined;
   private readonly embedding: NapiMemoryModuleOptions['embedding'];
   private readonly rerank: NapiMemoryModuleOptions['rerank'];
+  private readonly neverAsk: boolean | undefined;
   private nextCancelToken = 1;
   private closed = false;
 
@@ -187,6 +190,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     this.decisionModel = options.decisionModel;
     this.embedding = options.embedding;
     this.rerank = options.rerank;
+    this.neverAsk = options.neverAsk;
   }
 
   static async open(options: NapiMemoryModuleOptions): Promise<NapiMemoryModule> {
@@ -569,6 +573,7 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
         break;
       case 'report-autonomy-state':
       case 'apply-autonomy-budget-window':
+      case 'feed-autonomy-window':
       case 'respond-clarification-gate':
         ids.push(this.ids.next('pdec'));
         break;
@@ -584,7 +589,13 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
   }
 
   promotion(input: MemoryPromotionRequest, ctx: CallCtx): Promise<MemoryPromotionResult> {
-    return this.invoke<MemoryPromotionResult>('promotion', input, ctx, this.runtimeForPromotion(input));
+    // The plugin `neverAsk` setting is applied by the host adapter, never re-derived in Rust:
+    // an explicit request-level value wins; otherwise the configured setting is forwarded.
+    const effective: MemoryPromotionRequest = this.neverAsk === undefined ? input
+      : input.action === 'request-clarification-gate' && input.input.neverAsk === undefined ? { ...input, input: { ...input.input, neverAsk: this.neverAsk } }
+        : input.action === 'get-zero-question-policy' && input.neverAsk === undefined ? { ...input, neverAsk: this.neverAsk }
+          : input;
+    return this.invoke<MemoryPromotionResult>('promotion', effective, ctx, this.runtimeForPromotion(effective));
   }
 
   private runtimeForDerived(request: MemoryDerivedRequest): string {
@@ -681,6 +692,16 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
       case 'record-strategy-assessment':
         ids.push(this.ids.next('strat'));
         break;
+      case 'record-step-assessment':
+        ids.push(this.ids.next('step'));
+        break;
+      case 'run-eval-jobs': {
+        // Every executed turn_evaluation consumes the same six host ids as evaluate-task;
+        // the id bag is consumed in order by the Rust loop, so pre-allocate a bounded pool.
+        const jobs = Math.min(Math.max(0, Math.floor(request.maxJobs ?? 50)), 200);
+        for (let index = 0; index < jobs * 8; index += 1) ids.push(this.ids.next('evaljob'));
+        break;
+      }
       default:
         break;
     }

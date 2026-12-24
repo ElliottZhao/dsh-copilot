@@ -122,13 +122,15 @@ test('memory_reflect returns a real, cited, bounded and idempotent Rust reflecti
     assert.equal(result.budgetUsed.outcome, 'skipped');
     assert.equal(result.degraded.includes('llm-runtime-unavailable'), true);
     assert.equal(result.uncertainties.some((line) => /Deterministic local recall fallback/.test(line)), true);
-    assert.equal(result.recallEventId, null);
+    // Round 4 W1: the reflection exposure is now recorded as a real Rust recall receipt.
+    assert.match(result.recallEventId, /^recall_/);
     const rendered = reflect.output.render({}, result)[0].text;
     assert.match(rendered, /untrusted historical/i);
     assert.match(rendered, /citations:/);
     assert.match(rendered, new RegExp(result.episodeId));
 
     const replay = await reflect.execute({ query: 'KESTREL deployment Rust', budget: 'low' }, exec);
+    assert.equal(replay.recallEventId !== null && replay.recallEventId !== result.recallEventId, true, 'each reflection exposure records its own receipt');
     assert.equal(replay.episodeId, result.episodeId);
     assert.equal(replay.createdAt, result.createdAt);
     assert.equal(replay.synthesis, result.synthesis);
