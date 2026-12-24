@@ -80,7 +80,7 @@
 - merge 自动结果丢失了 integration 的 3 处 contracts 断言并重复了 golden enumValues 键（导致 contracts schema/round4 golden 失败）；`0e635a8` 恢复 `packages/contracts/golden/v1.json` 与 `crates/dsh-copilot-contracts/tests/round4_golden.rs` 为 integration 版本后 contracts 测试全部通过。**`0e635a8` 需要 lead 一并合入/同步**（`f2ef871` 已并入 integration `96d92ba`，但 `0e635a8` 在其后）。
 
 ### cargo 全量
-CJ_PLACEHOLDER
+`CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` → **exit 0**；47 个 `test result` 块合计 **226 passed / 0 failed / 0 ignored**（contracts、memory-core、media-worker 全部通过；media-worker 侧含 `media_round4.rs` 5、`media_round4_embedding.rs` 3、`media_round4_retention.rs` 4、`media_rpc.rs` 11 等；memory/contracts 计数已含合并入 integration 的 W1/W4/W8 测试）。日志 `/tmp/w3-cargo2.log`（临时）。
 
 ## 6. 契约/类型变更清单（供 lead/W4 核对）
 
