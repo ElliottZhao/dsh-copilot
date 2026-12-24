@@ -20,6 +20,7 @@ pub mod store;
 pub mod timeutil;
 pub mod transfer;
 pub mod transfer_stream;
+pub mod world;
 
 pub use engine::MemoryEngine;
 pub use runtime::{CallRuntime, OpenOptions};

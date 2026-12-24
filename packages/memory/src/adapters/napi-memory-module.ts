@@ -15,6 +15,9 @@ import type {
   MemoryRecallRequest, MemoryRecallResult, MemoryRememberRequest, MemoryRememberResult, MemoryTransferRequest, MemoryTransferResult,
 } from 'dsh-copilot-contracts/memory';
 import type {
+  MemoryWorldModule, MemoryWorldRequest, MemoryWorldResult,
+} from 'dsh-copilot-contracts/memory';
+import type {
   MemoryTransferEntry, MemoryTransferStream, MemoryTransferStreamRequest, MemoryTransferStreamResult,
 } from 'dsh-copilot-contracts/portability';
 import type {
@@ -34,8 +37,6 @@ interface NativeMemoryCore {
   recallWithModels(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   extractCandidates(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   capture(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
-  extractCandidates(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
-  capture(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined, models: (operationJson: string) => Promise<string>): Promise<string>;
   remember(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   govern(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   transfer(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
@@ -46,6 +47,7 @@ interface NativeMemoryCore {
   outbox(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   policy(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   derived(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
+  world(requestJson: string, ctxJson: string, runtimeJson: string | undefined, cancelToken: number | undefined): Promise<string>;
   close(): Promise<void>;
   cancel(token: number): void;
 }
@@ -139,9 +141,9 @@ function isAborted(ctx: CallCtx): boolean {
   return ctx.signal?.aborted === true;
 }
 
-type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'derived';
+type NativeMethod = 'ingest' | 'recall' | 'remember' | 'govern' | 'transfer' | 'maintain' | 'transferStream' | 'background' | 'outbox' | 'extractCandidates' | 'capture' | 'policy' | 'derived' | 'world';
 
-export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule {
+export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, MemoryTransferStream, MemoryBackgroundQueue, MemoryModelOrchestration, MemoryPolicyModule, MemoryWorldModule {
   private readonly native: NativeMemoryCore;
   private readonly clock: Clock;
   private readonly ids: Ids;
@@ -297,6 +299,34 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
         break;
     }
     return JSON.stringify({ now: this.clock.now(), ...(ids.length === 0 ? {} : { ids }) });
+  }
+
+  private runtimeForWorld(request: MemoryWorldRequest): string {
+    const now = this.clock.now();
+    switch (request.action) {
+      case 'create-rule':
+      case 'revise-rule':
+        return JSON.stringify({ now, ids: [this.ids.next('wrule')] });
+      case 'register-prediction':
+        return JSON.stringify({ now, ids: [this.ids.next('wpred')] });
+      case 'upsert-entity': {
+        // One entity id plus one id per explicit alias; Rust consumes only the ids it actually inserts.
+        const extra = Math.min(Array.isArray(request.input.aliases) ? request.input.aliases.length : 0, 32);
+        const ids: string[] = [this.ids.next('ent')];
+        for (let index = 0; index < extra; index += 1) ids.push(this.ids.next('eal'));
+        return JSON.stringify({ now, ids });
+      }
+      case 'merge-entities':
+      case 'split-entity':
+        return JSON.stringify({ now, ids: [this.ids.next('emg')] });
+      case 'create-experiment':
+        return JSON.stringify({ now, ids: [this.ids.next('wexp')] });
+      case 'adjudicate-conflict':
+        // The optional experiment id is allocated before the conflict-case id, so always supply both.
+        return JSON.stringify({ now, ids: [this.ids.next('wexp'), this.ids.next('wconf')] });
+      default:
+        return JSON.stringify({ now });
+    }
   }
 
   private async invoke<T>(method: NativeMethod, request: unknown, ctx: CallCtx, runtimeJson: string, withModels = false): Promise<T> {
@@ -490,5 +520,9 @@ export class NapiMemoryModule implements MemoryModule, MemoryDerivedModule, Memo
     const reply = await this.derived({ action: 'edit-page', input }, ctx);
     if (reply.kind !== 'page') throw new DomainError('INTERNAL', 'memory core returned an unexpected derived reply', { retryable: false });
     return reply.page;
+  }
+
+  world(input: MemoryWorldRequest, ctx: CallCtx): Promise<MemoryWorldResult> {
+    return this.invoke<MemoryWorldResult>('world', input, ctx, this.runtimeForWorld(input));
   }
 }

@@ -18,6 +18,7 @@ use dsh_copilot_contracts::memory::{
     MemoryRememberRequest, MemoryRememberResult, MemorySensitivity, MemoryStatus, MemoryTransferRequest,
     MemoryTransferResult,
 };
+use dsh_copilot_contracts::memory_world::{MemoryWorldRequest, MemoryWorldResult};
 use dsh_copilot_contracts::portability::{MemoryTransferStreamRequest, MemoryTransferStreamResult};
 use dsh_copilot_contracts::ports::{EmbedRequest, MemoryExtractionRequest, MemoryExtractionResult, MemoryModels, RerankRequest};
 use fs2::FileExt;
@@ -83,6 +84,7 @@ pub(crate) enum WriteCommand {
     Outbox { request: MemoryOutboxRequest, ctx: CallCtx, runtime: CallRuntime },
     Policy { request: MemoryPolicyRequest, ctx: CallCtx, runtime: CallRuntime },
     Derived { request: MemoryDerivedRequest, ctx: CallCtx, runtime: CallRuntime },
+    World { request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime },
     SyncVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
     ReplaceVectors { space: EmbeddingSpace, items: Vec<VectorItem>, generation: String, now: String },
 }
@@ -103,6 +105,7 @@ pub(crate) enum WriteReply {
     Outbox(MemoryOutboxResult),
     Policy(MemoryPolicyResult),
     Derived(MemoryDerivedResult),
+    World(MemoryWorldResult),
     Vectors(VectorWriteReply),
 }
 
@@ -552,6 +555,11 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 WriteCommand::Outbox { request, ctx, runtime } => crate::background::execute_outbox(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Outbox),
                 WriteCommand::Policy { request, ctx, runtime } => crate::policy::execute_policy(&mut conn, request, &ctx, runtime, &control).map(WriteReply::Policy),
                 WriteCommand::Derived { request, ctx, runtime } => crate::derived::execute_derived(&mut conn, request, &ctx, &runtime, &control).map(WriteReply::Derived),
+                WriteCommand::World { request, ctx, runtime } => {
+                    let value = crate::world::execute_world(&mut conn, request, &ctx, runtime)?;
+                    sync_after_mutation(&conn)?;
+                    Ok(WriteReply::World(value))
+                }
                 WriteCommand::SyncVectors { space, items, generation, now } => {
                     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerWriteFailed, "vector index write failed"))?;
                     control.checkpoint()?;
@@ -1044,6 +1052,31 @@ impl MemoryEngine {
 
     pub async fn transfer(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryTransferResult, DomainErrorInfo> {
         self.transfer_with_token(request, ctx, runtime, None).await
+    }
+
+    /// Execute one world/entities/conflict request on the single writer. Every request runs in one
+    /// immediate transaction owned by the Rust world module.
+    pub async fn world(&self, request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime) -> Result<MemoryWorldResult, DomainErrorInfo> {
+        self.world_with_token(request, ctx, runtime, None).await
+    }
+
+    pub async fn world_with_token(&self, request: MemoryWorldRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryWorldResult, DomainErrorInfo> {
+        validate_ctx(&ctx)?;
+        let deadline_at = deadline_from_ctx(&ctx)?;
+        let guard = self.core.begin()?;
+        let registration = self.core.register_cancel(token);
+        let cancel = self.core.cancel_flag(token);
+        let reply = self.submit_write(
+            WriteCommand::World { request, ctx, runtime },
+            JobControl { cancel, deadline_at },
+        ).await?;
+        let result = match reply {
+            WriteReply::World(value) => value,
+            _ => return Err(error(DomainErrorCode::Internal, "memory core worker returned an unexpected reply")),
+        };
+        drop(registration);
+        drop(guard);
+        Ok(result)
     }
 
     pub async fn transfer_with_token(&self, request: MemoryTransferRequest, ctx: CallCtx, runtime: CallRuntime, token: Option<u32>) -> Result<MemoryTransferResult, DomainErrorInfo> {

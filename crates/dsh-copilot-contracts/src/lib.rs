@@ -7,6 +7,7 @@ pub mod manifest;
 pub mod media;
 pub mod memory;
 pub mod memory_derived;
+pub mod memory_world;
 pub mod ports;
 pub mod portability;
 pub mod version;

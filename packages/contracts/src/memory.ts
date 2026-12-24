@@ -729,3 +729,4 @@ export interface MemoryPolicyModule {
   policy(input: MemoryPolicyRequest, ctx: CallCtx): Promise<MemoryPolicyResult>;
 }
 
+export * from './memory-world.ts';

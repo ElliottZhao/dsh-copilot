@@ -1,0 +1,272 @@
+//! Preregistered world predictions: immutable pre-registration, terminal settlement, expiry and
+//! intervention contamination. Calibration is derived in calibration.rs.
+
+use dsh_copilot_contracts::error::DomainErrorInfo;
+use dsh_copilot_contracts::memory_world::*;
+use rusqlite::{params, Connection, Row};
+
+use super::*;
+
+const POLICY_VERSION: &str = "memory-world-model-policy/v1";
+const GENERATOR_VERSION: &str = "dsh-copilot-memory/world-model-1";
+const MAX_TEXT: usize = 4_000;
+const MAX_FIELD: usize = 1_000;
+
+fn mode_str(mode: WorldPredictionMode) -> &'static str {
+    match mode { WorldPredictionMode::Prediction => "prediction", WorldPredictionMode::Counterfactual => "counterfactual" }
+}
+fn parse_mode(value: &str) -> WorldPredictionMode {
+    if value == "counterfactual" { WorldPredictionMode::Counterfactual } else { WorldPredictionMode::Prediction }
+}
+fn status_str(status: WorldPredictionStatus) -> &'static str {
+    match status {
+        WorldPredictionStatus::Open => "open",
+        WorldPredictionStatus::ObservedTrue => "observed_true",
+        WorldPredictionStatus::ObservedFalse => "observed_false",
+        WorldPredictionStatus::Expired => "expired",
+        WorldPredictionStatus::Unscorable => "unscorable",
+    }
+}
+fn parse_status(value: &str) -> WorldPredictionStatus {
+    match value {
+        "observed_true" => WorldPredictionStatus::ObservedTrue,
+        "observed_false" => WorldPredictionStatus::ObservedFalse,
+        "expired" => WorldPredictionStatus::Expired,
+        "unscorable" => WorldPredictionStatus::Unscorable,
+        _ => WorldPredictionStatus::Open,
+    }
+}
+fn outcome_str(outcome: WorldPredictionOutcome) -> &'static str {
+    match outcome {
+        WorldPredictionOutcome::ObservedTrue => "observed_true",
+        WorldPredictionOutcome::ObservedFalse => "observed_false",
+        WorldPredictionOutcome::Expired => "expired",
+        WorldPredictionOutcome::Unscorable => "unscorable",
+    }
+}
+fn parse_outcome(value: &str) -> Option<WorldPredictionOutcome> {
+    match value {
+        "observed_true" => Some(WorldPredictionOutcome::ObservedTrue),
+        "observed_false" => Some(WorldPredictionOutcome::ObservedFalse),
+        "expired" => Some(WorldPredictionOutcome::Expired),
+        "unscorable" => Some(WorldPredictionOutcome::Unscorable),
+        _ => None,
+    }
+}
+fn split_str(split: WorldCalibrationSplit) -> &'static str {
+    match split { WorldCalibrationSplit::Fit => "fit", WorldCalibrationSplit::Calibration => "calibration", WorldCalibrationSplit::Heldout => "heldout" }
+}
+fn parse_split(value: &str) -> WorldCalibrationSplit {
+    match value {
+        "fit" => WorldCalibrationSplit::Fit,
+        "heldout" => WorldCalibrationSplit::Heldout,
+        _ => WorldCalibrationSplit::Calibration,
+    }
+}
+
+pub(crate) const SELECT: &str = "SELECT id, scope_type, scope_id, task_id, session_id, mode, statement, raw_probability, calibrated_probability, resolution_rule, resolver, resolver_ref, deadline, validation, question_key, question_version, model_version, rule_refs_json, hypothesis_refs_json, state_refs_json, evidence_refs_json, independence_key, calibration_split, status, outcome, observed_true, brier, raw_brier, observed_at, settled_at, outcome_ref, verification_run_id, intervention_contaminated, contaminated_reason, policy_version, generator_version, created_at, updated_at FROM world_predictions";
+
+pub(crate) fn row_to_prediction(row: &Row<'_>) -> rusqlite::Result<WorldPrediction> {
+    let scope_type: String = row.get("scope_type")?;
+    let scope_id: String = row.get("scope_id")?;
+    let mode: String = row.get("mode")?;
+    let split: String = row.get("calibration_split")?;
+    let status: String = row.get("status")?;
+    let outcome: Option<String> = row.get("outcome")?;
+    let rule_refs: String = row.get("rule_refs_json")?;
+    let hypothesis_refs: String = row.get("hypothesis_refs_json")?;
+    let state_refs: String = row.get("state_refs_json")?;
+    let evidence_refs: String = row.get("evidence_refs_json")?;
+    let observed_true: Option<i64> = row.get("observed_true")?;
+    let contaminated: i64 = row.get("intervention_contaminated")?;
+    Ok(WorldPrediction {
+        id: row.get("id")?,
+        scope: scope_from_row(&scope_type, &scope_id),
+        task_id: row.get("task_id")?,
+        session_id: row.get("session_id")?,
+        mode: parse_mode(&mode),
+        statement: row.get("statement")?,
+        raw_probability: row.get("raw_probability")?,
+        calibrated_probability: row.get("calibrated_probability")?,
+        resolution_rule: row.get("resolution_rule")?,
+        resolver: row.get("resolver")?,
+        resolver_ref: row.get("resolver_ref")?,
+        deadline: row.get("deadline")?,
+        validation: row.get("validation")?,
+        question_key: row.get("question_key")?,
+        question_version: row.get("question_version")?,
+        model_version: row.get("model_version")?,
+        rule_refs: parse_string_list(&rule_refs),
+        hypothesis_refs: parse_string_list(&hypothesis_refs),
+        state_refs: parse_string_list(&state_refs),
+        evidence_refs: parse_string_list(&evidence_refs),
+        independence_key: row.get("independence_key")?,
+        calibration_split: parse_split(&split),
+        status: parse_status(&status),
+        outcome: outcome.as_deref().and_then(parse_outcome),
+        observed_true: observed_true.map(|value| value == 1),
+        brier: row.get("brier")?,
+        raw_brier: row.get("raw_brier")?,
+        observed_at: row.get("observed_at")?,
+        settled_at: row.get("settled_at")?,
+        outcome_ref: row.get("outcome_ref")?,
+        verification_run_id: row.get("verification_run_id")?,
+        intervention_contaminated: contaminated == 1,
+        contaminated_reason: row.get("contaminated_reason")?,
+        record_kind: "prediction".into(),
+        authority_class: "prediction".into(),
+        active: false,
+        is_fact: false,
+        is_instruction: false,
+        policy_version: row.get("policy_version")?,
+        generator_version: row.get("generator_version")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+pub(crate) fn load_prediction(conn: &Connection, id: &str) -> Result<Option<WorldPrediction>, DomainErrorInfo> {
+    let mut stmt = conn.prepare(&format!("{SELECT} WHERE id = ?1")).map_err(db_failure)?;
+    let mut rows = stmt.query(params![id]).map_err(db_failure)?;
+    match rows.next().map_err(db_failure)? {
+        Some(row) => Ok(Some(row_to_prediction(row).map_err(db_failure)?)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn require_visible_prediction(conn: &Connection, env: &WorldEnv<'_>, id: &str) -> Result<WorldPrediction, DomainErrorInfo> {
+    if id.trim().is_empty() || id.chars().count() > 256 {
+        return Err(not_found("world prediction not found"));
+    }
+    match load_prediction(conn, id)? {
+        Some(prediction) if is_visible(env.ctx, &prediction.scope) => Ok(prediction),
+        _ => Err(not_found("world prediction not found")),
+    }
+}
+
+pub(crate) fn all_predictions(conn: &Connection) -> Result<Vec<WorldPrediction>, DomainErrorInfo> {
+    let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY rowid ASC")).map_err(db_failure)?;
+    let mut rows = stmt.query([]).map_err(db_failure)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(db_failure)? {
+        out.push(row_to_prediction(row).map_err(db_failure)?);
+    }
+    Ok(out)
+}
+
+pub(crate) fn register_prediction(conn: &Connection, env: &mut WorldEnv<'_>, input: &WorldPredictionInput) -> Result<WorldPrediction, DomainErrorInfo> {
+    let scope = resolve_write_scope(input.scope.as_ref(), env.ctx)?;
+    let statement = required_text(&input.statement, "statement", MAX_TEXT)?;
+    let raw_probability = unit_probability(input.raw_probability, "rawProbability")?;
+    let calibrated_probability = match input.calibrated_probability { Some(value) => Some(unit_probability(value, "calibratedProbability")?), None => None };
+    let resolution_rule = required_text(&input.resolution_rule, "resolutionRule", MAX_TEXT)?;
+    let resolver = required_text(&input.resolver, "resolver", 128)?;
+    let resolver_ref = optional_text(input.resolver_ref.as_deref(), "resolverRef", 512)?;
+    let deadline = normalize_iso(&input.deadline, "deadline")?;
+    let validation = optional_text(input.validation.as_deref(), "validation", MAX_FIELD)?;
+    let question_key = optional_text(input.question_key.as_deref(), "questionKey", 256)?.unwrap_or_else(|| "world_prediction".to_string());
+    let question_version = optional_text(input.question_version.as_deref(), "questionVersion", 128)?.unwrap_or_else(|| "v1".to_string());
+    let model_version = optional_text(input.model_version.as_deref(), "modelVersion", 128)?.unwrap_or_else(|| "v1".to_string());
+    let rule_refs = bounded_list(&input.rule_refs, "ruleRefs", 64, 512)?;
+    let hypothesis_refs = bounded_list(&input.hypothesis_refs, "hypothesisRefs", 64, 512)?;
+    let state_refs = bounded_list(&input.state_refs, "stateRefs", 64, 512)?;
+    let evidence_refs = bounded_list(&input.evidence_refs, "evidenceRefs", 64, 512)?;
+    let independence_key = optional_text(input.independence_key.as_deref(), "independenceKey", 512)?;
+    let mode = input.mode.unwrap_or(WorldPredictionMode::Prediction);
+    let split = input.calibration_split.unwrap_or(WorldCalibrationSplit::Calibration);
+    let id = env.next_id()?;
+    conn.execute(
+        "INSERT INTO world_predictions(id, scope_type, scope_id, task_id, session_id, mode, statement, raw_probability, calibrated_probability, resolution_rule, resolver, resolver_ref, deadline, validation, question_key, question_version, model_version, rule_refs_json, hypothesis_refs_json, state_refs_json, evidence_refs_json, independence_key, calibration_split, status, outcome, observed_true, brier, raw_brier, observed_at, settled_at, outcome_ref, verification_run_id, intervention_contaminated, contaminated_reason, policy_version, generator_version, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 'open', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, ?24, ?25, ?26, ?26)",
+        params![id, scope_kind_str(scope.kind), scope.id, input.task_id, input.session_id, mode_str(mode), statement, raw_probability, calibrated_probability, resolution_rule, resolver, resolver_ref, deadline, validation, question_key, question_version, model_version, encode_string_list(&rule_refs), encode_string_list(&hypothesis_refs), encode_string_list(&state_refs), encode_string_list(&evidence_refs), independence_key, split_str(split), POLICY_VERSION, GENERATOR_VERSION, env.now],
+    ).map_err(db_failure)?;
+    require_visible_prediction(conn, env, &id)
+}
+
+pub(crate) fn get_prediction(conn: &Connection, env: &WorldEnv<'_>, id: &str) -> Result<WorldPrediction, DomainErrorInfo> {
+    require_visible_prediction(conn, env, id)
+}
+
+pub(crate) fn list_predictions(conn: &Connection, env: &WorldEnv<'_>, filter: &WorldPredictionListFilter) -> Result<Vec<WorldPrediction>, DomainErrorInfo> {
+    let scope_filter = resolve_list_scope(filter.scope.as_ref(), env.ctx)?;
+    let limit = clamp_limit(filter.limit, 100, 500);
+    let mut stmt = conn.prepare(&format!("{SELECT} ORDER BY deadline ASC, rowid ASC")).map_err(db_failure)?;
+    let mut rows = stmt.query([]).map_err(db_failure)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(db_failure)? {
+        let prediction = row_to_prediction(row).map_err(db_failure)?;
+        if !is_visible(env.ctx, &prediction.scope) { continue; }
+        if let Some(scope) = &scope_filter {
+            if prediction.scope.kind != scope.kind || prediction.scope.id != scope.id { continue; }
+        }
+        if let Some(status) = filter.status { if prediction.status != status { continue; } }
+        if let Some(mode) = filter.mode { if prediction.mode != mode { continue; } }
+        if let Some(task_id) = &filter.task_id { if prediction.task_id.as_deref() != Some(task_id.as_str()) { continue; } }
+        if let Some(key) = &filter.question_key { if &prediction.question_key != key { continue; } }
+        if let Some(version) = &filter.question_version { if &prediction.question_version != version { continue; } }
+        if let Some(version) = &filter.model_version { if &prediction.model_version != version { continue; } }
+        out.push(prediction);
+        if out.len() >= limit { break; }
+    }
+    Ok(out)
+}
+
+pub(crate) fn settle_prediction(conn: &Connection, env: &mut WorldEnv<'_>, id: &str, input: &WorldPredictionSettlement) -> Result<WorldPrediction, DomainErrorInfo> {
+    let prediction = require_visible_prediction(conn, env, id)?;
+    if prediction.status != WorldPredictionStatus::Open {
+        return Err(invalid_transition("only an open prediction can be settled"));
+    }
+    let observed_at = match input.observed_at.as_deref() { Some(value) => Some(normalize_iso(value, "observedAt")?), None => Some(env.now.to_string()) };
+    let outcome_ref = optional_text(input.outcome_ref.as_deref(), "outcomeRef", 512)?;
+    let verification_run_id = optional_text(input.verification_run_id.as_deref(), "verificationRunId", 256)?;
+    let contaminated = match input.intervention_contaminated { Some(value) => value, None => prediction.intervention_contaminated };
+    let contaminated_reason = match input.contaminated_reason.as_deref() { Some(value) => optional_text(Some(value), "contaminatedReason", MAX_FIELD)?, None => prediction.contaminated_reason.clone() };
+    let observed = input.observed_true;
+    let probability = prediction.calibrated_probability.unwrap_or(prediction.raw_probability);
+    let target = if observed { 1.0 } else { 0.0 };
+    let brier = (probability - target).powi(2);
+    let raw_brier = (prediction.raw_probability - target).powi(2);
+    let (status, outcome) = if observed {
+        (WorldPredictionStatus::ObservedTrue, WorldPredictionOutcome::ObservedTrue)
+    } else {
+        (WorldPredictionStatus::ObservedFalse, WorldPredictionOutcome::ObservedFalse)
+    };
+    conn.execute(
+        "UPDATE world_predictions SET status = ?1, outcome = ?2, observed_true = ?3, brier = ?4, raw_brier = ?5, observed_at = ?6, settled_at = ?7, outcome_ref = ?8, verification_run_id = ?9, intervention_contaminated = ?10, contaminated_reason = ?11, updated_at = ?12 WHERE id = ?13 AND status = 'open'",
+        params![status_str(status), outcome_str(outcome), if observed { 1 } else { 0 }, brier, raw_brier, observed_at, env.now, outcome_ref, verification_run_id, if contaminated { 1 } else { 0 }, contaminated_reason, env.now, id],
+    ).map_err(db_failure)?;
+    require_visible_prediction(conn, env, id)
+}
+
+pub(crate) fn mark_contaminated(conn: &Connection, env: &mut WorldEnv<'_>, id: &str, input: &WorldPredictionContaminationInput) -> Result<WorldPrediction, DomainErrorInfo> {
+    let prediction = require_visible_prediction(conn, env, id)?;
+    let contaminated = input.intervention_contaminated.unwrap_or(true);
+    let reason = match input.contaminated_reason.as_deref() { Some(value) => optional_text(Some(value), "contaminatedReason", MAX_FIELD)?, None => prediction.contaminated_reason.clone() };
+    conn.execute(
+        "UPDATE world_predictions SET intervention_contaminated = ?1, contaminated_reason = ?2, updated_at = ?3 WHERE id = ?4",
+        params![if contaminated { 1 } else { 0 }, reason, env.now, id],
+    ).map_err(db_failure)?;
+    require_visible_prediction(conn, env, id)
+}
+
+pub(crate) fn process_predictions(conn: &Connection, env: &WorldEnv<'_>, options: &WorldPredictionProcessOptions) -> Result<WorldPredictionProcessReport, DomainErrorInfo> {
+    let limit = clamp_limit(options.limit, 100, 500);
+    let mut report = WorldPredictionProcessReport { expired: Vec::new(), settled: Vec::new(), unscorable: Vec::new(), skipped: Vec::new() };
+    let open = all_predictions(conn)?;
+    for prediction in open {
+        if report.expired.len() >= limit { break; }
+        if prediction.status != WorldPredictionStatus::Open { continue; }
+        if !is_visible(env.ctx, &prediction.scope) { continue; }
+        if prediction.deadline.as_str() > env.now { continue; }
+        let changed = conn.execute(
+            "UPDATE world_predictions SET status = 'expired', outcome = 'expired', settled_at = ?1, updated_at = ?1 WHERE id = ?2 AND status = 'open'",
+            params![env.now, prediction.id],
+        ).map_err(db_failure)?;
+        if changed == 1 {
+            if let Some(fresh) = load_prediction(conn, &prediction.id)? {
+                report.expired.push(fresh);
+            }
+        }
+    }
+    Ok(report)
+}
