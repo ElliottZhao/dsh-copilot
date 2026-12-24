@@ -2,7 +2,7 @@
 
 - 日期：2026-12-24（Asia/Shanghai）。
 - 基线：`integration/spec-67-rust-core` tip `e501f89`；分支 `g3-world-governance`；worktree `.agents/worktrees/g3-world-governance`。
-- 实现提交：`fe305fd`；已合入 integration 最新 tip `d6434b6`，合并提交 `94c7f27`；本验收记录随后文档提交。
+- 实现提交：`fe305fd`；已合入 integration `d6434b6`（合并提交 `94c7f27`），并继续合入 integration 最新 tip `1441f8e`（合并提交 `d504dd4`）；后续修复 `fbed741`（TS 字段终止分号，适配 golden schema 解析）与 `ac47bee`（Rust equivalence 断言 import）；本验收记录随后文档提交。
 - 环境：Windows win32-x64、Node v26.14.0、pnpm 12.25.1、cargo/rustc 1.100.1；`CARGO_BUILD_JOBS=2`、`RUST_MIN_STACK=33554432`。
 - 结论：issue #89 三项（冲突治理写回、预测自动结算、校准注入 recall）已实现，并有 Rust 集成测试、真实 napi 往返测试与 host pre-step 测试。本文 §4 如实列出未迁清单，**不宣称 Spec #67 / C-01 fully accepted**，不关闭 issue。
 
@@ -46,17 +46,17 @@
 - TS 测试：`packages/memory/test/memory-core-world.test.mjs` 新增 2 个测试（napi 往返 + host pre-step world 预测转发）。
 - 验收记录：本文件。
 
-## 3. 实跑命令与计数（合并最新 integration tip 后的树）
+## 3. 实跑命令与计数（合并最新 integration tip 后的最终树）
 
-在 worktree 合并 `d6434b6` 得到 `94c7f27` 后实跑（合并无冲突）：
+在 worktree 先后合并 `d6434b6` 得到 `94c7f27`（无冲突），再合并 integration 最新 tip `1441f8e` 得到 `d504dd4`（`equivalence.rs` 与 `engine.rs` 有冲突，已手工保留双方功能并复跑）；随后修复 `fbed741` / `ac47bee`。最终工作树（HEAD 含本文件提交后）实跑：
 
 | 命令 | 结果 |
 | --- | --- |
 | `pnpm typecheck` | exit 0 |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | exit 0；JS **116 pass / 0 fail**（contracts 11、architecture-boundaries 11、memory 38、media 56；skipped 0、todo 0） |
-| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；**39 个 test-result 块，179 passed / 0 failed / 0 ignored** |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test` | exit 0；JS **123 pass / 0 fail**（contracts 15、architecture-boundaries 11、memory 41、media 56；skipped 0、todo 0） |
+| `CARGO_BUILD_JOBS=2 RUST_MIN_STACK=33554432 pnpm test:cargo` | exit 0；**41 个 test-result 块，192 passed / 0 failed / 0 ignored** |
 
-补充（合并前在 `fe305fd` / e501f89 派生树上的定向证据）：
+补充（合并前在 `fe305fd` / e501f89 派生树上的定向证据；合入后续集成分支后最终数字见上表，其中 memory JS 从 38 增至 41、contracts JS 从 11 增至 15 是 integration 新合入的测试）：
 
 - `cargo test ... --test world_governance_round3`：**9 passed / 0 failed**（冲突写回 4、预测自动结算与幂等 2、recall 注入/门控/共享预算 3）。
 - `cargo test --manifest-path crates/dsh-copilot-contracts/Cargo.toml --offline`：unit 1 + equivalence 7 全部通过，包含新增 `WorldPredictionProcessOptions` golden 解码/重编码等价。
