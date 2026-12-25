@@ -298,6 +298,29 @@ async fn corrupt_newer_or_incomplete_ledgers_fail_closed_without_leaking_paths()
     assert_eq!(incomplete.code, DomainErrorCode::MemoryMigrationFailed);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn older_v10_ledger_missing_later_v10_objects_is_reconciled_in_place() {
+    let dir = temp_dir("legacy-v10-reconcile");
+    let path = dir.join("memory.sqlite");
+    let engine = MemoryEngine::open(&path, OpenOptions::default()).await.unwrap();
+    engine.close().await.unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE recall_events;").unwrap();
+    }
+    let engine = MemoryEngine::open(&path, OpenOptions::default()).await.expect("older v10 ledger is reconciled in place");
+    engine.close().await.unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let columns: Vec<String> = conn.prepare("PRAGMA table_info(recall_events)").unwrap().query_map([], |row| row.get::<_, String>(1)).unwrap().map(|row| row.unwrap()).collect();
+    assert!(columns.iter().any(|column| column == "sensitivity"));
+    assert!(columns.iter().any(|column| column == "retention_policy"));
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, 10, "the repair keeps the existing v10 schema revision");
+    drop(conn);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packages").join("memory").join("test-support").join("fixtures")
 }

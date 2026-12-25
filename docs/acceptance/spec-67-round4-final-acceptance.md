@@ -1,6 +1,7 @@
 # Spec #67 Round 4 — 最终清零验收报告
 
 - 日期：2026-12-25（Asia/Shanghai）。
+- **Post-acceptance hotfix（2026-12-25）**：真实旧 v10 ledger 缺少后来追加表导致 memory 工具不可用；已补 `verify_or_reconcile_v10` 与回归测试，见 [spec-67-round4-v10-ledger-reconcile.md](./spec-67-round4-v10-ledger-reconcile.md)。
 - 计划：[spec-67-final-closure-plan.md](./spec-67-final-closure-plan.md)；跟踪 issue #103；子票 #104–#111。
 - 最终代码树：`c291b2e`（W7 最终本地全量复验通过；含 W1–W8 + Strategy Lab 并行提交）。最终 docs main：`8357590` 之后的本轮 docs commit；`main == origin/main == integration/spec-67-rust-core`。
 - 审查：[spec-67-code-review-round-4.md](./spec-67-code-review-round-4.md)（独立 Standards 15 + Spec 17 条 findings 全部处置；唯一例外 H02 为 GitHub 账户 Billing/Spending limit 外部阻塞）。

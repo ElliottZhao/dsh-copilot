@@ -100,7 +100,7 @@ pub fn migrate(conn: &mut Connection) -> Result<(), dsh_copilot_contracts::error
         return Err(error::ledger_unavailable("memory ledger integrity check failed"));
     }
     if version == CURRENT_SCHEMA_VERSION {
-        return verify_v10_gate(conn);
+        return verify_or_reconcile_v10(conn);
     }
 
     conn.execute_batch("BEGIN IMMEDIATE")
@@ -218,4 +218,35 @@ fn verify_v10_gate(conn: &Connection) -> Result<(), dsh_copilot_contracts::error
     conn.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS temp.dsh_fts5_probe USING fts5(x); DROP TABLE temp.dsh_fts5_probe;")
         .map_err(|_| error::ledger_unavailable("memory ledger requires sqlite fts5"))?;
     Ok(())
+}
+
+/// Old v10 ledgers were written before later Round 2-4 tables/columns were added to the same v10
+/// schema revision. Re-running the idempotent v10 DDL plus its compliance/team columns repairs
+/// those ledgers in place; an unrelated or empty database still fails the normal v10 gate.
+fn verify_or_reconcile_v10(conn: &mut Connection) -> Result<(), dsh_copilot_contracts::error::DomainErrorInfo> {
+    if verify_v10_gate(conn).is_ok() {
+        return Ok(());
+    }
+    let base: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'commitments'", [], |row| row.get(0))
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory ledger migration validation failed"))?;
+    if base == 0 {
+        return Err(migration_failed("memory ledger migration validation failed"));
+    }
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory ledger migration failed"))?;
+    let outcome = (|| -> Result<(), dsh_copilot_contracts::error::DomainErrorInfo> {
+        conn.execute_batch(V10).map_err(|err| {
+            error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory ledger migration failed")
+        })?;
+        apply_compliance_columns(conn)?;
+        apply_team_acl_columns(conn)?;
+        verify_v10_gate(conn)
+    })();
+    if let Err(failure) = outcome {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(failure);
+    }
+    conn.execute_batch("COMMIT")
+        .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryMigrationFailed, "memory ledger migration failed"))
 }
