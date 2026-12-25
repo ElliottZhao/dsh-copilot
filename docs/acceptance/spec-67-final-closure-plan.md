@@ -1,5 +1,7 @@
 # Spec #67 最终清零轮（Round 4）执行计划
 
+> **2026-12-25 收尾更新：用户明确放弃 CI。** §1 DoD 第 2 项“main 上 CI 全绿”由用户豁免；其余验收工作已完成，Round 4 收尾见 `spec-67-round4-final-acceptance.md`。
+
 - 日期：2026-12-24（Asia/Shanghai）。
 - 起点：`main` = `integration/spec-67-rust-core` = `origin/main` = **`f9425b1`**（补齐轮 3 + review-fixes 已合入并推送）。
 - 目的：用**一轮有边界的工作**把 Spec #67 / Issue #79 的 5 个验收 checkbox 做到全绿；不再产生新的“下一轮补齐”。

@@ -3,7 +3,7 @@
 - 日期：2026-12-25（Asia+Shanghai）。
 - 审查基线：`e501f89`（Round 3 终态前）→ 审查快照 `af10bc7`；最终代码 `c291b2e`，最终 docs main `8357590` + 本文档提交。
 - 独立报告（原样归档）：[Standards](./spec-67-code-review-round-4-standards.md)（High 3 / Medium 9 / Low 3，15 条；结论 as-is 不可接受）与 [Spec](./spec-67-code-review-round-4-spec.md)（High 7 / Medium 8 / Low 2，17 条）。
-- 处置：除 **H02（GitHub 账户 Billing/Spending limit 阻断最终 head CI 重跑）** 是外部账号条件外，其余代码/文档 findings 均已在后续提交 `a46a797`、`15a61e3`、`809ab04`、`c291b2e` 与 lead docs 中修复或按范围接受。最终本地全量树在 `c291b2e` 上全绿（见 §3）。
+- 处置：所有代码/文档 findings 均已修复或按范围接受；**H02 的最终 head CI 由用户 2026-12-25 明确放弃，按验收豁免处理**。最终本地全量树在 `c291b2e` 上全绿（见 §3）；之后真实旧 v10 ledger hotfix `e6e9448` 已验证（见 `spec-67-round4-v10-ledger-reconcile.md`）。
 
 ## 1. Standards findings（S-R4，15 条）
 
@@ -30,7 +30,7 @@
 | ID | 严重度 | 摘要 | 处置 |
 | --- | --- | --- | --- |
 | H01 | High | W5 修复/证据未合入 main；memory 工具 schema 被 DSH 拒收 | **fixed** — W5 `809ab04` 整分支合入 `6524607`（含 memory-tools schema oneOf、search output recallEventId/worldPredictions 等）。 |
-| H02 | High | 最终 main CI 红（GitHub 账户 billing 0-step） | **external-blocked（非代码）** — 7/7 jobs 0 steps；check-run annotation 明确 `recent account payments have failed or your spending limit needs to be increased`；重跑同。需账号所有者处理 Billing & plans 后 `gh run rerun 51665170077`（或 workflow_dispatch），见 W7 §7/§8。 |
+| H02 | High | 最终 main CI 红（GitHub 账户 billing 0-step） | **waived by user（2026-12-25 明确放弃 CI）** — 历史 runs 51664145548 / 51664773780 / 51665170077 / 51696707730 全 0-step，annotation 为 payments failed / spending limit；用户决定不再等待 CI 重跑。其它 findings 均已修复；无未完成 blocker。 |
 | H03 | High | 最终验收表/报告/issue 未做 | **fixed** — 本文档、`spec-67-round4-final-acceptance.md`、`spec-67-final-acceptance.md` §1、#67/#79 comments、issues 更新。 |
 | H04 | High | TaskData forget 假成功 | **fixed** — 同 S-R4-02（W1 `15a61e3`）。 |
 | H05 | High | autonomy window feeder 无生产调用者 | **fixed** — W1 `15a61e3` credit settle 同事务 auto_feed_autonomy_window；settle 后未显式 Feed 即 GetAutonomyState consecutive=1。 |

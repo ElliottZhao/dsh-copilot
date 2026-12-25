@@ -1,5 +1,7 @@
 # Spec #67 Round 4 — W7 打包 / 跨平台 / Node 22.18 / Electron / 签名 / CI（issue #110）
 
+> **2026-12-25 更新：用户明确放弃 CI。** §7/§8 中最终 main CI 的 GitHub Billing blocker 仅保留为历史记录；CI 重跑不再是验收条件，已按用户决定豁免。
+
 - 日期：2026-12-24（Asia/Shanghai）。
 - 归属：Spec #67 最终清零轮（Round 4）§3 W7；对应 issue #110（Part of #103）；计划 §2 遗留账本 F2（H-06）、F3。
 - Tree / task：`tree-6883bd5484f59a94` / `w7`（`r4-w7` implementer）。
