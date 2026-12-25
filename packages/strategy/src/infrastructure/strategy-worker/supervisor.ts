@@ -31,6 +31,8 @@ interface PendingRequest {
 export interface StrategyWorkerRequestOptions {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+  /** Host-resolved credential for this one operation. Never place it in params, Config or logs. */
+  readonly apiKey?: string;
 }
 
 export interface StrategyWorkerRpc {
@@ -215,7 +217,10 @@ export class StrategyWorkerSupervisor implements StrategyWorkerRpc {
         resolve: (value) => resolveRequest(value as T), reject: rejectRequest, timer,
         cleanup: () => { options.signal?.removeEventListener('abort', onAbort); },
       });
-      const line = JSON.stringify({ type: 'req', id, method, params }) + '\n';
+      const line = JSON.stringify({
+        type: 'req', id, method, params,
+        ...(options.apiKey === undefined ? {} : { credential: { apiKey: options.apiKey } }),
+      }) + '\n';
       try { child.stdin.write(line, 'utf8'); } catch (error) {
         this.pending.delete(id); clearTimeout(timer); options.signal?.removeEventListener('abort', onAbort);
         rejectRequest(new StrategyError('STRATEGY_WORKER_CRASHED', 'Could not send request to Strategy worker', { retryable: true, cause: error }));

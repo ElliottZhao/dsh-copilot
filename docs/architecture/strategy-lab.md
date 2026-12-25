@@ -32,7 +32,7 @@ TS 适配器没有任何 SQL、回测、指标或策略规则，也未引入 SQL
 ## 3. Worker 与存储
 
 - Run：插件进程内一个 supervisor 拥有一个懒启动子进程。TS 以 `spawn(this.binaryPath, [])` 启动固定路径，无参数、无 shell，路径不由模型决定。
-- 协议：stdio 上一行一条 JSON；首行 `{"type":"ready","protocolVersion":1,"schemaVersion":"1",...}`，请求为 `{type:"req",id,method,params}`，响应为 `{type:"res",id,ok,result|error}`。限制行大小。错误信封 `{code,message,retryable,details?}`。
+- 协议：stdio 上一行一条 JSON；首行 `{"type":"ready","protocolVersion":1,"schemaVersion":"1",...}`，请求为 `{type:"req",id,method,params,credential?}`，响应为 `{type:"res",id,ok,result|error}`。限制行大小。错误信封 `{code,message,retryable,details?}`。
 - 超时/abort 终止当前 worker；下一次请求懒启动新进程。没有在不确定情况下静默重试外部请求。关闭时先结束 stdin，宽限后终止。
 - DuckDB 文件：`$DSH_HOME/data/dsh-copilot-strategy/strategy.duckdb`，路径可由 Config `databasePath` 覆写。Rust Connection 独占，TS 无 SQL。
 - 表：`securities`（thscode/name/…）、`daily_bars`（thscode,trade_date,adjust 主键，OHLC/volume/turnover/source_timestamp_ms/fetched_at）、`data_syncs`（request_id、状态、行数）、`strategies`（parent/root/version/name/thesis/reason/spec_json/spec_sha256）、`backtest_runs`（report_json/data_fingerprint/metrics columns）、`memory_links`（owner_type/id、memory_kind、memory_id）。
@@ -41,7 +41,9 @@ TS 适配器没有任何 SQL、回测、指标或策略规则，也未引入 SQL
 ## 4. 数据与凭据
 
 - Hithink host 固定为 `https://fuyao.aicubes.cn`；测试或自托管场景由宿主环境 `DSH_STRATEGY_HITHINK_BASE_URL` 覆写，模型参数不能给 URL。
-- Key 从 worker 环境 `HITHINK_FINANCE_API_KEY` 读取；TS 从宿主 Config.apiKeyEnv 指定的变量复制到子进程 env。Key 不作为工具参数，不进日志/DuckDB/报告。
+- 设置页 `packages/strategy/client.js` 在 `settings.section` 注册“策略实验室”页，调用现有客户端 `credentials` remote 的 `describe([ref])/set/unset`，把用户输入保存为 DSH CredentialRef `HITHINK_FINANCE_API_KEY`；不写插件 Config。
+- 宿主 `StrategyCredentials` 在每次 `strategy_data_sync` 操作前向 `ctx.credentials.resolve(ref)` 重新解析最新值。已挂载服务是权威来源（无值时不再偷偷读 env）；仅在未挂载 credentials 服务的 composition 中按 DSH 规则回退 `process.env.HITHINK_FINANCE_API_KEY`。
+- 解析出的 Key 只随该次内部 RPC 的顶层 `credential.apiKey` 发送，不进 `params`、工具参数、日志、DuckDB 或报告；Rust worker 做一次请求级覆盖并在 dispatch 结束恢复原环境值。`strategy_data_status`/`strategy_context` 的 `hithinkCredentialConfigured` 由宿主 credentials.describe 投影，不是 worker 环境状态。
 - `/api/meta/tickers/search` 仅作 A 股消歧；同名/多义返回候选，不猜。`/api/a-share/prices/historical` 取 `interval=1d`，日期按 Asia/Shanghai 的日界线换算为毫秒，窗口最多 10 年。
 - 成功必须为 HTTP 2xx + 业务 `code==0`。分别映射 1xxx 参数、2xxx 认证/权限、3xxx 标的/未就绪、4001 限流/日限额、5xxx 上游。daily limited 不自动重试。
 - 响应做严格 OHLC/价格/量/日期窗口检查；null 或缺失核心字段不补零。`forward` 复权被拒。

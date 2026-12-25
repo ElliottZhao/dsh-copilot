@@ -32,14 +32,9 @@ TS 适配器没有 SQL、回测、指标、信号判断或网络代码。只有�
 
 ## 配置与凭据
 
-把同花顺 API Key 放在**启动 DSH 的用户环境** `HITHINK_FINANCE_API_KEY` 中。可在普通可信终端设置，不要把 Key 写进配置示例、仓库文件、Issue 或日志：
+在 DSH 中打开 **设置 → 策略实验室**，在同花顺金融数据 API Key 一项粘贴 Key，点击 **保存 Key**。设置页使用现有 DSH credentials service 的用户级凭据存储（CredentialRef 固定为 `HITHINK_FINANCE_API_KEY`）；Key 不会进入插件 Config、DuckDB、报告、日志或 Git，也不会回显完整值。页面显示已配置/未配置、来源、可写状态和存储返回的掩码预览；**清除已保存 Key** 只删除托管存储里的副本。
 
-```powershell
-$env:HITHINK_FINANCE_API_KEY = "<你的同花顺 API Key>"
-# 从同一环境启动 DSH
-```
-
-如果使用别的环境变量名，在插件 Config 设置 `apiKeyEnv` 为该变量名；值仍必须来自宿主环境。Key 只在 Rust worker 进程内读取并作为 `X-api-key` 发往 `https://fuyao.aicubes.cn`，不会作为工具参数接受，不写 DuckDB，不写日志、错误、结果或 Git。插件 Config 暴露 `databasePath`、`apiKeyEnv`、`toolTimeoutMs`、`workerStartupTimeoutMs`、`memoryEnabled`，不包含密钥字段。
+无需重启：宿主在每次 `strategy_data_sync` 操作前重新向 `ctx.credentials` 解析当前值，并仅把这一次请求的凭据随内部 RPC 发给 worker；请求结束即恢复 worker 自己的环境回退。其他工具参数没有、也不会接受 Key 字段。也可以不用设置页，在启动 DSH 前把 `HITHINK_FINANCE_API_KEY` 放在环境里作为 DSH 凭据服务的 ambient fallback；当已挂载的服务无值时不会绕过它去读进程 env。插件 Config 只暴露 `databasePath`、`toolTimeoutMs`、`workerStartupTimeoutMs`、`memoryEnabled`，不包含密钥字段。
 
 DuckDB 文件默认在 `$DSH_HOME/data/dsh-copilot-strategy/strategy.duckdb`，可由 `databasePath` 显式指定。构建/测试用一个固定二进制路径；worker 没有监听端口，也不启动后台常驻进程。
 
@@ -48,7 +43,7 @@ DuckDB 文件默认在 `$DSH_HOME/data/dsh-copilot-strategy/strategy.duckdb`，�
 | 工具 | 用途 |
 |---|---|
 | `strategy_data_sync` | 用 Rust 取 A 股日线并写入 DuckDB。`symbol` 可传完整 `thscode`、六位代码或唯一名称；歧义时返回候选不猜测。默认当前日期向前约五年、`adjust=backward`；`adjust` 只允许 `backward`/`none`。 |
-| `strategy_data_status` | 返回 DuckDB 路径、计数、可用日期范围、最新获取时间、是否检测到宿主 API Key（不返回值）。 |
+| `strategy_data_status` | 返回 DuckDB 路径、计数、可用日期范围、最新获取时间，以及宿主 credentials 的配置/来源/可写状态（不返回值）。 |
 | `strategy_design` | 严格校验并保存策略版本。返回规范化 spec、SHA-256、可写入记忆的 hypothesis seed。 |
 | `strategy_run` | 对已保存策略执行回测，保存报告，返回摘要、成交、权益采样与诊断。 |
 | `strategy_report` | 按 `runId` 或 `strategyId`（最近回测）读取报告，可控地包含成交/权益采样和近期运行列表。 |

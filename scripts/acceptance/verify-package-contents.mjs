@@ -67,7 +67,7 @@ try {
   requireEntry(memoryFiles, () => vec !== undefined, 'memory tarball is missing package/native/sqlite-vec/vec0.{dll,so,dylib}');
   requireEntry(mediaFiles, (v) => v.has(worker), 'media tarball is missing ' + worker + ' for ' + process.platform + '-' + process.arch);
   requireEntry(strategyFiles, (v) => v.has(strategyWorker), 'strategy tarball is missing ' + strategyWorker + ' for ' + process.platform + '-' + process.arch);
-  requireEntry(strategyFiles, (v) => v.has('package/dist/index.js') && v.has('package/README.md'), 'strategy tarball is missing its built host entry or README');
+  requireEntry(strategyFiles, (v) => v.has('package/dist/index.js') && v.has('package/README.md') && v.has('package/client.js'), 'strategy tarball is missing its built host entry, settings client or README');
   requireEntry(contractsFiles, (v) => v.has('package/dist/memory.js') && v.has('package/dist/media.js'), 'contracts tarball is missing built domain exports');
   requireEntry(rootFiles, (v) => v.has('package/dist/index.js') && v.has('package/cordis.patch.yml'), 'root tarball is missing dist/index.js or cordis.patch.yml');
   for (const [name, manifest] of Object.entries({ memory: memoryManifest, media: mediaManifest, strategy: strategyManifest, root: rootManifest })) {

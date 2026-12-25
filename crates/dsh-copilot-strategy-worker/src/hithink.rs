@@ -56,6 +56,13 @@ impl HithinkClient {
     }
     pub fn has_key(&self) -> bool { self.api_key.as_deref().is_some_and(|v| !v.trim().is_empty()) }
 
+    /// Temporarily replace the request credential. Returns the previous value so the worker can
+    /// restore its own environment fallback after a single host-authorised operation. The value is
+    /// never serialized, persisted or included in errors.
+    pub fn replace_api_key(&mut self, key: Option<String>) -> Option<String> {
+        std::mem::replace(&mut self.api_key, key)
+    }
+
     fn get(&self, path: &str, query: &[(&str, String)]) -> SResult<ApiData> {
         let key = self.api_key.as_deref().filter(|v| !v.trim().is_empty()).ok_or_else(|| StrategyError::new("STRATEGY_AUTH_REQUIRED", "Hithink API credential is not configured. Set HITHINK_FINANCE_API_KEY in the environment that launches DSH; never pass it as a tool argument."))?;
         let url = format!("{}{}", self.base, path);
@@ -214,6 +221,23 @@ mod tests {
         let bad = serde_json::json!({"item":[{"date_ms":1719936000000_i64,"open_price":10.0,"high_price":9.0,"low_price":8.0,"close_price":10.5,"volume":1.0,"turnover":1.0}]});
         assert!(parse_historical_data(&bad,"600519.SH","backward","2024-01-01","2024-12-31","x").is_err());
     }
+    #[test]
+    fn request_credential_override_restores_previous_environment_key() {
+        let mut client = HithinkClient::new("http://127.0.0.1:1".into(), Some("env-key".into())).unwrap();
+        assert!(client.has_key());
+        let previous = client.replace_api_key(Some("request-key".into()));
+        assert_eq!(previous.as_deref(), Some("env-key"));
+        assert!(client.has_key());
+        client.replace_api_key(previous);
+        assert!(client.has_key());
+        let mut bare = HithinkClient::new("http://127.0.0.1:1".into(), None).unwrap();
+        assert!(!bare.has_key());
+        let previous = bare.replace_api_key(Some("request-key".into()));
+        assert_eq!(previous, None);
+        bare.replace_api_key(previous);
+        assert!(!bare.has_key());
+    }
+
     #[test]
     fn missing_key_returns_auth_error_without_network() {
         let client = HithinkClient::new("http://127.0.0.1:1".into(), None).unwrap();

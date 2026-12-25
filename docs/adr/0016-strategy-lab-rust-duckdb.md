@@ -14,7 +14,7 @@ dsh-copilot 需要一条完全运行在自身技术栈内的策略研究链路�
 2. **TS 只做宿主适配**：Cordis 入口、工具 schema/render、固定二进制 supervisor、错误映射、通过 `copilotMemoryModule` 的 public API 做跨上下文编排。业务 SQL、策略校验、指标、回测、决策、网络在 Rust；只有命名基础设施可以 spawn。
 3. **不可变版本与因果回测**：策略 spec 注册为不可变行，迭代创建带父子关系和原因的版本。收盘信号只在下一开盘成交，风险退出也遵守该模式；首尾与成本/复权/时间窗口均有显式约定；报告保存策略 hash、数据 fingerprint、交易、权益和诊断。
 4. **记忆只拥有可复用知识**：策略假设先通过 memory `ingest` 成为真实 evidence，再创建为 procedural WorldRule（hypothesis）；每次回测通过 memory `ingest` + `remember` 成为 factual candidate，不自动晋升。“世界模型只存标准的规则、预测、证据与校准”，不存原始数据或执行器。后续 design/iterate/context 召回这些内容并标注为不可信历史材料。
-5. **单一上游与安全边界**：Hithink key 只从宿主环境进入 worker 进程，tracer/日志/DB/工具输出均不保存；没 key 时类型化失败且不写行情。模型不能传 URL、路径、任意命令或凭据。
+5. **单一上游与安全边界**：DSH 设置页的“策略实验室”使用现有 credentials service 把 Hithink Key 保存为用户级 CredentialRef；宿主在每次取数操作前重新解析，值只随该次内部 worker RPC 发送并在请求后清除。插件 Config、tracer/日志/DB/工具输出均不保存完整 Key；没 Key 时类型化失败且不写行情。模型不能传 URL、路径、任意命令或凭据。
 
 ## 后果
 

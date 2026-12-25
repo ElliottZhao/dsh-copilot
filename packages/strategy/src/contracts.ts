@@ -5,7 +5,8 @@ import { HarnessError } from '@deepseek-ai/dsh-error';
 import type { JsonValue } from 'dsh-copilot-contracts';
 
 export const STRATEGY_CONTRACT_VERSION = 1 as const;
-export const DEFAULT_HITHINK_KEY_ENV = 'HITHINK_FINANCE_API_KEY';
+/** DSH credential-reference name shared by the settings page and the Host resolver. */
+export const HITHINK_CREDENTIAL_REF = 'HITHINK_FINANCE_API_KEY';
 
 export const STRATEGY_TOOL_NAMES = [
   'strategy_data_sync', 'strategy_data_status', 'strategy_design', 'strategy_run',
@@ -20,6 +21,7 @@ export type StrategyErrorCode =
   | 'STRATEGY_DATA_MISSING'
   | 'STRATEGY_DATA_NOT_READY'
   | 'STRATEGY_AUTH_REQUIRED'
+  | 'STRATEGY_CREDENTIAL_UNAVAILABLE'
   | 'STRATEGY_NOT_ENTITLED'
   | 'STRATEGY_RATE_LIMITED'
   | 'STRATEGY_DAILY_LIMITED'
@@ -49,8 +51,6 @@ export class StrategyError extends HarnessError {
 
 export interface StrategyConfig {
   readonly databasePath?: string;
-  /** Name of the host environment variable holding the Hithink API key. The value never enters configuration. */
-  readonly apiKeyEnv?: string;
   readonly toolTimeoutMs?: number;
   readonly workerStartupTimeoutMs?: number;
   readonly memoryEnabled?: boolean;
@@ -58,7 +58,6 @@ export interface StrategyConfig {
 
 export interface ResolvedStrategyConfig {
   readonly databasePath: string | undefined;
-  readonly apiKeyEnv: string;
   readonly toolTimeoutMs: number;
   readonly workerStartupTimeoutMs: number;
   readonly memoryEnabled: boolean;
@@ -66,7 +65,6 @@ export interface ResolvedStrategyConfig {
 
 export const DEFAULT_STRATEGY_CONFIG: ResolvedStrategyConfig = {
   databasePath: undefined,
-  apiKeyEnv: DEFAULT_HITHINK_KEY_ENV,
   toolTimeoutMs: 180_000,
   workerStartupTimeoutMs: 20_000,
   memoryEnabled: true,
@@ -85,7 +83,6 @@ export function resolveStrategyConfig(input: StrategyConfig | undefined): Resolv
   const n = (v: unknown, fallback: number, min: number, max: number): number => typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.floor(v))) : fallback;
   return {
     databasePath: s(raw.databasePath),
-    apiKeyEnv: s(raw.apiKeyEnv) ?? DEFAULT_STRATEGY_CONFIG.apiKeyEnv,
     toolTimeoutMs: n(raw.toolTimeoutMs, DEFAULT_STRATEGY_CONFIG.toolTimeoutMs, 1000, 1_800_000),
     workerStartupTimeoutMs: n(raw.workerStartupTimeoutMs, DEFAULT_STRATEGY_CONFIG.workerStartupTimeoutMs, 1000, 120_000),
     memoryEnabled: typeof raw.memoryEnabled === 'boolean' ? raw.memoryEnabled : DEFAULT_STRATEGY_CONFIG.memoryEnabled,
@@ -94,7 +91,6 @@ export function resolveStrategyConfig(input: StrategyConfig | undefined): Resolv
 
 export const Config: Schema<StrategyConfig> = Schema.object({
   databasePath: Schema.string(),
-  apiKeyEnv: Schema.string().default(DEFAULT_STRATEGY_CONFIG.apiKeyEnv).volatile(),
   toolTimeoutMs: Schema.number().default(DEFAULT_STRATEGY_CONFIG.toolTimeoutMs).volatile(),
   workerStartupTimeoutMs: Schema.number().default(DEFAULT_STRATEGY_CONFIG.workerStartupTimeoutMs).volatile(),
   memoryEnabled: Schema.boolean().default(DEFAULT_STRATEGY_CONFIG.memoryEnabled).volatile(),

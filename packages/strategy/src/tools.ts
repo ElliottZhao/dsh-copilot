@@ -1,11 +1,13 @@
 import { StrategyError, STRATEGY_TOOL_NAMES, toStrategyError, type StrategyToolName } from './contracts.ts';
 import type { StrategyWorkerRpc } from './infrastructure/strategy-worker/supervisor.ts';
 import type { StrategyMemoryBridge, StrategyToolExecContext, MemoryContext, MemoryDesignAttachment, MemoryRunAttachment } from './memory-bridge.ts';
+import type { StrategyCredentialInfo, StrategyCredentialPort } from './credentials.ts';
 
 export type { StrategyToolExecContext } from './memory-bridge.ts';
 
 export interface StrategyToolHost {
   readonly memory: StrategyMemoryBridge;
+  readonly credentials: StrategyCredentialPort;
   readonly toolTimeoutMs: () => number;
 }
 
@@ -92,6 +94,24 @@ function requestOptions(host: StrategyToolHost, exec: StrategyToolExecContext): 
   return { timeoutMs: host.toolTimeoutMs(), ...(exec.signal === undefined ? {} : { signal: exec.signal }) };
 }
 
+function publicCredentialInfo(ref: string, info: StrategyCredentialInfo): Record<string, unknown> {
+  return {
+    ref,
+    configured: info.configured,
+    writable: info.writable,
+    ...(info.source === undefined ? {} : { source: info.source }),
+  };
+}
+
+async function withCredentialInfo(host: StrategyToolHost, result: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const info = await host.credentials.describe();
+  return {
+    ...result,
+    hithinkCredentialConfigured: info.configured,
+    credential: publicCredentialInfo(host.credentials.credentialRef, info),
+  };
+}
+
 function mergeContext(base: Record<string, unknown>, context: MemoryContext): Record<string, unknown> {
   return { ...base, memoryContext: context };
 }
@@ -112,7 +132,7 @@ function attachRunMemory(host: StrategyToolHost, exec: StrategyToolExecContext, 
 export function createStrategyTools(worker: StrategyWorkerRpc, host: StrategyToolHost): readonly ToolDefinitionLike[] {
   const syncTool = define(
     'strategy_data_sync',
-    '获取或增量刷新 A 股日线数据，直接调用同花顺金融数据 REST 并写入本机 DuckDB。凭证只从宿主环境变量读取，不能作为参数传入。symbol 可为完整 thscode（如 600519.SH）；名称/纯代码经官方标的搜索命中唯一结果才使用，歧义时返回候选。默认后复权 backward，仅接受 backward/none。',
+    '获取或增量刷新 A 股日线数据，直接调用同花顺金融数据 REST 并写入本机 DuckDB。凭证由宿主从 DSH 设置页保存的 credentials 中逐次解析（未挂载 credentials 服务时按 DSH 规则回退环境），不能作为参数传入。symbol 可为完整 thscode（如 600519.SH）；名称/纯代码经官方标的搜索命中唯一结果才使用，歧义时返回候选。默认后复权 backward，仅接受 backward/none。',
     {
       type: 'object', additionalProperties: false, required: ['symbol'],
       properties: {
@@ -126,7 +146,11 @@ export function createStrategyTools(worker: StrategyWorkerRpc, host: StrategyToo
       const a = argsObject(args, ['symbol', 'from', 'to', 'adjust']);
       const params: Record<string, unknown> = { symbol: requiredString(a, 'symbol', 1, 64) };
       for (const key of ['from', 'to', 'adjust'] as const) { const value = optionalString(a, key, 16); if (value !== undefined) params[key] = value; }
-      return worker.request('data.sync', params, requestOptions(host, exec));
+      const apiKey = await host.credentials.resolveKey();
+      return worker.request('data.sync', params, {
+        ...requestOptions(host, exec),
+        ...(apiKey === undefined ? {} : { apiKey }),
+      });
     },
   );
 
@@ -134,7 +158,11 @@ export function createStrategyTools(worker: StrategyWorkerRpc, host: StrategyToo
     'strategy_data_status',
     '查看 Strategy Lab 的 DuckDB 状态：数据库路径、行数、标的与复权方式的可用日期范围、最新获取时间，以及同花顺凭证是否已配置（不显示凭证）。',
     { type: 'object', additionalProperties: false, properties: {} },
-    async (args, exec) => { argsObject(args, []); return worker.request('data.status', {}, requestOptions(host, exec)); }, true,
+    async (args, exec) => {
+      argsObject(args, []);
+      const result = await worker.request<Record<string, unknown>>('data.status', {}, requestOptions(host, exec));
+      return withCredentialInfo(host, result);
+    }, true,
   );
 
   const designTool = define(
@@ -256,7 +284,7 @@ export function createStrategyTools(worker: StrategyWorkerRpc, host: StrategyToo
       const local = await worker.request<Record<string, unknown>>('strategy.context', params, requestOptions(host, exec));
       const query = optionalString(a, 'query', 500) ?? (strategyId === undefined ? 'A-share strategy hypothesis backtest risk evidence' : strategyId + ' strategy hypothesis backtest risk evidence');
       const memoryContext = await host.memory.context(exec, query);
-      return { ...local, memoryContext };
+      return { ...(await withCredentialInfo(host, local)), memoryContext };
     }, true,
   );
 

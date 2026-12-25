@@ -63,13 +63,28 @@ function execFor(cwd) {
   return { agent: { id: 'strategy-agent', session: { id: 'strategy-session', header: { cwd } } }, signal: new AbortController().signal };
 }
 
-async function mountStrategy({ databasePath, baseUrl, memory = undefined, memoryEnabled = false, provideKey = true }) {
+function fakeCredentials(initial = 'test-key-not-secret') {
+  let value = initial;
+  const calls = [];
+  return {
+    calls,
+    get value() { return value; },
+    setValue(next) { value = next; },
+    async resolve(ref) { calls.push(['resolve', ref]); return value === undefined ? undefined : { value, source: 'test-store' }; },
+    async describe(ref) { calls.push(['describe', ref]); return { configured: value !== undefined, writable: true, source: value === undefined ? undefined : 'test-store' }; },
+    async set(ref, next) { calls.push(['set', ref, next]); value = next; return { ok: true }; },
+    async unset(ref) { calls.push(['unset', ref]); value = undefined; return { ok: true }; },
+  };
+}
+
+async function mountStrategy({ databasePath, baseUrl, memory = undefined, memoryEnabled = false, credentials: credentialService = fakeCredentials() }) {
   const ctx = new Context();
   const tools = makeTools();
   ctx.provide('tools', tools);
+  if (credentialService !== null) ctx.provide('credentials', credentialService);
   if (memory !== undefined) ctx.provide('copilotMemoryModule', memory);
-  const plugin = { name: 'dsh-copilot-strategy-test-wrapper', Config: strategyPlugin.Config, apply(pluginCtx, config) { return strategyPlugin.apply(pluginCtx, config, { databasePath, workerPath, memoryEnabled, workerEnvironment: { DSH_STRATEGY_HITHINK_BASE_URL: baseUrl, HITHINK_FINANCE_API_KEY: provideKey ? 'test-key-not-secret' : '' } }); } };
-  const fiber = ctx.plugin(plugin, { memoryEnabled, toolTimeoutMs: 120000, workerStartupTimeoutMs: 10000, apiKeyEnv: 'DSH_STRATEGY_TEST_MISSING_KEY' });
+  const plugin = { name: 'dsh-copilot-strategy-test-wrapper', Config: strategyPlugin.Config, apply(pluginCtx, config) { return strategyPlugin.apply(pluginCtx, config, { databasePath, workerPath, memoryEnabled, workerEnvironment: { DSH_STRATEGY_HITHINK_BASE_URL: baseUrl, HITHINK_FINANCE_API_KEY: '' } }); } };
+  const fiber = ctx.plugin(plugin, { memoryEnabled, toolTimeoutMs: 120000, workerStartupTimeoutMs: 10000 });
   await fiber;
   return { ctx, tools, fiber };
 }
@@ -91,9 +106,10 @@ test('DSH host → Rust worker → DuckDB → Hithink mock: nine tools, full des
   const mock = await mockHithink();
   const home = mkdtempSync(join(tmpdir(), 'dsh-strategy-host-'));
   const databasePath = join(home, 'strategy.duckdb');
+  const credential = fakeCredentials();
   let mounted;
   try {
-    mounted = await mountStrategy({ databasePath, baseUrl: mock.url });
+    mounted = await mountStrategy({ databasePath, baseUrl: mock.url, credentials: credential });
     assert.deepEqual(mounted.tools.names(), ['strategy_analyze', 'strategy_context', 'strategy_data_status', 'strategy_data_sync', 'strategy_design', 'strategy_iterate', 'strategy_list', 'strategy_report', 'strategy_run']);
     const exec = execFor(repoRoot);
     const tool = (name) => mounted.tools.get(name);
@@ -102,7 +118,10 @@ test('DSH host → Rust worker → DuckDB → Hithink mock: nine tools, full des
 
     const status0 = await tool('strategy_data_status').execute({}, exec);
     assert.equal(status0.counts.bars, 0);
-    assert.equal(status0.hithinkCredentialConfigured, true, 'dummy env key is configured for the worker, not shown');
+    assert.equal(status0.hithinkCredentialConfigured, true, 'the host credentials service provides the saved key');
+    assert.equal(status0.credential.ref, 'HITHINK_FINANCE_API_KEY');
+    assert.equal(status0.credential.source, 'test-store');
+    assert.equal(status0.credential.writable, true);
     assert.equal(JSON.stringify(status0).includes('test-key-not-secret'), false);
 
     const synced = await tool('strategy_data_sync').execute({ symbol: '600519.SH', from: mock.bars[0].date, to: mock.bars.at(-1).date, adjust: 'backward' }, exec);
@@ -115,6 +134,16 @@ test('DSH host → Rust worker → DuckDB → Hithink mock: nine tools, full des
     assert.equal(status1.coverage[0].bars, mock.bars.length);
     const ambiguous = await tool('strategy_data_sync').execute({ symbol: 'not-a-symbol' }, exec);
     assert.equal(ambiguous.status, 'not_found');
+
+    // The next operation must resolve a changed DSH credential without restarting worker or host.
+    credential.setValue('second-test-key-not-secret');
+    const syncedAgain = await tool('strategy_data_sync').execute({ symbol: '600519.SH', from: mock.bars[0].date, to: mock.bars.at(-1).date, adjust: 'backward' }, exec);
+    assert.equal(syncedAgain.status, 'synced');
+    const lastPriceKey = mock.calls.filter((call) => call.path === '/api/a-share/prices/historical').at(-1).key;
+    assert.equal(lastPriceKey, 'second-test-key-not-secret', 'the updated saved key is used by the next operation');
+    assert.equal(credential.calls.filter((call) => call[0] === 'resolve' && call[1] === 'HITHINK_FINANCE_API_KEY').length >= 3, true);
+    assert.equal(JSON.stringify(syncedAgain).includes('second-test-key-not-secret'), false);
+    assert.equal(credential.value, 'second-test-key-not-secret');
 
     const designed = await tool('strategy_design').execute({ name: 'Sine trend', thesis: 'A fast/slow moving-average cross with risk exits may beat buy-and-hold after costs on this synthetic sample.', spec: strategySpec(mock.bars) }, exec);
     assert.match(designed.strategy.id, /^strategy_/);
@@ -192,7 +221,7 @@ test('supervisor timeout kills a stuck Hithink request and the next call starts 
   try {
     mounted = await mountStrategy({ databasePath: join(home, 'strategy.duckdb'), baseUrl: url });
     const worker = mounted.ctx.get('copilotStrategyWorker');
-    await assert.rejects(() => worker.request('data.sync', { symbol: '600519.SH' }, { timeoutMs: 120 }), (error) => error.code === 'STRATEGY_WORKER_TIMEOUT');
+    await assert.rejects(() => worker.request('data.sync', { symbol: '600519.SH' }, { timeoutMs: 120, apiKey: 'stuck-request-test-key' }), (error) => error.code === 'STRATEGY_WORKER_TIMEOUT');
     const status = await worker.request('status', {}, { timeoutMs: 10000 });
     assert.equal(status.protocolVersion, 1);
     assert.equal(status.counts.bars, 0);
@@ -210,12 +239,15 @@ test('supervisor timeout kills a stuck Hithink request and the next call starts 
 test('missing Hithink credential is a typed auth failure and writes no bars', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-strategy-auth-'));
   const mock = await mockHithink();
+  const credential = fakeCredentials();
+  credential.setValue(undefined);
   let mounted;
   try {
-    mounted = await mountStrategy({ databasePath: join(home, 'strategy.duckdb'), baseUrl: mock.url, provideKey: false });
+    mounted = await mountStrategy({ databasePath: join(home, 'strategy.duckdb'), baseUrl: mock.url, credentials: credential });
     const exec = execFor(repoRoot);
     const status = await mounted.tools.get('strategy_data_status').execute({}, exec);
     assert.equal(status.hithinkCredentialConfigured, false);
+    assert.equal(status.credential.ref, 'HITHINK_FINANCE_API_KEY');
     assert.equal(status.counts.bars, 0);
     await assert.rejects(() => mounted.tools.get('strategy_data_sync').execute({ symbol: '600519.SH' }, exec), (error) => error.code === 'STRATEGY_AUTH_REQUIRED' && error.retryable === false);
     const after = await mounted.tools.get('strategy_data_status').execute({}, exec);

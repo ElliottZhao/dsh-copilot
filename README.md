@@ -79,7 +79,7 @@ ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/media
 
 `dsh-copilot-strategy` 是一次完整的原生策略研究产品：Rust 直接请求同花顺 A 股日线并写入 **DuckDB**，用因果指标与声明式 DSL 定义策略，在次日开盘执行并计入成本，产出可复现报告、诊断和版本对比，再通过现有记忆 public API 把假设/证据/回测观察写入世界模型并在后续设计召回。它不依赖 Python、官方 CLI/MCP 或 `Self-Evolving_Trader`，不提供交易下单。
 
-- 使用方式：把同花顺 API Key 放到启动 DSH 的宿主环境变量 `HITHINK_FINANCE_API_KEY`（或通过 `apiKeyEnv` 配置变量名；**不**把密钥写入配置、仓库或对话）；Key 在 worker 内只用于 `X-api-key` 请求，不落库、不打印。
+- 使用方式：在 DSH **设置 → 策略实验室** 中直接填写并保存同花顺 API Key（DSH 用户级凭据；也支持启动 DSH 前用环境变量作为回退）。Key 不写入插件 Config、仓库或对话；每次 `strategy_data_sync` 前由宿主重新解析，只随该次内部 worker 请求发送，不落库、不打印。
 - 九个工具：`strategy_data_sync`、`strategy_data_status`、`strategy_design`、`strategy_run`、`strategy_report`、`strategy_list`、`strategy_analyze`、`strategy_iterate`、`strategy_context`。
 - 完整文档、策略 DSL、成本/时序约定、验证命令和诚实边界见 **[packages/strategy/README.md](packages/strategy/README.md)**，实现架构见 [docs/architecture/strategy-lab.md](docs/architecture/strategy-lab.md)。
 - 规格与 tickets 在 GitHub：spec [#95](https://github.com/ElliottZhao/dsh-copilot/issues/95)，实现 tickets #96–#102。

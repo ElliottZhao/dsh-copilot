@@ -38,7 +38,19 @@ pub fn process_line(service: &mut StrategyService, line: &str) -> Value {
     if !params.is_object() {
         return error_response(id, StrategyError::invalid("request params must be an object"));
     }
-    match dispatch(service, method, &params) {
+    let api_key = match parsed.get("credential") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(object)) => match object.get("apiKey") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) => Some(value.clone()),
+            _ => return error_response(id, StrategyError::invalid("credential.apiKey must be a string when present")),
+        },
+        _ => return error_response(id, StrategyError::invalid("credential must be an object when present")),
+    };
+    let previous_key = api_key.map(|key| service.hithink.replace_api_key(Some(key)));
+    let result = dispatch(service, method, &params);
+    if let Some(previous) = previous_key { service.hithink.replace_api_key(previous); }
+    match result {
         Ok(result) => json!({"type": "res", "id": id, "ok": true, "result": result}),
         Err(error) => error_response(id, error),
     }
