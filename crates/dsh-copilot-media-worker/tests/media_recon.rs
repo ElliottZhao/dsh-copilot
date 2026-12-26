@@ -1915,3 +1915,299 @@ fn inspect_rejects_ranges_over_30_seconds_and_recon_frame_extraction_shares_the_
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// #59 public-behavior tests: automatic open/overview reconnaissance is only
+// effective when the user preference AND the host publication gate are both
+// true. Omitted recon then starts/reuses one background job and waits at most
+// recon_wait_ms; explicit recon:true remains available (#57); recon:false and
+// a failed gate keep the structural-only behavior.
+// ---------------------------------------------------------------------------
+
+fn core_with_auto_recon(
+    db: &Path,
+    speech: Option<Arc<dyn SpeechTranscriber>>,
+    recon_enabled: bool,
+    recon_gate_passed: bool,
+    recon_wait_ms: u64,
+) -> MediaCore {
+    let mut config = MediaCoreConfig::new(db);
+    config.speech = speech;
+    config.vram_probe = Some(Arc::new(FixedVramProbe(Some(4 * GIB))));
+    config.recon_enabled = recon_enabled;
+    config.recon_gate_passed = recon_gate_passed;
+    config.recon_wait_ms = recon_wait_ms;
+    MediaCore::open_with_config(config).expect("open media core with injected recon policy")
+}
+
+#[test]
+fn automatic_recon_requires_preference_and_host_gate_and_keeps_structural_behavior_when_off() {
+    // (1) Default build: preference true, host publication gate false. Omitted recon on
+    // open/overview must create no job and run no ASR; the notice says why.
+    let dir = temp_dir("auto-gate-off");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, false, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "gate-off-open")).unwrap();
+    assert!(opened.reconnaissance.is_none(), "gate not passed: no default reconnaissance result");
+    assert!(opened.recon_job_id.is_none());
+    assert_eq!(opened.indexing.state, "structure_only");
+    assert!(!opened.indexing.heavy_analysis);
+    assert!(opened.notice.contains("host publication gate has not passed"), "truthful gate notice: {}", opened.notice);
+    assert!(!opened.notice.contains("never transcribes") && !opened.notice.contains("never runs speech"));
+    let media_id = opened.media_id.clone();
+    let over = core.overview(overview(&media_id, None), ctx_for(None, "gate-off-overview")).unwrap();
+    assert!(over.reconnaissance.is_none());
+    assert!(over.recon_job_id.is_none());
+    assert!(over.notice.contains("host publication gate has not passed"), "truthful overview notice: {}", over.notice);
+    let mut confirm_only = overview(&media_id, None);
+    confirm_only.confirm = Some(true);
+    let by_confirm = core.overview(confirm_only, ctx_for(None, "gate-off-confirm-only")).unwrap();
+    assert!(by_confirm.reconnaissance.is_none(), "confirm:true is not an automatic-recon or confirmation bypass");
+    assert_eq!(count_jobs(&db), 0, "gate off creates no recon job");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "gate off runs no ASR");
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", &media_id), 0);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", &media_id), 0);
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+
+    // (2) Gate true but the user preference is false: still no automatic job.
+    let dir = temp_dir("auto-pref-off");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), false, true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "pref-off-open")).unwrap();
+    assert!(opened.reconnaissance.is_none());
+    assert!(opened.notice.contains("disabled by the user preference"), "truthful preference notice: {}", opened.notice);
+    let over = core.overview(overview(&opened.media_id, None), ctx_for(None, "pref-off-overview")).unwrap();
+    assert!(over.reconnaissance.is_none());
+    assert_eq!(count_jobs(&db), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_recon_true_remains_available_when_the_automatic_gate_is_off() {
+    let dir = temp_dir("explicit-when-gated");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, false, 5_000);
+    let opened = core.open_media(open_request(&source, Some(true)), ctx_for(Some(&source), "gated-explicit-open")).unwrap();
+    let recon = opened.reconnaissance.as_ref().expect("explicit recon:true still runs with the gate off");
+    assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+    assert_eq!(opened.recon_job_id.as_deref(), Some(recon.job_id.as_deref().unwrap()));
+    assert_eq!(opened.indexing.state, "structure_and_recon");
+    assert!(!opened.indexing.heavy_analysis, "bounded recon is not full/heavy analysis");
+    assert!(opened.notice.contains("Bounded reconnaissance ran"), "notice reports the real explicit recon: {}", opened.notice);
+    assert_eq!(count_jobs(&db), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn automatic_recon_runs_on_open_and_overview_and_reuses_the_same_persistent_job() {
+    let dir = temp_dir("auto-complete");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-open")).unwrap();
+    let recon = opened.reconnaissance.clone().expect("effective automatic recon returns reconnaissance");
+    assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+    let job_id = recon.job_id.clone().expect("recon carries a durable job id");
+    assert_eq!(opened.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(opened.indexing.state, "structure_and_recon");
+    assert!(!opened.indexing.heavy_analysis, "bounded recon never claims heavy/full analysis");
+    assert!(opened.notice.contains("Bounded reconnaissance ran"), "open notice: {}", opened.notice);
+    assert!(!opened.notice.contains("never transcribes") && !opened.notice.contains("never runs speech"));
+    assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+    assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
+    assert!(recon.coverage_unknown, "bounded sampling leaves the rest unknown");
+    let observation_count = recon.observations.len();
+    assert!(observation_count > 0);
+    assert_eq!(count_jobs(&db), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let media_id = opened.media_id.clone();
+
+    // Default overview (no explicit recon flag) waits for and reads the same persisted job.
+    let over = core.overview(overview(&media_id, None), ctx_for(None, "auto-overview")).unwrap();
+    let over_recon = over.reconnaissance.clone().expect("effective automatic overview returns recon");
+    assert_eq!(over.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(over_recon.job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(over_recon.status, MediaReconStatus::Complete);
+    assert!(over_recon.reused, "the completed job is reused, not re-run");
+    assert!(over.notice.contains("Bounded reconnaissance status"), "overview notice: {}", over.notice);
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "overview must not repeat ASR");
+    assert_eq!(count_jobs(&db), 1);
+
+    // Repeated open reuses the same job and never multiplies jobs or observations.
+    let reopened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-open-repeat")).unwrap();
+    assert_eq!(reopened.media_id, media_id);
+    assert_eq!(reopened.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert!(reopened.reconnaissance.as_ref().is_some_and(|recon| recon.reused));
+    assert_eq!(reopened.indexing.state, "structure_and_recon");
+    assert_eq!(count_jobs(&db), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_id) as usize, observation_count);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1", &job_id), 1);
+    drop(conn);
+
+    // No free-text summary is persisted or returned.
+    let encoded = serde_json::to_value(&recon).unwrap();
+    assert!(encoded.get("summary").is_none(), "reconnaissance is structured observations only");
+    assert!(!serde_json::to_string(&opened).unwrap().contains("\"summary\""));
+
+    // recon:false opts out for one call even when the effective policy is on.
+    let skipped_open = core.open_media(open_request(&source, Some(false)), ctx_for(Some(&source), "auto-open-recon-false")).unwrap();
+    assert!(skipped_open.reconnaissance.is_none());
+    assert!(skipped_open.recon_job_id.is_none());
+    assert_eq!(skipped_open.indexing.state, "structure_only");
+    assert!(skipped_open.notice.contains("recon:false"), "notice explains the per-call skip: {}", skipped_open.notice);
+    let skipped_over = core.overview(overview(&media_id, Some(false)), ctx_for(None, "auto-overview-recon-false")).unwrap();
+    assert!(skipped_over.reconnaissance.is_none());
+    assert!(skipped_over.recon_job_id.is_none());
+    assert!(skipped_over.notice.contains("recon:false"));
+    assert_eq!(count_jobs(&db), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "recon:false must run no ASR");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn automatic_open_wait_is_bounded_and_overview_finishes_the_same_background_job() {
+    let dir = temp_dir("auto-bounded");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let speech = Arc::new(BlockingSpeech::new());
+    let core = Arc::new(core_with_auto_recon(&db, Some(speech.clone()), true, true, 80));
+    let started = Instant::now();
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-block-open")).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(60), "open actually waits for the bounded recon window: {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(5), "open must return at reconWaitMs, not wait for the blocked analyzer: {elapsed:?}");
+    let running = opened.reconnaissance.clone().expect("timed-out open returns a running reconnaissance");
+    assert_eq!(running.status, MediaReconStatus::Running);
+    assert_eq!(opened.recon_job_id.as_deref(), Some(running.job_id.as_deref().unwrap()));
+    assert_eq!(opened.indexing.state, "recon_pending");
+    assert!(!opened.indexing.heavy_analysis);
+    assert!(running.observations.is_empty(), "no observation is claimed before the job commits any");
+    assert!(running.coverage_unknown);
+    assert!(opened.notice.contains("still running"), "open notice directs to media_overview: {}", opened.notice);
+    assert!(speech.wait_entered(Duration::from_secs(5)), "background ASR is actually in flight");
+    assert_eq!(count_jobs(&db), 1);
+    let job_id = opened.recon_job_id.clone().unwrap();
+    let media_id = opened.media_id.clone();
+
+    // A default overview while blocked is also bounded and attaches to the same running job.
+    let overview_started = Instant::now();
+    let waiting = core.overview(overview(&media_id, None), ctx_for(None, "auto-block-overview")).unwrap();
+    assert!(overview_started.elapsed() < Duration::from_secs(5), "overview wait is bounded by reconWaitMs too");
+    assert_eq!(waiting.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(waiting.reconnaissance.as_ref().unwrap().status, MediaReconStatus::Running);
+    assert!(waiting.notice.contains("still running"));
+    assert_eq!(count_jobs(&db), 1, "overview attaches to the running job instead of creating another");
+
+    // Release the analyzer: the same background job finishes, and overview reads it to completion.
+    speech.force_release();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut finished: Option<(MediaReconnaissance, Option<String>)> = None;
+    let mut poll = 0u32;
+    while Instant::now() < deadline {
+        poll += 1;
+        let result = core.overview(overview(&media_id, None), ctx_for(None, &format!("auto-block-final-{poll}"))).unwrap();
+        let recon = result.reconnaissance.expect("overview after release returns reconnaissance");
+        if recon.status != MediaReconStatus::Running {
+            finished = Some((recon, result.recon_job_id));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let (done, done_job) = finished.expect("the background job reaches a terminal state after release");
+    assert_eq!(done_job.as_deref(), Some(job_id.as_str()), "the completed job is the same durable job");
+    assert_eq!(done.job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(done.status, MediaReconStatus::Complete, "reason={:?}", done.reason);
+    assert!(done.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+    assert!(done.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
+    assert!(done.coverage_unknown);
+    assert_eq!(speech.calls.load(Ordering::SeqCst), 3, "one bounded speech call per sampled window, no retries");
+    assert_eq!(count_jobs(&db), 1, "background completion and overview polling never create a duplicate job");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn concurrent_automatic_opens_share_one_job_and_one_bounded_recon_pass() {
+    let dir = temp_dir("auto-concurrent");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let calls = Arc::new(AtomicU64::new(0));
+    let speech = Arc::new(SlowSpeech { calls: calls.clone(), delay: Duration::from_millis(60) });
+    let core = Arc::new(core_with_auto_recon(&db, Some(speech), true, true, 10_000));
+    let handles: Vec<_> = ["concurrent-open-a", "concurrent-open-b", "concurrent-open-c"].into_iter().map(|tag| {
+        let core = core.clone();
+        let source = source.clone();
+        std::thread::spawn(move || core.open_media(open_request(&source, None), ctx_for(Some(&source), tag)))
+    }).collect();
+    let results: Vec<_> = handles.into_iter().map(|handle| handle.join().expect("open thread completes")).collect();
+    let mut job_id: Option<String> = None;
+    for result in results {
+        let opened = result.expect("concurrent automatic open succeeds");
+        let recon = opened.reconnaissance.as_ref().expect("each concurrent open gets the automatic recon projection");
+        assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+        assert!(opened.indexing.state == "structure_and_recon" || opened.indexing.state == "recon_pending");
+        let id = opened.recon_job_id.expect("concurrent open returns job id");
+        if let Some(existing) = &job_id { assert_eq!(existing, &id, "concurrent opens must attach to one job"); } else { job_id = Some(id); }
+    }
+    assert_eq!(count_jobs(&db), 1, "concurrent open calls create exactly one persistent job");
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "only one bounded recon pass (three windows) runs");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn automatic_recon_reports_missing_or_failing_analyzers_honestly() {
+    // (1) No local speech analyzer configured: real frames remain, no transcript is fabricated.
+    let dir = temp_dir("auto-no-model");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let core = core_with_auto_recon(&db, None, true, true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-no-model-open")).unwrap();
+    let recon = opened.reconnaissance.as_ref().expect("automatic recon reports the missing analyzer");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::AnalyzerUnavailable));
+    assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Frame), "no transcript may be fabricated without an analyzer");
+    assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
+    assert!(recon.coverage_unknown);
+    assert_eq!(opened.indexing.state, "structure_and_recon");
+    assert_eq!(count_jobs(&db), 1);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+
+    // (2) Analyzer fails: the background job still finishes with truthful partial/failed state, never a fabricated transcript.
+    let dir = temp_dir("auto-failing");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let calls = Arc::new(AtomicU64::new(0));
+    let core = core_with_auto_recon(&db, Some(Arc::new(FailingSpeech { calls: calls.clone() })), true, true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-failing-open")).unwrap();
+    let recon = opened.reconnaissance.as_ref().expect("automatic recon reports the failed analyzer");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::AnalysisFailed));
+    assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
+    assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::Transcript));
+    assert!(recon.coverage_unknown);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the failing analyzer is not retried automatically");
+    let serialized = serde_json::to_string(&opened).unwrap();
+    assert!(!serialized.contains("test speech analyzer failed"), "errors stay content-free");
+    assert!(!serialized.contains(source.to_string_lossy().as_ref()), "results never echo the source path");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
