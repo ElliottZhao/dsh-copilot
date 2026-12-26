@@ -48,6 +48,7 @@ fn ctx_for(host_path: Option<&Path>, request_id: &str) -> MediaCallCtx {
         turn_id: "turn-1".into(),
         inputs,
         image_capability: MediaImageCapability::Supported,
+        lineage: None,
     }
 }
 
@@ -90,7 +91,7 @@ fn open_hashes_dedupes_and_keeps_raw_paths_out_of_results() {
     assert_eq!(aliased.media_id, opened.media_id);
     assert!(aliased.deduplicated);
     assert!(path.exists() && copy.exists(), "open must not move or copy the original");
-    assert_eq!(core.schema_version().unwrap(), 8);
+    assert_eq!(core.schema_version().unwrap(), 9);
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -214,13 +215,20 @@ fn legacy_v6_database_is_upgraded_in_place_to_v7_without_losing_evidence() {
         conn.execute("INSERT INTO media_coverage(coverage_id,media_id,stream_id,coverage_kind,modality,start_ms,end_ms,strategy,analyzer_id,analyzer_version,evidence_ids_json,updated_at) VALUES ('cov_legacy','med_legacy','str_legacy','analyzed','speech',0,1500,'legacy','legacy-analyzer','1','[\"evd_legacy\"]','2026-01-01T00:00:00.000Z')", []).unwrap();
     }
     let core = MediaCore::open(&db).unwrap();
-    assert_eq!(core.schema_version().unwrap(), 8);
+    assert_eq!(core.schema_version().unwrap(), 9);
     let conn = rusqlite::Connection::open(&db).unwrap();
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap(); assert_eq!(version, 8);
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap(); assert_eq!(version, 9);
     let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id='evd_legacy'", [], |row| row.get(0)).unwrap(); assert_eq!(evidence, 1);
     let recon: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('media_recon_jobs','media_recon_snapshots')", [], |row| row.get(0)).unwrap(); assert_eq!(recon, 2);
     let policy_columns: i64 = conn.query_row("SELECT count(*) FROM pragma_table_info('sampling_plans') WHERE name IN ('policy','policy_version','derived_from_json','base_frame_evidence_id')", [], |row| row.get(0)).unwrap(); assert_eq!(policy_columns, 4);
     drop(conn);
+    // Historical evidence is retained by the additive migration, but reading it still needs a
+    // live grant bound to the caller identity: the host explicitly opts in for this session.
+    let denied = core.read(dsh_copilot_contracts::media::MediaReadRequest { media_id: "med_legacy".into(), range: None, modalities: None, limit: Some(10), max_chars: Some(4000), cursor: None, confirm: None }, ctx_for(None, "read-legacy-denied")).expect_err("no grant after migration");
+    assert_eq!(denied.code, DomainErrorCode::MediaSourceUnauthorized);
+    let admin_ctx = CallCtx { actor: Actor { principal: Principal { id: "owner".into(), kind: PrincipalKind::Owner }, scopes: vec![ScopeRef { kind: ScopeKind::Session, id: "session-1".into() }], is_subagent: false, agent_id: None, cwd: None, roles: vec!["media-admin".into()] }, purpose: CallPurpose::Admin, request_id: "admin-grant-legacy".into(), deadline: None, signal: None };
+    let grant = serde_json::from_value::<dsh_copilot_contracts::media::MediaAccessAdminRequest>(serde_json::json!({"action":"grant","mediaId":"med_legacy","principalId":"owner","sessionId":"session-1","instanceId":"session-1","origin":"fresh"})).unwrap();
+    assert!(core.access_admin(&grant, &admin_ctx).unwrap().ok, "explicit host opt-in grant");
     let read = core.read(dsh_copilot_contracts::media::MediaReadRequest { media_id: "med_legacy".into(), range: None, modalities: None, limit: Some(10), max_chars: Some(4000), cursor: None, confirm: None }, ctx_for(None, "read-legacy")).unwrap();
     assert_eq!(read.returned, 1); assert_eq!(read.items[0].text, "legacy transcript"); assert_eq!(read.items[0].evidence_id, "evd_legacy");
     drop(core); let _ = fs::remove_dir_all(&dir);

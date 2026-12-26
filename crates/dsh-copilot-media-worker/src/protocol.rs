@@ -40,7 +40,7 @@ pub const MEDIA_METHODS: [&str; 8] = [
     "media.search", "media.search.index", "media.search.consistency", "media.search.embedding",
 ];
 /// Administration methods (settings/model management) defined by the #77 slice.
-pub const MEDIA_ADMIN_METHODS: [&str; 6] = ["media.admin.runtime", "media.admin.maintain", "media.admin.index", "media.admin.analyze", "media.admin.music", "media.admin.inspectDelivery"];
+pub const MEDIA_ADMIN_METHODS: [&str; 7] = ["media.admin.runtime", "media.admin.maintain", "media.admin.index", "media.admin.analyze", "media.admin.music", "media.admin.inspectDelivery", "media.admin.access"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

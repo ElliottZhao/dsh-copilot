@@ -35,6 +35,7 @@ fn ctx_for(host_path: &Path, request_id: &str) -> MediaCallCtx {
         turn_id: "turn-1".into(),
         inputs: vec![MediaInputGrant { kind: MediaInputKind::LocalPath, locator: locator.clone(), host_path: locator, attachment_id: None, display_name: None, declared_bytes: None }],
         image_capability: MediaImageCapability::Supported,
+        lineage: None,
     }
 }
 
@@ -71,7 +72,7 @@ fn maintenance_runs_inside_the_worker_and_cleans_recon_tables_and_audit() {
     assert!(entries.iter().any(|entry| entry["trigger"] == "maintenance"));
 
     let migration = core.maintenance(&request(Action::MigrationStatus)).expect("migration status");
-    assert_eq!(migration.report.unwrap()["schemaVersion"], 8);
+    assert_eq!(migration.report.unwrap()["schemaVersion"], 9);
 
     let consistency = core.maintenance(&request(Action::ConsistencyCheck)).expect("consistency");
     assert!(consistency.ok);

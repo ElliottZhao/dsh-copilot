@@ -33,7 +33,7 @@ test('RustMediaAdministration drives worker-owned runtime and maintenance method
     await assert.rejects(admin.runtime({ action: 'status' }, { ...adminCtx('node-admin-5'), deadline: '2000-01-01T00:00:00.000Z' }), (error) => error instanceof DomainError && error.code === 'MEDIA_TIMEOUT');
     const migration = await admin.maintain({ action: 'migration-status' }, adminCtx('node-admin-6'));
     assert.equal(migration.ok, true);
-    assert.equal(migration.report.schemaVersion, 8);
+    assert.equal(migration.report.schemaVersion, 9);
     const maintenance = await admin.maintain({ action: 'run-maintenance' }, adminCtx('node-admin-7'));
     assert.equal(maintenance.status, 'completed');
     const audit = await admin.maintain({ action: 'list-cleanup-audit' }, adminCtx('node-admin-8'));
@@ -121,5 +121,5 @@ test('media admin method golden matches worker method policy on both ends', () =
     assert.equal(policy.idempotent, entry.idempotent, entry.name + ' idempotent policy');
     assert.equal(policy.requiresIdempotencyKey, entry.requiresIdempotencyKey, entry.name + ' key policy');
   }
-  assert.deepEqual(golden.methods.map((entry) => entry.name), ['media.admin.runtime', 'media.admin.maintain', 'media.admin.index', 'media.admin.analyze', 'media.admin.music', 'media.admin.inspectDelivery']);
+  assert.deepEqual(golden.methods.map((entry) => entry.name), ['media.admin.runtime', 'media.admin.maintain', 'media.admin.index', 'media.admin.analyze', 'media.admin.music', 'media.admin.inspectDelivery', 'media.admin.access']);
 });

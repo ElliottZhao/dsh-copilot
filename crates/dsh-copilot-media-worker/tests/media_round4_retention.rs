@@ -37,6 +37,7 @@ fn media_ctx(source: &Path, request_id: &str) -> MediaCallCtx {
         turn_id: "turn-1".into(),
         inputs: vec![MediaInputGrant { kind: MediaInputKind::LocalPath, locator: locator.clone(), host_path: locator, attachment_id: None, display_name: None, declared_bytes: None }],
         image_capability: MediaImageCapability::Supported,
+        lineage: None,
     }
 }
 
@@ -137,7 +138,9 @@ fn ttl_retention_dry_run_purges_expired_asset_through_ttl_trigger_and_removes_la
     assert!(maintenance_audit >= 1);
     drop(conn);
     let err = opened.core.overview(MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None }, media_ctx(&opened.source, "retention-overview-after")).expect_err("purged asset is not readable");
-    assert_eq!(err.code, DomainErrorCode::MediaNotFound);
+    // Authorization is checked before asset existence so a missing grant never reveals whether a
+    // purged/foreign media id exists.
+    assert_eq!(err.code, DomainErrorCode::MediaSourceUnauthorized);
     let healthy = opened.core.consistency_check_report(None).expect("consistency after purge");
     assert_eq!(healthy["healthy"], true, "report={healthy}");
     assert_eq!(healthy["cache"]["frameFiles"], 0);

@@ -632,6 +632,14 @@ fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal)
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }
         }
+        "media.admin.access" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaAccessAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin access input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.access_admin(&input, &ctx) {
+                Ok(result) => media_finish_serialized(shared, req.id, &result),
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
         _ => finish_request_failure(shared, req.id, DomainErrorCode::Unsupported, "unknown media admin worker method"),
     }
 }

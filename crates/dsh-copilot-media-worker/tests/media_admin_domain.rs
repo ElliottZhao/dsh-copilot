@@ -61,6 +61,7 @@ fn ctx_for(host_path: &Path, request_id: &str) -> MediaCallCtx {
         turn_id: "turn-1".into(),
         inputs: vec![MediaInputGrant { kind: MediaInputKind::LocalPath, locator: locator.clone(), host_path: locator, attachment_id: None, display_name: None, declared_bytes: None }],
         image_capability: MediaImageCapability::Supported,
+        lineage: None,
     }
 }
 

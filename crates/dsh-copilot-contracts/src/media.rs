@@ -50,6 +50,27 @@ pub struct MediaInputGrant {
     pub declared_bytes: Option<u64>,
 }
 
+/// Host-resolved live session lineage. Constructed only by the host adapter from live Session/agent
+/// state; a fork or resume gets a new opaque instance id. Never taken from tool arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaCallLineage {
+    pub session_id: String,
+    pub instance_id: String,
+    pub origin: MediaLineageOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaLineageOrigin {
+    Fresh,
+    Fork,
+    Resume,
+    Subagent,
+}
+
 /// Host-issued media call context; grants are only from current-turn user-provided inputs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +80,8 @@ pub struct MediaCallCtx {
     pub turn_id: String,
     pub inputs: Vec<MediaInputGrant>,
     pub image_capability: MediaImageCapability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<MediaCallLineage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -835,6 +858,95 @@ pub struct MediaInspectDeliveryAdminResult {
     pub code: Option<crate::error::DomainErrorCode>,
 }
 
+/// Operations a durable media access grant can authorize (Spec #55 / #56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaGrantOp {
+    Overview,
+    Read,
+    Search,
+    Inspect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaGrantScope {
+    Interactive,
+    Job,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaAccessAdminAction {
+    List,
+    Grant,
+    Revoke,
+}
+
+/// Host-only access-grant administration. Not a model tool: `grant` is the explicit opt-in plus
+/// re-grant path for a new session lineage; `revoke` invalidates a live grant; `list` projects
+/// path-free grant metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaAccessAdminRequest {
+    pub action: MediaAccessAdminAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<MediaLineageOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops: Option<Vec<MediaGrantOp>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u64>,
+}
+
+/// Opaque, path-free projection of one durable access grant (interactive or job-scoped).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaAccessGrantSummary {
+    pub grant_id: String,
+    pub scope: MediaGrantScope,
+    pub principal_id: String,
+    pub session_id: String,
+    pub instance_id: String,
+    pub lineage_origin: MediaLineageOrigin,
+    pub media_id: String,
+    pub source_id: String,
+    pub content_hash: String,
+    pub ops: Vec<MediaGrantOp>,
+    pub issued_at: String,
+    pub renewed_at: String,
+    pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaAccessAdminResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants: Option<Vec<MediaAccessGrantSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<MediaAccessGrantSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReconEnsureRequest {
@@ -941,6 +1053,7 @@ pub trait MediaAdministration {
     async fn maintain(&self, input: MediaMaintenanceAdminRequest, ctx: CallCtx) -> Result<MediaMaintenanceAdminResult, DomainErrorInfo>;
     async fn music(&self, input: MediaMusicAdminRequest, ctx: CallCtx) -> Result<MediaMusicAdminResult, DomainErrorInfo>;
     async fn inspect_delivery(&self, input: MediaInspectDeliveryAdminRequest, ctx: CallCtx) -> Result<MediaInspectDeliveryAdminResult, DomainErrorInfo>;
+    async fn access(&self, input: MediaAccessAdminRequest, ctx: CallCtx) -> Result<MediaAccessAdminResult, DomainErrorInfo>;
 }
 
 /// Internal deep module; not a sixth public media tool.

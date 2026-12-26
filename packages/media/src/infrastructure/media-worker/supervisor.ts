@@ -187,7 +187,8 @@ export function methodPolicy(method: string): { readonly idempotent: boolean; re
   if (method === 'test.effect' || method === 'media.open' || method === 'media.read' || method === 'media.inspect'
     || method === 'media.search.index' || method === 'media.search.consistency' || method === 'media.search.embedding'
     || method === 'media.admin.runtime' || method === 'media.admin.maintain'
-    || method === 'media.admin.index' || method === 'media.admin.analyze' || method === 'media.admin.music' || method === 'media.admin.inspectDelivery') {
+    || method === 'media.admin.index' || method === 'media.admin.analyze' || method === 'media.admin.music' || method === 'media.admin.inspectDelivery'
+    || method === 'media.admin.access') {
     return { idempotent: false, requiresIdempotencyKey: true };
   }
   // Future side-effecting methods must declare their policy here; unknown methods go to the

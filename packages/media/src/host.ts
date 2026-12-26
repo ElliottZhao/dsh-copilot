@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Actor, CallPurpose } from 'dsh-copilot-contracts';
-import type { MediaCallCtx, MediaInputGrant } from 'dsh-copilot-contracts/media';
+import type { MediaCallCtx, MediaCallLineage, MediaInputGrant } from 'dsh-copilot-contracts/media';
 import type { MediaAttachmentGrant, MediaImageCapability, MediaTurnAuthorization } from './contracts.ts';
 import type { MediaToolExecContext } from './tools.ts';
 
@@ -16,7 +16,13 @@ interface SessionEventLike {
 
 interface SessionLike {
   readonly id?: string;
-  readonly header?: { readonly cwd?: string };
+  readonly header?: {
+    readonly cwd?: string;
+    readonly origin?: string;
+    readonly parentSession?: string;
+    readonly instanceId?: string;
+    readonly delegationDepth?: number;
+  };
   readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly SessionEventLike[]> | readonly SessionEventLike[];
   requestHeader?(): unknown;
   requestContext?(): unknown;
@@ -41,6 +47,42 @@ function safeGet(ctx: Context, name: string): unknown {
 
 function agentFromExec(exec: MediaToolExecContext): AgentLike | undefined {
   return isRecord(exec.agent) ? exec.agent as AgentLike : undefined;
+}
+
+/**
+ * Host-resolved live session instance identity. One live Session object keeps the same opaque id
+ * across ordinary turn rotation; a resumed or forked live session is a new object and gets a new
+ * id even if the host reuses the session id. A host-supplied header.instanceId wins when present.
+ */
+const LIVE_SESSION_INSTANCES = new WeakMap<object, string>();
+
+function sessionLineage(session: SessionLike | undefined): MediaCallLineage | undefined {
+  if (session === undefined || typeof session.id !== 'string' || session.id.length === 0) return undefined;
+  const header = isRecord(session.header) ? session.header : {};
+  const origin: MediaCallLineage['origin'] =
+    header.origin === 'fork' ? 'fork'
+      : header.origin === 'resume' ? 'resume'
+        : header.origin === 'subagent' || (typeof header.delegationDepth === 'number' && header.delegationDepth > 0) ? 'subagent'
+          : 'fresh';
+  let instanceId: string;
+  if (typeof header.instanceId === 'string' && header.instanceId.length > 0) {
+    instanceId = header.instanceId;
+  } else {
+    let existing = LIVE_SESSION_INSTANCES.get(session as object);
+    if (existing === undefined) { existing = randomUUID(); LIVE_SESSION_INSTANCES.set(session as object, existing); }
+    instanceId = existing;
+  }
+  return {
+    sessionId: session.id,
+    instanceId,
+    origin,
+    ...(typeof header.parentSession === 'string' && header.parentSession.length > 0 ? { parentSessionId: header.parentSession } : {}),
+  };
+}
+
+/** Pure translation of the live host session's lineage identity (exported for host tests). */
+export function resolveMediaCallLineage(session: SessionLike | undefined): MediaCallLineage | undefined {
+  return sessionLineage(session);
 }
 
 function sessionCwd(ctx: Context, session: SessionLike): string | undefined {
@@ -173,7 +215,8 @@ export async function authorizationFromExec(ctx: Context, exec: MediaToolExecCon
       }
     }
   }
-  return { turnId, localPaths: [...localPaths], attachments: [...attachments.values()], cwd };
+  const lineage = sessionLineage(session);
+  return { turnId, localPaths: [...localPaths], attachments: [...attachments.values()], cwd, ...(lineage === undefined ? {} : { lineage }) };
 }
 
 export interface MediaCallContextOptions {
@@ -199,7 +242,7 @@ export function createMediaCallContext(ctx: Context, exec: MediaToolExecContext,
     const actor: Actor = {
       principal: { id: actorId, kind: 'agent' },
       scopes,
-      isSubagent: false,
+      isSubagent: authorization.lineage?.origin === 'subagent',
       agentId: actorId,
       ...(authorization.cwd === null ? {} : { cwd: authorization.cwd }),
       roles: ['media-user'],
@@ -218,6 +261,7 @@ export function createMediaCallContext(ctx: Context, exec: MediaToolExecContext,
     return {
       actor, purpose: options.purpose ?? 'tool', requestId: options.requestId ?? randomUUID(), turnId: authorization.turnId, inputs,
       imageCapability: options.imageCapability,
+      ...(authorization.lineage === undefined ? {} : { lineage: authorization.lineage }),
       ...(options.deadline === undefined ? {} : { deadline: options.deadline }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     };
