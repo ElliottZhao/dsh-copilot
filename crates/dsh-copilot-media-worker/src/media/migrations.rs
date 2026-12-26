@@ -2,7 +2,7 @@ use rusqlite::Connection;
 use std::time::Duration;
 use super::error::{MediaError, MediaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 10;
+pub const CURRENT_SCHEMA_VERSION: i64 = 11;
 pub const WAL_AUTOCHECKPOINT_PAGES: i64 = 512;
 pub struct Migration { pub version: i64, pub name: &'static str, pub sql: &'static str }
 const V1: &str = include_str!("sql/v1.sql");
@@ -15,6 +15,7 @@ const V7: &str = include_str!("sql/v7.sql");
 const V8: &str = include_str!("sql/v8.sql");
 const V9: &str = include_str!("sql/v9.sql");
 const V10: &str = include_str!("sql/v10.sql");
+const V11: &str = include_str!("sql/v11.sql");
 pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, name: "media-tracer-schema-v1", sql: V1 },
     Migration { version: 2, name: "media-speech-read-v2", sql: V2 },
@@ -26,6 +27,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 8, name: "media-analyzer-identity-v8", sql: V8 },
     Migration { version: 9, name: "media-access-grants-v9", sql: V9 },
     Migration { version: 10, name: "media-reconnaissance-v10", sql: V10 },
+    Migration { version: 11, name: "media-recon-queue-quota-v11", sql: V11 },
 ];
 
 fn migration_failed() -> MediaError { MediaError::new(dsh_copilot_contracts::error::DomainErrorCode::MediaMigrationFailed, "media store schema migration failed; writes are refused") }

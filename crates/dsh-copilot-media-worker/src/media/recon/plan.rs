@@ -9,7 +9,10 @@
 //! never opens media or invokes an analyzer.
 
 use dsh_copilot_contracts::core::TimeRange;
-use dsh_copilot_contracts::media::{MediaReconLimits, MediaReconSampled, MediaReconUsed, ReconAudioWindow};
+use dsh_copilot_contracts::media::{
+    MediaReconLimits, MediaReconQuotaLimits, MediaReconQuotaSession, MediaReconQuotaTurn, MediaReconSampled,
+    MediaReconUsed, ReconAudioWindow,
+};
 
 pub(super) use super::budget::*;
 
@@ -239,6 +242,20 @@ pub(super) fn limits(budget: &ReconBudget, used: MediaReconUsed) -> MediaReconLi
         max_total_chars: budget.max_total_chars,
         max_tag_windows: budget.max_tag_windows,
         max_retries: budget.max_retries,
+        quota: Some(MediaReconQuotaLimits {
+            turn: MediaReconQuotaTurn {
+                audio_ms: budget.max_audio_ms_per_turn,
+                frames: budget.max_frames_per_turn,
+                jobs: budget.max_jobs_per_turn,
+                media: budget.max_media_per_turn,
+            },
+            session: MediaReconQuotaSession {
+                audio_ms: budget.max_audio_ms_per_session,
+                frames: budget.max_frames_per_session,
+                speech_calls: budget.max_speech_calls_per_session,
+                jobs: budget.max_jobs_per_session,
+            },
+        }),
         used,
     }
 }

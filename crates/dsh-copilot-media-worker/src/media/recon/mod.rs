@@ -194,6 +194,7 @@ fn is_reusable_status(status: &str) -> bool {
 
 fn job_status_str(status: MediaReconStatus) -> &'static str {
     match status {
+        MediaReconStatus::Queued => "queued",
         MediaReconStatus::Complete => "complete",
         MediaReconStatus::Partial => "partial",
         MediaReconStatus::Running => "running",
@@ -416,6 +417,7 @@ fn unavailable_projection(
         truncated: false,
         reused: false,
         reason: Some(reason),
+        deferred_media_ids: None,
     }
 }
 
@@ -437,6 +439,7 @@ fn running_projection(job_id: &str, duration_ms: u64, budget: &ReconBudget, reus
         truncated: false,
         reused,
         reason: None,
+        deferred_media_ids: None,
     }
 }
 
@@ -1443,6 +1446,7 @@ impl<'a> Recon<'a> {
                 coverage_unknown: true, observations, limits: plan::limits(budget, used),
                 notice: system_notice(status, &reasons, observations_truncated, tag_fallback_triggered, tag_note.as_deref()),
                 truncated: observations_truncated, reused: reused_evidence, reason,
+                deferred_media_ids: None,
             };
             let mut missing: Vec<String> = Vec::new();
             for item in &reasons {

@@ -76,6 +76,7 @@ const NOT_RUN_HEAVY_NOTE: &str = "Full-media indexing and heavy analysis were no
 
 fn recon_status_name(status: MediaReconStatus) -> &'static str {
     match status {
+        MediaReconStatus::Queued => "queued",
         MediaReconStatus::Complete => "complete",
         MediaReconStatus::Partial => "partial",
         MediaReconStatus::Running => "running",
@@ -539,7 +540,7 @@ impl MediaCore {
         let (reconnaissance, job_id) = self.recon_preview_for_call(&result.media_id, None, ctx, mode == ReconCallMode::Automatic)?;
         result.indexing = MediaIndexingState {
             state: match reconnaissance.status {
-                MediaReconStatus::Running => "recon_pending",
+                MediaReconStatus::Running | MediaReconStatus::Queued => "recon_pending",
                 MediaReconStatus::Complete | MediaReconStatus::Partial => "structure_and_recon",
                 MediaReconStatus::Unavailable | MediaReconStatus::DeferredBudget => "structure_only",
             }.into(),

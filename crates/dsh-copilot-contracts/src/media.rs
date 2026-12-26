@@ -977,6 +977,7 @@ pub enum MediaReconProvenance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaReconStatus {
+    Queued,
     Complete,
     Partial,
     Running,
@@ -1120,6 +1121,32 @@ pub struct MediaReconUsed {
     pub chars: u64,
 }
 
+/// Versioned per-turn quota limits visible in a reconnaissance result (Spec #55 / #60).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconQuotaTurn {
+    pub audio_ms: u64,
+    pub frames: u32,
+    pub jobs: u32,
+    pub media: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconQuotaSession {
+    pub audio_ms: u64,
+    pub frames: u32,
+    pub speech_calls: u32,
+    pub jobs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconQuotaLimits {
+    pub turn: MediaReconQuotaTurn,
+    pub session: MediaReconQuotaSession,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MediaReconLimits {
@@ -1137,6 +1164,8 @@ pub struct MediaReconLimits {
     pub max_tag_windows: u32,
     /// Hard retry ceiling for reconnaissance analyzers (default 0: never retry automatically).
     pub max_retries: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota: Option<MediaReconQuotaLimits>,
     pub used: MediaReconUsed,
 }
 
@@ -1155,6 +1184,10 @@ pub struct MediaReconnaissance {
     pub reused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<MediaReconReason>,
+    /// Media whose bounded reconnaissance was deferred in this turn (quota exceeded). Each media
+    /// keeps its own job/observations; no observation or evidence is shared across these ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_media_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1183,6 +1216,8 @@ pub enum ReconEnsureStatus {
     Queued,
     Running,
     Noop,
+    Unavailable,
+    DeferredBudget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
