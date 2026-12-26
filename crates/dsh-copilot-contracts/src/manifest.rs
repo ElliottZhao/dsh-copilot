@@ -74,8 +74,8 @@ pub const MEMORY_USE_CASES: [&str; 6] = ["ingest", "recall", "remember", "govern
 pub const MEMORY_ADMINISTRATION_METHODS: [&str; 6] =
     ["status", "query", "review", "manageSkills", "manageControl", "inspectAudit"];
 pub const MEDIA_USE_CASES: [&str; 5] = ["open", "overview", "search", "read", "inspect"];
-pub const MEDIA_ADMINISTRATION_METHODS: [&str; 7] =
-    ["runtime", "index", "analyze", "maintain", "music", "inspectDelivery", "access"];
+pub const MEDIA_ADMINISTRATION_METHODS: [&str; 8] =
+    ["runtime", "index", "analyze", "maintain", "music", "inspectDelivery", "access", "recon"];
 pub const RECONNAISSANCE_METHODS: [&str; 3] = ["ensure", "snapshot", "cancel"];
 
 pub fn contract_manifest() -> ContractManifest {

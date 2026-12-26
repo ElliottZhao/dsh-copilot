@@ -83,7 +83,7 @@ fn open_fixture_with(host_infer: Option<Arc<dyn HostInferPort>>) -> Opened {
     let mut config = MediaCoreConfig::new(&db);
     config.host_infer = host_infer;
     let core = MediaCore::open_with_config(config).expect("open media core");
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "music-open")).expect("open media");
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "music-open")).expect("open media");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
     Opened { dir, db, core, media_id: opened.media_id, stream_id }
@@ -508,7 +508,7 @@ fn open_speech_fixture(speech: Arc<dyn SpeechTranscriber>) -> Opened {
     let mut config = MediaCoreConfig::new(&db);
     config.speech = Some(speech);
     let core = MediaCore::open_with_config(config).expect("open media core with speech");
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "speech-admin-open")).expect("open speech fixture");
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "speech-admin-open")).expect("open speech fixture");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
     Opened { dir, db, core, media_id: opened.media_id, stream_id }
@@ -681,7 +681,7 @@ fn analyze_admin_speech_reports_unconfigured_no_audio_and_failure_without_fake_s
     let mut config = MediaCoreConfig::new(&db);
     config.speech = Some(Arc::new(CountingSpeech { calls: Arc::new(AtomicU64::new(0)) }));
     let core = MediaCore::open_with_config(config).unwrap();
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: video.to_string_lossy().into() } }, ctx_for(&video, "speech-admin-no-audio-open")).unwrap();
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: video.to_string_lossy().into() } }, ctx_for(&video, "speech-admin-no-audio-open")).unwrap();
     let call = ctx_for(&video, "speech-admin-no-audio").call;
     let rerun = AnalysisRequest { action: AnalysisAction::Rerun, target: AnalysisTarget::Speech, media_id: Some(opened.media_id.clone()), job_id: None, input: None };
     let error = core.analyze_admin(&rerun, &call).expect_err("media without audio cannot be transcribed");
@@ -790,7 +790,7 @@ fn admin_speech_analysis_releases_the_sqlite_connection_during_inference() {
     let overview_source = source.clone();
     let (done_tx, done_rx) = mpsc::channel();
     thread::spawn(move || {
-        let result = overview_core.overview(MediaOverviewRequest { media_id: overview_media, range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(&overview_source, "overview-while-speech-admin"));
+        let result = overview_core.overview(MediaOverviewRequest { recon_opt_out: None,  media_id: overview_media, range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(&overview_source, "overview-while-speech-admin"));
         let _ = done_tx.send(result.map(|value| value.duration_ms));
     });
     let overview = done_rx.recv_timeout(Duration::from_secs(5)).expect("media.overview must not wait for speech analysis to finish");
@@ -1030,7 +1030,7 @@ fn analyze_admin_cancel_interrupts_inflight_tag_inference_and_resume_completes_t
     let overview_source = source.clone();
     let (done_tx, done_rx) = mpsc::channel();
     thread::spawn(move || {
-        let result = overview_core.overview(MediaOverviewRequest { media_id: overview_media, range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(&overview_source, "overview-while-tag-infer"));
+        let result = overview_core.overview(MediaOverviewRequest { recon_opt_out: None,  media_id: overview_media, range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(&overview_source, "overview-while-tag-infer"));
         let _ = done_tx.send(result.map(|value| value.duration_ms));
     });
     assert!(done_rx.recv_timeout(Duration::from_secs(5)).expect("overview must not wait for tag inference").unwrap() > 0);

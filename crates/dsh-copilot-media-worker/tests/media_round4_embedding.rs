@@ -56,7 +56,7 @@ fn open_fixture(port: Arc<dyn HostInferPort>) -> Opened {
     config.host_infer = Some(port);
     config.maintenance_interval_ms = 0;
     let core = MediaCore::open_with_config(config).expect("open media core");
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "embed-open")).expect("open media");
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "embed-open")).expect("open media");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
     Opened { dir, db, source, core, media_id: opened.media_id, stream_id }

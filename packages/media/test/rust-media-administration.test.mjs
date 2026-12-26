@@ -121,5 +121,5 @@ test('media admin method golden matches worker method policy on both ends', () =
     assert.equal(policy.idempotent, entry.idempotent, entry.name + ' idempotent policy');
     assert.equal(policy.requiresIdempotencyKey, entry.requiresIdempotencyKey, entry.name + ' key policy');
   }
-  assert.deepEqual(golden.methods.map((entry) => entry.name), ['media.admin.runtime', 'media.admin.maintain', 'media.admin.index', 'media.admin.analyze', 'media.admin.music', 'media.admin.inspectDelivery', 'media.admin.access']);
+  assert.deepEqual(golden.methods.map((entry) => entry.name), ['media.admin.runtime', 'media.admin.maintain', 'media.admin.index', 'media.admin.analyze', 'media.admin.music', 'media.admin.inspectDelivery', 'media.admin.access', 'media.admin.recon']);
 });

@@ -59,6 +59,12 @@ export interface MediaOpenRequest {
    * false skips reconnaissance for this call. Never an alias of any confirmation flag.
    */
   readonly recon?: boolean;
+  /**
+   * Host-attested opt-out for this call (Spec #64). Produced only by the host adapter from its own
+   * user/session preference seam, never from model tool arguments. It skips both automatic and
+   * explicit reconnaissance for this call and outranks the saved user preference.
+   */
+  readonly reconOptOut?: boolean;
 }
 
 export interface MediaIndexingState {
@@ -107,6 +113,8 @@ export interface MediaOverviewRequest {
   readonly confirm?: boolean;
   /** Bounded reconnaissance override. Omitted follows the effective automatic policy (user preference AND host publication gate); true explicitly requests bounded reconnaissance; false skips it for this call. Never an alias of confirm. */
   readonly recon?: boolean;
+  /** Host-attested per-call opt-out (Spec #64); skips both automatic and explicit reconnaissance. */
+  readonly reconOptOut?: boolean;
 }
 
 export interface MediaOverviewResult {
@@ -442,6 +450,37 @@ export interface MediaRuntimeStatus {
   readonly notice: string;
   /** Optional worker-produced presentation detail for host Settings; never required by domain callers. */
   readonly detail?: JsonValue;
+  /** Live worker reconnaissance preference/effective state (Spec #64); absent from older workers. */
+  readonly recon?: MediaReconRuntimeState;
+}
+
+export const MEDIA_RECON_ADMIN_ACTIONS = ['status', 'set-preference', 'cancel'] as const;
+export type MediaReconAdminAction = (typeof MEDIA_RECON_ADMIN_ACTIONS)[number];
+
+/** Host-only reconnaissance administration (Spec #64). Never a model-facing tool. */
+export interface MediaReconAdminRequest {
+  readonly action: MediaReconAdminAction;
+  readonly enabled?: boolean;
+  readonly sessionId?: string;
+  readonly jobId?: string;
+  readonly mediaId?: string;
+}
+
+/** Worker-owned live reconnaissance state: saved user preference, publication gate and effective default. */
+export interface MediaReconRuntimeState {
+  readonly preference: boolean;
+  readonly gatePassed: boolean;
+  readonly effectiveEnabled: boolean;
+  /** Why the effective default is off: `disabled` (user preference), `gate_unavailable` (host gate), or absent when enabled. */
+  readonly reason?: MediaReconReason;
+  readonly activeJobs: number;
+  readonly queuedJobs: number;
+}
+
+/** Result of a host-only reconnaissance administration action. */
+export interface MediaReconAdminResult extends MediaReconRuntimeState {
+  readonly ok: boolean;
+  readonly cancelledJobIds: readonly string[];
 }
 
 export interface MediaRuntimeAdminRequest {
@@ -602,6 +641,7 @@ type MediaGrantOp = 'overview' | 'read' | 'search' | 'inspect';
 /** Settings/model-management role. Kept separate from the five model-facing use cases. */
 export interface MediaAdministration {
   runtime(input: MediaRuntimeAdminRequest, ctx: CallCtx): Promise<MediaRuntimeStatus>;
+  recon(input: MediaReconAdminRequest, ctx: CallCtx): Promise<MediaReconAdminResult>;
   index(input: MediaIndexAdminRequest, ctx: CallCtx): Promise<MediaIndexAdminResult>;
   analyze(input: MediaAnalysisAdminRequest, ctx: CallCtx, options?: MediaAnalysisAdminOptions): Promise<MediaAnalysisAdminResult>;
   maintain(input: MediaMaintenanceAdminRequest, ctx: CallCtx): Promise<MediaMaintenanceAdminResult>;

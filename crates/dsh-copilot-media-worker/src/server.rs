@@ -584,6 +584,17 @@ fn run_media_admin_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal)
         "media.admin.runtime" => {
             let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaRuntimeAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin runtime input is invalid") else { return; };
             match shared.runtime.runtime_admin(input, &ctx) {
+                Ok(mut result) => {
+                    if let Ok(core) = &shared.media { result.recon = Some(core.recon_runtime_state()); }
+                    media_finish_serialized(shared, req.id, &result)
+                }
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
+        }
+        "media.admin.recon" => {
+            let Some(input) = media_decode_failure::<dsh_copilot_contracts::media::MediaReconAdminRequest>(shared, req, serde_json::from_value(input_value), "media admin recon input is invalid") else { return; };
+            let core = match &shared.media { Ok(core) => core.clone(), Err(error) => return finish_request_failure(shared, req.id, error.code, error.message) };
+            match core.recon_admin(&input, &ctx) {
                 Ok(result) => media_finish_serialized(shared, req.id, &result),
                 Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
             }

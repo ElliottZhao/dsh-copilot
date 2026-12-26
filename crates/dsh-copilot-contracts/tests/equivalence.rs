@@ -126,6 +126,9 @@ fn rust_media_admin_and_reconnaissance_dtos_match_golden_samples() {
     let _: MediaInspectResult = assert_sample("MediaInspectResult");
     let _: MediaRuntimeStatus = assert_sample("MediaRuntimeStatus");
     let _: MediaRuntimeAdminRequest = assert_sample("MediaRuntimeAdminRequest");
+    let _: MediaReconRuntimeState = assert_sample("MediaReconRuntimeState");
+    let _: MediaReconAdminRequest = assert_sample("MediaReconAdminRequest");
+    let _: MediaReconAdminResult = assert_sample("MediaReconAdminResult");
     let _: MediaIndexAdminRequest = assert_sample("MediaIndexAdminRequest");
     let _: MediaIndexAdminResult = assert_sample("MediaIndexAdminResult");
     let _: MediaAnalysisAdminRequest = assert_sample("MediaAnalysisAdminRequest");

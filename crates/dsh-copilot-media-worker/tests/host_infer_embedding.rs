@@ -87,7 +87,7 @@ fn open_with(port: Option<Arc<dyn HostInferPort>>) -> Opened {
     let mut config = MediaCoreConfig::new(&db);
     config.host_infer = port;
     let core = MediaCore::open_with_config(config).expect("open media core");
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "embed-open")).expect("open media");
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "embed-open")).expect("open media");
     Opened { dir, source, core, media_id: opened.media_id }
 }
 
