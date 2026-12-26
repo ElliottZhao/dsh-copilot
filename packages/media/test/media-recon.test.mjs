@@ -241,6 +241,11 @@ test('real worker through createMediaTools: explicit recon returns a real frame 
     assert.equal(repeated.ok, true, JSON.stringify(repeated));
     assert.equal(repeated.reconJobId, explicit.reconJobId);
     assert.equal(repeated.reconnaissance.reused, true);
+    assert.deepEqual(repeated.reconnaissance.observations, [], 'already-delivered observations must not be listed again');
+    assert.match(repeated.reconnaissance.notice.value, /already delivered/);
+    const repeatedRendered = textOf(overviewTool.output.render({}, repeated));
+    assert.match(repeatedRendered, /Reused result: no new observations are listed here/);
+    assert.match(repeatedRendered, /media_read, media_search or media_inspect/);
     assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 4, snapshots: 1 }, 'repeat explicit recon must not multiply jobs or observations');
     const defaultAgain = await overviewTool.execute({ mediaId: opened.mediaId }, exec);
     assert.equal(defaultAgain.ok, true);
@@ -369,6 +374,8 @@ test('real worker through createMediaTools: gate-enabled automatic recon runs on
     assert.equal(overview.reconnaissance.jobId, opened.reconJobId);
     assert.equal(overview.reconnaissance.status, 'partial');
     assert.equal(overview.reconnaissance.reused, true);
+    assert.deepEqual(overview.reconnaissance.observations, [], 'the overview does not re-list observations already delivered by open');
+    assert.match(overview.reconnaissance.notice.value, /already delivered/);
     assert.match(overview.notice, /Bounded reconnaissance status/);
     assertToolOutputConforms(overviewTool, overview);
 
@@ -378,6 +385,7 @@ test('real worker through createMediaTools: gate-enabled automatic recon runs on
     assert.equal(reopened.deduplicated, true);
     assert.equal(reopened.reconJobId, opened.reconJobId);
     assert.equal(reopened.reconnaissance.reused, true);
+    assert.deepEqual(reopened.reconnaissance.observations, [], 'repeated open never re-delivers observations');
     assert.equal(reopened.indexing.state, 'structure_and_recon');
     assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: recon.observations.length, snapshots: 1 });
 
@@ -552,6 +560,8 @@ test('real worker through createMediaTools: reconWaitMs 0 returns running with a
     assert.equal(reused.ok, true, JSON.stringify(reused));
     assert.equal(reused.reconJobId, jobId);
     assert.equal(reused.reconnaissance.reused, true);
+    assert.deepEqual(reused.reconnaissance.observations, [], 'the first terminal overview delivered the observations; a later read does not repeat them');
+    assert.match(reused.reconnaissance.notice.value, /already delivered/);
     assert.deepEqual(reconCounts(dbPath), counts, 'completed job is reused without duplicating rows');
   } finally {
     const worker = mounted.ctx.get('copilotMediaWorker');

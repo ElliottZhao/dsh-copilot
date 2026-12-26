@@ -216,6 +216,8 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1 AND reconnaissance_json IS NOT NULL", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id=?1 AND modality='visual' AND kind='frame'", [&evidence_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE media_id=?1 AND kind='frame_observation'", [opened["mediaId"].as_str().unwrap()], |row| row.get::<_, i64>(0)).unwrap(), 0, "no host isolated frame extractor exists: frame_observation must never be produced or cached");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1 AND reconnaissance_json LIKE '%frame_observation%'", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
         let (sha, length): (String, i64) = conn.query_row("SELECT sha256, byte_length FROM media_inspect_frames WHERE artifact_id=?1 AND media_id=?2", rusqlite::params![artifact_id, media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         (sha, length as u64)
     };
@@ -248,6 +250,12 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
     let repeated = harness.done(req(13, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx(None, "rpc-recon-overview-repeat")), None, None));
     assert_eq!(repeated["reconJobId"], job_id.as_str());
     assert_eq!(repeated["reconnaissance"]["reused"], true);
+    assert_eq!(repeated["reconnaissance"]["observations"].as_array().map(Vec::len), Some(0), "already delivered observations must not be repeated over the real worker RPC");
+    let repeated_notice = repeated["reconnaissance"]["notice"]["value"].as_str().unwrap();
+    assert!(repeated_notice.contains("already delivered"), "reused notice must explain the omitted observations: {repeated_notice}");
+    for hint in ["media_read", "media_search", "media_inspect"] {
+        assert!(repeated_notice.contains(hint), "reused notice must explain continuation ({hint}): {repeated_notice}");
+    }
     let denied = harness.fail(req(14, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx_for_principal("intruder", "session-2", None, "rpc-recon-foreign")), None, None));
     assert_eq!(denied.code, DomainErrorCode::MediaSourceUnauthorized);
     assert!(!denied.message.contains(source.to_string_lossy().as_ref()));
@@ -256,6 +264,7 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
     assert_eq!(reopened["deduplicated"], true);
     assert_eq!(reopened["reconJobId"], job_id.as_str());
     assert_eq!(reopened["reconnaissance"]["reused"], true);
+    assert_eq!(reopened["reconnaissance"]["observations"].as_array().map(Vec::len), Some(0));
     // Default overview still returns no reconstruction after an explicit job exists.
     let default_again = harness.done(req(16, "media.overview", media_params(json!({"mediaId": media_id}), ctx(None, "rpc-recon-default-again")), None, None));
     assert!(default_again.get("reconnaissance").is_none());
