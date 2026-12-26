@@ -1,0 +1,284 @@
+//! Spec #55 / #57: explicit reconnaissance through the real worker binary over the stdio protocol.
+//!
+//! The local machine has no whisper.cpp CLI/model configured, so the transcript path in this
+//! target honestly reports `analyzer_unavailable`; the real ffmpeg frame extraction, SQLite state,
+//! cached artifact pull and default-off behavior are exercised against the real worker process.
+//! Deterministic transcript+frame behavior with an injected `SpeechTranscriber` lives in
+//! `tests/media_recon.rs`.
+
+use std::fs;
+use std::io::{BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use dsh_copilot_contracts::error::DomainErrorCode;
+use dsh_copilot_media_worker::protocol::*;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+const TOKEN: &str = "{{TOKEN_recon_rpc}}";
+
+struct Harness { child: Child, stdin: ChildStdin, frames: Receiver<Frame> }
+
+impl Harness {
+    fn spawn(db: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dsh-copilot-media-worker"))
+            .env("DSH_MEDIA_WORKER_TOKEN", TOKEN)
+            .env("DSH_MEDIA_WORKER_TEST_HOOKS", "0")
+            .env("DSH_MEDIA_DB_PATH", db)
+            .env_remove("DSH_MEDIA_WHISPER_CLI")
+            .env_remove("DSH_MEDIA_WHISPER_MODEL")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().expect("spawn worker");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            while let Ok(Some(frame)) = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES) {
+                if tx.send(frame).is_err() { break; }
+            }
+        });
+        let mut harness = Self { child, stdin, frames: rx };
+        harness.send(&WireMessage::Hello(Hello {
+            token: TOKEN.into(), protocol_min: 1, protocol_max: 1, schema_version: SCHEMA_VERSION,
+            capabilities: ["status", "ping", "media", "credit", "artifacts", "cancel", "events"].iter().map(|value| value.to_string()).collect(),
+            required_capabilities: vec!["status".into(), "ping".into()], client: None,
+        }));
+        match harness.message() {
+            WireMessage::Ready(ready) => assert!(ready.capabilities.contains(&"media".to_string())),
+            other => panic!("expected ready: {other:?}"),
+        }
+        harness
+    }
+    fn send(&mut self, message: &WireMessage) {
+        let bytes = encode_message(message, DEFAULT_MAX_FRAME_BYTES).unwrap();
+        self.stdin.write_all(&bytes).unwrap();
+        self.stdin.flush().unwrap();
+    }
+    fn message(&self) -> WireMessage {
+        let frame = self.frames.recv_timeout(Duration::from_secs(20)).expect("worker frame");
+        decode_cbor(&frame.payload).expect("decode")
+    }
+    fn request(&mut self, req: Req) -> WireMessage {
+        self.send(&WireMessage::Req(req));
+        loop {
+            match self.message() {
+                WireMessage::Event(_) => continue,
+                m @ (WireMessage::Done(_) | WireMessage::Fail(_)) => return m,
+                other => panic!("unexpected response: {other:?}"),
+            }
+        }
+    }
+    fn done(&mut self, req: Req) -> Value {
+        match self.request(req) {
+            WireMessage::Done(done) => done.result,
+            other => panic!("expected done: {other:?}"),
+        }
+    }
+    fn fail(&mut self, req: Req) -> dsh_copilot_contracts::error::DomainErrorInfo {
+        match self.request(req) {
+            WireMessage::Fail(fail) => fail.error,
+            other => panic!("expected fail: {other:?}"),
+        }
+    }
+    fn close(mut self) {
+        drop(self.stdin);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if self.child.try_wait().unwrap().is_some() { break; }
+            if std::time::Instant::now() > deadline { let _ = self.child.kill(); panic!("worker did not exit"); }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn temp_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("dsh-media-recon-rpc-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join(name)
+}
+
+fn ctx(path: Option<&Path>, request_id: &str) -> Value {
+    ctx_for_principal("owner", "session-1", path, request_id)
+}
+
+fn ctx_for_principal(principal: &str, session: &str, path: Option<&Path>, request_id: &str) -> Value {
+    let inputs = match path {
+        Some(path) => {
+            let value = path.to_string_lossy().to_string();
+            vec![json!({"kind":"local_path","locator":value,"hostPath":value,"displayName":"fixture"})]
+        }
+        None => vec![],
+    };
+    json!({
+        "actor": { "principal": { "id": principal, "kind": "owner" }, "scopes": [{"kind":"session","id":session}], "isSubagent": false, "roles": ["media-user"] },
+        "purpose": "tool", "requestId": request_id, "turnId": "turn-1", "inputs": inputs, "imageCapability": "supported"
+    })
+}
+
+fn req(id: ReqId, method: &str, params: Value, job_id: Option<&str>, idempotency_key: Option<&str>) -> Req {
+    Req { id, method: method.into(), params: Some(params), job_id: job_id.map(str::to_string), deadline_ms: None, idempotency_key: idempotency_key.map(str::to_string) }
+}
+
+fn media_params(input: Value, ctx: Value) -> Value { json!({ "input": input, "ctx": ctx }) }
+
+#[test]
+fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_start_recon() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("tiny.mkv");
+    fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+
+    // Default open and overview (omitted recon, recon:false, confirm:true) create no recon state.
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-recon-open-1")), None, Some("idem-recon-open-1")));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    assert!(opened.get("reconnaissance").is_none());
+    assert!(opened.get("reconJobId").is_none());
+    for (index, body) in [json!({"mediaId": media_id}), json!({"mediaId": media_id, "recon": false}), json!({"mediaId": media_id, "confirm": true})].into_iter().enumerate() {
+        let result = harness.done(req(2 + index as u32, "media.overview", media_params(body, ctx(None, &format!("rpc-recon-default-{index}"))), None, None));
+        assert!(result.get("reconnaissance").is_none(), "default overview must not return reconnaissance");
+        assert!(result.get("reconJobId").is_none());
+    }
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "default/confirm-only overview never starts a recon job");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    // Explicit recon:true without a whisper CLI/model: honest partial with a real ffmpeg frame.
+    let overview_request_id = "rpc-recon-overview-explicit";
+    let overview = harness.done(req(10, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx(None, overview_request_id)), None, None));
+    let recon = overview.get("reconnaissance").expect("explicit recon overview returns reconnaissance");
+    assert_eq!(recon["status"], "partial");
+    assert_eq!(recon["reason"], "analyzer_unavailable");
+    assert_eq!(recon["coverageUnknown"], true);
+    assert_eq!(recon["reused"], false);
+    assert_eq!(recon["notice"]["provenance"], "system");
+    let job_id = recon["jobId"].as_str().unwrap().to_string();
+    assert_eq!(overview["reconJobId"], job_id);
+    let sampled = &recon["sampled"];
+    let windows = sampled["audioWindows"].as_array().unwrap();
+    assert!(windows.is_empty(), "no audio window is reported as sampled when the speech analyzer is unconfigured");
+    assert_eq!(sampled["sampledAudioMs"], 0);
+    let frame_times = sampled["frameTimesMs"].as_array().unwrap();
+    assert_eq!(frame_times.len(), 1);
+    let frame_at = frame_times[0].as_u64().unwrap();
+    let observations = recon["observations"].as_array().unwrap();
+    assert_eq!(observations.len(), 1, "no transcript is fabricated when speech analysis is unconfigured");
+    let frame = &observations[0];
+    assert_eq!(frame["kind"], "frame");
+    assert_eq!(frame["atMs"].as_u64().unwrap(), frame_at);
+    assert_eq!(frame["basis"], "observed");
+    assert_eq!(frame["verification"], "frame_confirmed");
+    assert_eq!(frame["sourceStream"], "video");
+    assert_eq!(frame["analyzer"], "ffmpeg-frame-extractor");
+    assert!(frame["streamId"].is_string());
+    let evidence_id = frame["evidenceIds"][0].as_str().unwrap().to_string();
+    let artifact_id = frame["artifactId"].as_str().unwrap().to_string();
+    // No raw path or base64 in the returned result.
+    let serialized = serde_json::to_string(&overview).unwrap();
+    assert!(!serialized.contains(source.to_string_lossy().as_ref()));
+    assert!(!serialized.contains("base64"));
+
+    // Durable job / snapshot / observation rows with the explicit owner binding.
+    let (expected_sha, expected_bytes) = {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let (status, reason, origin, owner): (String, String, String, String) = conn.query_row(
+            "SELECT status, reason, origin, owner_principal_id FROM media_recon_jobs WHERE job_id=?1", [&job_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!((status.as_str(), reason.as_str(), origin.as_str(), owner.as_str()), ("partial", "analyzer_unavailable", "explicit", "owner"));
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1 AND reconnaissance_json IS NOT NULL", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id=?1 AND modality='visual' AND kind='frame'", [&evidence_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        let (sha, length): (String, i64) = conn.query_row("SELECT sha256, byte_length FROM media_inspect_frames WHERE artifact_id=?1 AND media_id=?2", rusqlite::params![artifact_id, media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        (sha, length as u64)
+    };
+
+    // Pull the same recon frame artifact under the host request id that asked for the overview.
+    harness.send(&WireMessage::Credit(Credit { job_id: overview_request_id.into(), events: 0, bytes: 1_000_000 }));
+    harness.send(&WireMessage::Pull(Pull { id: 100, job_id: overview_request_id.into(), artifact_id: artifact_id.clone(), offset: 0, max_bytes: 512 * 1024, deadline_ms: None }));
+    let bytes = match harness.message() {
+        WireMessage::Blob(blob) => {
+            assert_eq!(blob.offset, 0);
+            assert_eq!(blob.total_bytes, expected_bytes);
+            assert_eq!(blob.data.len() as u64, expected_bytes);
+            assert!(blob.eof);
+            blob.data
+        }
+        other => panic!("expected blob: {other:?}"),
+    };
+    let hex: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(hex, expected_sha);
+    assert!(bytes.starts_with(&[0xff, 0xd8]), "pulled artifact is a real JPEG frame");
+
+    // media_read returns the same frame evidence id; media.inspect reuses the cached artefact.
+    let read = harness.done(req(11, "media.read", media_params(json!({"mediaId": media_id, "modalities": ["visual"]}), ctx(None, "rpc-recon-read")), None, Some("idem-recon-read")));
+    assert!(read["items"].as_array().unwrap().iter().any(|item| item["evidenceId"] == evidence_id.as_str() && item["modality"] == "visual"));
+    let inspect = harness.done(req(12, "media.inspect", media_params(json!({"mediaId": media_id, "range": {"startMs": frame_at, "endMs": (frame_at + 1000).min(opened["durationMs"].as_u64().unwrap())}, "fps": 1, "resolution": "160x120", "modalities": ["frames"]}), ctx(None, "rpc-recon-inspect-reuse")), None, Some("idem-recon-inspect-reuse")));
+    assert_eq!(inspect["reused"], true, "the recon frame is a reusable inspect cache entry");
+    assert_eq!(inspect["frames"][0]["artifact"]["artifactId"], artifact_id.as_str());
+
+    // Repeating explicit recon overview reuses the same job; foreign callers are denied and create no job.
+    let repeated = harness.done(req(13, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx(None, "rpc-recon-overview-repeat")), None, None));
+    assert_eq!(repeated["reconJobId"], job_id.as_str());
+    assert_eq!(repeated["reconnaissance"]["reused"], true);
+    let denied = harness.fail(req(14, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx_for_principal("intruder", "session-2", None, "rpc-recon-foreign")), None, None));
+    assert_eq!(denied.code, DomainErrorCode::MediaSourceUnauthorized);
+    assert!(!denied.message.contains(source.to_string_lossy().as_ref()));
+    // Explicit recon on open of the same owned asset reuses that completed job too.
+    let reopened = harness.done(req(15, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}, "recon": true}), ctx(Some(&source), "rpc-recon-open-explicit")), None, Some("idem-recon-open-explicit")));
+    assert_eq!(reopened["deduplicated"], true);
+    assert_eq!(reopened["reconJobId"], job_id.as_str());
+    assert_eq!(reopened["reconnaissance"]["reused"], true);
+    // Default overview still returns no reconstruction after an explicit job exists.
+    let default_again = harness.done(req(16, "media.overview", media_params(json!({"mediaId": media_id}), ctx(None, "rpc-recon-default-again")), None, None));
+    assert!(default_again.get("reconnaissance").is_none());
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 1, "repeat explicit/default calls must not multiply recon jobs");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    }
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_recon_requires_an_idempotency_key_for_open_and_validates_input() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("tiny.mkv");
+    fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-recon2-open")), None, Some("idem-recon2-open")));
+    let media_id = opened["mediaId"].as_str().unwrap();
+    // A non-boolean recon is rejected by the strict additive contract instead of being coerced.
+    let invalid = harness.fail(req(2, "media.overview", media_params(json!({"mediaId": media_id, "recon": "yes"}), ctx(None, "rpc-recon2-invalid")), None, None));
+    assert_eq!(invalid.code, DomainErrorCode::MediaInvalidInput);
+    // Unknown fields remain rejected.
+    let unknown = harness.fail(req(3, "media.overview", media_params(json!({"mediaId": media_id, "recon": true, "summary": "free text"}), ctx(None, "rpc-recon2-unknown")), None, None));
+    assert_eq!(unknown.code, DomainErrorCode::MediaInvalidInput);
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "invalid recon input must not start anything");
+    }
+    // media.open without idempotencyKey remains rejected, independent of recon.
+    let missing_key = harness.fail(req(4, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}, "recon": true}), ctx(Some(&source), "rpc-recon2-open-nokey")), None, None));
+    assert_eq!(missing_key.code, DomainErrorCode::MediaInvalidInput);
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}

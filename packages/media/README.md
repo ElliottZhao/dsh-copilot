@@ -27,6 +27,7 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 - 五个工具名与 `host:'independent'`、`isConcurrencySafe:false` 不变；参数验证、结构化错误码（`MEDIA_*`）、`coverageUnknown` 规则与不泄露原路径的边界保留。
 - `media_open` 只做当前 turn 来源授权、哈希/去重与 worker 轻量结构探测；不跑语音/标签/embedding。
 - `media_overview` 返回 worker 的时长、覆盖摘要、结构/语义存在状态与任务；`media_read` 返回时间排序证据与不透明 cursor；`media_search` 经 worker 的 FTS/可选 embedding 混合检索，无 embedding 时显式降级；`media_inspect` 通过 `ArtifactRef` 拉取并校验帧字节，仅在图像能力为 supported、`OutboundPolicy.check`（图像同意/许可）明确返回 `allowed: true` 且宿主 `attachments.saveImages` 接受后附加 host image 块。未配置策略、拒绝或异常时一帧都不拉取/上传，结果明确 `text_degraded`（默认插件不启用 operator 策略，因此默认降级；显式 opt-in 见下节）。
+- `media_overview` 可选 `recon?: boolean`（#57 仅显式 `true` 触发，缺省/`false` 不触发，且不是 `confirm` 的别名）：worker 最多采样 1 个 ≤8 秒音频窗 + 1 帧，复用既有 speech/frame 证据链，返回结构化 `reconnaissance`（时间、stream、evidence ids、analyzer/model/version、basis/verification、sampled、limits、notice）；不持久化自由文本摘要，采样区间之外保持 `coverageUnknown`。无音频/无画面/无语音/分析失败/未配置分析器时如实返回 partial/unavailable 与原因，不编造观察。
 - 授权只由 `host.ts` 从 live Session 当前 turn 的直接用户消息/附件派生；模型给出的 `mediaId`、路径、attachmentId 不能提升权限。跨 turn 或伪造来源由 worker 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝。
 - renderer 将转写/标签/流元数据当作不可信文本（换行/控制字符转义），时间、evidence/artifact id 与覆盖 unknown 语义保持显式。
 

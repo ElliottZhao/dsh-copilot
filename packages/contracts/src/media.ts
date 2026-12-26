@@ -53,6 +53,8 @@ export type MediaSourceRequest =
 
 export interface MediaOpenRequest {
   readonly source: MediaSourceRequest;
+  /** Explicit bounded reconnaissance request. Omitted or false keeps the structural-only behavior. */
+  readonly recon?: boolean;
 }
 
 export interface MediaIndexingState {
@@ -87,6 +89,8 @@ export interface MediaOpenResult {
   readonly indexing: MediaIndexingState;
   readonly coverageUnknown: boolean;
   readonly notice: string;
+  readonly reconnaissance?: MediaReconnaissance;
+  readonly reconJobId?: string;
 }
 
 export interface MediaOverviewRequest {
@@ -95,6 +99,8 @@ export interface MediaOverviewRequest {
   readonly level?: 'brief' | 'standard' | 'detailed';
   readonly limit?: number;
   readonly confirm?: boolean;
+  /** Explicit bounded reconnaissance request. Omitted or false does not run reconnaissance; never an alias of confirm. */
+  readonly recon?: boolean;
 }
 
 export interface MediaOverviewResult {
@@ -107,6 +113,10 @@ export interface MediaOverviewResult {
   readonly tasks: readonly MediaTaskSummary[];
   readonly next: readonly string[];
   readonly notice: string;
+  /** Present only when reconnaissance was explicitly requested and produced a structured result. */
+  readonly reconnaissance?: MediaReconnaissance;
+  /** Durable job id for the reconnaissance that produced (or is producing) this result. */
+  readonly reconJobId?: string;
 }
 
 export interface MediaSearchRequest {
@@ -592,6 +602,95 @@ export interface MediaAdministration {
   music(input: MediaMusicAdminRequest, ctx: CallCtx): Promise<MediaMusicAdminResult>;
   inspectDelivery(input: MediaInspectDeliveryAdminRequest, ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult>;
   access(input: MediaAccessAdminRequest, ctx: CallCtx): Promise<MediaAccessAdminResult>;
+}
+
+/**
+ * Structured bounded-reconnaissance result (Spec #55 / #57). This is not a free-text summary: the
+ * main agent writes any overview from these observations, each of which cites immutable evidence.
+ * All eight observation kinds, basis/verification/sourceStream/reason values are reserved here so
+ * later tickets only add behavior.
+ */
+export type MediaReconStatus = 'complete' | 'partial' | 'running' | 'unavailable' | 'deferred_budget';
+export type MediaReconObservationKind = 'transcript' | 'frame' | 'frame_observation' | 'subtitle_text'
+  | 'ocr_text' | 'audio_tag' | 'scene' | 'speaker';
+export type MediaReconBasis = 'observed' | 'inferred';
+export type MediaReconVerification = 'audio_confirmed' | 'frame_confirmed' | 'unconfirmed';
+export type MediaReconSourceStream = 'audio' | 'video' | 'subtitle' | 'metadata' | 'unknown';
+export type MediaReconReason = 'explicit_request' | 'automatic' | 'gate_unavailable' | 'disabled' | 'opted_out' | 'text_only'
+  | 'no_audio' | 'no_video' | 'analyzer_unavailable' | 'image_not_permitted' | 'vram_insufficient'
+  | 'turn_quota' | 'session_quota' | 'budget_exhausted' | 'cancelled' | 'timeout'
+  | 'source_stale' | 'analysis_failed' | 'worker_restart' | 'partial';
+
+/** Field-level provenance for every displayable recon string. Media-derived text is never system text. */
+export interface MediaReconText {
+  readonly value: string;
+  readonly provenance: 'system' | 'untrusted_media';
+  readonly truncated?: boolean;
+}
+
+export interface MediaReconObservation {
+  readonly observationId: string;
+  readonly kind: MediaReconObservationKind;
+  readonly streamId?: string;
+  readonly startMs?: number;
+  readonly endMs?: number;
+  readonly atMs?: number;
+  readonly text?: MediaReconText;
+  readonly label?: MediaReconText;
+  readonly evidenceIds: readonly string[];
+  readonly artifactId?: string;
+  readonly basis: MediaReconBasis;
+  readonly analyzer: string;
+  readonly model?: string;
+  readonly version: string;
+  readonly runId?: string;
+  readonly sourceStream: MediaReconSourceStream;
+  readonly verification: MediaReconVerification;
+}
+
+export interface MediaReconLimits {
+  readonly policyVersion: number;
+  readonly maxAudioMs: number;
+  readonly maxAudioWindows: number;
+  readonly maxFrames: number;
+  readonly maxFramePixels: number;
+  readonly maxTotalPixels: number;
+  readonly maxWallMs: number;
+  readonly maxAnalyzerCalls: number;
+  readonly maxObservationChars: number;
+  readonly maxObservations: number;
+  readonly maxTotalChars: number;
+  readonly maxTagWindows: number;
+  readonly used: {
+    readonly audioMs: number;
+    readonly audioWindows: number;
+    readonly frames: number;
+    readonly totalPixels: number;
+    readonly wallMs: number;
+    readonly analyzerCalls: number;
+    readonly observations: number;
+    readonly chars: number;
+  };
+}
+
+export interface MediaReconSampled {
+  readonly audioWindows: readonly { readonly startMs: number; readonly endMs: number; readonly reason: string }[];
+  readonly frameTimesMs: readonly number[];
+  readonly sampledAudioMs: number;
+  readonly totalDurationMs: number;
+}
+
+export interface MediaReconnaissance {
+  readonly status: MediaReconStatus;
+  readonly jobId?: string;
+  readonly sampled: MediaReconSampled;
+  readonly coverageUnknown: boolean;
+  readonly observations: readonly MediaReconObservation[];
+  readonly limits: MediaReconLimits;
+  readonly notice: MediaReconText;
+  readonly truncated: boolean;
+  readonly reused: boolean;
+  readonly reason?: MediaReconReason;
 }
 
 export interface ReconEnsureRequest {

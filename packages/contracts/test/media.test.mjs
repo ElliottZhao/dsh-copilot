@@ -1,9 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { MEDIA_CONTRACT_VERSION, MEDIA_INSPECT_MODALITIES, MEDIA_SEARCH_MODES } from '../dist/media.js';
+
+const golden = JSON.parse(readFileSync(new URL('../golden/v1.json', import.meta.url), 'utf8'));
 
 test('media contract exposes its independent version and bounded media vocabulary', () => {
   assert.equal(MEDIA_CONTRACT_VERSION, 1);
   assert.deepEqual([...MEDIA_SEARCH_MODES], ['lexical', 'hybrid', 'semantic']);
   assert.deepEqual([...MEDIA_INSPECT_MODALITIES], ['frames', 'audio']);
+});
+
+test('reconnaissance DTO golden is additive, carries field provenance and reserves all eight observation kinds', () => {
+  assert.deepEqual([...golden.enumValues.MediaReconStatus].sort(), ['complete', 'deferred_budget', 'partial', 'running', 'unavailable']);
+  assert.deepEqual([...golden.enumValues.MediaReconObservationKind].sort(), [
+    'audio_tag', 'frame', 'frame_observation', 'ocr_text', 'scene', 'speaker', 'subtitle_text', 'transcript',
+  ]);
+  assert.deepEqual([...golden.enumValues.MediaReconBasis].sort(), ['inferred', 'observed']);
+  assert.deepEqual([...golden.enumValues.MediaReconVerification].sort(), ['audio_confirmed', 'frame_confirmed', 'unconfirmed']);
+  assert.deepEqual([...golden.enumValues.MediaReconSourceStream].sort(), ['audio', 'metadata', 'subtitle', 'unknown', 'video']);
+  for (const reason of ['explicit_request', 'gate_unavailable', 'no_audio', 'no_video', 'analyzer_unavailable', 'timeout', 'analysis_failed', 'partial']) {
+    assert.ok(golden.enumValues.MediaReconReason.includes(reason), 'missing recon reason: ' + reason);
+  }
+  assert.equal(golden.versions.media, 1, 'the recon DTO extension is additive and keeps the media contract version at 1');
+  assert.equal(golden.methods.MediaModule.length, 5);
+  assert.equal(golden.samples.MediaOpenRequest.recon, true);
+  assert.equal(golden.samples.MediaOverviewRequest.recon, true);
+  for (const sampleName of ['MediaOpenResult', 'MediaOverviewResult']) {
+    const sample = golden.samples[sampleName];
+    assert.equal(typeof sample.reconJobId, 'string', sampleName + ' carries the recon job reference');
+    assert.equal(sample.reconnaissance.status, 'partial');
+    assert.equal(sample.reconnaissance.notice.provenance, 'system');
+    assert.equal(sample.reconnaissance.limits.policyVersion, 1);
+    assert.ok(sample.reconnaissance.sampled.audioWindows[0].endMs - sample.reconnaissance.sampled.audioWindows[0].startMs <= 8000);
+    assert.ok(sample.reconnaissance.observations.length > 0);
+    assert.ok(sample.reconnaissance.observations.every((observation) => Array.isArray(observation.evidenceIds) && observation.evidenceIds.length > 0));
+    assert.equal(sample.reconnaissance.observations[0].text.provenance, 'untrusted_media');
+    assert.equal(sample.reconnaissance.coverageUnknown, true);
+  }
+  const text = golden.samples.MediaReconText;
+  assert.equal(typeof text.value, 'string');
+  assert.equal(typeof text.provenance, 'string');
+  const limits = golden.samples.MediaReconLimits;
+  assert.equal(limits.maxAudioMs, 30000);
+  assert.equal(limits.used.observations, 2);
+  assert.equal(golden.samples.MediaReconSampled.sampledAudioMs, 8000);
+  assert.equal(golden.samples.MediaReconObservation.verification, 'audio_confirmed');
+  assert.equal('summary' in golden.samples.MediaReconnaissance, false, 'reconnaissance never persists a free-text summary');
 });

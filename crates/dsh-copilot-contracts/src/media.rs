@@ -95,6 +95,10 @@ pub enum MediaSourceRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MediaOpenRequest {
     pub source: MediaSourceRequest,
+    /// Explicit bounded reconnaissance request (Spec #55 / #57). Omitted or false keeps the
+    /// structural-only behavior; this is not an alias of any confirmation flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +156,10 @@ pub struct MediaOpenResult {
     pub indexing: MediaIndexingState,
     pub coverage_unknown: bool,
     pub notice: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnaissance: Option<MediaReconnaissance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon_job_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +174,10 @@ pub struct MediaOverviewRequest {
     pub limit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<bool>,
+    /// Explicit bounded reconnaissance request. Omitted or false does not run reconnaissance;
+    /// never an alias of `confirm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -197,6 +209,12 @@ pub struct MediaOverviewResult {
     pub tasks: Vec<MediaTaskSummary>,
     pub next: Vec<String>,
     pub notice: String,
+    /// Present only when reconnaissance was explicitly requested and produced structured data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnaissance: Option<MediaReconnaissance>,
+    /// Durable job id for the reconnaissance that produced (or is producing) this result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon_job_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -945,6 +963,196 @@ pub struct MediaAccessAdminResult {
     pub grant: Option<MediaAccessGrantSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked: Option<u32>,
+}
+
+/// Field-level provenance for every displayable recon string: system-authored text (notice) or
+/// untrusted media-derived text (transcripts, labels and future OCR/subtitle clues).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconProvenance {
+    System,
+    UntrustedMedia,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconStatus {
+    Complete,
+    Partial,
+    Running,
+    Unavailable,
+    DeferredBudget,
+}
+
+/// All eight observation kinds are reserved now so later tickets only add behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconObservationKind {
+    Transcript,
+    Frame,
+    FrameObservation,
+    SubtitleText,
+    OcrText,
+    AudioTag,
+    Scene,
+    Speaker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconBasis {
+    Observed,
+    Inferred,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconVerification {
+    AudioConfirmed,
+    FrameConfirmed,
+    Unconfirmed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconSourceStream {
+    Audio,
+    Video,
+    Subtitle,
+    Metadata,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaReconReason {
+    ExplicitRequest,
+    Automatic,
+    GateUnavailable,
+    Disabled,
+    OptedOut,
+    TextOnly,
+    NoAudio,
+    NoVideo,
+    AnalyzerUnavailable,
+    ImageNotPermitted,
+    VramInsufficient,
+    TurnQuota,
+    SessionQuota,
+    BudgetExhausted,
+    Cancelled,
+    Timeout,
+    SourceStale,
+    AnalysisFailed,
+    WorkerRestart,
+    Partial,
+}
+
+/// Displayable recon text with explicit provenance. Free-text summaries are intentionally absent:
+/// the main agent writes any overview from these structured observations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconText {
+    pub value: String,
+    pub provenance: MediaReconProvenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconObservation {
+    pub observation_id: String,
+    pub kind: MediaReconObservationKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<MediaReconText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<MediaReconText>,
+    pub evidence_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    pub basis: MediaReconBasis,
+    pub analyzer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    pub source_stream: MediaReconSourceStream,
+    pub verification: MediaReconVerification,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconAudioWindow {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconSampled {
+    pub audio_windows: Vec<ReconAudioWindow>,
+    pub frame_times_ms: Vec<u64>,
+    pub sampled_audio_ms: u64,
+    pub total_duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconUsed {
+    pub audio_ms: u64,
+    pub audio_windows: u64,
+    pub frames: u64,
+    pub total_pixels: u64,
+    pub wall_ms: u64,
+    pub analyzer_calls: u64,
+    pub observations: u64,
+    pub chars: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconLimits {
+    pub policy_version: u32,
+    pub max_audio_ms: u64,
+    pub max_audio_windows: u32,
+    pub max_frames: u32,
+    pub max_frame_pixels: u64,
+    pub max_total_pixels: u64,
+    pub max_wall_ms: u64,
+    pub max_analyzer_calls: u32,
+    pub max_observation_chars: u32,
+    pub max_observations: u32,
+    pub max_total_chars: u32,
+    pub max_tag_windows: u32,
+    pub used: MediaReconUsed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconnaissance {
+    pub status: MediaReconStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    pub sampled: MediaReconSampled,
+    pub coverage_unknown: bool,
+    pub observations: Vec<MediaReconObservation>,
+    pub limits: MediaReconLimits,
+    pub notice: MediaReconText,
+    pub truncated: bool,
+    pub reused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MediaReconReason>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
