@@ -150,20 +150,20 @@ export class MemoryHostService {
   async status(): Promise<Record<string, unknown>> {
     return this.call(async () => {
       const status = await this.admin.status(this.ctx());
-      // Only the real Rust module status is projected. Everything the Rust report does not expose is
-      // explicitly unavailable (null + degraded reasons), never a zero that reads like a healthy count.
-      const unavailable = [
-        'settings-counts-not-reported-by-rust', 'write-counters-not-reported-by-rust',
-        'queue-depth-not-reported-by-rust', 'retrieval-index-stats-not-reported-by-rust',
-        'skill-provider-count-not-reported-by-rust',
-      ];
+      // The Rust module status is the single source of truth; every settings count now comes from
+      // the real ledger/queue/indexes it owns. Only genuine runtime degradations are surfaced.
       return {
-        ready: status.open, schemaVersion: status.schemaVersion, degraded: [...new Set([...status.degraded, ...unavailable])],
-        counts: { total: status.recordCount, active: null, candidate: null },
+        ready: status.open, schemaVersion: status.schemaVersion, degraded: [...new Set(status.degraded)],
+        counts: { total: status.recordCount, active: status.counts.active, candidate: status.counts.candidate },
         automation: { captureEnabled: this.config.captureEnabled, recallEnabled: this.config.recallEnabled },
         features: { captureEnabled: this.config.captureEnabled, recallEnabled: this.config.recallEnabled },
-        storage: { ready: status.open, backend: 'rust-sqlite', busyTimeoutMs: this.config.busyTimeoutMs, writesCommitted: null, writesFailed: null },
-        queues: { backgroundPending: null, backgroundActive: null, backgroundQueued: null, backgroundCompleted: null, backgroundFailed: null, taskExperiencePending: null, consolidationPending: null, embeddingsPending: null },
+        storage: { ready: status.open, backend: 'rust-sqlite', busyTimeoutMs: this.config.busyTimeoutMs, writesCommitted: status.writes.committed, writesFailed: status.writes.failed },
+        queues: {
+          backgroundPending: status.queues.backgroundPending, backgroundActive: status.queues.backgroundActive,
+          backgroundQueued: status.queues.backgroundQueued, backgroundCompleted: status.queues.backgroundCompleted,
+          backgroundFailed: status.queues.backgroundFailed, taskExperiencePending: status.queues.taskExperiencePending,
+          consolidationPending: status.queues.consolidationPending, embeddingsPending: status.queues.embeddingsPending,
+        },
         budgets: {
           recallLimit: this.config.recallLimit, recallBudgetMs: this.config.recallBudgetMs, deepSearchBudgetMs: null,
           extractionTimeoutMs: null, extractionMaxTokens: null, searchLimit: this.config.searchLimit,
@@ -172,8 +172,20 @@ export class MemoryHostService {
           embeddingBatchSize: null, embeddingMaxRetries: null, rerankTimeoutMs: null, rerankMaxCandidates: null,
           busyTimeoutMs: this.config.busyTimeoutMs,
         },
-        retrieval: null,
-        skills: null,
+        retrieval: {
+          fts: status.retrieval.fts,
+          vectors: status.retrieval.vectors,
+          graph: status.retrieval.graph,
+        },
+        skills: {
+          provider: 'dsh-copilot-memory-published',
+          count: status.skills.active,
+          total: status.skills.total,
+          candidate: status.skills.candidate,
+          active: status.skills.active,
+          rejected: status.skills.rejected,
+          retracted: status.skills.retracted,
+        },
       };
     });
   }

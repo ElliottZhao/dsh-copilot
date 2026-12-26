@@ -725,11 +725,97 @@ pub struct MemoryMaintainRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleCounts {
+    pub active: u64,
+    pub candidate: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleWriteCounters {
+    pub committed: u64,
+    pub failed: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleQueues {
+    pub background_pending: u64,
+    pub background_active: u64,
+    pub background_queued: u64,
+    pub background_completed: u64,
+    pub background_failed: u64,
+    pub task_experience_pending: u64,
+    pub consolidation_pending: u64,
+    pub embeddings_pending: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleFtsStatus {
+    pub available: bool,
+    pub indexed: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleEmbeddingSpace {
+    pub model: String,
+    pub dimension: u32,
+    pub text_version: String,
+    pub generation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleVectorStatus {
+    pub available: bool,
+    pub active: Option<MemoryModuleEmbeddingSpace>,
+    pub fresh: u64,
+    pub stale: u64,
+    pub pending: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleGraphStatus {
+    pub available: bool,
+    pub edges: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleRetrievalStatus {
+    pub fts: MemoryModuleFtsStatus,
+    pub vectors: MemoryModuleVectorStatus,
+    pub graph: MemoryModuleGraphStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryModuleSkillCounts {
+    pub total: u64,
+    pub candidate: u64,
+    pub active: u64,
+    pub rejected: u64,
+    pub retracted: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryModuleStatus {
     pub open: bool,
     pub schema_version: u32,
     pub degraded: Vec<String>,
     pub record_count: u64,
+    pub counts: MemoryModuleCounts,
+    pub writes: MemoryModuleWriteCounters,
+    pub queues: MemoryModuleQueues,
+    pub retrieval: MemoryModuleRetrievalStatus,
+    pub skills: MemoryModuleSkillCounts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

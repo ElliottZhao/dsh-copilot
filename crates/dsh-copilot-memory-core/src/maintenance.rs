@@ -7,11 +7,50 @@ use crate::timeutil;
 use dsh_copilot_contracts::core::CallCtx;
 use dsh_copilot_contracts::error::{DomainErrorCode, DomainErrorInfo};
 use dsh_copilot_contracts::memory::{
-    MemoryIndexReport, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult, MemoryModuleStatus,
-    MemoryStorageMaintenanceSummary,
+    MemoryIndexReport, MemoryMaintainAction, MemoryMaintainRequest, MemoryMaintainResult,
+    MemoryModuleCounts, MemoryModuleEmbeddingSpace, MemoryModuleFtsStatus, MemoryModuleGraphStatus,
+    MemoryModuleQueues, MemoryModuleRetrievalStatus, MemoryModuleSkillCounts, MemoryModuleStatus,
+    MemoryModuleVectorStatus, MemoryModuleWriteCounters, MemoryStorageMaintenanceSummary,
 };
 use rusqlite::Connection;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
+
+/// Live counters for the single writer connection. SQLite reports real row changes and transaction
+/// outcomes through the commit/rollback/update hooks registered by the engine, so a commit is only
+/// counted when the transaction actually changed rows.
+#[derive(Default)]
+pub(crate) struct WriteCounters {
+    committed: AtomicU64,
+    failed: AtomicU64,
+    rows_since_commit: AtomicBool,
+}
+
+impl WriteCounters {
+    /// SQLite update hook: a row was inserted, updated or deleted inside the open transaction.
+    pub(crate) fn note_row_change(&self) {
+        self.rows_since_commit.store(true, Ordering::Relaxed);
+    }
+    /// SQLite commit hook: count the transaction only when it wrote rows, then start a new window.
+    pub(crate) fn note_commit(&self) {
+        if self.rows_since_commit.swap(false, Ordering::Relaxed) {
+            self.committed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    /// SQLite rollback hook: the transaction was undone, so its row changes never commit.
+    pub(crate) fn note_rollback(&self) {
+        self.rows_since_commit.store(false, Ordering::Relaxed);
+    }
+    pub(crate) fn record_failure(&self) {
+        self.failed.fetch_add(1, Ordering::Relaxed);
+    }
+    fn snapshot(&self) -> MemoryModuleWriteCounters {
+        MemoryModuleWriteCounters {
+            committed: self.committed.load(Ordering::Relaxed),
+            failed: self.failed.load(Ordering::Relaxed),
+        }
+    }
+}
 
 fn read_failure(err: &rusqlite::Error) -> DomainErrorInfo {
     error::sqlite_failure(err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger read failed")
@@ -20,7 +59,7 @@ fn write_failure(err: &rusqlite::Error) -> DomainErrorInfo {
     error::sqlite_failure(err, DomainErrorCode::MemoryLedgerWriteFailed, "memory ledger write failed")
 }
 
-pub(crate) fn execute_maintain(conn: &mut Connection, request: MemoryMaintainRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl) -> Result<MemoryMaintainResult, DomainErrorInfo> {
+pub(crate) fn execute_maintain(conn: &mut Connection, request: MemoryMaintainRequest, ctx: &CallCtx, runtime: CallRuntime, control: &JobControl, write_counters: &WriteCounters, sqlite_vec_available: bool) -> Result<MemoryMaintainResult, DomainErrorInfo> {
     control.checkpoint()?;
     let now_dt = runtime.clock_now()?;
     let now = timeutil::format_iso(now_dt);
@@ -52,11 +91,125 @@ pub(crate) fn execute_maintain(conn: &mut Connection, request: MemoryMaintainReq
         }
         MemoryMaintainAction::Status => {
             let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(|err| read_failure(&err))?;
-            let count: i64 = conn.query_row("SELECT COUNT(*) FROM commitments", [], |row| row.get(0)).map_err(|err| read_failure(&err))?;
-            result.status = Some(MemoryModuleStatus { open: true, schema_version: version as u32, degraded: Vec::new(), record_count: count.max(0) as u64 });
+            let counts = status_counts(conn)?;
+            let retrieval = status_retrieval(conn, sqlite_vec_available)?;
+            let queues = status_queues(conn, retrieval.vectors.pending)?;
+            let skills = status_skills(conn)?;
+            result.status = Some(MemoryModuleStatus {
+                open: true,
+                schema_version: version as u32,
+                degraded: Vec::new(),
+                record_count: counts.total,
+                counts,
+                writes: write_counters.snapshot(),
+                queues,
+                retrieval,
+                skills,
+            });
         }
     }
     Ok(result)
+}
+
+/// Whether the optional sqlite-vec extension is actually loaded on this connection.
+/// The vec0 module can only be inspected through it; without it vector search is unavailable.
+pub(crate) fn sqlite_vec_loaded_on(conn: &Connection) -> bool {
+    conn.query_row("SELECT vec_version()", [], |row| row.get::<_, String>(0)).is_ok()
+}
+
+fn status_counts(conn: &Connection) -> Result<MemoryModuleCounts, DomainErrorInfo> {
+    let mut statement = conn.prepare("SELECT status, COUNT(*) FROM commitments GROUP BY status").map_err(|err| read_failure(&err))?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))).map_err(|err| read_failure(&err))?;
+    let mut counts = MemoryModuleCounts { active: 0, candidate: 0, total: 0 };
+    for row in rows {
+        let (status, count) = row.map_err(|err| read_failure(&err))?;
+        let count = count.max(0) as u64;
+        counts.total += count;
+        if status == "active" { counts.active += count; }
+        if status == "candidate" { counts.candidate += count; }
+    }
+    Ok(counts)
+}
+
+fn status_skills(conn: &Connection) -> Result<MemoryModuleSkillCounts, DomainErrorInfo> {
+    let mut statement = conn.prepare("SELECT status, COUNT(*) FROM memory_skill_records GROUP BY status").map_err(|err| read_failure(&err))?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))).map_err(|err| read_failure(&err))?;
+    let mut counts = MemoryModuleSkillCounts { total: 0, candidate: 0, active: 0, rejected: 0, retracted: 0 };
+    for row in rows {
+        let (status, count) = row.map_err(|err| read_failure(&err))?;
+        let count = count.max(0) as u64;
+        counts.total += count;
+        match status.as_str() {
+            "candidate" => counts.candidate += count,
+            "active" => counts.active += count,
+            "rejected" => counts.rejected += count,
+            "retracted" => counts.retracted += count,
+            _ => {}
+        }
+    }
+    Ok(counts)
+}
+
+fn status_queues(conn: &Connection, embeddings_pending: u64) -> Result<MemoryModuleQueues, DomainErrorInfo> {
+    let mut statement = conn.prepare("SELECT kind, status, COUNT(*) FROM memory_background_jobs GROUP BY kind, status").map_err(|err| read_failure(&err))?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))).map_err(|err| read_failure(&err))?;
+    let mut queues = MemoryModuleQueues {
+        background_pending: 0, background_active: 0, background_queued: 0, background_completed: 0,
+        background_failed: 0, task_experience_pending: 0, consolidation_pending: 0, embeddings_pending,
+    };
+    for row in rows {
+        let (kind, status, count) = row.map_err(|err| read_failure(&err))?;
+        let count = count.max(0) as u64;
+        let derived = kind == "consolidate" || kind == "reflect";
+        match status.as_str() {
+            "pending" => {
+                queues.background_queued += count;
+                queues.background_pending += count;
+                if derived { queues.consolidation_pending += count; }
+                if kind == "task_experience" { queues.task_experience_pending += count; }
+            }
+            "leased" => {
+                queues.background_active += count;
+                queues.background_pending += count;
+                if derived { queues.consolidation_pending += count; }
+                if kind == "task_experience" { queues.task_experience_pending += count; }
+            }
+            "completed" => queues.background_completed += count,
+            "failed" => queues.background_failed += count,
+            _ => {}
+        }
+    }
+    Ok(queues)
+}
+
+fn status_retrieval(conn: &Connection, sqlite_vec_available: bool) -> Result<MemoryModuleRetrievalStatus, DomainErrorInfo> {
+    let fts = match retrieval::fts::fts_count(conn) {
+        Ok(count) => MemoryModuleFtsStatus { available: true, indexed: count.max(0) as u64 },
+        Err(_) => MemoryModuleFtsStatus { available: false, indexed: 0 },
+    };
+    let graph = match retrieval::graph::edge_count(conn) {
+        Ok(count) => MemoryModuleGraphStatus { available: true, edges: count as u64 },
+        Err(_) => MemoryModuleGraphStatus { available: false, edges: 0 },
+    };
+    let active = retrieval::vector::active_space(conn).map_err(|err| read_failure(&err))?;
+    let (active_space, fresh, pending) = match active {
+        Some((space, generation, _updated_at)) => {
+            let fresh: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM vector_entries v JOIN commitments c ON c.id = v.commitment_id WHERE v.model = ?1 AND v.dimension = ?2 AND v.text_version = ?3 AND v.stale = 0 AND v.content_hash = c.content_hash",
+                rusqlite::params![space.model.as_str(), space.dimension as i64, space.text_version.as_str()],
+                |row| row.get(0),
+            ).map_err(|err| read_failure(&err))?;
+            let pending = retrieval::vector::pending_rows(conn, &space).map_err(|err| read_failure(&err))?.len() as u64;
+            (Some(MemoryModuleEmbeddingSpace { model: space.model, dimension: space.dimension, text_version: space.text_version, generation }), fresh.max(0) as u64, pending)
+        }
+        None => (None, 0, 0),
+    };
+    let stale: i64 = conn.query_row("SELECT COUNT(*) FROM vector_entries WHERE stale = 1", [], |row| row.get(0)).map_err(|err| read_failure(&err))?;
+    Ok(MemoryModuleRetrievalStatus {
+        fts,
+        vectors: MemoryModuleVectorStatus { available: sqlite_vec_available, active: active_space, fresh, stale: stale.max(0) as u64, pending, error: None },
+        graph,
+    })
 }
 
 fn rebuild_index(conn: &mut Connection, now: &str, control: &JobControl) -> Result<MemoryIndexReport, DomainErrorInfo> {

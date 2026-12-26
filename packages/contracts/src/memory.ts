@@ -444,6 +444,37 @@ export interface MemoryModuleStatus {
   readonly schemaVersion: number;
   readonly degraded: readonly string[];
   readonly recordCount: number;
+  readonly counts: { readonly active: number; readonly candidate: number; readonly total: number };
+  readonly writes: { readonly committed: number; readonly failed: number };
+  readonly queues: {
+    readonly backgroundPending: number;
+    readonly backgroundActive: number;
+    readonly backgroundQueued: number;
+    readonly backgroundCompleted: number;
+    readonly backgroundFailed: number;
+    readonly taskExperiencePending: number;
+    readonly consolidationPending: number;
+    readonly embeddingsPending: number;
+  };
+  readonly retrieval: {
+    readonly fts: { readonly available: boolean; readonly indexed: number };
+    readonly vectors: {
+      readonly available: boolean;
+      readonly active: { readonly model: string; readonly dimension: number; readonly textVersion: string; readonly generation: string } | null;
+      readonly fresh: number;
+      readonly stale: number;
+      readonly pending: number;
+      readonly error?: string;
+    };
+    readonly graph: { readonly available: boolean; readonly edges: number };
+  };
+  readonly skills: {
+    readonly total: number;
+    readonly candidate: number;
+    readonly active: number;
+    readonly rejected: number;
+    readonly retracted: number;
+  };
 }
 
 export interface MemoryRetentionSummary {

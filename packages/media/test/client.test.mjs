@@ -434,3 +434,33 @@ test('page shows smoke pass/error and runtime error states from the Host', async
   assert.ok(r.find(tree, (node) => node.props && node.props['data-media-model-state'] === 'error'));
   for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
 });
+
+test('default view keeps the active tier and its actions visible while long details and secondary controls start collapsed', async () => {
+  const definition = loadClient();
+  const fixture = statusFixture();
+  fixture.downloads[0] = { artifactId: 'model-x', state: 'not_installed', receivedBytes: 0, totalBytes: 574041195, progress: null, errorCode: null, message: null, retryable: false, updatedAt: '2030-01-02T03:04:05.000Z' };
+  const r = createRenderer(definition, fakeService(fixture));
+  let { tree } = r.render(); await r.flush(); ({ tree } = r.render());
+  const advanced = r.find(tree, (node) => node.props && node.props['data-media-more'] === 'advanced');
+  assert.ok(advanced, 'advanced settings are folded into a disclosure');
+  assert.equal(advanced.type, 'details');
+  assert.notEqual(advanced.props.open, true);
+  const hardware = r.find(tree, (node) => node.props && node.props['data-media-hardware'] === 'true');
+  assert.ok(hardware, 'hardware detail stays available inside the folded group');
+  const tiers = r.find(tree, (node) => node.props && node.props['data-media-more'] === 'tiers');
+  assert.ok(tiers, 'secondary tiers are folded together');
+  assert.notEqual(tiers.props.open, true);
+  const activeTier = r.find(tree, (node) => node.props && node.props['data-media-tier'] === 'balanced');
+  assert.ok(activeTier, 'the selected tier stays visible without opening a group');
+  const tierDetails = r.find(tree, (node) => node.props && node.props['data-media-tier-details'] === 'balanced');
+  assert.equal(tierDetails.type, 'details');
+  assert.notEqual(tierDetails.props.open, true);
+  assert.ok(r.find(tree, (node) => node.props && node.props['data-media-select-tier'] === 'high-quality'), 'secondary tier action still exists inside its disclosure');
+  const download = r.find(tree, (node) => node.props && node.props['data-media-tier-download'] === 'model-x');
+  assert.ok(download, 'the selected tier download action is available without opening advanced settings');
+  assert.ok(activeTier.children.includes(download) || JSON.stringify(activeTier).includes('data-media-tier-download'), 'tier action belongs to the visible active tier card');
+  assert.ok(r.find(tree, (node) => node.props && node.props['data-media-summary'] !== undefined), 'a short ready or degraded summary is shown at the top');
+  const beforeCalls = r.findAll(tree, (node) => node.props && node.props['data-media-select-tier'] === 'high-quality').length;
+  assert.equal(beforeCalls, 1);
+  for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
+});

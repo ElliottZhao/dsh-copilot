@@ -9,7 +9,24 @@ window.__ModuleLoader__.load({
     var en = {
       nav: 'Copilot memory',
       title: 'Copilot memory',
-      description: 'Review saved long-term memories and manage the optional SiliconFlow credential used by memory enhancements.',
+      description: 'Capture, review and search your long-term memories.',
+      overviewHeading: 'At a glance',
+      moreHeading: 'More settings',
+      collapseHint: 'Collapsed by default · expand only when needed',
+      memoryCardDetails: 'Source and details',
+      searchCardDetails: 'Validity, source and flags',
+      advancedViewsHeading: 'Learning and audit views',
+      advancedViewsSummary: 'Feed, memory detail, recall receipts, controls and quality',
+      advancedExternalHeading: 'External embedding, rerank and SiliconFlow key',
+      advancedExternalSummary: 'Optional · local retrieval works without it',
+      advancedDiagnosticsHeading: 'Diagnostics and index maintenance',
+      advancedDiagnosticsSummary: 'Storage, queues, budgets and index rebuild',
+      advancedSkillsHeading: 'Skills and task experience',
+      advancedSkillsSummary: 'Draft, review and publish reusable procedures',
+      advancedDataHeading: 'Data, export and backup',
+      advancedDataSummary: 'Retention, import, export copies and deletion audit',
+      externalEmbeddingSubheading: 'Embedding',
+      externalRerankSubheading: 'Deep-search rerank',
       statusHeading: 'Runtime status',
       statusLoading: 'Loading status…',
       statusReady: 'Ledger ready',
@@ -324,7 +341,24 @@ window.__ModuleLoader__.load({
     var zh = {
       nav: '副驾驶记忆',
       title: '副驾驶记忆',
-      description: '审阅已保存的长期记忆，并管理记忆增强功能可选使用的 SiliconFlow 凭据。',
+      description: '捕获、审阅并搜索你的长期记忆。',
+      overviewHeading: '概览',
+      moreHeading: '更多设置',
+      collapseHint: '默认折叠 · 需要时再展开',
+      memoryCardDetails: '来源与详细信息',
+      searchCardDetails: '有效期、来源与标记',
+      advancedViewsHeading: '学习与审计视图',
+      advancedViewsSummary: '学习流、记忆详情、召回回执、控制与质量',
+      advancedExternalHeading: '外部向量、重排与 SiliconFlow 凭据',
+      advancedExternalSummary: '可选 · 不配置也可使用本地检索',
+      advancedDiagnosticsHeading: '运行诊断与索引维护',
+      advancedDiagnosticsSummary: '存储、队列、预算与索引重建',
+      advancedSkillsHeading: '记忆技能与任务经验',
+      advancedSkillsSummary: '起草、审阅并发布可复用流程',
+      advancedDataHeading: '数据、导出与备份',
+      advancedDataSummary: '保留期、导入、导出副本与删除审计',
+      externalEmbeddingSubheading: '向量检索',
+      externalRerankSubheading: '深查重排',
       statusHeading: '运行状态',
       statusLoading: '正在加载状态…',
       statusReady: '账本就绪',
@@ -688,6 +722,11 @@ window.__ModuleLoader__.load({
       content: { margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
       meta: { margin: 0, fontSize: '11px', lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)', wordBreak: 'break-word' },
       tag: { display: 'inline-flex', alignItems: 'center', padding: '1px 6px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-md)', fontSize: '11px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
+      details: { minWidth: 0 },
+      summary: { cursor: 'pointer', fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)', width: 'fit-content' },
+      detailsBody: { display: 'grid', gap: '6px', marginTop: '8px', minWidth: 0 },
+      disclosure: { display: 'grid', gap: '10px', minWidth: 0, padding: '12px 16px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-lg)', background: 'var(--dsw-alias-bg-layer-2)' },
+      disclosureSummary: { cursor: 'pointer', fontSize: '13px', fontWeight: 600, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
     };
     function formatText(template, values) {
       var text = String(template);
@@ -957,6 +996,14 @@ window.__ModuleLoader__.load({
         var viewsState = React.useState({ tab: 'feed', feed: null, detail: null, receipt: null, receipts: [], quality: null, controlState: null, audit: [], loading: false, error: '', message: '', selectedRef: '', correctRef: '', correctDraft: '', forgetRef: '', receiptId: '', controlScope: '', controlTtl: '', controlRef: '', controlVersion: '' });
         var views = viewsState[0];
         var setViews = viewsState[1];
+        var loadedGroups = React.useRef({ views: null, skills: false, data: false });
+        function loadViewsData() {
+          if (loadedGroups.current.views) return Promise.resolve();
+          loadedGroups.current.views = Promise.resolve().then(function () {
+            return Promise.all([reloadFeed(), reloadControls(), reloadAudit(), reloadQuality(), reloadReceipts()]);
+          }).catch(function () {});
+          return loadedGroups.current.views;
+        }
         function reloadCredential() {
           var credentials = getService('credentials');
           if (!credentials || typeof credentials.describe !== 'function') {
@@ -1059,11 +1106,6 @@ window.__ModuleLoader__.load({
           reloadCredential();
           reloadStatus();
           reloadList();
-          reloadTaskExperiences();
-          reloadSkills();
-          reloadCopies();
-          reloadAudit();
-          reloadViews();
           var disposeCredentialEvent;
           try {
             if (ctx.remote && typeof ctx.remote.$on === 'function') {
@@ -1141,7 +1183,8 @@ window.__ModuleLoader__.load({
           }, function () { patchViews({ receipt: null, loading: false, error: 'failed' }); });
         }
         function reloadViews() {
-          reloadFeed(); reloadControls(); reloadAudit(); reloadQuality(); reloadReceipts();
+          if (!loadedGroups.current.views) return Promise.resolve();
+          return Promise.all([reloadFeed(), reloadControls(), reloadAudit(), reloadQuality(), reloadReceipts()]);
         }
         function selectViewTab(tab) {
           patchViews({ tab: tab, error: '', message: '' });
@@ -1491,12 +1534,17 @@ window.__ModuleLoader__.load({
           var rows = [
             h('div', { key: 'tags', style: style.row }, tags),
             h('p', { key: 'content', style: style.content }, record.excerpt || record.content || ''),
+          ];
+          rows.push(h('details', { key: 'details', 'data-memory-search-card-details': record.id, style: style.details }, [
+            h('summary', { key: 'summary', style: style.summary }, t('searchCardDetails')),
+            h('div', { key: 'body', style: style.detailsBody }, [
             h('p', { key: 'scope', style: style.meta }, t('memoryScope', { scope: record.scope && record.scope.label ? record.scope.label : '-' }) + ' · ' + t('memoryRecorded', { time: record.recordedAt }) + ' · ' + t('searchAsserted', { time: record.assertedAt })),
             h('p', { key: 'validity', style: style.meta }, t('searchValidity', { from: record.validFrom || t('searchOpen'), to: record.validTo || t('searchOpen') })),
             h('p', { key: 'evidence', style: style.meta }, t('searchEvidence', { id: record.evidence && record.evidence.id ? record.evidence.id : '-', source: record.evidence && record.evidence.sourceRef ? record.evidence.sourceRef : '-' })),
             h('p', { key: 'trust', style: style.meta }, t('searchTrust', { trust: record.sourceTrust || '-' }) + ' · ' + t('searchSensitivity', { sensitivity: record.sensitivity || 'normal' })),
             h('p', { key: 'flags', style: style.meta }, t('searchFlags', { flags: flags.length > 0 ? flags.join(', ') : t('searchFlagNone') })),
-          ];
+            ]),
+          ]));
           return h('article', { key: record.id, style: style.item, 'data-memory-search-card': record.id, 'data-memory-id': record.id, 'data-memory-status': record.status }, rows);
         }
         function renderSearch() {
@@ -1570,8 +1618,17 @@ window.__ModuleLoader__.load({
           var children = [
             h('p', { key: 'ready', style: style.hint }, (status.ready ? t('statusReady') : t('statusDegraded')) + ' · ' + t('statusSchema', { version: status.schemaVersion === null ? '-' : status.schemaVersion })),
             h('p', { key: 'counts', style: style.hint }, t('statusCounts', status.counts || { active: 0, candidate: 0, total: 0 })),
-            h('p', { key: 'skills', style: style.hint }, t('statusSkills', { provider: (status.skills && status.skills.provider) || t('statusNoProvider'), count: (status.skills && status.skills.count) || 0 })),
           ];
+          if (status.degraded && status.degraded.length > 0) {
+            children.push(h('p', { key: 'degraded', style: style.error }, t('statusDegradedReasons', { reasons: status.degraded.join(', ') })));
+          }
+          return h('div', { style: { display: 'grid', gap: '2px' } }, children);
+        }
+        function renderDiagnostics() {
+          if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
+          if (status.error === 'unavailable') return h('p', { style: style.hint }, t('memoryRemoteUnavailable'));
+          var children = [];
+          children.push(h('p', { key: 'skills', style: style.hint }, t('statusSkills', { provider: (status.skills && status.skills.provider) || t('statusNoProvider'), count: (status.skills && status.skills.count) || 0 })));
           if (status.retention) {
             children.push(h('p', { key: 'retention', style: style.hint, 'data-memory-retention-status': 'true' }, t('statusRetention', { candidate: status.retention.candidateRetentionDays, evidence: status.retention.evidenceRetentionDays })));
           }
@@ -1617,10 +1674,8 @@ window.__ModuleLoader__.load({
                 busyTimeoutMs: b.busyTimeoutMs,
               })));
           }
-          if (status.degraded && status.degraded.length > 0) {
-            children.push(h('p', { key: 'degraded', style: style.error }, t('statusDegradedReasons', { reasons: status.degraded.join(', ') })));
-          }
-          return h('div', { style: { display: 'grid', gap: '2px' } }, children);
+          children.push(h('div', { key: 'index', 'data-memory-diagnostics-index': 'true' }, renderIndexOps()));
+          return h('div', { style: { display: 'grid', gap: '8px' }, 'data-memory-diagnostics': 'true' }, children);
         }
         function renderAutomation() {
           if (status === null) return h('p', { style: style.hint }, t('statusLoading'));
@@ -1842,32 +1897,33 @@ window.__ModuleLoader__.load({
             h('span', { key: 'confirmed', style: style.tag }, record.userConfirmed ? t('memoryConfirmed') : t('memoryUnconfirmed')),
           ]));
           rows.push(h('p', { key: 'content', style: style.content }, record.content));
-          rows.push(h('p', { key: 'evidence-heading', style: style.meta }, t('memoryEvidenceHeading')));
-          rows.push(h('p', { key: 'source', style: style.meta }, t('memoryEvidenceSource', { kind: ev.sourceKind || '-', ref: ev.sourceRef || '-' })));
-          if (ev.excerpt) rows.push(h('p', { key: 'excerpt', style: style.meta }, t('memoryEvidenceExcerpt', { excerpt: ev.excerpt })));
-          rows.push(h('p', { key: 'times', style: style.meta }, t('memoryEvidenceTimes', { occurred: ev.occurredAt || '-', recorded: ev.recordedAt || record.recordedAt || '-' })));
-          rows.push(h('p', { key: 'evidence-trust', style: style.meta }, t('memoryEvidenceTrust', {
+          var secondaryRows = [];
+          secondaryRows.push(h('p', { key: 'evidence-heading', style: style.meta }, t('memoryEvidenceHeading')));
+          secondaryRows.push(h('p', { key: 'source', style: style.meta }, t('memoryEvidenceSource', { kind: ev.sourceKind || '-', ref: ev.sourceRef || '-' })));
+          if (ev.excerpt) secondaryRows.push(h('p', { key: 'excerpt', style: style.meta }, t('memoryEvidenceExcerpt', { excerpt: ev.excerpt })));
+          secondaryRows.push(h('p', { key: 'times', style: style.meta }, t('memoryEvidenceTimes', { occurred: ev.occurredAt || '-', recorded: ev.recordedAt || record.recordedAt || '-' })));
+          secondaryRows.push(h('p', { key: 'evidence-trust', style: style.meta }, t('memoryEvidenceTrust', {
             trust: ev.sourceTrust || record.sourceTrust || '-',
             sensitivity: sensitivityLabel(ev.sensitivity || record.sensitivity),
             retention: ev.retentionStatus || record.retentionStatus || '-',
           })));
-          rows.push(h('p', { key: 'scope', style: style.meta }, t('memoryScope', { scope: record.scope && record.scope.label ? record.scope.label : '-' }) + ' · ' + t('memoryRecorded', { time: record.recordedAt })));
-          rows.push(h('p', { key: 'trust', style: style.meta }, [
+          secondaryRows.push(h('p', { key: 'scope', style: style.meta }, t('memoryScope', { scope: record.scope && record.scope.label ? record.scope.label : '-' }) + ' · ' + t('memoryRecorded', { time: record.recordedAt })));
+          secondaryRows.push(h('p', { key: 'trust', style: style.meta }, [
             t('memoryTrustSource', { value: record.sourceTrust || '-' }),
             t('memoryTrustConfidence', { value: formatTrust(record.confidence) }),
             t('memoryTrustEntrenchment', { value: formatTrust(record.entrenchment) }),
             t('memoryTrustSalience', { value: formatTrust(record.salience) }),
           ].join(' · ')));
-          rows.push(h('p', { key: 'policy', style: style.meta }, record.predicate
+          secondaryRows.push(h('p', { key: 'policy', style: style.meta }, record.predicate
             ? t('memoryPolicy', { predicate: record.predicate, policy: record.policyVersion || '-', generator: record.generatorVersion || '-' })
             : t('memoryPolicyNone') + ' · ' + t('memoryPolicy', { predicate: '-', policy: record.policyVersion || '-', generator: record.generatorVersion || '-' })));
-          rows.push(h('p', { key: 'validity', style: style.meta }, t('memoryValidity', {
+          secondaryRows.push(h('p', { key: 'validity', style: style.meta }, t('memoryValidity', {
             from: record.validFrom || t('searchOpen'),
             to: record.validTo || t('searchOpen'),
           }) + ' · ' + t('memoryAsserted', { time: record.assertedAt || '-' })));
           if (Array.isArray(record.revisions) && record.revisions.length > 0) {
-            rows.push(h('p', { key: 'revisions-heading', style: style.meta }, t('memoryRevisionsHeading')));
-            rows.push(h('div', { key: 'revisions', style: { display: 'grid', gap: '2px' } }, record.revisions.map(function (rev) {
+            secondaryRows.push(h('p', { key: 'revisions-heading', style: style.meta }, t('memoryRevisionsHeading')));
+            secondaryRows.push(h('div', { key: 'revisions', style: { display: 'grid', gap: '2px' } }, record.revisions.map(function (rev) {
               return h('p', { key: 'rev-' + rev.revision, style: style.meta }, t('memoryRevisionLine', {
                 revision: rev.revision,
                 from: rev.fromStatus === null || rev.fromStatus === undefined ? 'new' : rev.fromStatus,
@@ -1882,7 +1938,7 @@ window.__ModuleLoader__.load({
           }
           var adjudications = Array.isArray(record.conflictAdjudications) ? record.conflictAdjudications : [];
           if (adjudications.length > 0) {
-            rows.push(h('p', { key: 'conflicts-heading', style: style.meta }, t('memoryConflictHeading')));
+            secondaryRows.push(h('p', { key: 'conflicts-heading', style: style.meta }, t('memoryConflictHeading')));
             adjudications.forEach(function (adjudication) {
               var parties = Array.isArray(adjudication.parties)
                 ? adjudication.parties.map(function (party) {
@@ -1913,12 +1969,16 @@ window.__ModuleLoader__.load({
               if (adjudication.reviewRequested === true) {
                 conflictRows.push(h('p', { key: 'review', style: style.meta }, t('memoryConflictReview')));
               }
-              rows.push(h('div', {
+              secondaryRows.push(h('div', {
                 key: 'conflict-' + adjudication.id, style: style.item,
                 'data-memory-conflict': adjudication.decision,
               }, conflictRows));
             });
           }
+          rows.push(h('details', { key: 'details', 'data-memory-card-details': record.id, style: style.details }, [
+            h('summary', { key: 'summary', style: style.summary }, t('memoryCardDetails')),
+            h('div', { key: 'body', style: style.detailsBody }, secondaryRows),
+          ]));
           if (record.status === 'candidate' || record.status === 'disputed') {
             rows.push(h('div', { key: 'actions', style: style.row }, [
               h('button', { key: 'confirm', type: 'button', style: style.button, disabled: busyId.length > 0, onClick: function () { confirmMemory(record.id); } },
@@ -2451,37 +2511,58 @@ window.__ModuleLoader__.load({
             h('h1', { key: 'title', style: { margin: 0, fontSize: '16px', fontWeight: 600, lineHeight: 1.5 } }, t('title')),
             h('p', { key: 'description', style: style.hint }, t('description')),
           ]),
-          h('div', { key: 'views', style: { display: 'contents' } }, renderViews()),
           h('section', { key: 'status', style: style.section, 'aria-label': t('statusHeading') }, [
-            h('h2', { key: 'heading', style: style.heading }, t('statusHeading')),
+            h('h2', { key: 'heading', style: style.heading }, t('overviewHeading')),
             renderStatus(),
           ]),
           h('section', { key: 'automation', style: style.section, 'aria-label': t('automationHeading') }, [
             h('h2', { key: 'heading', style: style.heading }, t('automationHeading')),
-            h('p', { key: 'hint', style: style.hint }, t('automationHint')),
             renderAutomation(),
           ]),
-          h('section', { key: 'ops', style: style.section, 'aria-label': t('opsHeading') }, [
-            h('h2', { key: 'heading', style: style.heading }, t('opsHeading')),
-            h('p', { key: 'hint', style: style.hint }, t('opsHint')),
-            renderIndexOps(),
-          ]),
-          h('section', { key: 'embedding', style: style.section, 'aria-label': t('embeddingHeading') }, [
-            h('h2', { key: 'heading', style: style.heading }, t('embeddingHeading')),
-            h('p', { key: 'hint', style: style.hint }, t('embeddingHint')),
-            renderEmbedding(),
-          ]),
-          h('section', { key: 'rerank', style: style.section, 'aria-label': t('rerankHeading') }, [
-            h('h2', { key: 'heading', style: style.heading }, t('rerankHeading')),
-            h('p', { key: 'hint', style: style.hint }, t('rerankHint')),
-            renderRerank(),
-          ]),
-          h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
           h('div', { key: 'search', style: { display: 'contents' } }, renderSearch()),
           h('div', { key: 'memory', style: { display: 'contents' } }, renderMemory()),
-          h('div', { key: 'task-experiences', style: { display: 'contents' } }, renderTaskExperiences()),
-          h('div', { key: 'skills', style: { display: 'contents' } }, renderSkills()),
-          h('div', { key: 'data', style: { display: 'contents' } }, renderDataControls()),
+          h('div', { key: 'more-heading', style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } }, [
+            h('h2', { key: 'heading', style: style.heading }, t('moreHeading')),
+            h('span', { key: 'hint', style: style.hint }, t('collapseHint')),
+          ]),
+          h('details', { key: 'advanced-views', style: style.disclosure, 'data-memory-more': 'views', onToggle: function (event) { if (event.currentTarget.open) loadViewsData(); } }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, t('advancedViewsHeading') + ' — ' + t('advancedViewsSummary')),
+            h('div', { key: 'body', style: style.detailsBody }, renderViews()),
+          ]),
+          h('details', { key: 'external', style: style.disclosure, 'data-memory-more': 'external' }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, t('advancedExternalHeading') + ' — ' + t('advancedExternalSummary')),
+            h('div', { key: 'body', style: style.detailsBody }, [
+              h('section', { key: 'embedding', style: style.section, 'aria-label': t('embeddingHeading') }, [
+                h('h2', { key: 'heading', style: style.heading }, t('embeddingHeading')),
+                h('p', { key: 'hint', style: style.hint }, t('embeddingHint')),
+                renderEmbedding(),
+              ]),
+              h('section', { key: 'rerank', style: style.section, 'aria-label': t('rerankHeading') }, [
+                h('h2', { key: 'heading', style: style.heading }, t('rerankHeading')),
+                h('p', { key: 'hint', style: style.hint }, t('rerankHint')),
+                renderRerank(),
+              ]),
+              h('div', { key: 'credential', style: { display: 'contents' } }, renderCredential()),
+            ]),
+          ]),
+          h('details', { key: 'diagnostics', style: style.disclosure, 'data-memory-more': 'diagnostics' }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, t('advancedDiagnosticsHeading') + ' — ' + t('advancedDiagnosticsSummary')),
+            h('div', { key: 'body', style: style.detailsBody }, [
+              h('p', { key: 'hint', style: style.hint }, t('opsHint')),
+              renderDiagnostics(),
+            ]),
+          ]),
+          h('details', { key: 'skills', style: style.disclosure, 'data-memory-more': 'skills', onToggle: function (event) { if (event.currentTarget.open && !loadedGroups.current.skills) { loadedGroups.current.skills = true; reloadTaskExperiences(); reloadSkills(); } } }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, t('advancedSkillsHeading') + ' — ' + t('advancedSkillsSummary')),
+            h('div', { key: 'body', style: style.detailsBody }, [
+              renderTaskExperiences(),
+              renderSkills(),
+            ]),
+          ]),
+          h('details', { key: 'data', style: style.disclosure, 'data-memory-more': 'data', onToggle: function (event) { if (event.currentTarget.open && !loadedGroups.current.data) { loadedGroups.current.data = true; reloadCopies(); reloadAudit(); } } }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, t('advancedDataHeading') + ' — ' + t('advancedDataSummary')),
+            h('div', { key: 'body', style: style.detailsBody }, renderDataControls()),
+          ]),
         ]);
       }
       ctx.slots.inject('settings.section', function () {

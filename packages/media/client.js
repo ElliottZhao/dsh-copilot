@@ -8,7 +8,16 @@ window.__ModuleLoader__.load({
     var en = {
       nav: 'Copilot media',
       title: 'Copilot media',
-      description: 'Local audio/video evidence and hardware-aware model management. Probes are read-only; model and runtime downloads start only after you confirm a pinned artifact. This page never shows media content, file paths or credentials.',
+      description: 'Choose a local model tier and check media capabilities.',
+      modelDetailsSummary: 'Show tier details',
+      otherTiersHeading: 'Other tiers ({count})',
+      otherTiersHint: 'Expand a tier to compare its download size, requirements and fit.',
+      advancedHeading: 'Hardware and advanced settings',
+      advancedSummary: 'Hardware probe, runtime choice, smoke test, artifacts and capabilities',
+      advancedHardwareHeading: 'Hardware probe and policy',
+      advancedRuntimeHeading: 'Runtime choice, smoke test and capabilities',
+      advancedArtifactsHeading: 'Pinned artifacts and plugin copies',
+      advancedHardwareSubheading: 'Hardware probe and recommendation policy',
       loading: 'Reading runtime status…',
       unavailable: 'The media status service is not available in this profile. No media content is shown.',
       error: 'Could not read the media runtime status.',
@@ -154,7 +163,16 @@ window.__ModuleLoader__.load({
     var zh = {
       nav: '副驾驶媒体',
       title: '副驾驶媒体',
-      description: '本地音视频证据与硬件自适应模型管理。探测只读；只有你明确确认固定的制品后才会下载模型与运行时。此页不显示媒体内容、文件路径或凭据。',
+      description: '选择本地模型档位并查看媒体能力概览。',
+      modelDetailsSummary: '展开档位详情',
+      otherTiersHeading: '其他档位（{count}）',
+      otherTiersHint: '展开档位以比较下载体积、依赖和硬件适配。',
+      advancedHeading: '硬件与高级设置',
+      advancedSummary: '硬件探测、运行时选择、快速验证、制品与能力',
+      advancedHardwareHeading: '硬件探测与策略',
+      advancedRuntimeHeading: '运行时选择、快速验证与能力',
+      advancedArtifactsHeading: '固定制品与插件副本',
+      advancedHardwareSubheading: '硬件探测与推荐策略',
       loading: '正在读取运行时状态…',
       unavailable: '当前 profile 中媒体状态服务不可用。这里不会显示任何媒体内容。',
       error: '无法读取媒体运行时状态。',
@@ -341,6 +359,9 @@ window.__ModuleLoader__.load({
       tag: { display: 'inline-flex', alignItems: 'center', padding: '1px 6px', border: '0.5px solid var(--dsw-alias-border-l4)', borderRadius: 'var(--dsw-radius-md)', fontSize: '11px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
       progress: { width: '100%', height: '6px', overflow: 'hidden', borderRadius: '999px', background: 'var(--dsw-alias-bg-layer-1)' },
       progressFill: { height: '100%', background: 'var(--dsw-alias-label-primary)' },
+      disclosureSummary: { cursor: 'pointer', fontSize: '13px', fontWeight: 600, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
+      detailsBody: { display: 'grid', gap: '10px', minWidth: 0 },
+      tierDetails: { display: 'grid', gap: '4px', marginTop: '4px' },
     };
     function formatText(template, values) {
       var text = String(template);
@@ -416,6 +437,19 @@ window.__ModuleLoader__.load({
         var actionState = React.useState({ busy: '', error: '' });
         var action = actionState[0];
         var setAction = actionState[1];
+        var moreState = React.useState({});
+        var moreOpen = moreState[0];
+        var setMoreOpen = moreState[1];
+        function disclosureOpen(key, event) {
+          var open = event && event.currentTarget ? event.currentTarget.open === true : !moreOpen[key];
+          setMoreOpen(function (previous) { var next = Object.assign({}, previous); next[key] = open; return next; });
+        }
+        function disclosure(key, title, body, extraStyle) {
+          return h('details', { key: key, style: Object.assign({}, style.section, extraStyle || {}), 'data-media-more': key, open: moreOpen[key] === true, onToggle: function (event) { disclosureOpen(key, event); } }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, title),
+            h('div', { key: 'body', style: style.detailsBody }, body),
+          ]);
+        }
         var mountedRef = React.useRef(true);
         React.useEffect(function () {
           mountedRef.current = true;
@@ -493,6 +527,11 @@ window.__ModuleLoader__.load({
         var runtime = asRecord(status.runtime);
         var recommendation = asRecord(status.recommendation);
         var policy = asRecord(status.policy);
+        if (status.contractVersion !== undefined) {
+          var summaryDegraded = array(status.degraded);
+          children.push(h('p', { key: 'summary', style: status.ready === true && summaryDegraded.length === 0 ? style.ok : style.error, 'data-media-summary': status.ready === true ? 'ready' : 'degraded' },
+            (status.ready === true ? t('ready') : t('degraded')) + (summaryDegraded.length > 0 ? ' · ' + t('degradedLine', { reasons: summaryDegraded.join(', ') }) : '')));
+        }
         function artifactById(id) {
           for (var i = 0; i < artifacts.length; i += 1) { if (asRecord(artifacts[i]).id === id) return asRecord(artifacts[i]); }
           return {};
@@ -501,6 +540,22 @@ window.__ModuleLoader__.load({
           for (var i = 0; i < downloads.length; i += 1) { if (asRecord(downloads[i]).artifactId === id) return asRecord(downloads[i]); }
           return {};
         }
+        var activeDownloadRows = [];
+        downloads.forEach(function (rawDownload) {
+          var download = asRecord(rawDownload);
+          var state = String(download.state || '');
+          if (state !== 'downloading' && state !== 'verifying' && state !== 'extracting' && state !== 'cancelling') return;
+          var artifact = artifactById(String(download.artifactId || ''));
+          var progress = typeof download.progress === 'number' && isFinite(download.progress) ? Math.max(0, Math.min(1, download.progress)) : null;
+          activeDownloadRows.push(h('div', { key: String(download.artifactId), style: style.card, 'data-media-active-download': String(download.artifactId) }, [
+            h('p', { key: 'line', style: style.line }, String(artifact.component || download.artifactId) + ' · ' + translateState(t, 'downloadState_', state)),
+            progress === null ? null : h('div', { key: 'progress', style: style.progress, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(progress * 100), 'data-media-progress': String(download.artifactId) }, [
+              h('div', { style: { height: '100%', width: String(Math.round(progress * 100)) + '%', background: 'var(--dsw-alias-label-primary)' } }),
+            ]),
+            progress === null ? null : h('p', { key: 'progress-line', style: style.hint }, t('artifactProgress', { received: formatBytes(download.receivedBytes) || t('unknownValue'), total: formatBytes(download.totalBytes) || t('unknownValue'), percent: String(Math.round(progress * 100)) + '%', state: translateState(t, 'downloadState_', state) })),
+          ]));
+        });
+        if (activeDownloadRows.length > 0) children.push(h('div', { key: 'active-downloads', style: { display: 'grid', gap: '6px' }, 'data-media-active-downloads': String(activeDownloadRows.length) }, activeDownloadRows));
         if (status.contractVersion !== undefined) {
           var gpus = array(hardware.gpus);
           var hardwareChildren = [h('h2', { key: 'heading', style: style.heading }, t('hardwareHeading')), h('h3', { key: 'gpu-heading', style: style.heading }, t('gpuHeading'))];
@@ -522,22 +577,27 @@ window.__ModuleLoader__.load({
           if (formatBytes(ram.totalBytes) !== null) hardwareChildren.push(h('p', { key: 'ram', style: style.line, 'data-media-ram': 'true' }, t('ramLine', { total: formatBytes(ram.totalBytes), free: formatBytes(ram.freeBytes) || t('unknownValue') })));
           if (formatBytes(disk.totalBytes) !== null) hardwareChildren.push(h('p', { key: 'disk', style: style.line, 'data-media-disk': 'true' }, t('diskLine', { total: formatBytes(disk.totalBytes), free: formatBytes(disk.freeBytes) || t('unknownValue') })));
           hardwareChildren.push(h('p', { key: 'hardware-hint', style: style.hint }, t('hardwareHint')));
-          children.push(h('section', { key: 'hardware', style: style.section, 'aria-label': t('hardwareHeading'), 'data-media-hardware': 'true' }, hardwareChildren));
+          var hardwareSection = h('section', { key: 'hardware', style: style.section, 'aria-label': t('hardwareHeading'), 'data-media-hardware': 'true' }, hardwareChildren);
 
           // Hardware recommendation and fixed policy.
           var recTier = {};
           for (var ri = 0; ri < tiers.length; ri += 1) { if (asRecord(tiers[ri]).id === recommendation.tierId) recTier = asRecord(tiers[ri]); }
           var recTitle = typeof recTier.title === 'string' ? recTier.title : String(recommendation.tierId || t('unknownValue'));
           var recCode = recommendation.rationaleCode === 'balanced-fits' ? 'recommendationBalancedFits' : recommendation.rationaleCode === 'balanced-too-large' ? 'recommendationBalancedTooLarge' : 'recommendationNoTierFits';
-          children.push(h('section', { key: 'recommendation', style: style.section, 'aria-label': t('recommendationHeading'), 'data-media-recommendation': String(recommendation.rationaleCode || 'unknown') }, [
+          var recommendationSection = h('section', { key: 'recommendation', style: style.section, 'aria-label': t('recommendationHeading'), 'data-media-recommendation': String(recommendation.rationaleCode || 'unknown') }, [
             h('h2', { key: 'heading', style: style.heading }, t('recommendationHeading')),
             h('p', { key: 'line', style: style.line }, t('recommendationLine', { tier: recTitle })),
+          ]);
+          var recommendationDetail = h('div', { key: 'recommendation-detail', style: style.section, 'data-media-recommendation-detail': 'true' }, [
+            h('h3', { key: 'heading', style: style.heading }, t('recommendationHeading')),
             h('p', { key: 'rationale', style: style.hint }, t(recCode)),
             h('p', { key: 'policy', style: style.hint, 'data-media-policy': 'true' }, t('policyLine', { vram: formatBytes(policy.vramSafetyMarginBytes) || t('unknownValue'), disk: formatBytes(policy.minFreeDiskBytes) || t('unknownValue'), ttl: formatDuration(policy.idleTtlMs) })),
-          ]));
+          ]);
 
-          // Tiers: complete pricing/license/rationale/state plus host-validated selection and explicit download buttons.
-          var tierChildren = [h('h2', { key: 'heading', style: style.heading }, t('tiersHeading')), h('p', { key: 'hint', style: style.hint }, t('tiersHint'))];
+          // Tiers: keep the active tier and its actions visible; fold secondary tiers and long rationales by default.
+          var tierChildren = [h('h2', { key: 'heading', style: style.heading }, t('tiersHeading'))];
+          var otherTierChildren = [];
+          var selectedTierCard = null;
           tiers.forEach(function (rawTier) {
             var tier = asRecord(rawTier);
             var missing = array(tier.missingArtifactIds);
@@ -559,21 +619,30 @@ window.__ModuleLoader__.load({
             var tierChildrenInner = [
               h('h3', { key: 'title', style: style.subheading }, String(tier.title || tier.id)),
               h('p', { key: 'summary', style: style.line }, String(tier.summary || '')),
-              h('p', { key: 'rationale', style: style.hint }, String(tier.rationale || '')),
-              h('p', { key: 'size', style: style.line }, t('tierSizeLine', { download: formatBytes(tier.downloadBytes) || t('unknownValue'), disk: formatBytes(tier.diskEstimateBytes) || t('unknownValue'), vram: formatBytes(tier.vramEstimateBytes) || t('unknownValue') })),
-              h('p', { key: 'additional', style: style.hint }, t('tierAdditionalLine', { additional: formatBytes(tier.additionalDownloadBytes) || t('unknownValue'), peak: formatBytes(tier.additionalPeakDiskBytes) || t('unknownValue') })),
-              h('p', { key: 'license', style: style.line }, t('tierLicenseLine', { license: String(tier.licenseSummary || t('unknownValue')) })),
               h('p', { key: 'state', style: tier.fit === 'fits' || tier.fit === 'unknown' ? style.line : style.error, 'data-media-tier-state': String(tier.state || 'unknown') }, t('tierStateLine', { state: translateState(t, 'tierState_', tier.state), fit: translateState(t, 'tierFit_', tier.fit) })),
-              h('p', { key: 'basis', style: style.hint }, t('tierVramBasis', { basis: String(tier.vramBasis || '') })),
-              h('p', { key: 'capabilities', style: style.hint }, t('tierCapabilities', { items: array(tier.capabilities).join(', ') })),
-              missing.length > 0 ? h('p', { key: 'missing', style: style.hint }, t('tierMissing', { items: missing.join(', ') })) : null,
-              tier.optInQuality === true ? h('p', { key: 'quality', style: style.hint }, t('tierOptInQuality')) : null,
               tier.recommended === true ? h('p', { key: 'recommended', style: style.ok, 'data-media-tier-recommended': String(tier.id) }, t('tierRecommended')) : null,
               actions.length > 0 ? h('div', { key: 'actions', style: style.row }, actions) : null,
+              h('details', { key: 'details', style: style.tierDetails, 'data-media-tier-details': String(tier.id) }, [
+                h('summary', { key: 'summary', style: style.disclosureSummary }, t('modelDetailsSummary')),
+                h('div', { key: 'body', style: style.detailsBody }, [
+                  h('p', { key: 'rationale', style: style.hint }, String(tier.rationale || '')),
+                  h('p', { key: 'size', style: style.line }, t('tierSizeLine', { download: formatBytes(tier.downloadBytes) || t('unknownValue'), disk: formatBytes(tier.diskEstimateBytes) || t('unknownValue'), vram: formatBytes(tier.vramEstimateBytes) || t('unknownValue') })),
+                  h('p', { key: 'additional', style: style.hint }, t('tierAdditionalLine', { additional: formatBytes(tier.additionalDownloadBytes) || t('unknownValue'), peak: formatBytes(tier.additionalPeakDiskBytes) || t('unknownValue') })),
+                  h('p', { key: 'license', style: style.line }, t('tierLicenseLine', { license: String(tier.licenseSummary || t('unknownValue')) })),
+                  h('p', { key: 'basis', style: style.hint }, t('tierVramBasis', { basis: String(tier.vramBasis || '') })),
+                  h('p', { key: 'capabilities', style: style.hint }, t('tierCapabilities', { items: array(tier.capabilities).join(', ') })),
+                  missing.length > 0 ? h('p', { key: 'missing', style: style.hint }, t('tierMissing', { items: missing.join(', ') })) : null,
+                  tier.optInQuality === true ? h('p', { key: 'quality', style: style.hint }, t('tierOptInQuality')) : null,
+                ]),
+              ]),
             ];
-            tierChildren.push(h('div', { key: 'tier-' + tier.id, style: style.card, 'data-media-tier': String(tier.id), 'data-tier-state': String(tier.state || 'unknown'), 'data-tier-fit': String(tier.fit || 'unknown') }, tierChildrenInner));
+            var tierCard = h('div', { key: 'tier-' + tier.id, style: style.card, 'data-media-tier': String(tier.id), 'data-tier-state': String(tier.state || 'unknown'), 'data-tier-fit': String(tier.fit || 'unknown') }, tierChildrenInner);
+            if (tier.selected === true && selectedTierCard === null) selectedTierCard = tierCard;
+            else otherTierChildren.push(tierCard);
           });
-          tierChildren.push(h('p', { key: 'addon-hint', style: style.hint }, t('tierAddonHint')));
+          if (selectedTierCard !== null) tierChildren.push(selectedTierCard);
+          if (otherTierChildren.length > 0) tierChildren.push(disclosure('tiers', t('otherTiersHeading', { count: otherTierChildren.length }), [h('p', { key: 'hint', style: style.hint }, t('otherTiersHint'))].concat(otherTierChildren)));
+          children.push(recommendationSection);
           children.push(h('section', { key: 'tiers', style: style.section, 'aria-label': t('tiersHeading'), 'data-media-tiers': 'true' }, tierChildren));
 
           // Selected model/runtime state, runtime options and minimal smoke test.
@@ -616,7 +685,7 @@ window.__ModuleLoader__.load({
               runAction('smoke', function () { return service.runSmokeTest(); });
             } }, t('smokeRun')),
           ]));
-          children.push(h('section', { key: 'runtime', style: style.section, 'aria-label': t('modelHeading'), 'data-media-models': 'true' }, [
+          var runtimeSection = h('section', { key: 'runtime', style: style.section, 'aria-label': t('modelHeading'), 'data-media-models': 'true' }, [
             h('h2', { key: 'heading', style: style.heading }, t('modelHeading')),
             h('p', { key: 'state', style: style.line, 'data-media-model-state': typeof models.state === 'string' ? models.state : 'unknown' }, t('modelStateLine', { state: translateState(t, 'modelState_', models.state || 'not_ready') })),
             h('p', { key: 'message', style: style.hint }, t('modelMessageLine', { message: typeof models.message === 'string' ? models.message : '' })),
@@ -628,8 +697,8 @@ window.__ModuleLoader__.load({
             h('h3', { key: 'runtime-options-heading', style: style.heading }, t('runtimeOptionsHeading')),
             runtimeOptions.length > 0 ? h('div', { key: 'runtime-options', style: { display: 'grid', gap: '8px' } }, runtimeOptions) : h('p', { key: 'none', style: style.hint }, t('tierState_ready')),
             h('p', { key: 'runtime-note', style: style.hint }, t('runtimeSelectedNote')),
-          ]));
-          children.push(h('section', { key: 'smoke', style: style.section, 'aria-label': t('smokeHeading'), 'data-media-smoke-section': 'true' }, smokeChildren));
+          ]);
+          var smokeSection = h('section', { key: 'smoke', style: style.section, 'aria-label': t('smokeHeading'), 'data-media-smoke-section': 'true' }, smokeChildren);
 
           // Pinned artifact catalogue with progress, failure reason, cancel/retry and plugin-copy cleanup.
           var artifactChildren = [h('h2', { key: 'heading', style: style.heading }, t('artifactsHeading')), h('p', { key: 'hint', style: style.hint }, t('artifactsHint'))];
@@ -678,7 +747,7 @@ window.__ModuleLoader__.load({
           if (hasTouchedArtifacts) artifactChildren.push(h('div', { key: 'clean-all', style: style.row }, [
             h('button', { key: 'remove-all', type: 'button', style: style.danger, 'data-media-remove-all': 'true', onClick: function () { setPending({ kind: 'removeAll' }); } }, t('removeAllAction')),
           ]));
-          children.push(h('section', { key: 'artifacts', style: style.section, 'aria-label': t('artifactsHeading'), 'data-media-artifacts': 'true' }, artifactChildren));
+          var artifactsSection = h('section', { key: 'artifacts', style: style.section, 'aria-label': t('artifactsHeading'), 'data-media-artifacts': 'true' }, artifactChildren);
 
           // Explicit inline confirmation. Buttons above only open this panel; no mutation or download occurs before Confirm.
           if (pending !== null && typeof pending === 'object') {
@@ -718,7 +787,7 @@ window.__ModuleLoader__.load({
             children.push(h('section', { key: 'confirm', style: style.section, 'aria-label': t(headingKey), 'data-media-confirm': pendingKind }, confirmChildren));
           }
 
-          children.push(h('section', { key: 'capabilities', style: style.section, 'aria-label': t('capabilitiesHeading'), 'data-media-capabilities': 'true' }, [
+          var capabilitiesSection = h('section', { key: 'capabilities', style: style.section, 'aria-label': t('capabilitiesHeading'), 'data-media-capabilities': 'true' }, [
             h('h2', { key: 'heading', style: style.heading }, t('capabilitiesHeading')),
             h('p', { key: 'line', style: style.line }, t(status.capabilities && status.capabilities.speechRecognition === true ? 'capabilitiesLineSpeech' : 'capabilitiesLine')),
             h('p', { key: 'speech', style: style.hint, 'data-media-speech-config': status.speech && status.speech.configured === true ? 'configured' : 'unconfigured' },
@@ -732,6 +801,14 @@ window.__ModuleLoader__.load({
               ready: status.ready === true ? t('ready') : t('degraded'),
             })),
             array(status.degraded).length > 0 ? h('p', { key: 'degraded', style: style.hint, 'data-media-degraded': 'true' }, t('degradedLine', { reasons: array(status.degraded).join(', ') })) : null,
+          ]);
+          children.push(h('details', { key: 'advanced', style: style.section, 'data-media-more': 'advanced', open: moreOpen.advanced === true, onToggle: function (event) { disclosureOpen('advanced', event); } }, [
+            h('summary', { key: 'summary', style: style.disclosureSummary }, t('advancedHeading') + ' — ' + t('advancedSummary')),
+            h('div', { key: 'body', style: style.detailsBody }, [
+              disclosure('hardware', t('advancedHardwareSubheading'), [hardwareSection, recommendationDetail]),
+              disclosure('runtime', t('advancedRuntimeHeading'), [runtimeSection, smokeSection, capabilitiesSection]),
+              disclosure('artifacts', t('advancedArtifactsHeading'), [artifactsSection]),
+            ]),
           ]));
           children.push(h('div', { key: 'footer', style: { display: 'grid', gap: '8px' } }, [
             h('div', { key: 'row', style: style.row }, [

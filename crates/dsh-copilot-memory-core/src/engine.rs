@@ -263,6 +263,7 @@ struct Core {
     registry_key: String,
     schema_version: u32,
     sqlite_vec_version: Option<String>,
+    write_counters: Arc<crate::maintenance::WriteCounters>,
 }
 
 impl Core {
@@ -495,6 +496,31 @@ impl Core {
             None => None,
         };
         crate::store::ensure_aux_schema(&conn)?;
+        // Commit notifications come from SQLite itself, so the counters describe real commits on the
+        // single writer connection rather than guesses made by individual use cases.
+        let write_counters = Arc::new(crate::maintenance::WriteCounters::default());
+        {
+            let commit_counters = write_counters.clone();
+            conn.commit_hook(Some(move || {
+                commit_counters.note_commit();
+                false
+            }))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger commit tracking failed"))?;
+        }
+        {
+            let rollback_counters = write_counters.clone();
+            conn.rollback_hook(Some(move || {
+                rollback_counters.note_rollback();
+            }))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger rollback tracking failed"))?;
+        }
+        {
+            let row_counters = write_counters.clone();
+            conn.update_hook(Some(move |_action: rusqlite::hooks::Action, _database: &str, _table: &str, _rowid: i64| {
+                row_counters.note_row_change();
+            }))
+            .map_err(|err| error::sqlite_failure(&err, DomainErrorCode::MemoryLedgerUnavailable, "memory ledger update tracking failed"))?;
+        }
         let mut reader_connections = Vec::with_capacity(readers);
         for _ in 0..readers {
             let reader = Connection::open_with_flags(
@@ -533,9 +559,10 @@ impl Core {
             reader_connections.push(reader);
         }
         let (writer_tx, writer_rx) = mpsc::channel::<WriteJob>();
+        let writer_counters = write_counters.clone();
         let writer_handle = thread::Builder::new()
             .name("dsh-memory-writer".to_string())
-            .spawn(move || writer_loop(conn, writer_rx))
+            .spawn(move || writer_loop(conn, writer_rx, writer_counters))
             .map_err(|_| {
                 error(
                     DomainErrorCode::Internal,
@@ -577,6 +604,7 @@ impl Core {
             registry_key: key,
             schema_version: version,
             sqlite_vec_version,
+            write_counters,
         })
     }
 }
@@ -594,7 +622,7 @@ fn sync_after_mutation(conn: &Connection) -> Result<(), DomainErrorInfo> {
     Ok(())
 }
 
-fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
+fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>, write_counters: Arc<crate::maintenance::WriteCounters>) {
     while let Ok(job) = rx.recv() {
         let WriteJob { command, control, reply } = job;
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<WriteReply, DomainErrorInfo> {
@@ -618,7 +646,8 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
                 }
                 WriteCommand::Maintain { request, ctx, runtime } => {
                     let action = request.action;
-                    let value = crate::maintenance::execute_maintain(&mut conn, request, &ctx, runtime, &control)?;
+                    let sqlite_vec_available = crate::maintenance::sqlite_vec_loaded_on(&conn);
+                    let value = crate::maintenance::execute_maintain(&mut conn, request, &ctx, runtime, &control, &write_counters, sqlite_vec_available)?;
                     if action != MemoryMaintainAction::VerifyIndex { sync_after_mutation(&conn)?; }
                     Ok(WriteReply::Maintain(value))
                 }
@@ -727,6 +756,11 @@ fn writer_loop(mut conn: Connection, rx: Receiver<WriteJob>) {
             }
         }));
         let result = outcome.unwrap_or_else(|_| Err(error(DomainErrorCode::Internal, "memory core operation failed")));
+        if let Err(err) = &result {
+            if matches!(err.code, DomainErrorCode::MemoryLedgerWriteFailed) {
+                write_counters.record_failure();
+            }
+        }
         let _ = reply.send(result);
     }
 }

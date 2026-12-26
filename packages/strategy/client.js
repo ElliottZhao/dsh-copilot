@@ -9,7 +9,8 @@ window.__ModuleLoader__.load({
     var en = {
       nav: 'Strategy Lab',
       title: 'Strategy Lab',
-      description: 'Configure the Hithink credential used for A-share market data sync. The Key is stored in DSH credentials, never in plugin Config.',
+      description: 'Set the Hithink API key used for A-share data sync.',
+      helpSummary: 'How the key is stored and used',
       credentialHeading: 'Hithink Financial Data API key',
       credentialHint: 'Save the Hithink Key here once. The next Strategy Lab data sync resolves it immediately; it is never shown in full or written to plugin Config, logs, backtests or DuckDB.',
       credentialLoading: 'Loading saved credential…',
@@ -34,7 +35,8 @@ window.__ModuleLoader__.load({
     var zh = {
       nav: '策略实验室',
       title: '策略实验室',
-      description: '配置用于 A 股行情同步的同花顺凭据。Key 保存在 DSH 凭据中，不写入插件配置。',
+      description: '设置用于 A 股行情同步的同花顺 API Key。',
+      helpSummary: '密钥如何保存与使用',
       credentialHeading: '同花顺金融数据 API Key',
       credentialHint: '在这里保存一次同花顺 Key。下一次策略数据同步会立即使用新值；完整值不会回显，也不会写入插件配置、日志、回测报告或 DuckDB。',
       credentialLoading: '正在读取已保存凭据…',
@@ -69,6 +71,8 @@ window.__ModuleLoader__.load({
       item: { display: 'grid', gap: '6px', minWidth: 0, padding: '12px', border: '0.5px solid var(--dsw-alias-border-l3)', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-3)' },
       meta: { margin: 0, fontSize: '11px', lineHeight: 1.5, color: 'var(--dsw-alias-label-tertiary)', wordBreak: 'break-word' },
       link: { fontSize: '12px', color: 'inherit', textDecoration: 'underline', justifySelf: 'start' },
+      disclosureSummary: { cursor: 'pointer', fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
+      help: { minWidth: 0 },
     };
     function formatText(template, values) {
       var text = String(template);
@@ -169,7 +173,6 @@ window.__ModuleLoader__.load({
         }
         var credentialChildren = [
           h('h2', { key: 'heading', style: style.heading }, t('credentialHeading')),
-          h('p', { key: 'hint', style: style.hint }, t('credentialHint')),
         ];
         if (state.unavailable) {
           credentialChildren.push(h('p', { key: 'unavailable', style: style.error, role: 'alert', 'data-strategy-credential-unavailable': 'true' }, t('credentialUnavailable')));
@@ -200,11 +203,15 @@ window.__ModuleLoader__.load({
               disabled: saving || !state.configured || state.writable === false, onClick: clearCredential,
             }, t('credentialClear')),
           ]));
-          credentialChildren.push(h('p', { key: 'source-help', style: style.meta }, t('credentialSourceHelp')));
         }
         if (message.key) credentialChildren.push(h('p', { key: 'message', style: message.kind === 'error' ? style.error : style.ok, role: message.kind === 'error' ? 'alert' : 'status', 'data-strategy-credential-message': message.kind || 'none' }, t(message.key)));
         var link = h('a', { key: 'key-link', style: style.link, href: 'https://fuyao.aicubes.cn/admin/', target: '_blank', rel: 'noopener noreferrer' }, t('credentialGetKey'));
         credentialChildren.push(link);
+        credentialChildren.push(h('details', { key: 'help', style: style.help, 'data-strategy-help': 'true' }, [
+          h('summary', { key: 'summary', style: style.disclosureSummary }, t('helpSummary')),
+          h('p', { key: 'hint', style: style.hint }, t('credentialHint')),
+          h('p', { key: 'source-help', style: style.meta }, t('credentialSourceHelp')),
+        ]));
         return h('div', { style: style.root, 'data-plugin': 'dsh-copilot-strategy' }, [
           h('div', { key: 'intro', style: { display: 'grid', gap: '4px' } }, [
             h('h1', { key: 'title', style: { margin: 0, fontSize: '16px', fontWeight: 600, lineHeight: 1.5 } }, t('title')),
