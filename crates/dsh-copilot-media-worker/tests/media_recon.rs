@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use dsh_copilot_contracts::core::{Actor, CallPurpose, CallCtx, CancelSignal, Principal, PrincipalKind, ScopeKind, ScopeRef, TimeRange};
 use dsh_copilot_contracts::error::DomainErrorCode;
+use dsh_copilot_contracts::ports::HostInferOperation;
 use dsh_copilot_contracts::media::{
     MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaInspectModality,
     MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaReconBasis,
@@ -18,8 +19,8 @@ use dsh_copilot_contracts::media::{
     ReconSnapshotRequest,
 };
 use dsh_copilot_media_worker::media::{
-    ArtifactBytes, MediaCore, MediaCoreConfig, MediaError, MediaResult, SpeechAnalyzerIdentity, SpeechTranscriber,
-    TranscriptResult, TranscriptSegment,
+    ArtifactBytes, HostInferCall, HostInferPort, MediaCore, MediaCoreConfig, MediaError, MediaResult, ReconBudget,
+    SpeechAnalyzerIdentity, SpeechTranscriber, TranscriptResult, TranscriptSegment, VramProbe,
 };
 use rusqlite::Connection;
 
@@ -216,9 +217,16 @@ impl SpeechTranscriber for BlockingSpeech {
     }
 }
 
+pub(crate) struct FixedVramProbe(pub Option<u64>);
+impl VramProbe for FixedVramProbe {
+    fn free_vram_bytes(&self) -> Option<u64> { self.0 }
+}
+
 fn core_with_speech(db: &Path, speech: Arc<dyn SpeechTranscriber>) -> MediaCore {
     let mut config = MediaCoreConfig::new(db);
     config.speech = Some(speech);
+    // Deterministic admission reading (4 GiB) so the test does not depend on the real GPU probe.
+    config.vram_probe = Some(Arc::new(FixedVramProbe(Some(4 * 1024 * 1024 * 1024))));
     MediaCore::open_with_config(config).expect("open media core with injected speech")
 }
 
@@ -258,38 +266,45 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
     assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech' AND kind='transcript'", &media_id), 0);
     drop(conn);
 
-    // Explicit recon:true: one bounded window, one real ffmpeg frame, real injected-ASR transcript.
+    // Explicit recon:true: three stratified bounded windows, four real ffmpeg keyframes, real injected-ASR transcripts.
     let result = core.overview(overview(&media_id, Some(true)), ctx_for(None, "recon-overview-explicit")).unwrap();
     let recon = result.reconnaissance.clone().expect("explicit recon must return reconnaissance");
     assert_eq!(result.recon_job_id.as_deref(), Some(recon.job_id.as_deref().unwrap()));
     assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?} obs={:?}", recon.reason, recon.observations);
     assert!(recon.coverage_unknown, "sampled window and frame leave everything else coverage unknown");
-    assert_eq!(recon.sampled.audio_windows.len(), 1);
-    let window = &recon.sampled.audio_windows[0];
-    assert!(window.end_ms > window.start_ms);
-    assert!(window.end_ms - window.start_ms <= 8_000, "audio window must stay within the eight-second minimal budget");
-    assert_eq!(window.start_ms, 0);
-    assert_eq!(window.end_ms, opened.duration_ms);
-    assert_eq!(recon.sampled.sampled_audio_ms, window.end_ms - window.start_ms);
-    assert_eq!(recon.sampled.frame_times_ms.len(), 1);
+    assert_eq!(recon.sampled.audio_windows.len(), 3);
+    for window in &recon.sampled.audio_windows {
+        assert!(window.end_ms > window.start_ms);
+        assert!(window.end_ms - window.start_ms <= 8_000, "each audio window stays within the eight-second window target");
+    }
+    for pair in recon.sampled.audio_windows.windows(2) {
+        assert!(pair[0].end_ms <= pair[1].start_ms, "stratified windows never overlap or repeat: {:?} {:?}", pair[0], pair[1]);
+    }
+    assert_eq!(recon.sampled.audio_windows[0].start_ms, 0);
+    assert_eq!(recon.sampled.audio_windows[2].end_ms, opened.duration_ms);
+    assert_eq!(recon.sampled.sampled_audio_ms, opened.duration_ms);
+    assert_eq!(recon.sampled.frame_times_ms.len(), 4, "up to four keyframes spread along the timeline");
     let frame_at = recon.sampled.frame_times_ms[0];
     assert!(frame_at > 0 && frame_at < opened.duration_ms);
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "exactly one speech call for the explicit sample");
+    assert!(recon.sampled.frame_times_ms.windows(2).all(|pair| pair[0] < pair[1]), "frame times are distinct and ordered");
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "one speech call per stratified audio window");
     let requested = ranges.lock().unwrap().clone();
-    assert_eq!(requested.len(), 1);
-    assert_eq!((requested[0].start_ms as u64, requested[0].end_ms as u64), (window.start_ms, window.end_ms));
+    assert_eq!(requested.len(), 3);
+    for (requested, window) in requested.iter().zip(recon.sampled.audio_windows.iter()) {
+        assert_eq!((requested.start_ms as u64, requested.end_ms as u64), (window.start_ms, window.end_ms));
+    }
 
     let transcripts: Vec<_> = recon.observations.iter().filter(|observation| observation.kind == MediaReconObservationKind::Transcript).collect();
     let frames: Vec<_> = recon.observations.iter().filter(|observation| observation.kind == MediaReconObservationKind::Frame).collect();
-    assert_eq!(transcripts.len(), 2, "two real transcript segments become two observations");
-    assert_eq!(frames.len(), 1, "one real ffmpeg frame becomes one observation");
+    assert_eq!(transcripts.len(), 6, "two real transcript segments per window become six observations");
+    assert_eq!(frames.len(), 4, "four real ffmpeg frames become four observations");
     let conn = Connection::open(&db).unwrap();
     let audio_stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio'", [&media_id], |row| row.get(0)).unwrap();
     let video_stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='video'", [&media_id], |row| row.get(0)).unwrap();
     for observation in &transcripts {
         assert!(observation.start_ms.is_some() && observation.end_ms.is_some());
         assert!(observation.start_ms.unwrap() < observation.end_ms.unwrap());
-        assert!(observation.start_ms.unwrap() >= window.start_ms && observation.end_ms.unwrap() <= window.end_ms);
+        assert!(recon.sampled.audio_windows.iter().any(|window| observation.start_ms.unwrap() >= window.start_ms && observation.end_ms.unwrap() <= window.end_ms), "transcript segment stays inside one sampled window");
         assert_eq!(observation.stream_id.as_deref(), Some(audio_stream_id.as_str()));
         assert_eq!(observation.evidence_ids.len(), 1);
         let text = observation.text.as_ref().expect("transcript text");
@@ -308,27 +323,33 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
         assert_eq!((evidence_id.as_str(), modality.as_str(), kind.as_str()), (observation.evidence_ids[0].as_str(), "speech", "transcript"));
         assert!(payload.contains(&text.value), "transcript evidence is the same immutable record");
     }
-    let frame = frames[0];
-    assert_eq!(frame.at_ms, Some(frame_at));
-    assert_eq!(frame.stream_id.as_deref(), Some(video_stream_id.as_str()));
-    assert_eq!(frame.evidence_ids.len(), 1);
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(frame.at_ms, Some(recon.sampled.frame_times_ms[index]));
+        assert_eq!(frame.stream_id.as_deref(), Some(video_stream_id.as_str()));
+        assert_eq!(frame.evidence_ids.len(), 1);
+        assert!(frame.artifact_id.is_some());
+        assert_eq!(frame.basis, MediaReconBasis::Observed);
+        assert_eq!(frame.analyzer, "ffmpeg-frame-extractor");
+        assert_eq!(frame.version, "1");
+        assert_eq!(frame.source_stream, MediaReconSourceStream::Video);
+        assert_eq!(frame.verification, MediaReconVerification::FrameConfirmed);
+        let (frame_ev, frame_modality, frame_kind): (String, String, String) = conn.query_row(
+            "SELECT evidence_id, modality, kind FROM media_evidence WHERE evidence_id=?1", [&frame.evidence_ids[0]],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!((frame_ev.as_str(), frame_modality.as_str(), frame_kind.as_str()), (frame.evidence_ids[0].as_str(), "visual", "frame"));
+    }
+    let frame = &frames[0];
     let artifact_id = frame.artifact_id.clone().expect("frame observation carries its worker artifact id");
-    assert_eq!(frame.basis, MediaReconBasis::Observed);
-    assert_eq!(frame.analyzer, "ffmpeg-frame-extractor");
-    assert_eq!(frame.version, "1");
-    assert_eq!(frame.source_stream, MediaReconSourceStream::Video);
-    assert_eq!(frame.verification, MediaReconVerification::FrameConfirmed);
-    let (frame_ev, frame_modality, frame_kind): (String, String, String) = conn.query_row(
-        "SELECT evidence_id, modality, kind FROM media_evidence WHERE evidence_id=?1", [&frame.evidence_ids[0]],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).unwrap();
-    assert_eq!((frame_ev.as_str(), frame_modality.as_str(), frame_kind.as_str()), (frame.evidence_ids[0].as_str(), "visual", "frame"));
     assert_eq!(recon.notice.provenance, MediaReconProvenance::System);
     assert_eq!(recon.limits.policy_version, 1);
-    assert!(recon.limits.used.observations >= 3);
-    assert_eq!(recon.limits.used.frames, 1);
-    assert_eq!(recon.limits.used.audio_windows, 1);
-    assert_eq!(recon.limits.used.analyzer_calls, 1);
+    assert_eq!(recon.limits.used.observations, 10);
+    assert_eq!(recon.limits.used.frames, 4);
+    assert_eq!(recon.limits.used.audio_windows, 3);
+    assert_eq!(recon.limits.used.audio_ms, opened.duration_ms);
+    assert_eq!(recon.limits.used.analyzer_calls, 3);
+    assert_eq!(recon.limits.max_retries, 0);
+    assert!(recon.limits.used.total_pixels <= recon.limits.max_total_pixels);
     assert_eq!(recon.truncated, false);
 
     // Durable job / snapshot / observations / sampling plans / coverage.
@@ -340,13 +361,26 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
     assert_eq!((status.as_str(), stored_owner.as_str(), stored_origin.as_str()), ("complete", "owner", "explicit"));
     assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_id) as usize, recon.observations.len());
     assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1 AND reconnaissance_json IS NOT NULL", &job_id), 1);
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon' AND executed=1", &media_id), 2);
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_coverage WHERE media_id=?1 AND modality='speech'", &media_id), 1);
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_coverage WHERE media_id=?1 AND modality='visual' AND coverage_kind='sampled'", &media_id), 1);
-    let speech_span: (i64, i64) = conn.query_row("SELECT start_ms, end_ms FROM media_coverage WHERE media_id=?1 AND modality='speech'", [&media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
-    assert_eq!((speech_span.0 as u64, speech_span.1 as u64), (window.start_ms, window.end_ms), "only the sampled window is speech coverage");
-    let visual_span: (i64, i64) = conn.query_row("SELECT start_ms, end_ms FROM media_coverage WHERE media_id=?1 AND modality='visual' AND coverage_kind='sampled'", [&media_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
-    assert_eq!((visual_span.0 as u64, visual_span.1 as u64), (frame_at, (frame_at + 1).min(opened.duration_ms)), "only the sampled frame point is sampled visual coverage");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon' AND executed=1", &media_id), 7, "three audio windows plus four frames");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_coverage WHERE media_id=?1 AND modality='speech'", &media_id), 3);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_coverage WHERE media_id=?1 AND modality='visual' AND coverage_kind='sampled'", &media_id), 4);
+    let mut speech_statement = conn.prepare("SELECT start_ms, end_ms FROM media_coverage WHERE media_id=?1 AND modality='speech' ORDER BY start_ms, end_ms").unwrap();
+    let speech_spans: Vec<(u64, u64)> = speech_statement.query_map([&media_id], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))).unwrap().map(Result::unwrap).collect();
+    let expected_windows: Vec<(u64, u64)> = recon.sampled.audio_windows.iter().map(|window| (window.start_ms, window.end_ms)).collect();
+    assert_eq!(speech_spans, expected_windows, "only the sampled windows are speech coverage");
+    let mut visual_statement = conn.prepare("SELECT start_ms, end_ms FROM media_coverage WHERE media_id=?1 AND modality='visual' AND coverage_kind='sampled' ORDER BY start_ms, end_ms").unwrap();
+    let visual_spans: Vec<(u64, u64)> = visual_statement.query_map([&media_id], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))).unwrap().map(Result::unwrap).collect();
+    let expected_visual: Vec<(u64, u64)> = recon.sampled.frame_times_ms.iter().map(|at| (*at, (*at + 1).min(opened.duration_ms))).collect();
+    assert_eq!(visual_spans, expected_visual, "only sampled frame points are sampled visual coverage");
+    drop(speech_statement);
+    drop(visual_statement);
+    let plan_json: String = conn.query_row("SELECT plan_json FROM media_recon_jobs WHERE job_id=?1", [&job_id], |row| row.get(0)).unwrap();
+    let plan_json: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
+    assert_eq!(plan_json["strata"].as_array().map(Vec::len), Some(3), "the persisted plan records three disjoint strata");
+    assert_eq!(plan_json["audio"]["windows"].as_array().map(Vec::len), Some(3));
+    assert_eq!(plan_json["frames"]["items"].as_array().map(Vec::len), Some(4));
+    assert_eq!(plan_json["budget"]["maxRetries"], 0);
+    assert!(plan_json["audio"]["windows"][0].get("reason").is_some());
     // No free-text summary column or table is introduced by recon storage.
     for table in ["media_recon_jobs", "media_recon_snapshots", "media_recon_observations"] {
         let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})")).unwrap();
@@ -369,7 +403,7 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
             assert!(read.items.iter().any(|item| &item.evidence_id == id && item.text == expected_text), "transcript evidence {id} must be readable");
         }
     }
-    assert_eq!(expected_transcript_ids.len(), 2);
+    assert_eq!(expected_transcript_ids.len(), 6);
     let read_visual = core.read(MediaReadRequest { media_id: media_id.clone(), range: None, modalities: Some(vec!["visual".into()]), limit: Some(50), max_chars: Some(20000), cursor: None, confirm: None }, ctx_for(None, "recon-read-visual")).unwrap();
     assert!(read_visual.items.iter().any(|item| item.evidence_id == frame.evidence_ids[0] && item.kind.as_deref() == Some("frame")));
     // The frame is also reusable by the existing inspect cache with the exact same request shape.
@@ -396,14 +430,14 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
     assert!(reused.reused, "repeat returns the stored projection flagged reused");
     assert_eq!(reused.job_id.as_deref(), Some(job_id.as_str()));
     assert_eq!(reused.observations.len(), recon.observations.len());
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "repeat explicit overview must not run speech again");
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "repeat explicit overview must not run speech again");
     assert_eq!(count_jobs(&db), 1);
-    // Refresh policy creates a fresh explicit job (no default expansion; still 1 window + 1 frame).
+    // Refresh policy creates a fresh explicit job (no default expansion; same stratified plan).
     let refreshed = core.recon().ensure(ReconEnsureRequest { media_id: media_id.clone(), range: None, policy: Some(ReconPolicy::Refresh), confirm: None }, &ctx_for(None, "recon-refresh")).unwrap();
     assert!(refreshed.reconnaissance.reused, "refresh reuses cached raw evidence under a fresh job");
     assert_ne!(refreshed.job_id, job_id);
-    assert_eq!(refreshed.reconnaissance.sampled.audio_windows.len(), 1);
-    assert_eq!(refreshed.reconnaissance.sampled.frame_times_ms.len(), 1);
+    assert_eq!(refreshed.reconnaissance.sampled.audio_windows.len(), 3);
+    assert_eq!(refreshed.reconnaissance.sampled.frame_times_ms.len(), 4);
     assert_eq!(count_jobs(&db), 2, "refresh adds one explicit job only");
     // Snapshot seam exposes this owner's projection only.
     let snapshot = core.recon().snapshot(ReconSnapshotRequest { media_id: media_id.clone(), range: None }, &ctx_for(None, "recon-snapshot")).unwrap();
@@ -437,12 +471,17 @@ fn recon_never_fabricates_when_audio_is_missing_silent_unanalyzed_or_speech_fail
     assert_eq!(recon.reason, Some(MediaReconReason::NoVideo));
     assert!(recon.coverage_unknown);
     assert!(recon.sampled.frame_times_ms.is_empty());
-    let w = &recon.sampled.audio_windows[0];
-    assert!(w.end_ms - w.start_ms <= 8_000);
-    assert_eq!(w.end_ms - w.start_ms, 8_000, "ten-second range is sampled with one bounded window only");
+    assert_eq!(recon.sampled.audio_windows.len(), 3, "the whole range is split into three strata");
+    assert!(recon.sampled.audio_windows.iter().all(|w| w.end_ms - w.start_ms <= 8_000));
+    assert_eq!(recon.sampled.audio_windows[0].start_ms, 0);
+    assert_eq!(recon.sampled.audio_windows[2].end_ms, opened.duration_ms);
+    for pair in recon.sampled.audio_windows.windows(2) {
+        assert!(pair[0].end_ms <= pair[1].start_ms, "no overlapping or repeated audio windows");
+    }
+    assert_eq!(recon.sampled.sampled_audio_ms, opened.duration_ms);
     assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Transcript), "no frame observation without a video stream");
     assert!(recon.observations.iter().all(|o| o.artifact_id.is_none()));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 
@@ -462,9 +501,9 @@ fn recon_never_fabricates_when_audio_is_missing_silent_unanalyzed_or_speech_fail
     assert_eq!(recon.reason, Some(MediaReconReason::NoAudio));
     assert_eq!(calls.load(Ordering::SeqCst), 0, "no audio stream means no speech call");
     assert!(recon.sampled.audio_windows.is_empty());
-    assert_eq!(recon.sampled.frame_times_ms.len(), 1);
+    assert_eq!(recon.sampled.frame_times_ms.len(), 4);
     let kinds: Vec<_> = recon.observations.iter().map(|o| o.kind).collect();
-    assert_eq!(kinds, vec![MediaReconObservationKind::Frame]);
+    assert_eq!(kinds, vec![MediaReconObservationKind::Frame; 4]);
     assert!(recon.observations[0].text.is_none() && recon.observations[0].label.is_none(), "a frame observation is evidence metadata, not invented caption text");
     assert!(recon.observations[0].artifact_id.is_some() && !recon.observations[0].evidence_ids.is_empty());
     drop(core);
@@ -480,9 +519,9 @@ fn recon_never_fabricates_when_audio_is_missing_silent_unanalyzed_or_speech_fail
     let recon = core.overview(overview(&opened.media_id, Some(true)), ctx_for(None, "silent-recon")).unwrap().reconnaissance.unwrap();
     assert_eq!(recon.status, MediaReconStatus::Partial, "no transcript means not complete");
     assert_eq!(recon.reason, Some(MediaReconReason::Partial));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "all three stratified windows are attempted");
     assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::Transcript), "empty speech yields no transcript observation");
-    assert_eq!(recon.observations.len(), 1);
+    assert_eq!(recon.observations.len(), 4, "only the four real keyframes are reported");
     assert!(recon.coverage_unknown);
     let conn = Connection::open(&db).unwrap();
     assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", &opened.media_id), 0, "no speech evidence is written for empty ASR output");
@@ -500,8 +539,8 @@ fn recon_never_fabricates_when_audio_is_missing_silent_unanalyzed_or_speech_fail
     assert_eq!(recon.status, MediaReconStatus::Partial);
     assert_eq!(recon.reason, Some(MediaReconReason::AnalysisFailed));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(recon.observations.len(), 1);
-    assert_eq!(recon.observations[0].kind, MediaReconObservationKind::Frame);
+    assert_eq!(recon.observations.len(), 4);
+    assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Frame));
     assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::Transcript));
     let serialized = serde_json::to_string(&recon).unwrap();
     assert!(!serialized.contains("test speech analyzer failed"), "fixed content-free errors only");
@@ -541,9 +580,9 @@ fn explicit_open_recon_attaches_the_same_bounded_result_and_unconfigured_never_r
     let recon = result.reconnaissance.as_ref().expect("explicit open recon returns reconnaissance");
     assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
     assert_eq!(result.recon_job_id.as_deref(), Some(recon.job_id.as_deref().unwrap()));
-    assert_eq!(recon.sampled.audio_windows.len(), 1);
-    assert_eq!(recon.sampled.frame_times_ms.len(), 1);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(recon.sampled.audio_windows.len(), 3);
+    assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
     assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
     assert_eq!(count_jobs(&db), 1);
@@ -552,7 +591,7 @@ fn explicit_open_recon_attaches_the_same_bounded_result_and_unconfigured_never_r
     assert_eq!(reopened.media_id, result.media_id);
     assert!(reopened.reconnaissance.is_none());
     assert!(reopened.recon_job_id.is_none());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert_eq!(count_jobs(&db), 1);
     drop(core);
     let _ = fs::remove_dir_all(&dir);

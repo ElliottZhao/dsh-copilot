@@ -847,7 +847,7 @@ fn completed_analysis_run(conn: &Connection, media_id: &str, run_id: &str) -> Me
     Ok(status.as_deref() == Some("completed"))
 }
 
-fn tag_cache_keys(media_id: &str, content_hash: &str, stream_id: &str, range: TimeRange, identity: &TagAnalyzerIdentity) -> (String, String) {
+pub(crate) fn tag_cache_keys(media_id: &str, content_hash: &str, stream_id: &str, range: TimeRange, identity: &TagAnalyzerIdentity) -> (String, String) {
     let cache_params = json!({
         "schemaVersion": TAG_CACHE_SCHEMA_VERSION, "kind": TAG_TASK_KIND, "mediaId": media_id, "contentHash": content_hash,
         "streamId": stream_id, "range": range,

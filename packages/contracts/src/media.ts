@@ -661,6 +661,8 @@ export interface MediaReconLimits {
   readonly maxObservations: number;
   readonly maxTotalChars: number;
   readonly maxTagWindows: number;
+  /** Hard retry ceiling for reconnaissance analyzers (default 0: never retry automatically). */
+  readonly maxRetries: number;
   readonly used: {
     readonly audioMs: number;
     readonly audioWindows: number;

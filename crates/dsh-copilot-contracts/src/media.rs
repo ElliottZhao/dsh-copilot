@@ -1135,6 +1135,8 @@ pub struct MediaReconLimits {
     pub max_observations: u32,
     pub max_total_chars: u32,
     pub max_tag_windows: u32,
+    /// Hard retry ceiling for reconnaissance analyzers (default 0: never retry automatically).
+    pub max_retries: u32,
     pub used: MediaReconUsed,
 }
 

@@ -34,7 +34,7 @@ const stubReconnaissance = {
   ],
   limits: {
     policyVersion: 1, maxAudioMs: 30000, maxAudioWindows: 3, maxFrames: 4, maxFramePixels: 1036800, maxTotalPixels: 4147200,
-    maxWallMs: 60000, maxAnalyzerCalls: 8, maxObservationChars: 400, maxObservations: 20, maxTotalChars: 4000, maxTagWindows: 2,
+    maxWallMs: 60000, maxAnalyzerCalls: 8, maxObservationChars: 400, maxObservations: 20, maxTotalChars: 4000, maxTagWindows: 2, maxRetries: 0,
     used: { audioMs: 2000, audioWindows: 1, frames: 1, totalPixels: 19200, wallMs: 5, analyzerCalls: 1, observations: 2, chars: 40 },
   },
   notice: { value: 'Bounded reconnaissance sampled only the listed windows; everything else remains coverage unknown.', provenance: 'system', truncated: false },
