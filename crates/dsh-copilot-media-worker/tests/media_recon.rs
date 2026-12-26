@@ -15,6 +15,7 @@ use dsh_copilot_contracts::media::{
     MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaInspectModality,
     MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaReconBasis,
     MediaReconObservationKind, MediaReconProvenance, MediaReconReason, MediaReconSourceStream, MediaReconStatus,
+    MediaReconnaissance,
     MediaReconVerification, MediaSourceRequest, ReconCancelRequest, ReconCancelStatus, ReconEnsureRequest, ReconPolicy,
     ReconSnapshotRequest,
 };
@@ -456,6 +457,831 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
 }
 
 #[test]
+fn wall_budget_stops_further_work_without_retrying_or_unbounded_analysis() {
+    let dir = temp_dir("wall-budget");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let calls = Arc::new(AtomicU64::new(0));
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(SlowSpeech { calls: calls.clone(), delay: Duration::from_millis(150) });
+    let budget = ReconBudget { max_wall_ms: 100, ..ReconBudget::default() };
+    let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+    let (media_id, _duration, recon) = open_and_recon(&core, &source, "wall-budget");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+    assert_eq!(recon.limits.max_wall_ms, 100);
+    assert!(recon.limits.used.wall_ms >= 100, "wall usage reflects the real elapsed time");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the first slow window finishes, then no other work starts");
+    assert_eq!(recon.limits.used.analyzer_calls, 1);
+    assert_eq!(recon.sampled.audio_windows.len(), 1);
+    assert_eq!(recon.limits.used.audio_windows, 1);
+    assert!(recon.sampled.frame_times_ms.is_empty(), "the wall deadline is checked before frame extraction too");
+    assert_eq!(recon.limits.used.frames, 0);
+    assert!(!recon.observations.is_empty());
+    assert!(recon.observations.iter().all(|observation| observation.kind == MediaReconObservationKind::Transcript));
+    assert!(recon.coverage_unknown);
+    assert_system_notice_mentions(&recon, "budget_exhausted");
+    assert_eq!(count_jobs(&db), 1);
+    let repeated = core.overview(overview(&media_id, Some(true)), ctx_for(None, "wall-budget-repeat")).unwrap().reconnaissance.unwrap();
+    assert!(repeated.reused);
+    assert_eq!(repeated.status, MediaReconStatus::Partial);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "reusing the terminal partial result never retries analysis");
+    assert_eq!(count_jobs(&db), 1);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn analyzer_call_budget_stops_remaining_windows_and_keeps_completed_evidence() {
+    let dir = temp_dir("analyzer-call-budget");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+    let budget = ReconBudget { max_analyzer_calls: 1, ..ReconBudget::default() };
+    let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+    let (media_id, _duration, recon) = open_and_recon(&core, &source, "analyzer-call-budget");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+    assert_eq!(recon.limits.max_analyzer_calls, 1);
+    assert_eq!(recon.limits.used.analyzer_calls, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "only the first of three sampled windows calls ASR");
+    assert_eq!(recon.sampled.audio_windows.len(), 1);
+    assert_eq!(recon.limits.used.audio_windows, 1);
+    assert_eq!(recon.sampled.audio_windows[0].start_ms, 0, "the admitted window is the first stratum");
+    assert_eq!(recon.sampled.frame_times_ms.len(), 4, "frames stay inside their own bounded work and are delivered");
+    assert_eq!(recon.limits.used.frames, 4);
+    assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Transcript).count(), 2);
+    assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='transcript'", &media_id), 2);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_inspect_frames WHERE media_id=?1", &media_id), 4);
+    let (status, reason): (String, Option<String>) = conn.query_row("SELECT status, reason FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!((status.as_str(), reason.as_deref()), ("partial", Some("budget_exhausted")));
+    let plan: serde_json::Value = serde_json::from_str(&conn.query_row("SELECT plan_json FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| row.get::<_, String>(0)).unwrap()).unwrap();
+    assert_eq!(plan["audio"]["windows"].as_array().unwrap().len(), 3, "the plan records what was requested; sampled records only what was delivered");
+    assert_eq!(plan["frames"]["items"].as_array().unwrap().len(), 4);
+    drop(conn);
+    assert_system_notice_mentions(&recon, "budget_exhausted");
+    assert!(recon.coverage_unknown);
+    let repeated = core.overview(overview(&media_id, Some(true)), ctx_for(None, "analyzer-call-budget-repeat")).unwrap().reconnaissance.unwrap();
+    assert!(repeated.reused);
+    assert_eq!(repeated.sampled.audio_windows.len(), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the terminal partial result is never retried or expanded");
+    assert_eq!(count_jobs(&db), 1);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn observation_and_character_caps_truncate_delivered_observations_but_keep_evidence() {
+    // ---- maxObservations ----
+    {
+        let dir = temp_dir("obs-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_observations: 3, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "obs-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_observations, 3);
+        assert_eq!(recon.observations.len(), 3);
+        assert_eq!(recon.limits.used.observations, 3);
+        assert!(recon.truncated, "dropping observations at the cap must be marked as truncated");
+        assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Transcript));
+        let sum: usize = recon.observations.iter().filter_map(|o| o.text.as_ref()).map(|t| t.value.chars().count()).sum();
+        assert_eq!(recon.limits.used.chars, sum as u64);
+        assert_eq!(recon.limits.used.frames, 4, "frames were extracted within budget before output caps were applied");
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(recon.limits.max_observation_chars, 400);
+        assert_eq!(recon.limits.max_total_chars, 4_000);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='transcript'", &media_id), 6, "completed transcript evidence is preserved");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='frame'", &media_id), 4, "completed frame evidence is preserved");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", recon.job_id.as_deref().unwrap()), 3);
+        drop(conn);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        assert!(recon.notice.value.to_lowercase().contains("truncated"));
+        assert!(recon.coverage_unknown);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- maxObservationChars ----
+    {
+        let dir = temp_dir("obs-char-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, _calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_observation_chars: 12, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "obs-char-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_observation_chars, 12);
+        assert!(recon.truncated);
+        let transcripts: Vec<_> = recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Transcript).collect();
+        assert_eq!(transcripts.len(), 6);
+        for transcript in &transcripts {
+            let text = transcript.text.as_ref().expect("transcript text");
+            assert_eq!(text.value.chars().count(), 12, "each overlong observation is truncated to the per-observation cap");
+            assert_eq!(text.truncated, Some(true));
+            assert_eq!(text.provenance, MediaReconProvenance::UntrustedMedia);
+        }
+        let total_chars = recon.limits.used.chars;
+        assert_eq!(total_chars, 72);
+        assert!(total_chars <= recon.limits.max_total_chars as u64);
+        assert_eq!(recon.limits.used.observations as usize, recon.observations.len());
+        assert_eq!(recon.limits.used.frames, 4);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='transcript'", &media_id), 6);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='frame'", &media_id), 4);
+        drop(conn);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        assert!(recon.coverage_unknown);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- maxTotalChars ----
+    {
+        let dir = temp_dir("total-char-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, _calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_total_chars: 20, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "total-char-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_total_chars, 20);
+        assert!(recon.truncated);
+        assert_eq!(recon.limits.used.chars, 20);
+        let transcript_count = recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Transcript).count();
+        assert_eq!(transcript_count, 1, "once the total character cap is spent no further text observation is emitted");
+        let text = recon.observations.iter().find_map(|o| o.text.as_ref()).expect("one partial transcript");
+        assert_eq!(text.value.chars().count(), 20);
+        assert_eq!(text.truncated, Some(true));
+        let total: usize = recon.observations.iter().filter_map(|o| o.text.as_ref()).map(|t| t.value.chars().count()).sum();
+        assert_eq!(total, 20);
+        assert_eq!(recon.limits.used.chars, total as u64);
+        assert_eq!(recon.limits.used.frames, 4, "non-text frame evidence is still delivered within the observation count cap");
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind='transcript'", &media_id), 6);
+        drop(conn);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        assert!(recon.coverage_unknown);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn zero_audio_budget_with_no_deliverable_observations_is_terminal_deferred_budget() {
+    let dir = temp_dir("deferred-budget");
+    let db = dir.join("media.sqlite");
+    let source = dir.join("lecture.wav");
+    fs::copy(gold_fixture("lecture-english-events-10s.wav"), &source).unwrap();
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+    let budget = ReconBudget { max_audio_windows: 0, ..ReconBudget::default() };
+    let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+    let (media_id, _duration, recon) = open_and_recon(&core, &source, "deferred-budget");
+    assert_eq!(recon.status, MediaReconStatus::DeferredBudget);
+    assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+    assert_eq!(recon.limits.max_audio_windows, 0);
+    assert!(recon.observations.is_empty(), "no observation is fabricated when the budget admits no sample");
+    assert!(recon.sampled.audio_windows.is_empty());
+    assert!(recon.sampled.frame_times_ms.is_empty());
+    assert_eq!(recon.limits.used.audio_windows, 0);
+    assert_eq!(recon.limits.used.audio_ms, 0);
+    assert_eq!(recon.limits.used.frames, 0);
+    assert_eq!(recon.limits.used.analyzer_calls, 0);
+    assert_eq!(recon.limits.used.observations, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "zero windows means no ASR call and no tag fallback");
+    assert!(recon.coverage_unknown);
+    assert_system_notice_mentions(&recon, "budget_exhausted");
+    let conn = Connection::open(&db).unwrap();
+    let (status, reason, attempts): (String, Option<String>, i64) = conn.query_row("SELECT status, reason, attempts FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+    assert_eq!((status.as_str(), reason.as_deref(), attempts), ("deferred_budget", Some("budget_exhausted"), 1));
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", recon.job_id.as_deref().unwrap()), 0);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", &media_id), 0);
+    drop(conn);
+    let repeated = core.overview(overview(&media_id, Some(true)), ctx_for(None, "deferred-budget-repeat")).unwrap().reconnaissance.unwrap();
+    assert!(repeated.reused);
+    assert_eq!(repeated.status, MediaReconStatus::DeferredBudget);
+    assert_eq!(repeated.reason, Some(MediaReconReason::BudgetExhausted));
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a deferred_budget result is terminal and not automatically retried");
+    assert_eq!(count_jobs(&db), 1);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn vram_admission_requires_analyzer_requirement_plus_margin_and_degrades_honestly() {
+    // ---- one byte below analyzer.requiredFreeVramBytes (1GiB) + speechMinFreeVramBytes (1GiB) ----
+    {
+        let dir = temp_dir("vram-low");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let core = core_with_budget(&db, Some(speech), None, ReconBudget::default(), 2 * GIB - 1);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "vram-low");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::VramInsufficient));
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "insufficient VRAM must prevent the speech analyzer call");
+        assert_eq!(recon.limits.used.analyzer_calls, 0);
+        assert!(recon.sampled.audio_windows.is_empty());
+        assert_eq!(recon.limits.used.audio_windows, 0);
+        assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Frame), "only real ffmpeg frames survive; no fabricated transcript or tag");
+        assert_eq!(recon.observations.len(), 4);
+        assert_eq!(recon.limits.used.frames, 4);
+        assert!(recon.coverage_unknown);
+        assert_system_notice_mentions(&recon, "vram_insufficient");
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", &media_id), 0);
+        let (status, reason): (String, Option<String>) = conn.query_row("SELECT status, reason FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("partial", Some("vram_insufficient")));
+        drop(conn);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- exactly 1GiB analyzer requirement + 1GiB margin admits the GPU speech windows ----
+    {
+        let dir = temp_dir("vram-exact");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let core = core_with_budget(&db, Some(speech), None, ReconBudget::default(), 2 * GIB);
+        let (_media_id, _duration, recon) = open_and_recon(&core, &source, "vram-exact");
+        assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(recon.limits.used.analyzer_calls, 3);
+        assert_eq!(recon.sampled.audio_windows.len(), 3);
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Transcript).count(), 6);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- unknown probe reading fails closed exactly like insufficient VRAM ----
+    {
+        let dir = temp_dir("vram-unknown");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let core = core_with_limits(&db, Some(speech), None, ReconBudget::default(), None, 30_000);
+        let (_media_id, _duration, recon) = open_and_recon(&core, &source, "vram-unknown");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::VramInsufficient));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(recon.limits.used.analyzer_calls, 0);
+        assert_eq!(recon.observations.len(), 4);
+        assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Frame));
+        assert_system_notice_mentions(&recon, "vram_insufficient");
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// #58 public-behavior tests: stratified sampling, hard budgets, VRAM admission
+// and speechless audio-tag fallback. All media/analyzers are deterministic and
+// any synthetic media is generated at test time under the system temp dir.
+// ---------------------------------------------------------------------------
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+fn core_with_limits(
+    db: &Path,
+    speech: Option<Arc<dyn SpeechTranscriber>>,
+    host_infer: Option<Arc<dyn HostInferPort>>,
+    budget: ReconBudget,
+    vram_probe: Option<Arc<dyn VramProbe>>,
+    inspect_max_duration_ms: u64,
+) -> MediaCore {
+    let mut config = MediaCoreConfig::new(db);
+    config.speech = speech;
+    config.host_infer = host_infer;
+    config.recon_budget = budget;
+    config.vram_probe = vram_probe;
+    config.speech_min_free_vram_bytes = GIB;
+    config.inspect_max_duration_ms = inspect_max_duration_ms;
+    MediaCore::open_with_config(config).expect("open media core with injected ports and budgets")
+}
+
+fn core_with_budget(
+    db: &Path,
+    speech: Option<Arc<dyn SpeechTranscriber>>,
+    host_infer: Option<Arc<dyn HostInferPort>>,
+    budget: ReconBudget,
+    vram: u64,
+) -> MediaCore {
+    core_with_limits(db, speech, host_infer, budget, Some(Arc::new(FixedVramProbe(Some(vram)))), 30_000)
+}
+
+fn open_and_recon(core: &MediaCore, source: &Path, tag: &str) -> (String, u64, MediaReconnaissance) {
+    let opened = core.open_media(open_request(source, None), ctx_for(Some(source), &format!("{tag}-open"))).unwrap();
+    let result = core.overview(overview(&opened.media_id, Some(true)), ctx_for(None, &format!("{tag}-recon"))).unwrap();
+    (opened.media_id, opened.duration_ms, result.reconnaissance.expect("explicit recon must return reconnaissance"))
+}
+
+fn ffmpeg_to(output: &Path, args: &[&str]) {
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(args)
+        .arg(output)
+        .status()
+        .expect("ffmpeg is required to synthesize test media");
+    assert!(status.success(), "ffmpeg could synthesize {}", output.display());
+}
+
+fn assert_system_notice_mentions(recon: &MediaReconnaissance, needle: &str) {
+    assert_eq!(recon.notice.provenance, MediaReconProvenance::System, "recon notice is always system-authored");
+    assert!(
+        recon.notice.value.contains(needle),
+        "system notice should mention {needle:?}; actual notice: {}",
+        recon.notice.value
+    );
+}
+
+fn assert_default_recon_limits(limits: &dsh_copilot_contracts::media::MediaReconLimits) {
+    assert_eq!(limits.policy_version, 1);
+    assert_eq!(limits.max_audio_ms, 30_000);
+    assert_eq!(limits.max_audio_windows, 3);
+    assert_eq!(limits.max_frames, 4);
+    assert_eq!(limits.max_frame_pixels, 1_036_800);
+    assert_eq!(limits.max_total_pixels, 4_147_200);
+    assert_eq!(limits.max_wall_ms, 60_000);
+    assert_eq!(limits.max_analyzer_calls, 8);
+    assert_eq!(limits.max_observations, 20);
+    assert_eq!(limits.max_observation_chars, 400);
+    assert_eq!(limits.max_total_chars, 4_000);
+    assert_eq!(limits.max_tag_windows, 2);
+    assert_eq!(limits.max_retries, 0);
+}
+
+struct SlowSpeech {
+    calls: Arc<AtomicU64>,
+    delay: Duration,
+}
+
+impl SpeechTranscriber for SlowSpeech {
+    fn identity(&self) -> SpeechAnalyzerIdentity {
+        SpeechAnalyzerIdentity { analyzer_id: "deterministic-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: Some("en".into()) }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, range: TimeRange, _ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.delay);
+        let start = range.start_ms.max(0) as u64;
+        let end = range.end_ms.max(0) as u64;
+        if end <= start {
+            return Ok(TranscriptResult { segments: Vec::new(), language: Some("en".into()) });
+        }
+        let span = end - start;
+        let mid = start + span / 2;
+        Ok(TranscriptResult {
+            language: Some("en".into()),
+            segments: vec![
+                TranscriptSegment { start_ms: start + span / 10, end_ms: mid, text: "Slow bounded transcript alpha.".into() },
+                TranscriptSegment { start_ms: mid, end_ms: end - span / 10, text: "Slow second half bounded speech.".into() },
+            ],
+        })
+    }
+}
+
+/// Returns one text segment for the first sampled window and empty results for the rest.
+struct FirstWindowSpeech {
+    calls: Arc<AtomicU64>,
+}
+
+impl SpeechTranscriber for FirstWindowSpeech {
+    fn identity(&self) -> SpeechAnalyzerIdentity {
+        SpeechAnalyzerIdentity { analyzer_id: "first-window-test-asr".into(), analyzer_version: "1".into(), model: Some("fixture-asr".into()), language: Some("en".into()) }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, range: TimeRange, _ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
+        let index = self.calls.fetch_add(1, Ordering::SeqCst);
+        if index == 0 {
+            let start = range.start_ms.max(0) as u64;
+            let end = range.end_ms.max(0) as u64;
+            Ok(TranscriptResult {
+                language: Some("en".into()),
+                segments: vec![TranscriptSegment { start_ms: start, end_ms: end, text: "Only the first sampled window has speech.".into() }],
+            })
+        } else {
+            Ok(TranscriptResult { language: Some("en".into()), segments: Vec::new() })
+        }
+    }
+}
+
+/// Deterministic replacement for the host `classify` tag analyzer. It returns two inferred
+/// labels for the requested window and records every operation so tests can prove that
+/// reconnaissance never invokes embedding/diarization/CLAP operations.
+struct TaggingHostInfer {
+    calls: Arc<AtomicU64>,
+    ranges: Arc<Mutex<Vec<TimeRange>>>,
+    operations: Arc<Mutex<Vec<HostInferOperation>>>,
+    required_vram: u64,
+}
+
+impl TaggingHostInfer {
+    fn new(required_vram: u64) -> (Self, Arc<AtomicU64>, Arc<Mutex<Vec<TimeRange>>>, Arc<Mutex<Vec<HostInferOperation>>>) {
+        let calls = Arc::new(AtomicU64::new(0));
+        let ranges = Arc::new(Mutex::new(Vec::new()));
+        let operations = Arc::new(Mutex::new(Vec::new()));
+        (Self { calls: calls.clone(), ranges: ranges.clone(), operations: operations.clone(), required_vram }, calls, ranges, operations)
+    }
+}
+
+impl HostInferPort for TaggingHostInfer {
+    fn infer(&self, call: HostInferCall, _ctx: &CallCtx) -> MediaResult<serde_json::Value> {
+        assert!(matches!(call.operation, HostInferOperation::Classify), "recon tag fallback may only call classify");
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.operations.lock().unwrap().push(call.operation);
+        assert_eq!(call.input.get("task").and_then(serde_json::Value::as_str), Some("media_tag"));
+        let range: TimeRange = serde_json::from_value(call.input.get("range").cloned().expect("tag range")).expect("tag range shape");
+        self.ranges.lock().unwrap().push(range);
+        let mid = range.start_ms + (range.end_ms - range.start_ms) / 2;
+        Ok(serde_json::json!({
+            "analyzer": { "id": "deterministic-test-tag", "version": "1", "model": "fixture-tag" },
+            "labels": [
+                { "label": "Music", "score": 0.92, "startMs": mid, "endMs": range.end_ms },
+                { "label": "Dog barking", "score": 0.77, "startMs": range.start_ms, "endMs": mid }
+            ]
+        }))
+    }
+    fn supports(&self, operation: HostInferOperation) -> bool { matches!(operation, HostInferOperation::Classify) }
+    fn required_free_vram_bytes(&self, operation: HostInferOperation) -> u64 {
+        if matches!(operation, HostInferOperation::Classify) { self.required_vram } else { 0 }
+    }
+}
+
+#[test]
+fn long_75s_timeline_is_sampled_in_three_non_overlapping_windows_with_four_spread_frames() {
+    let dir = temp_dir("long75");
+    let db = dir.join("media.sqlite");
+    let source = dir.join("long-75s.mkv");
+    ffmpeg_to(&source, &[
+        "-f", "lavfi", "-i", "testsrc=duration=75:size=160x120:rate=2",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=22050:duration=75",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest",
+    ]);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+    let core = core_with_budget(&db, Some(speech), None, ReconBudget::default(), 4 * GIB);
+    let (media_id, duration_ms, recon) = open_and_recon(&core, &source, "long75");
+    assert!(duration_ms >= 74_000, "source is a real ~75s sample, got {duration_ms}ms");
+    assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?} notice={}", recon.reason, recon.notice.value);
+    assert_eq!(recon.reason, None);
+    assert!(!recon.truncated);
+    assert!(recon.coverage_unknown, "everything outside sampled windows/frames stays coverage unknown");
+    assert_default_recon_limits(&recon.limits);
+
+    let windows = &recon.sampled.audio_windows;
+    assert_eq!(windows.len(), 3, "one window per start/middle/end stratum");
+    assert!(windows.len() <= recon.limits.max_audio_windows as usize);
+    assert!(windows.iter().all(|w| w.end_ms > w.start_ms && w.end_ms - w.start_ms <= 8_000));
+    let total_audio: u64 = windows.iter().map(|w| w.end_ms - w.start_ms).sum();
+    assert!(total_audio <= 30_000);
+    assert_eq!(recon.sampled.sampled_audio_ms, total_audio);
+    assert_eq!(recon.limits.used.audio_ms, total_audio);
+    assert_eq!(recon.limits.used.audio_windows, 3);
+    for pair in windows.windows(2) {
+        assert!(pair[0].end_ms <= pair[1].start_ms, "windows never overlap or repeat");
+    }
+    assert!(windows.iter().all(|w| w.end_ms <= duration_ms));
+    assert!(windows[0].start_ms < duration_ms / 3, "the first window opens the timeline");
+    assert!(windows.last().unwrap().end_ms > duration_ms * 2 / 3, "the last window reaches the end third");
+    assert!(windows.iter().any(|w| w.start_ms < duration_ms * 2 / 3 && w.end_ms > duration_ms / 3), "a window covers the middle third");
+    assert!(windows.iter().all(|w| ["audio_activity", "shot_cut", "center"].contains(&w.reason.as_str())));
+
+    let times = &recon.sampled.frame_times_ms;
+    assert_eq!(times.len(), 4);
+    assert!(times.len() <= recon.limits.max_frames as usize);
+    assert!(times.windows(2).all(|pair| pair[0] < pair[1]), "frame times are unique and ordered: {times:?}");
+    assert!(times.iter().all(|at| *at < duration_ms));
+    let bin_ms = duration_ms as f64 / 4.0;
+    for (index, at) in times.iter().enumerate() {
+        let lo = (index as f64 * bin_ms).floor() as u64;
+        let hi = (((index + 1) as f64 * bin_ms).ceil() as u64).min(duration_ms);
+        assert!(*at >= lo && *at < hi, "frame {at} belongs to quantile {index} [{lo},{hi})");
+    }
+    assert!(times[0] < duration_ms / 3 && times[3] > duration_ms * 2 / 3, "frames are spread along the whole timeline");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(recon.limits.used.frames, 4);
+    assert_eq!(recon.limits.used.analyzer_calls, 3);
+
+    let conn = Connection::open(&db).unwrap();
+    let dims: Vec<(u64, u64)> = {
+        let mut stmt = conn.prepare("SELECT width, height FROM media_inspect_frames WHERE media_id=?1 ORDER BY at_ms").unwrap();
+        stmt.query_map([&media_id], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))
+            .unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(dims.len(), 4);
+    let mut sum_pixels = 0u64;
+    for (width, height) in &dims {
+        let pixels = width.saturating_mul(*height);
+        assert!(pixels > 0 && pixels <= recon.limits.max_frame_pixels);
+        assert!(*width <= 160 && *height <= 120, "frames are never upscaled past the source");
+        sum_pixels += pixels;
+    }
+    assert_eq!(sum_pixels, recon.limits.used.total_pixels);
+    assert!(sum_pixels <= recon.limits.max_total_pixels);
+    let job_id = recon.job_id.as_deref().unwrap();
+    let plan_json: String = conn.query_row("SELECT plan_json FROM media_recon_jobs WHERE job_id=?1", [job_id], |row| row.get(0)).unwrap();
+    let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
+    assert_eq!(plan["strata"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["audio"]["windows"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["frames"]["items"].as_array().unwrap().len(), 4);
+    assert_eq!(plan["budget"]["maxAudioMs"], 30_000);
+    assert_eq!(plan["budget"]["maxRetries"], 0);
+    for (index, item) in plan["frames"]["items"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["quantile"], index);
+        assert!(item["targetPixels"].as_u64().unwrap() <= 1_036_800);
+        assert!(item["reason"].is_string());
+        assert!(item["anchorMs"].is_null() || item["anchorMs"].is_u64());
+    }
+    for item in plan["audio"]["windows"].as_array().unwrap() {
+        assert!(item["stratum"].is_u64());
+        assert!(item["reason"].is_string());
+        assert!(item.get("anchor").is_some());
+    }
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn high_resolution_keyframes_are_downscaled_to_pixel_budgets_without_upscaling() {
+    let dir = temp_dir("highres");
+    let db = dir.join("media.sqlite");
+    let source = dir.join("highres-2s.mkv");
+    ffmpeg_to(&source, &[
+        "-f", "lavfi", "-i", "testsrc=duration=2:size=1920x1080:rate=10",
+        "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+    ]);
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(WorkingSpeech::new().0);
+    let core = core_with_budget(&db, Some(speech), None, ReconBudget::default(), 4 * GIB);
+    let (media_id, duration_ms, recon) = open_and_recon(&core, &source, "highres");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::NoAudio));
+    assert!(recon.sampled.audio_windows.is_empty());
+    assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+    assert_eq!(recon.limits.used.frames, 4);
+    let conn = Connection::open(&db).unwrap();
+    let frames: Vec<(u64, u64, u64)> = {
+        let mut stmt = conn.prepare("SELECT width, height, at_ms FROM media_inspect_frames WHERE media_id=?1 ORDER BY at_ms").unwrap();
+        stmt.query_map([&media_id], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64, row.get::<_, i64>(2)? as u64)))
+            .unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(frames.len(), 4);
+    let mut total_pixels = 0u64;
+    for (width, height, at_ms) in &frames {
+        let pixels = width.saturating_mul(*height);
+        assert!(*width > 0 && *height > 0);
+        assert!(*width < 1920 && *height < 1080, "source is 1920x1080 and frames must be scaled down");
+        assert!(pixels <= recon.limits.max_frame_pixels, "frame at {at_ms}ms has {pixels} pixels");
+        let ratio = *width as f64 / *height as f64;
+        assert!((ratio - 1920.0 / 1080.0).abs() < 0.01, "aspect ratio preserved: {width}x{height}");
+        assert!(*at_ms < duration_ms);
+        total_pixels += pixels;
+    }
+    assert_eq!(total_pixels, recon.limits.used.total_pixels);
+    assert!(total_pixels <= recon.limits.max_total_pixels);
+    assert!(total_pixels < 4 * 1920 * 1080, "four unscaled source frames would exceed the total pixel budget");
+    assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tightened_audio_window_and_duration_budgets_return_partial_budget_exhausted() {
+    // ---- maxAudioWindows=2 (default policy would sample 3 strata) ----
+    {
+        let dir = temp_dir("audio-window-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_audio_windows: 2, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "audio-win-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_audio_windows, 2);
+        assert_eq!(recon.sampled.audio_windows.len(), 2);
+        assert_eq!(recon.limits.used.audio_windows, 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(recon.limits.used.analyzer_calls, 2);
+        for pair in recon.sampled.audio_windows.windows(2) {
+            assert!(pair[0].end_ms <= pair[1].start_ms);
+        }
+        assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+        assert_eq!(recon.limits.used.frames, 4);
+        assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+        assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
+        assert!(recon.coverage_unknown);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        let conn = Connection::open(&db).unwrap();
+        let (status, reason): (String, Option<String>) = conn.query_row("SELECT status, reason FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("partial", Some("budget_exhausted")));
+        let plan_json: String = conn.query_row("SELECT plan_json FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| row.get(0)).unwrap();
+        let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
+        assert_eq!(plan["audio"]["budgetBlocked"], true);
+        assert_eq!(plan["audio"]["windows"].as_array().unwrap().len(), 2);
+        drop(conn);
+        // The terminal partial result is reused; it never auto-retries or expands the budget.
+        let repeated = core.overview(overview(&media_id, Some(true)), ctx_for(None, "audio-win-budget-repeat")).unwrap().reconnaissance.unwrap();
+        assert!(repeated.reused);
+        assert_eq!(repeated.status, MediaReconStatus::Partial);
+        assert_eq!(repeated.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(repeated.sampled.audio_windows.len(), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "reusing the terminal partial result makes no new ASR call");
+        assert_eq!(count_jobs(&db), 1);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- maxAudioMs=1000 on a ~2s clip: three shortened strata, total <= 1000ms ----
+    {
+        let dir = temp_dir("audio-ms-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_audio_ms: 1_000, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (_media_id, duration_ms, recon) = open_and_recon(&core, &source, "audio-ms-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_audio_ms, 1_000);
+        assert_eq!(recon.sampled.audio_windows.len(), 3);
+        let total: u64 = recon.sampled.audio_windows.iter().map(|w| w.end_ms - w.start_ms).sum();
+        assert!(total > 0 && total <= 1_000, "total sampled audio {total}ms must stay within maxAudioMs");
+        assert_eq!(recon.sampled.sampled_audio_ms, total);
+        assert_eq!(recon.limits.used.audio_ms, total);
+        assert!(total < duration_ms, "the tightened audio budget shortened the sampled audio");
+        assert!(recon.sampled.audio_windows.iter().all(|w| w.end_ms - w.start_ms <= 8_000));
+        for pair in recon.sampled.audio_windows.windows(2) {
+            assert!(pair[0].end_ms <= pair[1].start_ms, "shortened strata remain non-overlapping");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+        assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+        assert!(recon.coverage_unknown);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        let conn = Connection::open(&db).unwrap();
+        let (status, reason): (String, Option<String>) = conn.query_row("SELECT status, reason FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!((status.as_str(), reason.as_deref()), ("partial", Some("budget_exhausted")));
+        let plan_json: String = conn.query_row("SELECT plan_json FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| row.get(0)).unwrap();
+        let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
+        assert_eq!(plan["budget"]["maxAudioMs"], 1_000);
+        assert_eq!(plan["audio"]["windows"].as_array().unwrap().len(), 3);
+        drop(conn);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn tightened_frame_count_frame_pixel_and_total_pixel_budgets_return_partial_budget_exhausted() {
+    // ---- maxFrames=2 ----
+    {
+        let dir = temp_dir("frame-count-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_frames: 2, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "frame-count-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_frames, 2);
+        assert_eq!(recon.sampled.frame_times_ms.len(), 2);
+        assert!(recon.sampled.frame_times_ms.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(recon.limits.used.frames, 2);
+        assert_eq!(recon.limits.used.analyzer_calls, 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(recon.sampled.audio_windows.len(), 3);
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 2);
+        assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+        assert_eq!(scalar(&Connection::open(&db).unwrap(), "SELECT count(*) FROM media_inspect_frames WHERE media_id=?1", &media_id) as usize, 2);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        assert!(recon.coverage_unknown);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- maxFramePixels=1000: four frames, each <= 1000 pixels and scaled from 160x120 ----
+    {
+        let dir = temp_dir("frame-pixel-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_frame_pixels: 1_000, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "frame-pixel-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_frame_pixels, 1_000);
+        assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+        assert_eq!(recon.limits.used.frames, 4);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "frame pixel limits never drop already-allowed audio sampling");
+        let conn = Connection::open(&db).unwrap();
+        let dims: Vec<(u64, u64)> = {
+            let mut stmt = conn.prepare("SELECT width, height FROM media_inspect_frames WHERE media_id=?1 ORDER BY at_ms").unwrap();
+            stmt.query_map([&media_id], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))
+                .unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(dims.len(), 4);
+        let mut total = 0u64;
+        for (width, height) in &dims {
+            let pixels = width.saturating_mul(*height);
+            assert!(pixels > 0 && pixels <= 1_000, "frame {width}x{height} must fit maxFramePixels=1000");
+            assert!(*width <= 160 && *height <= 120);
+            total += pixels;
+        }
+        assert_eq!(total, recon.limits.used.total_pixels);
+        assert_eq!(total, recon.limits.used.frames * dims[0].0 * dims[0].1);
+        let plan_json: String = conn.query_row("SELECT plan_json FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()], |row| row.get(0)).unwrap();
+        let plan: serde_json::Value = serde_json::from_str(&plan_json).unwrap();
+        assert_eq!(plan["budget"]["maxFramePixels"], 1_000);
+        assert!(plan["frames"]["items"].as_array().unwrap().iter().all(|item| item["targetPixels"].as_u64().unwrap() <= 1_000));
+        drop(conn);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- maxTotalPixels=40000: frames are fitted into the equal per-frame share ----
+    {
+        let dir = temp_dir("total-pixel-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_total_pixels: 40_000, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "total-pixel-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_total_pixels, 40_000);
+        assert_eq!(recon.sampled.frame_times_ms.len(), 4);
+        assert_eq!(recon.limits.used.frames, 4);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        let conn = Connection::open(&db).unwrap();
+        let dims: Vec<(u64, u64)> = {
+            let mut stmt = conn.prepare("SELECT width, height FROM media_inspect_frames WHERE media_id=?1 ORDER BY at_ms").unwrap();
+            stmt.query_map([&media_id], |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)))
+                .unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(dims.len(), 4);
+        let mut total = 0u64;
+        for (width, height) in &dims {
+            let pixels = width.saturating_mul(*height);
+            assert!(pixels > 0 && pixels <= 10_000, "each equal-share frame fits 40000/4");
+            assert!(pixels <= recon.limits.max_frame_pixels);
+            assert!(*width <= 160 && *height <= 120);
+            total += pixels;
+        }
+        assert_eq!(total, recon.limits.used.total_pixels);
+        assert!(total <= 40_000);
+        assert!(total < 4 * 160 * 120, "the default 160x120 frames would exceed the tightened total budget");
+        drop(conn);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // ---- maxFramePixels=1 is degenerate for 160x120: no frames, partial with audio retained ----
+    {
+        let dir = temp_dir("degenerate-frame-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let budget = ReconBudget { max_frame_pixels: 1, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), None, budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "degenerate-frame-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert!(recon.sampled.frame_times_ms.is_empty());
+        assert_eq!(recon.limits.used.frames, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(recon.sampled.audio_windows.len(), 3);
+        assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Transcript), "no degenerate frame observation is fabricated");
+        assert_eq!(scalar(&Connection::open(&db).unwrap(), "SELECT count(*) FROM media_inspect_frames WHERE media_id=?1", &media_id), 0);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn recon_never_fabricates_when_audio_is_missing_silent_unanalyzed_or_speech_fails() {
     // (1) audio-only source: transcript exists, no video frame is invented.
     let dir = temp_dir("no-video");
@@ -518,7 +1344,7 @@ fn recon_never_fabricates_when_audio_is_missing_silent_unanalyzed_or_speech_fail
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "silent-open")).unwrap();
     let recon = core.overview(overview(&opened.media_id, Some(true)), ctx_for(None, "silent-recon")).unwrap().reconnaissance.unwrap();
     assert_eq!(recon.status, MediaReconStatus::Partial, "no transcript means not complete");
-    assert_eq!(recon.reason, Some(MediaReconReason::Partial));
+    assert_eq!(recon.reason, Some(MediaReconReason::AnalyzerUnavailable), "empty speech with no host tag classifier degrades honestly");
     assert_eq!(calls.load(Ordering::SeqCst), 3, "all three stratified windows are attempted");
     assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::Transcript), "empty speech yields no transcript observation");
     assert_eq!(recon.observations.len(), 4, "only the four real keyframes are reported");
@@ -734,5 +1560,358 @@ fn v9_to_v10_is_additive_and_a_failed_migration_rolls_back_and_refuses_writes() 
     let conn = Connection::open(&db).unwrap();
     assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 9);
     drop(conn);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn speechless_audio_uses_at_most_two_host_classify_windows_and_tags_never_count_as_speech() {
+    let dir = temp_dir("tag-fallback");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let asr = Arc::new(AtomicU64::new(0));
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(EmptySpeech { calls: asr.clone() });
+    let (tagger, tag_calls, tag_ranges, operations) = TaggingHostInfer::new(0);
+    let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+    let core = core_with_budget(&db, Some(speech), Some(host_infer), ReconBudget::default(), 4 * GIB);
+    let (media_id, _duration, recon) = open_and_recon(&core, &source, "tag-fallback");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::Partial));
+    assert_eq!(recon.sampled.audio_windows.len(), 3, "all three strata were sampled by ASR");
+    assert_eq!(asr.load(Ordering::SeqCst), 3, "empty ASR results covered every sampled window");
+    assert_eq!(tag_calls.load(Ordering::SeqCst), 2, "tag fallback is limited to at most two windows");
+    assert_eq!(operations.lock().unwrap().len(), 2, "only host classify ran; no embedding/diarization/CLAP");
+    assert!(operations.lock().unwrap().iter().all(|operation| *operation == HostInferOperation::Classify));
+    let ranges = tag_ranges.lock().unwrap().clone();
+    assert_eq!(ranges.len(), 2);
+    for (index, range) in ranges.iter().enumerate() {
+        let window = &recon.sampled.audio_windows[index];
+        assert_eq!((range.start_ms as u64, range.end_ms as u64), (window.start_ms, window.end_ms), "tag windows reuse the earliest sampled windows");
+    }
+    let tags: Vec<_> = recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::AudioTag).collect();
+    assert_eq!(tags.len(), 4, "two inferred labels per tag window");
+    for tag in &tags {
+        assert_eq!(tag.basis, MediaReconBasis::Inferred, "sound tags are inferred, not directly observed speech");
+        assert_eq!(tag.verification, MediaReconVerification::Unconfirmed);
+        assert_eq!(tag.source_stream, MediaReconSourceStream::Audio);
+        assert!(tag.text.is_none());
+        let label = tag.label.as_ref().expect("tag label");
+        assert_eq!(label.provenance, MediaReconProvenance::UntrustedMedia);
+        assert!(matches!(label.value.as_str(), "Music" | "Dog barking"));
+        assert_eq!(tag.evidence_ids.len(), 1);
+        assert_eq!(tag.analyzer, "deterministic-test-tag");
+        assert_eq!(tag.model.as_deref(), Some("fixture-tag"));
+        assert_eq!(tag.version, "1");
+        let start = tag.start_ms.expect("tag start"); let end = tag.end_ms.expect("tag end");
+        assert!(end > start);
+        assert!(recon.sampled.audio_windows.iter().take(2).any(|w| start >= w.start_ms && end <= w.end_ms), "tag lies within one sampled window");
+    }
+    assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+    assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::Transcript), "empty speech never fabricates a transcript");
+    assert_eq!(recon.limits.used.analyzer_calls, 5, "3 ASR calls + at most 2 classify calls");
+    assert_eq!(recon.limits.used.audio_windows, 3);
+    assert_eq!(recon.limits.used.frames, 4);
+    let chars: u64 = recon.observations.iter().filter_map(|o| o.label.as_ref()).map(|t| t.value.chars().count() as u64).sum();
+    assert_eq!(recon.limits.used.chars, chars);
+    assert_eq!(recon.limits.used.observations, recon.observations.len() as u64);
+    assert!(!recon.truncated);
+    assert!(recon.coverage_unknown);
+
+    let conn = Connection::open(&db).unwrap();
+    let tag_ids: Vec<String> = tags.iter().flat_map(|tag| tag.evidence_ids.clone()).collect();
+    assert_eq!(tag_ids.len(), 4);
+    for id in &tag_ids {
+        let (modality, kind, basis): (String, String, String) = conn.query_row(
+            "SELECT modality, kind, basis FROM media_evidence WHERE evidence_id=?1", [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_ne!(modality, "speech", "tag evidence is never speech modality");
+        assert!(kind == "sound_label" || kind == "music_label");
+        assert_eq!(basis, "inferred");
+    }
+    let speech_coverage: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT evidence_ids_json FROM media_coverage WHERE media_id=?1 AND modality='speech'").unwrap();
+        stmt.query_map([&media_id], |row| row.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(speech_coverage.len(), 3, "only the three ASR windows are speech coverage");
+    for raw in &speech_coverage {
+        let ids: Vec<String> = serde_json::from_str(raw).unwrap();
+        assert!(ids.iter().all(|id| !tag_ids.contains(id)), "tag evidence must never count as speech coverage");
+    }
+    let tag_rows: Vec<(String, String, String)> = {
+        let mut stmt = conn.prepare("SELECT modality, strategy, evidence_ids_json FROM media_coverage WHERE media_id=?1 AND modality IN ('audio_event','music') AND strategy LIKE 'tag_window_sampled:%'").unwrap();
+        stmt.query_map([&media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(tag_rows.len(), 4, "tag coverage is stored separately for both tag modalities and each tag window");
+    let mut covered_tag_ids = Vec::new();
+    for (modality, strategy, raw) in &tag_rows {
+        assert!(strategy.starts_with("tag_window_sampled:host-infer-classifier@"));
+        assert!(modality == "audio_event" || modality == "music");
+        let ids: Vec<String> = serde_json::from_str(raw).unwrap();
+        covered_tag_ids.extend(ids);
+    }
+    covered_tag_ids.sort();
+    let mut expected_ids = tag_ids.clone();
+    expected_ids.sort();
+    assert_eq!(covered_tag_ids, expected_ids, "all tag evidence is in tag coverage only");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon' AND modality='tags'", &media_id), 2);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", recon.job_id.as_deref().unwrap()) as usize, recon.observations.len());
+    drop(conn);
+
+    let default_overview = core.overview(overview(&media_id, None), ctx_for(None, "tag-fallback-default-overview")).unwrap();
+    assert!(default_overview.reconnaissance.is_none(), "default overview remains off even after explicit recon");
+    assert_eq!(default_overview.coverage.speech_ms, recon.sampled.sampled_audio_ms, "tag fallback does not change speech coverage");
+    assert!(default_overview.coverage.tag_ms > 0, "tag coverage is visible as tag time, separate from speech");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn any_speech_text_suppresses_the_audio_tag_fallback_entirely() {
+    // All sampled windows contain speech.
+    {
+        let dir = temp_dir("tag-suppressed-all");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let (speech, speech_calls, _) = WorkingSpeech::new();
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+        let (tagger, tag_calls, tag_ranges, operations) = TaggingHostInfer::new(0);
+        let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+        let core = core_with_budget(&db, Some(speech), Some(host_infer), ReconBudget::default(), 4 * GIB);
+        let (_media_id, _duration, recon) = open_and_recon(&core, &source, "tag-suppressed-all");
+        assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+        assert_eq!(speech_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 0, "speech present means no tag classify call");
+        assert!(tag_ranges.lock().unwrap().is_empty());
+        assert!(operations.lock().unwrap().is_empty());
+        assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::AudioTag));
+        assert_eq!(recon.limits.used.analyzer_calls, 3);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // Speech text in only one sampled window still suppresses tags for all windows.
+    {
+        let dir = temp_dir("tag-suppressed-mixed");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let speech_calls = Arc::new(AtomicU64::new(0));
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(FirstWindowSpeech { calls: speech_calls.clone() });
+        let (tagger, tag_calls, tag_ranges, operations) = TaggingHostInfer::new(0);
+        let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+        let core = core_with_budget(&db, Some(speech), Some(host_infer), ReconBudget::default(), 4 * GIB);
+        let (_media_id, _duration, recon) = open_and_recon(&core, &source, "tag-suppressed-mixed");
+        assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+        assert_eq!(speech_calls.load(Ordering::SeqCst), 3, "all sampled windows still received ASR attempts");
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 0, "a single speech text prevents tag fallback");
+        assert!(tag_ranges.lock().unwrap().is_empty());
+        assert!(operations.lock().unwrap().is_empty());
+        assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::AudioTag));
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Transcript).count(), 1);
+        assert_eq!(recon.limits.used.analyzer_calls, 3);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn audio_tag_fallback_degrades_honestly_when_tagger_unavailable_or_vram_insufficient_or_no_video() {
+    // No host classifier configured: no tag evidence/observations, specific reason and system notice.
+    {
+        let dir = temp_dir("tag-unavailable");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let speech_calls = Arc::new(AtomicU64::new(0));
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(EmptySpeech { calls: speech_calls.clone() });
+        let core = core_with_budget(&db, Some(speech), None, ReconBudget::default(), 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "tag-unavailable");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::AnalyzerUnavailable), "missing tag classifier is reported honestly");
+        assert_eq!(speech_calls.load(Ordering::SeqCst), 3);
+        assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::AudioTag));
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+        assert_eq!(recon.limits.used.analyzer_calls, 3, "only ASR ran");
+        assert_system_notice_mentions(&recon, "analyzer_unavailable");
+        assert_eq!(recon.notice.provenance, MediaReconProvenance::System);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_coverage WHERE media_id=?1 AND modality IN ('audio_event','music') AND strategy LIKE 'tag_window_sampled:%'", &media_id), 0);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND kind IN ('sound_label','music_label')", &media_id), 0);
+        drop(conn);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // Speech is admitted, but the tag analyzer's required VRAM + margin exceeds live free VRAM.
+    {
+        let dir = temp_dir("tag-vram-low");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let speech_calls = Arc::new(AtomicU64::new(0));
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(EmptySpeech { calls: speech_calls.clone() });
+        let (tagger, tag_calls, tag_ranges, operations) = TaggingHostInfer::new(4 * GIB);
+        let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+        let core = core_with_budget(&db, Some(speech), Some(host_infer), ReconBudget::default(), 4 * GIB);
+        let (_media_id, _duration, recon) = open_and_recon(&core, &source, "tag-vram-low");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::VramInsufficient), "tag VRAM gate uses analyzer.requiredFreeVramBytes + speechMinFreeVramBytes");
+        assert_eq!(speech_calls.load(Ordering::SeqCst), 3, "speech analyzer admission (1GiB + 1GiB) succeeded within 4GiB");
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 0, "insufficient tag VRAM must not call the classifier");
+        assert!(tag_ranges.lock().unwrap().is_empty());
+        assert!(operations.lock().unwrap().is_empty());
+        assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::AudioTag));
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+        assert_eq!(recon.limits.used.analyzer_calls, 3);
+        assert_system_notice_mentions(&recon, "vram_insufficient");
+        assert_eq!(recon.notice.provenance, MediaReconProvenance::System);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // Audio-only silent media: tags still describe audio (never fabricated frames), and no Frame observation exists.
+    {
+        let dir = temp_dir("tag-audio-only");
+        let db = dir.join("media.sqlite");
+        let source = dir.join("lecture.wav");
+        fs::copy(gold_fixture("lecture-english-events-10s.wav"), &source).unwrap();
+        let speech_calls = Arc::new(AtomicU64::new(0));
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(EmptySpeech { calls: speech_calls.clone() });
+        let (tagger, tag_calls, _ranges, _operations) = TaggingHostInfer::new(0);
+        let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+        let core = core_with_budget(&db, Some(speech), Some(host_infer), ReconBudget::default(), 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "tag-audio-only");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::NoVideo), "missing frame stream is reported, tags are audio-only");
+        assert!(recon.sampled.frame_times_ms.is_empty(), "no frame time is fabricated for an audio-only source");
+        assert_eq!(recon.limits.used.frames, 0);
+        assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::AudioTag), "audio-only source has tags but no fabricated Frame observation");
+        assert_eq!(recon.observations.len(), 4);
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 2, "at most two of the three sampled windows are tagged");
+        assert_eq!(speech_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(recon.limits.used.analyzer_calls, 5);
+        assert!(recon.coverage_unknown);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_inspect_frames WHERE media_id=?1", &media_id), 0);
+        drop(conn);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn tag_window_budget_bounds_classify_calls_and_marks_budget_exhausted() {
+    // maxTagWindows=1 on a silent 3-window source.
+    {
+        let dir = temp_dir("tag-window-budget");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let speech_calls = Arc::new(AtomicU64::new(0));
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(EmptySpeech { calls: speech_calls.clone() });
+        let (tagger, tag_calls, tag_ranges, _operations) = TaggingHostInfer::new(0);
+        let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+        let budget = ReconBudget { max_tag_windows: 1, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), Some(host_infer), budget, 4 * GIB);
+        let (media_id, _duration, recon) = open_and_recon(&core, &source, "tag-window-budget");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_tag_windows, 1);
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 1, "only one of the bounded tag windows is classified");
+        let ranges = tag_ranges.lock().unwrap().clone();
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((ranges[0].start_ms as u64, ranges[0].end_ms as u64), (recon.sampled.audio_windows[0].start_ms, recon.sampled.audio_windows[0].end_ms));
+        let tag_observations: Vec<_> = recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::AudioTag).collect();
+        assert_eq!(tag_observations.len(), 2);
+        assert!(tag_observations.iter().all(|o| o.evidence_ids.len() == 1));
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+        assert_eq!(recon.limits.used.analyzer_calls, 4, "3 ASR calls + 1 classify call");
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        assert!(recon.coverage_unknown);
+        let conn = Connection::open(&db).unwrap();
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon' AND modality='tags'", &media_id), 1);
+        drop(conn);
+        let repeated = core.overview(overview(&media_id, Some(true)), ctx_for(None, "tag-window-budget-repeat")).unwrap().reconnaissance.unwrap();
+        assert!(repeated.reused);
+        assert_eq!(repeated.status, MediaReconStatus::Partial);
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 1, "reusing the terminal partial result does not auto-retry classify");
+        assert_eq!(count_jobs(&db), 1);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    // maxTagWindows=0: fallback is skipped honestly and no classifier call happens.
+    {
+        let dir = temp_dir("tag-window-zero");
+        let db = dir.join("media.sqlite");
+        let source = test_video_source(&dir);
+        let speech_calls = Arc::new(AtomicU64::new(0));
+        let speech: Arc<dyn SpeechTranscriber> = Arc::new(EmptySpeech { calls: speech_calls.clone() });
+        let (tagger, tag_calls, tag_ranges, _operations) = TaggingHostInfer::new(0);
+        let host_infer: Arc<dyn HostInferPort> = Arc::new(tagger);
+        let budget = ReconBudget { max_tag_windows: 0, ..ReconBudget::default() };
+        let core = core_with_budget(&db, Some(speech), Some(host_infer), budget, 4 * GIB);
+        let (_media_id, _duration, recon) = open_and_recon(&core, &source, "tag-window-zero");
+        assert_eq!(recon.status, MediaReconStatus::Partial);
+        assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+        assert_eq!(recon.limits.max_tag_windows, 0);
+        assert_eq!(tag_calls.load(Ordering::SeqCst), 0);
+        assert!(tag_ranges.lock().unwrap().is_empty());
+        assert!(recon.observations.iter().all(|o| o.kind != MediaReconObservationKind::AudioTag));
+        assert_eq!(recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Frame).count(), 4);
+        assert_eq!(recon.limits.used.analyzer_calls, 3);
+        assert_system_notice_mentions(&recon, "budget_exhausted");
+        assert_eq!(speech_calls.load(Ordering::SeqCst), 3);
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn inspect_rejects_ranges_over_30_seconds_and_recon_frame_extraction_shares_the_limit() {
+    // ---- real 31s audio fixture: >30s rejected, exactly 30s accepted ----
+    let dir = temp_dir("inspect-30s");
+    let db = dir.join("media.sqlite");
+    let source = dir.join("audio-31s.wav");
+    ffmpeg_to(&source, &[
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=8000:duration=31",
+        "-c:a", "pcm_s16le",
+    ]);
+    let mut config = MediaCoreConfig::new(&db);
+    config.speech = None;
+    config.inspect_max_duration_ms = 30_000;
+    config.speech_min_free_vram_bytes = GIB;
+    config.vram_probe = Some(Arc::new(FixedVramProbe(Some(4 * GIB))));
+    let core = MediaCore::open_with_config(config).unwrap();
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "inspect-30s-open")).unwrap();
+    assert!(opened.duration_ms > 30_000, "fixture must be longer than the 30-second inspect limit");
+    let media_id = opened.media_id.clone();
+    let request = |end_ms: i64| MediaInspectRequest {
+        media_id: media_id.clone(),
+        range: Some(TimeRange { start_ms: 0, end_ms }),
+        modalities: Some(vec![MediaInspectModality::Audio]),
+        fps: None, resolution: None, size: None, crop: None, defer_delivery: None,
+    };
+    let over = core.inspect(request(30_001), ctx_for(None, "inspect-over-30s")).unwrap_err();
+    assert_eq!(over.code, DomainErrorCode::MediaBudgetExceeded, "worker inspect itself enforces the 30s range limit");
+    let boundary = core.inspect(request(30_000), ctx_for(None, "inspect-at-30s")).expect("exactly 30s remains allowed");
+    assert!(boundary.result.missing.iter().any(|missing| missing == "audio_not_configured"), "boundary request reaches analysis (no speech configured) instead of the budget error");
+    assert!(boundary.result.audio.is_none(), "no audio transcript is fabricated by the boundary request");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+
+    // ---- recon frame extraction goes through the same configured inspect range check ----
+    let dir = temp_dir("inspect-shared-limit");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, speech_calls, _ranges) = WorkingSpeech::new();
+    let speech: Arc<dyn SpeechTranscriber> = Arc::new(speech);
+    let core = core_with_limits(
+        &db, Some(speech), None, ReconBudget::default(), Some(Arc::new(FixedVramProbe(Some(4 * GIB)))), 500,
+    );
+    let (_media_id, _duration, recon) = open_and_recon(&core, &source, "inspect-shared-limit");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::BudgetExhausted));
+    assert!(recon.sampled.frame_times_ms.is_empty(), "1000ms frame windows cannot bypass a 500ms inspect range cap");
+    assert_eq!(recon.limits.used.frames, 0);
+    assert_eq!(recon.sampled.audio_windows.len(), 3, "audio sampling completed before the frame budget check");
+    assert_eq!(speech_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(recon.limits.used.analyzer_calls, 3);
+    assert!(recon.observations.iter().all(|o| o.kind == MediaReconObservationKind::Transcript));
+    assert_system_notice_mentions(&recon, "budget_exhausted");
+    assert!(recon.coverage_unknown);
+    drop(core);
     let _ = fs::remove_dir_all(&dir);
 }

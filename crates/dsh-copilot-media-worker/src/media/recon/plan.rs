@@ -100,14 +100,17 @@ pub(super) fn build_plan(
             let strata_count = natural_strata.min(budget.max_audio_windows as usize).max(1);
             let per_stratum_cap = budget.max_audio_ms / strata_count as u64;
             if per_stratum_cap == 0 { audio_budget_hit = true; }
+            if (budget.max_audio_windows as usize) < natural_strata { audio_budget_hit = true; }
             for index in 0..strata_count {
                 let start = range_start + (total * index as u64) / strata_count as u64;
                 let end = range_start + (total * (index as u64 + 1)) / strata_count as u64;
                 strata.push(AudioStratumPlan { index, count: strata_count, start_ms: start, end_ms: end });
                 if per_stratum_cap == 0 || end <= start { continue; }
                 let stratum_len = end - start;
-                let len = AUDIO_WINDOW_MS.min(stratum_len).min(per_stratum_cap);
+                let default_len = AUDIO_WINDOW_MS.min(stratum_len);
+                let len = default_len.min(per_stratum_cap);
                 if len == 0 { continue; }
+                if len < default_len { audio_budget_hit = true; }
                 let latest_start = end - len;
                 let anchor = sound_anchors
                     .iter()
@@ -146,10 +149,18 @@ pub(super) fn build_plan(
         if source_width == 0 || source_height == 0 {
             // A video stream without dimensions is not a budget failure; it just cannot be planned.
         } else {
+            let default_desired = (MAX_FRAMES as usize).min(total as usize);
+            let default_per_frame_cap = MAX_FRAME_PIXELS.min(MAX_TOTAL_PIXELS / default_desired.max(1) as u64);
+            let (default_width, default_height) = if default_desired == 0 || default_per_frame_cap == 0 {
+                (0, 0)
+            } else {
+                fit_frame_dimensions(source_width, source_height, default_per_frame_cap)
+            };
             let desired = (budget.max_frames as usize).min(MAX_FRAMES as usize).min(total as usize);
             if desired == 0 {
                 frames_budget_hit = true;
             } else {
+                if desired < default_desired { frames_budget_hit = true; }
                 // Each frame gets an equal share of the total pixel budget, capped per frame. The
                 // dimensions are fitted to that share preserving aspect ratio and never upscaled.
                 let per_frame_cap = budget.max_frame_pixels.min(budget.max_total_pixels / desired as u64);
@@ -157,6 +168,9 @@ pub(super) fn build_plan(
                 if target_width == 0 || target_height == 0 {
                     frames_budget_hit = true;
                 } else {
+                    if target_width.saturating_mul(target_height) < default_width.saturating_mul(default_height) {
+                        frames_budget_hit = true;
+                    }
                     for index in 0..desired {
                         let bin_start = range_start + (total * index as u64) / desired as u64;
                         let bin_end = (range_start + (total * (index as u64 + 1)) / desired as u64).max(bin_start + 1).min(range_end);

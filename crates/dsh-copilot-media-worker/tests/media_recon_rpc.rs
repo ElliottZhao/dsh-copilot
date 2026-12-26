@@ -284,3 +284,42 @@ fn real_worker_recon_requires_an_idempotency_key_for_open_and_validates_input() 
     harness.close();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn real_worker_rejects_inspect_ranges_longer_than_thirty_seconds() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("long-31s.wav");
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:sample_rate=8000:duration=31")
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&source)
+        .status()
+        .expect("ffmpeg is required to synthesize the 31s fixture");
+    assert!(status.success(), "ffmpeg could synthesize the 31s fixture");
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-30s-open")), None, Some("idem-30s-open")));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    assert!(opened["durationMs"].as_u64().unwrap() > 30_000);
+    // 30.001s is inside the media duration but over the worker's hard single-range inspect limit.
+    let over = harness.fail(
+        req(2, "media.inspect", media_params(json!({"mediaId": media_id, "range": {"startMs": 0, "endMs": 30001}, "modalities": ["frames"]}), ctx(None, "rpc-30s-over")),
+        None, Some("idem-30s-over")),
+    );
+    assert_eq!(over.code, DomainErrorCode::MediaBudgetExceeded, "the worker RPC rejects inspect ranges over 30s");
+    assert!(!over.message.contains(source.to_string_lossy().as_ref()));
+    // Exactly 30s remains accepted by the same worker endpoint.
+    let boundary = harness.done(
+        req(3, "media.inspect", media_params(json!({"mediaId": media_id, "range": {"startMs": 0, "endMs": 30000}, "modalities": ["audio"]}), ctx(None, "rpc-30s-boundary")),
+        None, Some("idem-30s-boundary")),
+    );
+    assert!(boundary["missing"].as_array().unwrap().iter().any(|value| value == "audio_not_configured"), "the exact 30s boundary request reaches analysis (no speech CLI configured) instead of the range budget error");
+    assert!(boundary.get("audio").is_none() || boundary["audio"].is_null(), "no transcript is fabricated at the boundary");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "inspecting never starts reconnaissance");
+    }
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}
