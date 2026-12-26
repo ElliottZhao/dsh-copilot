@@ -96,6 +96,18 @@ pub struct MediaCoreConfig {
     /// Hard reconnaissance budget. Defaults are the Spec #55 / #58 policy maxima; callers may
     /// only tighten them (the budget is clamped before use).
     pub recon_budget: ReconBudget,
+    /// User preference for default reconnaissance. The final product default is true, but the
+    /// effective behavior additionally requires the host publication gate (#65): an automatic
+    /// pass only runs when both this preference and `recon_gate_passed` are true.
+    pub recon_enabled: bool,
+    /// Host publication gate result (#65). This worker cannot verify taint propagation, provider
+    /// image consent, data-layer grants, host-verified confirmation or job lifecycle ports, so the
+    /// default is `false` (fail closed): automatic reconnaissance stays off until the host wires
+    /// those protections. Explicit `recon:true` remains available, as Spec #55 allows.
+    pub recon_gate_passed: bool,
+    /// Maximum time one `media_open`/`media_overview` call waits for a reconnaissance job before
+    /// returning `status:'running'` plus the durable job id (default 15000 ms).
+    pub recon_wait_ms: u64,
 }
 
 impl MediaCoreConfig {
@@ -120,25 +132,39 @@ impl MediaCoreConfig {
             speech_min_free_vram_bytes: std::env::var("DSH_MEDIA_SPEECH_MIN_FREE_VRAM_BYTES").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(1024 * 1024 * 1024),
             vram_probe: Some(Arc::new(recon::SystemVramProbe::new(data_dir, 2_000))),
             recon_budget: ReconBudget::default(),
+            recon_enabled: std::env::var("DSH_MEDIA_RECON_ENABLED").map(|value| !matches!(value.trim(), "0" | "false" | "off")).unwrap_or(true),
+            recon_gate_passed: std::env::var("DSH_MEDIA_RECON_GATE_PASSED").map(|value| matches!(value.trim(), "1" | "true" | "on")).unwrap_or(false),
+            recon_wait_ms: std::env::var("DSH_MEDIA_RECON_WAIT_MS").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(15_000),
         }
     }
+
+    /// Automatic reconnaissance is only effective when the user preference and the host
+    /// publication gate are both true. The gate defaults to false, so this build keeps the v1
+    /// behavior for omitted `recon` until #65 wires the host protections.
+    pub fn effective_recon_enabled(&self) -> bool {
+        self.recon_enabled && self.recon_gate_passed
+    }
+
+    /// Bounded wait used by the open/overview entry points (never unbounded).
+    pub fn recon_wait_ms(&self) -> u64 { self.recon_wait_ms.min(120_000) }
 }
 
+#[derive(Clone)]
 pub struct MediaCore {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
     config: MediaCoreConfig,
-    sidecar: Sidecar,
+    sidecar: Arc<Sidecar>,
     speech: Option<Arc<dyn SpeechTranscriber>>,
     host_infer: Option<Arc<dyn HostInferPort>>,
     artifact_dir: PathBuf,
-    sequence: AtomicU64,
+    sequence: Arc<AtomicU64>,
     /// Shared cross-request cancellation registry for in-flight analysis tasks (task_id -> signal).
-    active_analyses: Mutex<HashMap<String, CancelSignal>>,
+    active_analyses: Arc<Mutex<HashMap<String, CancelSignal>>>,
     /// In-flight reconnaissance job signals (job_id -> signal); the seam later background
     /// tickets use for cancellation and shutdown. Entries are removed when a job finishes.
-    pub(crate) recon_signals: Mutex<HashMap<String, CancelSignal>>,
+    pub(crate) recon_signals: Arc<Mutex<HashMap<String, CancelSignal>>>,
     /// Bounded LRU of host query embeddings keyed by the media's embedding index identity + query.
-    query_embedding_cache: Mutex<QueryEmbeddingCache>,
+    query_embedding_cache: Arc<Mutex<QueryEmbeddingCache>>,
 }
 
 pub(crate) struct QueryEmbeddingCacheEntry { pub model: MediaEmbeddingModelInfo, pub vector: Vec<f64> }
@@ -178,7 +204,13 @@ impl MediaCore {
         let sidecar = Sidecar::new(config.ffprobe_path.clone(), config.ffmpeg_path.clone());
         let speech = config.speech.clone();
         let host_infer = config.host_infer.clone();
-        Ok(Self { conn: Mutex::new(conn), config, sidecar, speech, host_infer, artifact_dir, sequence: AtomicU64::new(1), active_analyses: Mutex::new(HashMap::new()), recon_signals: Mutex::new(HashMap::new()), query_embedding_cache: Mutex::new(QueryEmbeddingCache::new()) })
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)), config, sidecar: Arc::new(sidecar), speech, host_infer, artifact_dir,
+            sequence: Arc::new(AtomicU64::new(1)),
+            active_analyses: Arc::new(Mutex::new(HashMap::new())),
+            recon_signals: Arc::new(Mutex::new(HashMap::new())),
+            query_embedding_cache: Arc::new(Mutex::new(QueryEmbeddingCache::new())),
+        })
     }
 
     pub fn retention_ttl_ms(&self) -> i64 { self.config.retention_ttl_ms }
