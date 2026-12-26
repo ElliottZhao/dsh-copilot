@@ -163,6 +163,9 @@ pub struct MediaCore {
     /// In-flight reconnaissance job signals (job_id -> signal); the seam later background
     /// tickets use for cancellation and shutdown. Entries are removed when a job finishes.
     pub(crate) recon_signals: Arc<Mutex<HashMap<String, CancelSignal>>>,
+    /// Short-lived serialization of reconnaissance "find or create job" decisions so concurrent
+    /// open/overview calls for the same owner/media share one job instead of racing to insert two.
+    pub(crate) recon_create: Arc<Mutex<()>>,
     /// Bounded LRU of host query embeddings keyed by the media's embedding index identity + query.
     query_embedding_cache: Arc<Mutex<QueryEmbeddingCache>>,
 }
@@ -209,6 +212,7 @@ impl MediaCore {
             sequence: Arc::new(AtomicU64::new(1)),
             active_analyses: Arc::new(Mutex::new(HashMap::new())),
             recon_signals: Arc::new(Mutex::new(HashMap::new())),
+            recon_create: Arc::new(Mutex::new(())),
             query_embedding_cache: Arc::new(Mutex::new(QueryEmbeddingCache::new())),
         })
     }

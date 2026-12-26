@@ -15,6 +15,7 @@ impl AuthorizedSource {
     pub fn kind_str(&self) -> &'static str { match self.kind { MediaSourceKind::LocalPath => "local_path", MediaSourceKind::DshAttachment => "dsh_attachment" } }
 }
 
+#[derive(Clone)]
 pub(super) struct AssetRow {
     pub media_id: String,
     pub content_hash: String,
