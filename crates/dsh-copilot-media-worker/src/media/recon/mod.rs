@@ -698,8 +698,10 @@ impl<'a> Recon<'a> {
     }
 
     /// Poll (short DB lock each iteration) the persistent job until it is terminal, the caller's
-    /// ctx is cancelled/deadline-expired, or the bounded wait elapsed. Automatic mode returns a
-    /// structured `running` projection on timeout and never blocks longer than `reconWaitMs`.
+    /// ctx is cancelled/deadline-expired, or `reconWaitMs` elapsed. Both explicit and automatic
+    /// requests return a structured `running` projection on timeout and never hold the SQLite
+    /// lock while waiting; the persistent job keeps running in the background for
+    /// `media_overview` to read.
     fn wait_for_result(
         &self,
         job_id: &str,
@@ -712,12 +714,7 @@ impl<'a> Recon<'a> {
     ) -> MediaResult<ReconEnsureOutcome> {
         let core = self.core;
         let started = Instant::now();
-        let deadline = match trigger {
-            // Explicit recon:true keeps its #57 synchronous-final-result semantics: the job itself
-            // is wall-bounded, and this safety grace only covers final snapshot commit.
-            ReconTrigger::Explicit => started + Duration::from_millis(budget.max_wall_ms.saturating_add(15_000).max(wait_ms.min(120_000))),
-            ReconTrigger::Automatic => started + Duration::from_millis(wait_ms),
-        };
+        let deadline = started + Duration::from_millis(wait_ms);
         loop {
             core.check_call(ctx)?;
             let row: Option<(String, Option<String>, Option<String>)> = {
@@ -759,13 +756,10 @@ impl<'a> Recon<'a> {
             }
             let now = Instant::now();
             if now >= deadline {
-                return match trigger {
-                    ReconTrigger::Explicit => Err(MediaError::new(DomainErrorCode::MediaTimeout, "reconnaissance job did not finish in time")),
-                    ReconTrigger::Automatic => Ok(ReconEnsureOutcome {
-                        job_id: job_id.to_string(), snapshot_id: None,
-                        reconnaissance: running_projection(job_id, asset.duration_ms as u64, budget, attached_existing),
-                    }),
-                };
+                return Ok(ReconEnsureOutcome {
+                    job_id: job_id.to_string(), snapshot_id: None,
+                    reconnaissance: running_projection(job_id, asset.duration_ms as u64, budget, attached_existing),
+                });
             }
             std::thread::sleep((deadline - now).min(Duration::from_millis(15)));
         }

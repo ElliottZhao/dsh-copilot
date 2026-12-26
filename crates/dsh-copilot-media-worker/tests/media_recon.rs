@@ -2211,3 +2211,58 @@ fn automatic_recon_reports_missing_or_failing_analyzers_honestly() {
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn explicit_open_recon_wait_is_also_bounded_by_recon_wait_ms_and_overview_finishes_the_same_job() {
+    let dir = temp_dir("explicit-bounded");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let speech = Arc::new(BlockingSpeech::new());
+    let core = Arc::new(core_with_auto_recon(&db, Some(speech.clone()), true, true, 80));
+    let started = Instant::now();
+    let opened = core.open_media(open_request(&source, Some(true)), ctx_for(Some(&source), "explicit-block-open")).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(50), "explicit open waits for its bounded recon window: {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(5), "explicit open must return at reconWaitMs instead of waiting for the blocked analyzer: {elapsed:?}");
+    let running = opened.reconnaissance.clone().expect("timed-out explicit open returns running reconnaissance");
+    assert_eq!(running.status, MediaReconStatus::Running);
+    let job_id = opened.recon_job_id.clone().expect("running explicit open returns a job id");
+    assert_eq!(running.job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(opened.indexing.state, "recon_pending");
+    assert!(running.observations.is_empty());
+    assert!(running.coverage_unknown);
+    assert!(opened.notice.contains("still running"));
+    assert!(speech.wait_entered(Duration::from_secs(5)), "the background ASR job is still running");
+    assert_eq!(count_jobs(&db), 1);
+    let media_id = opened.media_id.clone();
+
+    // The blocked explicit recon can be finished by the default overview (same job, no duplicate).
+    let waiting = core.overview(overview(&media_id, None), ctx_for(None, "explicit-block-overview")).unwrap();
+    assert_eq!(waiting.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(waiting.reconnaissance.as_ref().unwrap().status, MediaReconStatus::Running);
+    assert_eq!(count_jobs(&db), 1);
+    speech.force_release();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut finished: Option<MediaReconnaissance> = None;
+    let mut poll = 0u32;
+    while Instant::now() < deadline {
+        poll += 1;
+        let result = core.overview(overview(&media_id, None), ctx_for(None, &format!("explicit-block-final-{poll}"))).unwrap();
+        let recon = result.reconnaissance.expect("overview returns reconnaissance for the explicit job");
+        if recon.status != MediaReconStatus::Running {
+            assert_eq!(result.recon_job_id.as_deref(), Some(job_id.as_str()));
+            assert_eq!(recon.job_id.as_deref(), Some(job_id.as_str()));
+            finished = Some(recon);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let done = finished.expect("the explicit background job completes after release");
+    assert_eq!(done.status, MediaReconStatus::Complete, "reason={:?}", done.reason);
+    assert!(done.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+    assert!(done.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
+    assert_eq!(count_jobs(&db), 1);
+    assert_eq!(speech.calls.load(Ordering::SeqCst), 3);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
