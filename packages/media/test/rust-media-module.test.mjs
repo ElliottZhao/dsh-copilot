@@ -75,8 +75,8 @@ test('RustMediaModule maps authorization, cancellation and deadline failures to 
 test('media method golden matches worker method policy and wire protocol versions on both ends', () => {
   const golden = JSON.parse(readFileSync(fileURLToPath(new URL('../../../crates/dsh-copilot-media-worker/tests/media-methods-v1.json', import.meta.url)), 'utf8'));
   assert.equal(golden.protocolVersion, 1);
-  assert.equal(golden.schemaVersion, 1);
-  assert.equal(golden.mediaContractVersion, 1);
+  assert.equal(golden.schemaVersion, 2);
+  assert.equal(golden.mediaContractVersion, 2);
   for (const entry of golden.methods) {
     const policy = methodPolicy(entry.name);
     assert.equal(policy.idempotent, entry.idempotent, entry.name + ' idempotent policy');

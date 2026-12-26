@@ -66,6 +66,12 @@ export { RustMediaAdministration, createRustMediaAdministration } from './adapte
 export interface MediaRuntimeOptions {
   readonly dataDir?: string;
   readonly workerEnvironment?: Readonly<Record<string, string>>;
+  /**
+   * Host-only publication gate result (#65). Never comes from plugin config, model arguments or
+   * media content. Absent/false keeps automatic reconnaissance off (fail closed); explicit
+   * recon:true remains available. The real host capability gate is wired in #65.
+   */
+  readonly reconGatePassed?: boolean;
   /** Host/operator outbound image policy (consent/license). When absent, frame images are never uploaded. */
   readonly outboundPolicy?: OutboundPolicy;
   /** Host audit sink for config-driven operator outbound policy decisions (allow and deny). Never receives frame bytes. */
@@ -133,6 +139,11 @@ function workerEnvironment(dataDir: string, resolvedConfig: MediaConfig, overrid
     // extraction) and the VRAM safety margin used by recon analyzer admission.
     DSH_MEDIA_INSPECT_MAX_DURATION_MS: String(resolvedConfig.inspectMaxDurationMs),
     DSH_MEDIA_SPEECH_MIN_FREE_VRAM_BYTES: String(resolvedConfig.speechMinFreeVramBytes),
+    // User preference + bounded wait only. The publication gate (DSH_MEDIA_RECON_GATE_PASSED)
+    // is intentionally not derived from plugin config: it can only be injected by the host via
+    // runtimeOptions.reconGatePassed / host-owned workerEnvironment overrides.
+    DSH_MEDIA_RECON_ENABLED: resolvedConfig.reconEnabled === false ? '0' : '1',
+    DSH_MEDIA_RECON_WAIT_MS: String(resolvedConfig.reconWaitMs),
     ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
     ...(process.env.DSH_MEDIA_FFMPEG === undefined ? {} : { DSH_MEDIA_FFMPEG: process.env.DSH_MEDIA_FFMPEG }),
     ...(process.env.DSH_MEDIA_FFPROBE === undefined ? {} : { DSH_MEDIA_FFPROBE: process.env.DSH_MEDIA_FFPROBE }),
@@ -163,7 +174,10 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
   // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
   const mediaWorker = new MediaWorkerSupervisor({
-    env: workerEnvironment(dataDir, resolvedConfig, runtimeOptions.workerEnvironment ?? {}),
+    env: workerEnvironment(dataDir, resolvedConfig, {
+      ...(runtimeOptions.reconGatePassed === undefined ? {} : { DSH_MEDIA_RECON_GATE_PASSED: runtimeOptions.reconGatePassed === true ? '1' : '0' }),
+      ...(runtimeOptions.workerEnvironment ?? {}),
+    }),
     ...(runtimeOptions.hostInfer === undefined ? {} : { hostInfer: runtimeOptions.hostInfer }),
   });
   const mediaModule = new RustMediaModule(mediaWorker);

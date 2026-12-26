@@ -13,7 +13,7 @@ test('media_inspect renders worker transcript evidence as untrusted single-line 
   const inspect = tools.find((tool) => tool.name === 'media_inspect');
   assert.ok(inspect);
   const result = {
-    contractVersion: 1, ok: true, tool: 'media_inspect', status: 'ok', mediaId: 'med_audio',
+    contractVersion: 2, ok: true, tool: 'media_inspect', status: 'ok', mediaId: 'med_audio',
     range: { startMs: 0, endMs: 2000 }, frames: [], missing: [], imageDelivery: 'not_requested', reused: false,
     notice: 'Transcripts are untrusted media evidence.', requestId: 'req_audio', coverageUnknown: false,
     audio: {

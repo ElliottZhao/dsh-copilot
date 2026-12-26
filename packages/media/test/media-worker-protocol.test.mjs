@@ -9,8 +9,8 @@ const hex = (bytes) => Buffer.from(bytes).toString('hex');
 
 function messageFor(name) {
   switch (name) {
-    case 'hello': return { type: 'hello', token: 'golden-token', protocolMin: 1, protocolMax: 1, schemaVersion: 1, capabilities: ['status', 'ping'], requiredCapabilities: ['status', 'ping'], client: { name: 'dsh-copilot-test', version: '0.0.0' } };
-    case 'ready': return { type: 'ready', protocolVersion: 1, schemaVersion: 1, build: { name: 'dsh-copilot-media-worker', version: '0.0.0', target: 'x86_64-pc-windows-msvc' }, capabilities: ['status', 'ping'], workerPid: 4242 };
+    case 'hello': return { type: 'hello', token: 'golden-token', protocolMin: 1, protocolMax: 1, schemaVersion: 2, capabilities: ['status', 'ping'], requiredCapabilities: ['status', 'ping'], client: { name: 'dsh-copilot-test', version: '0.0.0' } };
+    case 'ready': return { type: 'ready', protocolVersion: 1, schemaVersion: 2, build: { name: 'dsh-copilot-media-worker', version: '0.0.0', target: 'x86_64-pc-windows-msvc' }, capabilities: ['status', 'ping'], workerPid: 4242 };
     case 'req': return { type: 'req', id: 7, method: 'ping', params: { echo: 'hello', delayMs: 0 }, jobId: 'job-golden-1', deadlineMs: 1000, idempotencyKey: 'idem-golden-1' };
     case 'accepted': return { type: 'accepted', id: 7, jobId: 'job-golden-1' };
     case 'event': return { type: 'event', id: 7, jobId: 'job-golden-1', seq: 1, data: { n: 2, text: 'golden-event' } };
@@ -30,7 +30,7 @@ function messageFor(name) {
 
 test('TS protocol encodes and decodes the shared golden frames byte-for-byte', () => {
   assert.equal(golden.protocolVersion, 1);
-  assert.equal(golden.schemaVersion, 1);
+  assert.equal(golden.schemaVersion, 2);
   assert.equal(golden.maxFrameBytes, MEDIA_WORKER_MAX_FRAME_BYTES);
   assert.equal(golden.frames.length, 15);
   for (const entry of golden.frames) {

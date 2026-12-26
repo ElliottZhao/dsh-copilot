@@ -1,7 +1,7 @@
 /** Independent wire versions for the shared core and each domain contract. */
 export const CORE_CONTRACT_VERSION = 1 as const;
 export const MEMORY_CONTRACT_VERSION = 2 as const;
-export const MEDIA_CONTRACT_VERSION = 1 as const;
+export const MEDIA_CONTRACT_VERSION = 2 as const;
 
 /** All versions are independent: a domain may evolve without silently reinterpreting its sibling. */
 export const CONTRACT_VERSIONS = Object.freeze({

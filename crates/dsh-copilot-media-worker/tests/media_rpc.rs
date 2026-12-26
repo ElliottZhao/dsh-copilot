@@ -116,7 +116,7 @@ fn media_method_golden_matches_protocol_constants_and_versions() {
     let golden: Value = serde_json::from_str(include_str!("media-methods-v1.json")).unwrap();
     assert_eq!(golden["protocolVersion"], PROTOCOL_VERSION);
     assert_eq!(golden["schemaVersion"], SCHEMA_VERSION);
-    assert_eq!(golden["mediaContractVersion"], 1);
+    assert_eq!(golden["mediaContractVersion"], dsh_copilot_contracts::version::MEDIA_CONTRACT_VERSION);
     let methods = golden["methods"].as_array().unwrap();
     let names: Vec<&str> = methods.iter().map(|entry| entry["name"].as_str().unwrap()).collect();
     assert_eq!(names, MEDIA_METHODS.to_vec());
