@@ -114,8 +114,8 @@ test('RustMediaAdministration exposes index, music, inspect delivery and light a
 test('media admin method golden matches worker method policy on both ends', () => {
   const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
   assert.equal(golden.protocolVersion, 1);
-  assert.equal(golden.schemaVersion, 1);
-  assert.equal(golden.mediaContractVersion, 1);
+  assert.equal(golden.schemaVersion, 2);
+  assert.equal(golden.mediaContractVersion, 2);
   for (const entry of golden.methods) {
     const policy = methodPolicy(entry.name);
     assert.equal(policy.idempotent, entry.idempotent, entry.name + ' idempotent policy');

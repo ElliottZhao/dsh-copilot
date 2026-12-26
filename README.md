@@ -9,7 +9,7 @@
 | 上下文 | 唯一领域实现 | 宿主适配器（薄） | 存储 |
 | --- | --- | --- | --- |
 | 记忆 | [`crates/dsh-copilot-memory-core`](crates/dsh-copilot-memory-core/)：napi-rs `MemoryCore`，独占 SQLite/FTS5/vec0/图 CTE | [`packages/memory/src/`](packages/memory/src/)：Cordis 生命周期、工具 schema/render、身份/Scope 派生、设置 remote、`MemoryModels` 端口 | `$DSH_HOME/data/dsh-copilot-memory/memory.sqlite`（schema v10） |
-| 媒体 | [`crates/dsh-copilot-media-worker`](crates/dsh-copilot-media-worker/)：本地 CBOR RPC worker，独占媒体 SQLite/Schema v7、ffprobe/ffmpeg、检索/维护/运行时 | [`packages/media/src/`](packages/media/src/)：五工具 schema/render、当前 turn 授权、图像能力/附件回写、设置 remote、进程监督 | `$DSH_HOME/data/dsh-copilot-media/media.sqlite`（schema v7） |
+| 媒体 | [`crates/dsh-copilot-media-worker`](crates/dsh-copilot-media-worker/)：本地 CBOR RPC worker，独占媒体 SQLite/Schema v10、ffprobe/ffmpeg、有界媒体侦察、检索/维护/运行时 | [`packages/media/src/`](packages/media/src/)：五工具 schema/render、当前 turn 授权、图像能力/附件回写、设置 remote、进程监督 | `$DSH_HOME/data/dsh-copilot-media/media.sqlite`（schema v10） |
 | 策略研究 | [`crates/dsh-copilot-strategy-worker`](crates/dsh-copilot-strategy-worker/)：Rust 直取 Hithink REST、DuckDB 数据库、因果指标/策略 DSL/回测/分析/迭代、memory 引用 | [`packages/strategy/src/`](packages/strategy/src/)：九工具 schema/render、固定 worker 监督、记忆 public API bridge、Cordis 生命周期 | `$DSH_HOME/data/dsh-copilot-strategy/strategy.duckdb` |
 | 共享契约 | [`crates/dsh-copilot-contracts`](crates/dsh-copilot-contracts/)：与 TS 对齐的 DTO/错误码/端口 | [`packages/contracts/`](packages/contracts/)：纯类型、常量、端口；无运行时依赖 | 无 |
 
@@ -89,7 +89,7 @@ ELECTRON_RUN_AS_NODE=1 '/d/DeepSeek Harness/DeepSeek Harness.exe' packages/media
 [#79 最终验收报告](docs/acceptance/spec-67-final-acceptance.md) 是迁移时点的历史快照；其后世界模型、任务经验、验证/推广、媒体分析器等分批补齐记录见 `docs/acceptance/spec-67-followup-*`。当前边界以最新验收记录为准，不能再用 #79 的旧“未迁移”清单描述整个仓库：
 
 - 记忆的 world model、任务经验、验证/推广等已有 Rust 实现，但并非每条旧 TS 行为/管理面都逐项等价；剩余缺口见最新 followup 文档。
-- 媒体仍有部分推理适配器（sherpa-onnx/ONNX 等）未迁入；具体哪些能力当前可用、哪些显式失败，以最新媒体验收为准。
+- 媒体：用户偏好（最终默认 true）与宿主发布门（当前构建默认 false）同时通过时，`media_open`/`media_overview` 才自动执行有界侦察（≤3 窗/30 秒音频、≤4 帧）；显式 `recon:true` 仍可用，整片/高成本分析保留确认门。本地 Whisper 转写只在配置本地 whisper.cpp CLI 与模型（或已安装运行时）时可用；标签/匿名说话人/embedding 需要宿主 host-infer 端口。具体可用性以最新媒体验收为准。
 - 本机验证主要在 win32-x64 / Node 26.14.0；跨平台、Node 22.18、Electron clean-profile 与真实设置页 UI 的最终复验仍以对应验收记录为准。
 - Strategy Lab 只做 A 股日线、单标的、long-only 的确定性研究，不连接交易账户，不构成投资建议；详细边界见 [packages/strategy/README.md](packages/strategy/README.md)。
 

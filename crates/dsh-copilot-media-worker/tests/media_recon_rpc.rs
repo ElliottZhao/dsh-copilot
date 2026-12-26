@@ -27,12 +27,21 @@ struct Harness { child: Child, stdin: ChildStdin, frames: Receiver<Frame> }
 
 impl Harness {
     fn spawn(db: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dsh-copilot-media-worker"))
+        Self::spawn_with_env(db, &[])
+    }
+    fn spawn_with_env(db: &Path, env: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dsh-copilot-media-worker"));
+        command
             .env("DSH_MEDIA_WORKER_TOKEN", TOKEN)
             .env("DSH_MEDIA_WORKER_TEST_HOOKS", "0")
             .env("DSH_MEDIA_DB_PATH", db)
             .env_remove("DSH_MEDIA_WHISPER_CLI")
             .env_remove("DSH_MEDIA_WHISPER_MODEL")
+            .env_remove("DSH_MEDIA_RECON_ENABLED")
+            .env_remove("DSH_MEDIA_RECON_GATE_PASSED")
+            .env_remove("DSH_MEDIA_RECON_WAIT_MS");
+        for (key, value) in env { command.env(key, value); }
+        let mut child = command
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().expect("spawn worker");
         let stdin = child.stdin.take().unwrap();
@@ -319,6 +328,102 @@ fn real_worker_rejects_inspect_ranges_longer_than_thirty_seconds() {
     {
         let conn = rusqlite::Connection::open(&db).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "inspecting never starts reconnaissance");
+    }
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_gate_enabled_open_auto_triggers_and_reuses_one_job_through_overview() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("tiny.mkv");
+    fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    // Host-only env inputs: preference on, publication gate passed, bounded wait. No local
+    // whisper CLI/model is configured, so the real ffmpeg frames must still arrive honestly
+    // with analyzer_unavailable and no fabricated transcript.
+    let mut harness = Harness::spawn_with_env(&db, &[
+        ("DSH_MEDIA_RECON_ENABLED", "1"),
+        ("DSH_MEDIA_RECON_GATE_PASSED", "1"),
+        ("DSH_MEDIA_RECON_WAIT_MS", "5000"),
+    ]);
+    let source_json = source.to_string_lossy().to_string();
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source_json}}), ctx(Some(&source), "rpc-auto-open-1")), None, Some("idem-auto-open-1")));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    let job_id = opened["reconJobId"].as_str().expect("gate-enabled open auto-triggers recon and returns job id").to_string();
+    assert_eq!(opened["indexing"]["state"], "structure_and_recon");
+    assert_eq!(opened["indexing"]["heavyAnalysis"], false, "bounded recon is never reported as full/heavy analysis");
+    let notice = opened["notice"].as_str().unwrap();
+    assert!(notice.contains("Bounded reconnaissance ran"), "notice must truthfully reflect actual recon run: {notice}");
+    assert!(!notice.contains("never transcribes") && !notice.contains("never runs speech"));
+    let recon = opened.get("reconnaissance").expect("open returns reconnaissance");
+    assert_eq!(recon["jobId"], job_id.as_str());
+    assert_eq!(recon["status"], "partial");
+    assert_eq!(recon["reason"], "analyzer_unavailable");
+    assert_eq!(recon["coverageUnknown"], true);
+    assert_eq!(recon["notice"]["provenance"], "system");
+    let observations = recon["observations"].as_array().unwrap();
+    assert!(observations.iter().any(|observation| observation["kind"] == "frame"), "real ffmpeg frames are returned");
+    assert!(observations.iter().all(|observation| observation["kind"] != "transcript"), "without a speech analyzer no transcript may be fabricated");
+    assert!(opened.get("summary").is_none());
+    let serialized = serde_json::to_string(&opened).unwrap();
+    assert!(!serialized.contains(&source_json), "no raw source path in the auto recon result");
+
+    // Default overview reads the same completed job without any explicit recon flag.
+    let overview = harness.done(req(2, "media.overview", media_params(json!({"mediaId": media_id}), ctx(None, "rpc-auto-overview-1")), None, None));
+    assert_eq!(overview["reconJobId"], job_id.as_str());
+    assert_eq!(overview["reconnaissance"]["jobId"], job_id.as_str());
+    assert_eq!(overview["reconnaissance"]["status"], "partial");
+    assert_eq!(overview["reconnaissance"]["reused"], true);
+    assert_eq!(overview["reconnaissance"]["reason"], "analyzer_unavailable");
+    assert!(overview["notice"].as_str().unwrap().contains("Bounded reconnaissance status"));
+
+    // Repeating open (same source, deduplicated) reuses that durable job; no second job or analysis.
+    let repeated = harness.done(req(3, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source_json}}), ctx(Some(&source), "rpc-auto-open-2")), None, Some("idem-auto-open-2")));
+    assert_eq!(repeated["deduplicated"], true);
+    assert_eq!(repeated["reconJobId"], job_id.as_str());
+    assert_eq!(repeated["reconnaissance"]["reused"], true);
+    // recon:false explicitly opts out for this call even though the effective policy is on.
+    let skipped = harness.done(req(4, "media.overview", media_params(json!({"mediaId": media_id, "recon": false}), ctx(None, "rpc-auto-overview-skip")), None, None));
+    assert!(skipped.get("reconnaissance").is_none());
+    assert!(skipped.get("reconJobId").is_none());
+    assert!(skipped["notice"].as_str().unwrap().contains("recon:false"));
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 1, "auto open + default overview + repeat open share exactly one job");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs WHERE origin='automatic'", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), observations.len() as i64);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    }
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_preference_off_disables_automatic_recon_even_when_gate_passed() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("tiny.mkv");
+    fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn_with_env(&db, &[
+        ("DSH_MEDIA_RECON_ENABLED", "0"),
+        ("DSH_MEDIA_RECON_GATE_PASSED", "1"),
+        ("DSH_MEDIA_RECON_WAIT_MS", "5000"),
+    ]);
+    let source_json = source.to_string_lossy().to_string();
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source_json}}), ctx(Some(&source), "rpc-pref-off-open")), None, Some("idem-pref-off-open")));
+    assert!(opened.get("reconnaissance").is_none());
+    assert!(opened.get("reconJobId").is_none());
+    assert_eq!(opened["indexing"]["state"], "structure_only");
+    assert_eq!(opened["indexing"]["heavyAnalysis"], false);
+    assert!(opened["notice"].as_str().unwrap().contains("disabled by the user preference"), "notice: {}", opened["notice"]);
+    let overview = harness.done(req(2, "media.overview", media_params(json!({"mediaId": opened["mediaId"]}), ctx(None, "rpc-pref-off-overview")), None, None));
+    assert!(overview.get("reconnaissance").is_none());
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "preference off creates no automatic recon job");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE modality='speech'", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE policy='recon'", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
     harness.close();
     let _ = fs::remove_dir_all(&dir);

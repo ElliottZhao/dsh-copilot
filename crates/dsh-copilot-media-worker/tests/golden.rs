@@ -15,13 +15,13 @@ fn error(code: DomainErrorCode, message: &str) -> DomainErrorInfo {
 fn message_for(name: &str) -> WireMessage {
     match name {
         "hello" => WireMessage::Hello(Hello {
-            token: "golden-token".into(), protocol_min: 1, protocol_max: 1, schema_version: 1,
+            token: "golden-token".into(), protocol_min: 1, protocol_max: 1, schema_version: SCHEMA_VERSION,
             capabilities: vec!["status".into(), "ping".into()],
             required_capabilities: vec!["status".into(), "ping".into()],
             client: Some(ClientInfo { name: "dsh-copilot-test".into(), version: "0.0.0".into() }),
         }),
         "ready" => WireMessage::Ready(Ready {
-            protocol_version: 1, schema_version: 1,
+            protocol_version: 1, schema_version: SCHEMA_VERSION,
             build: BuildInfo { name: "dsh-copilot-media-worker".into(), version: "0.0.0".into(), target: "x86_64-pc-windows-msvc".into() },
             capabilities: vec!["status".into(), "ping".into()], worker_pid: 4242,
         }),

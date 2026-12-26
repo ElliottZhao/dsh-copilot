@@ -16,7 +16,7 @@ function record(entry) {
 function send(message) { process.stdout.write(encodeMessage(message)); }
 function ready(overrides = {}) {
   send({
-    type: 'ready', protocolVersion: 1, schemaVersion: 1,
+    type: 'ready', protocolVersion: 1, schemaVersion: 2,
     build: { name: 'fake-media-worker', version: '0.0.0', target: 'fake' },
     capabilities: ['status', 'ping', 'cancel', 'credit', 'events', 'artifacts'],
     workerPid: process.pid, ...overrides,

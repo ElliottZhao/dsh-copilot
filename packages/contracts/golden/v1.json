@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "versions": { "core": 1, "memory": 2, "media": 1 },
+  "versions": { "core": 1, "memory": 2, "media": 2 },
   "methods": {
     "MemoryModule": ["ingest", "recall", "remember", "govern", "transfer", "maintain"],
     "MediaModule": ["open", "overview", "search", "read", "inspect"],
@@ -1134,11 +1134,11 @@
       "attachmentId": "attachment-7", "displayName": "meeting.mp4", "declaredBytes": 204800
     },
     "MediaOpenRequest": { "source": { "kind": "local_path", "locator": "D:/media/meeting.mp4" }, "recon": true },
-    "MediaIndexingState": { "state": "structure_only", "heavyAnalysis": false },
+    "MediaIndexingState": { "state": "structure_and_recon", "heavyAnalysis": false },
     "MediaOpenResult": {
       "mediaId": "media-1", "status": "opened", "contentHash": "sha256:media", "sizeBytes": 204800,
       "durationMs": 60000, "deduplicated": false, "sourceKind": "local_path",
-      "indexing": { "state": "structure_only", "heavyAnalysis": false }, "coverageUnknown": true,
+      "indexing": { "state": "structure_and_recon", "heavyAnalysis": false }, "coverageUnknown": true,
       "notice": "Media evidence is derived from the original file.",
       "reconJobId": "recon-job-1",
       "reconnaissance": {

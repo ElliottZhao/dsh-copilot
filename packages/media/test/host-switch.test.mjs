@@ -211,7 +211,7 @@ test('Settings remote-methods translate to MediaAdministration runtime actions a
     const updated = await service.selectTier(status.selectedTier);
     assert.equal(updated.selectedTier, status.selectedTier);
     const hostStatus = service.getStatus();
-    assert.equal(hostStatus.contractVersion, 1);
+    assert.equal(hostStatus.contractVersion, 2);
     assert.equal(hostStatus.features.toolsRegistered, true);
     assert.equal(hostStatus.runtime.selectedTier, status.selectedTier);
     assert.equal(hostStatus.storage.backend, 'rust-worker-sqlite');

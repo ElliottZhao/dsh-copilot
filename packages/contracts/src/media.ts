@@ -53,13 +53,19 @@ export type MediaSourceRequest =
 
 export interface MediaOpenRequest {
   readonly source: MediaSourceRequest;
-  /** Explicit bounded reconnaissance request. Omitted or false keeps the structural-only behavior. */
+  /**
+   * Bounded reconnaissance override for this call. Omitted follows the effective automatic policy
+   * (user preference AND host publication gate); true explicitly requests bounded reconnaissance;
+   * false skips reconnaissance for this call. Never an alias of any confirmation flag.
+   */
   readonly recon?: boolean;
 }
 
 export interface MediaIndexingState {
-  readonly state: 'structure_only';
-  readonly heavyAnalysis: false;
+  /** `structure_only`: no reconnaissance ran; `structure_and_recon`: bounded observation samples are indexed; `recon_pending`: a bounded job is still running in the background. */
+  readonly state: 'structure_only' | 'structure_and_recon' | 'recon_pending';
+  /** True only when full-media/heavy analysis ran. Bounded reconnaissance never sets this. */
+  readonly heavyAnalysis: boolean;
 }
 
 export interface MediaTaskSummary {
@@ -99,7 +105,7 @@ export interface MediaOverviewRequest {
   readonly level?: 'brief' | 'standard' | 'detailed';
   readonly limit?: number;
   readonly confirm?: boolean;
-  /** Explicit bounded reconnaissance request. Omitted or false does not run reconnaissance; never an alias of confirm. */
+  /** Bounded reconnaissance override. Omitted follows the effective automatic policy (user preference AND host publication gate); true explicitly requests bounded reconnaissance; false skips it for this call. Never an alias of confirm. */
   readonly recon?: boolean;
 }
 
@@ -113,7 +119,7 @@ export interface MediaOverviewResult {
   readonly tasks: readonly MediaTaskSummary[];
   readonly next: readonly string[];
   readonly notice: string;
-  /** Present only when reconnaissance was explicitly requested and produced a structured result. */
+  /** Present when bounded reconnaissance was requested (explicitly or by the effective automatic policy) or reused for this owner. */
   readonly reconnaissance?: MediaReconnaissance;
   /** Durable job id for the reconnaissance that produced (or is producing) this result. */
   readonly reconJobId?: string;

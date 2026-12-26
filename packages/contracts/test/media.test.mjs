@@ -6,7 +6,7 @@ import { MEDIA_CONTRACT_VERSION, MEDIA_INSPECT_MODALITIES, MEDIA_SEARCH_MODES } 
 const golden = JSON.parse(readFileSync(new URL('../golden/v1.json', import.meta.url), 'utf8'));
 
 test('media contract exposes its independent version and bounded media vocabulary', () => {
-  assert.equal(MEDIA_CONTRACT_VERSION, 1);
+  assert.equal(MEDIA_CONTRACT_VERSION, 2);
   assert.deepEqual([...MEDIA_SEARCH_MODES], ['lexical', 'hybrid', 'semantic']);
   assert.deepEqual([...MEDIA_INSPECT_MODALITIES], ['frames', 'audio']);
 });
@@ -22,7 +22,7 @@ test('reconnaissance DTO golden is additive, carries field provenance and reserv
   for (const reason of ['explicit_request', 'gate_unavailable', 'no_audio', 'no_video', 'analyzer_unavailable', 'timeout', 'analysis_failed', 'partial']) {
     assert.ok(golden.enumValues.MediaReconReason.includes(reason), 'missing recon reason: ' + reason);
   }
-  assert.equal(golden.versions.media, 1, 'the recon DTO extension is additive and keeps the media contract version at 1');
+  assert.equal(golden.versions.media, 2, '#59 changed the default open/overview semantics and indexing state, so the media contract version is bumped to 2');
   assert.equal(golden.methods.MediaModule.length, 5);
   assert.equal(golden.samples.MediaOpenRequest.recon, true);
   assert.equal(golden.samples.MediaOverviewRequest.recon, true);

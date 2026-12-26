@@ -149,15 +149,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: 'Action failed. Refresh the status and try again.',
       policyLine: 'Policy: VRAM safety margin {vram} · keep {disk} free disk · idle unload {ttl}',
       capabilitiesHeading: 'Capabilities in this build',
-      capabilitiesLine: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, ffprobe/ffmpeg structural evidence and coverage, bounded frame extraction with verified host attachment write-back, derived FTS search with explicit lexical fallback when no query embedding is available, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Not yet migrated: whisper.cpp, sherpa-onnx and ONNX inference adapters, so speech recognition, sound/music labels, speaker attribution and semantic query embeddings remain unavailable rather than simulated.',
-      capabilitiesLineSpeech: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, structural evidence and coverage, bounded frame extraction with host image gating, derived FTS search with explicit lexical fallback, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Speech recognition, sound/music labels, speaker attribution and ONNX embedding inference adapters are not yet migrated and stay unavailable; no cloud audio API is used.',
+      capabilitiesLine: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, ffprobe/ffmpeg structural evidence and coverage, bounded frame extraction with verified host attachment write-back, bounded reconnaissance when the user preference AND host publication gate allow it (or when explicitly requested), derived FTS search with explicit lexical fallback when no query embedding is available, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Local Whisper transcription is available only when the worker has a configured local whisper.cpp CLI and model (or an installed runtime). Sound/music labels, anonymous speaker attribution and semantic embeddings require a configured host-infer port. Unconfigured or unsupported capabilities are reported honestly as unavailable rather than simulated; no cloud audio API is used and missing coverage remains unknown.',
+      capabilitiesLineSpeech: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, structural evidence and coverage, bounded frame extraction with host image gating, bounded reconnaissance when the user preference AND host publication gate allow it (or when explicitly requested), local Whisper transcription using the configured analyzer, derived FTS search with explicit lexical fallback, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Sound/music labels, anonymous speaker attribution and semantic embeddings require a configured host-infer port and are reported unavailable when absent. No cloud audio API is used and missing coverage remains unknown.',
       speechConfiguredLine: 'Local speech analyzer configured: {analyzer} (model {model}). No cloud audio API is used.',
       speechUnconfiguredLine: 'No local speech analyzer is configured; speech coverage remains unknown.',
       statusLine: 'Contract v{contract} · schema v{schema} · {ready}',
       ready: 'ready',
       degraded: 'degraded',
       degradedLine: 'Degraded: {reasons}',
-      readyNote: 'All media domain rules, SQLite access and sidecar supervision live in the Rust worker; this page only shows a read-only worker projection. Installed runtime assets do not imply an inference adapter is available: whisper.cpp, sherpa-onnx and ONNX inference are not yet migrated. Frame inspection uses worker-side ffmpeg/ffprobe and the current session image-capable route, otherwise returning explicit text-only degradation. Missing coverage stays unknown.',
+      readyNote: 'All media domain rules, SQLite access and sidecar supervision live in the Rust worker; this page only shows a read-only worker projection. Configured local or host-provided analyzers are reported by worker status; unavailable capabilities stay explicitly unavailable. Bounded reconnaissance is automatic only when the user preference AND host publication gate allow it, and an explicit recon:true request remains bounded. Frame inspection uses worker-side ffmpeg/ffprobe and the current session image-capable route, otherwise returning explicit text-only degradation. Missing coverage stays unknown.',
       privacy: 'Only read-only hardware facts, pinned manifest metadata and model/runtime state are shown. This page never renders media content, filesystem paths or credentials. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
     };
     var zh = {
@@ -304,15 +304,15 @@ window.__ModuleLoader__.load({
       actionFailedGeneric: '操作失败。请刷新状态后重试。',
       policyLine: '策略：显存安全余量 {vram} · 保留空闲磁盘 {disk} · 空闲卸载 {ttl}',
       capabilitiesHeading: '本构建的能力',
-      capabilitiesLine: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、ffprobe/ffmpeg 结构证据与覆盖、带宿主附件回写校验的有界抽帧、派生 FTS 检索（无查询 embedding 时显式词法降级）、固定清单模型/运行时下载校验、档位切换、清理和最小 smoke test。尚未迁入：whisper.cpp、sherpa-onnx 与 ONNX 推理适配器，因此语音识别、声音/音乐标签、说话人归因与语义查询 embedding 按事实保持不可用，不做模拟。',
-      capabilitiesLineSpeech: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、结构证据与覆盖、受图像能力门控的有界抽帧、派生 FTS 检索及显式词法降级、固定模型/运行时下载校验、档位切换、清理和最小 smoke test。语音识别、声音/音乐标签、说话人归因与 ONNX embedding 推理适配器尚未迁入并保持不可用；不使用云端音频 API。',
+      capabilitiesLine: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、ffprobe/ffmpeg 结构证据与覆盖、带宿主附件回写校验的有界抽帧、在用户偏好与宿主发布门同时允许时（或显式请求时）运行的有界侦察、派生 FTS 检索（无查询 embedding 时显式词法降级）、固定清单模型/运行时下载校验、档位切换、清理和最小 smoke test。本地 Whisper 转写仅在 worker 配置了本地 whisper.cpp CLI 与模型（或已安装运行时）时可用；声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口。未配置或不支持的能力按事实报告不可用、不做模拟；不使用云端音频 API，未覆盖范围保持未知。',
+      capabilitiesLineSpeech: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、结构证据与覆盖、受图像能力门控的有界抽帧、在用户偏好与宿主发布门同时允许时（或显式请求时）运行的有界侦察、使用已配置本地 Whisper 分析器的转写、派生 FTS 检索及显式词法降级、固定模型/运行时下载校验、档位切换、清理和最小 smoke test。声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口，未配置时如实报告不可用；不使用云端音频 API，未覆盖范围保持未知。',
       speechConfiguredLine: '已配置本地语音分析器：{analyzer}（模型 {model}）。不使用云端音频 API。',
       speechUnconfiguredLine: '未配置本地语音分析器；语音覆盖保持未知。',
       statusLine: '契约 v{contract} · schema v{schema} · {ready}',
       ready: '就绪',
       degraded: '降级',
       degradedLine: '降级原因：{reasons}',
-      readyNote: '全部媒体领域规则、SQLite 与 sidecar 监督都在 Rust worker 中；本页只展示 worker 的只读投影。已安装运行时资产不代表推理适配器已可用：whisper.cpp、sherpa-onnx 与 ONNX 推理尚未迁入。抽帧使用 worker 内 ffmpeg/ffprobe 与当前会话图像能力路由，否则明确纯文字降级；未覆盖范围保持未知。',
+      readyNote: '全部媒体领域规则、SQLite 与 sidecar 监督都在 Rust worker 中；本页只展示 worker 的只读投影。已配置的本地或宿主分析器由 worker 状态如实报告，不可用能力保持明确不可用。只有在用户偏好与宿主发布门同时允许时才会自动运行有界侦察，显式 recon:true 请求同样有界。抽帧使用 worker 内 ffmpeg/ffprobe 与当前会话图像能力路由，否则明确纯文字降级；未覆盖范围保持未知。',
       privacy: '仅显示只读硬件事实、固定清单元数据与模型/运行时状态。此页从不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
     };
     function strictCodec(typeSymbol) {
