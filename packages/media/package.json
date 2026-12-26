@@ -2,7 +2,7 @@
   "name": "dsh-copilot-media",
   "version": "0.0.0",
   "private": true,
-  "description": "DeepSeek Harness 副驾驶的本地媒体证据子插件：媒体资产、轻量结构证据、覆盖目录、按需本地转写与窗口级声音/音乐标签、匿名说话人轮次与对齐、可重建的全文/标签/可选本地向量索引与混合检索、音乐作品/录音/媒体资产契约及取证工具。",
+  "description": "DeepSeek Harness 副驾驶的本地媒体证据子插件：媒体资产、轻量结构证据、覆盖目录、有界默认媒体侦察、按需或配置的本地转写与窗口级声音/音乐标签、匿名说话人轮次与对齐、可重建的全文/标签/可选本地向量索引与混合检索、音乐作品/录音/媒体资产契约及取证工具。",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

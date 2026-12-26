@@ -17,7 +17,7 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 | `src/contracts.ts` | 媒体宿主错误、配置解析、通知与旧版工具/远程 DTO 类型。领域协议 DTO 的唯一来源是 `packages/contracts/src/media.ts` 与 Rust `crates/dsh-copilot-contracts`。 |
 | `src/infrastructure/media-worker/` | 独立命名的运行时基础设施：长度前缀 CBOR 协议、握手/信用/取消、进程监督、Windows Job Object/Unix 进程组清理与 artifact 拉取。仅此项允许 spawn 固定 worker 二进制。 |
 | `client.js` / `locale/*.json` | 原生 Settings 页面框架。Host `status()` 返回领域 `MediaRuntimeStatus`，并由 worker 的 `detail` 投影提供既有页面需要的硬件/清单/档位/运行时目录。 |
-| `crates/dsh-copilot-media-worker/` | 唯一媒体领域实现：资产/来源/证据/覆盖/采样/对齐/索引/检索/inspect、maintenance、pinned manifest/下载/校验/解压/运行时监督。独占 `<DSH_HOME>/data/dsh-copilot-media/media.sqlite`（schema v7）。 |
+| `crates/dsh-copilot-media-worker/` | 唯一媒体领域实现：资产/来源/证据/覆盖/采样/有界侦察/对齐/索引/检索/inspect、maintenance、pinned manifest/下载/校验/解压/运行时监督。独占 `<DSH_HOME>/data/dsh-copilot-media/media.sqlite`（schema v10；媒体契约 v2）。 |
 | `test/` | 领域协议/适配器测试（真实 worker 二进制）与 `apply` 宿主接线测试：五工具、当前 turn 授权、图像同意/附件回写、Settings remote-methods、懒启动/热重载清理。旧的 TS 领域测试与实现一起删除。 |
 
 已删除的旧 TS 领域实现：`store.ts`、`sqlite.ts`、`service.ts` 中原 `MediaService` 领域体、`search.ts`、`speakers.ts`、`speech.ts`、`tags.ts`、`embedding.ts`、`diarization*.ts`、`analyzers.ts`、`probe.ts`、`inspect.ts`、`models.ts`、`runtime.ts`、`manifest.ts`、`hardware.ts`、`downloader.ts`。没有双写、没有生产回退开关。
@@ -25,9 +25,9 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 ## 工具与安全边界
 
 - 五个工具名与 `host:'independent'`、`isConcurrencySafe:false` 不变；参数验证、结构化错误码（`MEDIA_*`）、`coverageUnknown` 规则与不泄露原路径的边界保留。
-- `media_open` 只做当前 turn 来源授权、哈希/去重与 worker 轻量结构探测；不跑语音/标签/embedding。
+- `media_open` 做当前 turn 来源授权、哈希/去重与 worker 轻量结构探测。用户偏好 `reconEnabled` 与宿主发布门同时通过时（`effective = reconEnabled && host gate`；当前构建 gate 默认 false），它还会启动或复用一轮有界侦察并在最多 `reconWaitMs` 内等待：完成即返回 `reconnaissance`，超时返回 `status:'running'` + `reconJobId`（`indexing.state:'recon_pending'`），此时必须调用 `media_overview` 等待或读取同一持久 job。缺省/关闭或发布门未过时保持纯结构行为；显式 `recon:true` 仍可用，`recon:false` 跳过本次。整片索引/高成本分析不会自动启动。
 - `media_overview` 返回 worker 的时长、覆盖摘要、结构/语义存在状态与任务；`media_read` 返回时间排序证据与不透明 cursor；`media_search` 经 worker 的 FTS/可选 embedding 混合检索，无 embedding 时显式降级；`media_inspect` 通过 `ArtifactRef` 拉取并校验帧字节，仅在图像能力为 supported、`OutboundPolicy.check`（图像同意/许可）明确返回 `allowed: true` 且宿主 `attachments.saveImages` 接受后附加 host image 块。未配置策略、拒绝或异常时一帧都不拉取/上传，结果明确 `text_degraded`（默认插件不启用 operator 策略，因此默认降级；显式 opt-in 见下节）。
-- `media_overview` 可选 `recon?: boolean`（#57 仅显式 `true` 触发，缺省/`false` 不触发，且不是 `confirm` 的别名）：worker 最多采样 1 个 ≤8 秒音频窗 + 1 帧，复用既有 speech/frame 证据链，返回结构化 `reconnaissance`（时间、stream、evidence ids、analyzer/model/version、basis/verification、sampled、limits、notice）；不持久化自由文本摘要，采样区间之外保持 `coverageUnknown`。无音频/无画面/无语音/分析失败/未配置分析器时如实返回 partial/unavailable 与原因，不编造观察。
+- `media_overview` 默认（effective 开启时）等待并读取 `media_open` 启动的同一持久侦察 job，不重复启动；完成则直接复用并返回结构化 `reconnaissance`。`recon?: boolean` 可覆盖本次调用（`true` 显式请求，`false` 跳过），不是 `confirm` 的别名。worker 按全时间轴分层采样，最多 3 个音频窗（合计 ≤30 秒）与 4 张关键帧，遵守 VRAM/像素/wall/观察上限；无音频/无画面/无语音/分析失败/未配置本地分析器时如实返回 partial/unavailable/deferred_budget 与原因，不编造观察。不持久化自由文本摘要，采样区间之外保持 `coverageUnknown`。未配置本地 Whisper 时不会伪造转写（`analyzer_unavailable`）；标签/说话人/embedding 仅在宿主注入 host-infer 端口时可用。
 - 授权只由 `host.ts` 从 live Session 当前 turn 的直接用户消息/附件派生；模型给出的 `mediaId`、路径、attachmentId 不能提升权限。跨 turn 或伪造来源由 worker 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝。
 - renderer 将转写/标签/流元数据当作不可信文本（换行/控制字符转义），时间、evidence/artifact id 与覆盖 unknown 语义保持显式。
 
@@ -79,8 +79,8 @@ pnpm bench:acceptance        # 真实 worker 的 open/overview/read/search/inspe
 
 ## 已知能力缺口（诚实边界）
 
-- **推理适配器尚未迁入**：worker 已实现 pinned 模型/运行时下载校验、档位/切换、GPU 准入/超时/smoke 与 Python-free 监督，但 whisper.cpp / sherpa-onnx / ONNX 标签/embedding 真实推理适配器尚未迁入。因此 speech/tags/speaker/embedding 分析仍不可用：`media_inspect` 的 audio 模态返回 `audio_not_configured`，search 在无 embedding 时显式降级为 lexical，Settings 中 `speech.configured` 为 false。
-- **管理角色（部分依赖推理适配器）**：`MediaAdministration.index` 提供 search/embedding 派生索引 status/rebuild/drop（embedding rebuild 在无宿主 embedding adapter 时返回 `ok:false` 与说明）；`analyze` 仅 `light` 结构分析可重跑，speech/speakers/tags/diarization 仍显式 `MEDIA_NOT_IMPLEMENTED`；`music` 提供 Music Work/Recording/link/export 领域持久化；`inspectDelivery` 是两阶段交付确认/拒绝（`media_inspect` 支持可选 `deferDelivery`）。maintenance 的 consistency-check/repair 已实现派生 FTS 重建、孤儿索引行/孤儿帧缓存文件清理与来源刷新（`dryRun` 只报告），但完整旧 retention/TTL 调度与按 media 分层帧缓存仍部分缺失；运行时下载为同步 RPC、无进度事件。
+- **推理可用性取决于宿主配置**：worker 只在明确配置本地 whisper.cpp CLI 与模型（或已安装的固定运行时）时创建本地语音分析器；否则 `media_inspect` audio、显式/自动 recon 的语音路径如实返回未配置/`analyzer_unavailable`，不会自动下载或调用云端音频 API。声音/音乐标签、匿名说话人分离与 embedding 只在宿主提供相应 host-infer 端口能力时运行，未协商时报告不可用。search 在无 embedding 时显式降级为 lexical。
+- **管理角色**：`MediaAdministration.index` 提供 search/embedding 派生索引 status/rebuild/drop（embedding rebuild 在无宿主 embedding adapter 时返回 `ok:false` 与说明）；`analyze` 在对应本地/宿主分析器已配置时运行，否则返回稳定的未配置/未安装错误；`music` 提供 Music Work/Recording/link/export 领域持久化；`inspectDelivery` 是两阶段交付确认/拒绝（`media_inspect` 支持可选 `deferDelivery`）。maintenance 的 consistency-check/repair 已实现派生 FTS 重建、孤儿索引行/孤儿帧缓存文件清理与来源刷新（`dryRun` 只报告），但完整旧 retention/TTL 调度与按 media 分层帧缓存仍部分缺失；运行时下载为同步 RPC、无进度事件。
 - **工具输出兼容性**：工具仍返回固定信封（`contractVersion/ok/tool/status/error/notice/coverageUnknown`）和领域 DTO 数据，但旧 TS 的若干富展示字段尚未在 Rust 投影中恢复：`media_open` 的 streams/container/probe/analysis 目录、`media_overview` 的 structural items/streams/semantic 列表、`media_read` 的完整 provenance/speaker annotation 字段、`media_inspect` 的 requested/delivered/planIds/audio 详情。当前 evidence id/时间/覆盖 unknown 可从 `media_read` 与 inspect artifact 元数据获得。这是相对旧工具富输出的契约缺口，未用假数据填充。
 - **Settings 状态投影**：worker 为既有原生页面提供 pinned manifest/硬件/档位/运行时/下载的派生展示 `detail`；该投影只读、无路径/凭据。下载进度、失败重试状态机等完整旧 UI 行为未全部等价迁移。
 - **真实 DSH clean-profile**：最小全链路已由 #79 实测（见上方与报告）；真实设置页 UI、真实模型下载网络 E2E、跨平台与代码签名仍未验证。旧的 TS 黄金对照与手动 eval 脚本依赖已删除的实现，一并移除。

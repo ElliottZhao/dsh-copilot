@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "副驾驶媒体",
-    "description": "DeepSeek Harness 副驾驶的本地、可审计音视频证据。插件拥有的 Rust 媒体 worker 独占 SQLite、来源哈希/探测、ffmpeg 抽帧、证据与覆盖语义、派生 FTS/embedding 检索及固定清单的模型/运行时管理；薄 TypeScript 宿主只负责当前 turn 来源授权、图像能力与同意、宿主附件回写、固定五个媒体工具和原生 Settings 远程方法。语音识别、声音/音乐标签、说话人分离与 ONNX embedding 推理适配器尚未迁入，按事实报告不可用；未覆盖范围保持未知。"
+    "description": "DeepSeek Harness 副驾驶的本地、可审计音视频证据。插件拥有的 Rust 媒体 worker 独占 SQLite、来源哈希/探测、ffmpeg 抽帧、证据与覆盖语义、有界默认媒体侦察（仅当用户偏好与宿主发布门同时允许时自动运行）、派生 FTS/embedding 检索及固定清单的模型/运行时管理；薄 TypeScript 宿主只负责当前 turn 来源授权、图像能力与同意、宿主附件回写、固定五个媒体工具和原生 Settings 远程方法。配置了本地 whisper.cpp CLI 与模型时使用本地 Whisper 转写；声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口，未配置时如实报告不可用。不使用云端音频 API；未覆盖范围保持未知。"
   }
 }
