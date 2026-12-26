@@ -60,7 +60,7 @@ fn setup() -> Env {
     let source = dir.join("lecture.wav");
     fs::copy(fixture("lecture-english-events-10s.wav"), &source).unwrap();
     let core = MediaCore::open(dir.join("media.sqlite")).unwrap();
-    let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "open-1")).unwrap();
+    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "open-1")).unwrap();
     let conn = Connection::open(dir.join("media.sqlite")).unwrap();
     let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
     drop(conn);

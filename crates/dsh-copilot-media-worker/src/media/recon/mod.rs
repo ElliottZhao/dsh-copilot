@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use dsh_copilot_contracts::core::{CancelSignal, TimeRange};
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::{
-    MediaCallCtx, MediaGrantOp, MediaInspectAudioSegment, MediaLineageOrigin, MediaReconBasis, MediaReconLimits,
+    MediaCallCtx, MediaCoverageSummary, MediaGrantOp, MediaInspectAudioSegment, MediaLineageOrigin, MediaReconBasis,
     MediaReconObservation, MediaReconObservationKind, MediaReconProvenance, MediaReconReason, MediaReconSampled,
     MediaReconSourceStream, MediaReconStatus, MediaReconText, MediaReconVerification, MediaReconnaissance, MediaReconUsed,
     MediaTaskSummary, ReconAudioWindow, ReconCancelRequest, ReconCancelResult, ReconCancelStatus, ReconEnsureRequest,
@@ -291,7 +291,7 @@ impl<'a> Recon<'a> {
                                 None => return Err(MediaError::new(DomainErrorCode::MediaInternalError, "reconnaissance snapshot projection is unavailable")),
                             }
                         }
-                        Some((job_id, status, _)) if is_active_status(&status) && job_id != input.job_id.clone().unwrap_or_default() => Some(job_id),
+                        Some((job_id, status, _)) if is_active_status(&status) => Some(job_id),
                         _ => None,
                     }
                 };
@@ -320,7 +320,7 @@ impl<'a> Recon<'a> {
             None => Vec::new(),
         };
         let audio_plan = audio_stream.map(|_| plan::select_audio_window(range, &anchors));
-        let frame_at = plan::frame_time_ms(range, audio_plan.as_ref());
+        let frame_at = plan::select_frame(range, audio_plan.as_ref()).at_ms;
         let frame_targets = video_stream.map(|stream| plan::fit_frame_dimensions(stream.width.unwrap_or(0), stream.height.unwrap_or(0)));
         let plan_json = serde_json::json!({
             "policyVersion": plan::POLICY_VERSION,
@@ -507,8 +507,8 @@ impl<'a> Recon<'a> {
                 reasons.push(MediaReconReason::AnalysisFailed);
                 diagnostic_code.get_or_insert_with(|| "MEDIA_EXTRACT_FAILED".into());
             } else {
-                let frame_at = plan::frame_time_ms(range, audio_plan.as_ref());
-                let frame_end = (frame_at + plan::FRAME_SPAN_MS).min(range.end_ms.max(0) as u64).max(frame_at + 1);
+                let frame_at = plan::select_frame(range, audio_plan.as_ref()).at_ms;
+                let frame_end = (frame_at + plan::FRAME_WINDOW_MS).min(range.end_ms.max(0) as u64).max(frame_at + 1);
                 let frame_range = TimeRange { start_ms: frame_at as i64, end_ms: frame_end as i64 };
                 let request_key = frame_request_key(asset, stream, frame_range, target_width, target_height);
                 let cached: Option<(String, String, u64, u64, u64)> = {
@@ -556,11 +556,12 @@ impl<'a> Recon<'a> {
                         if width == 0 || height == 0 || width.saturating_mul(height) > plan::MAX_FRAME_PIXELS { return Ok(None); }
                         let digest = super::sha256_hex(&bytes);
                         let artifact_id = core.next_id("frm");
+                        let file_name = format!("{artifact_id}.jpg");
                         Ok(Some(NewFrameExtract {
                             evidence_id: core.next_id("evd"), artifact_id, at_ms: frame_at, width, height,
-                            file_name: format!("{}.jpg", core.next_id("frm")), bytes, sha256: digest,
+                            file_name, bytes, sha256: digest,
                             request_key, target_width, target_height, range: frame_range, stream_id: stream.stream_id.clone(),
-                            run_id: core.next_id("run"), artifact_id_store: (),
+                            run_id: core.next_id("run"),
                         }))
                     })();
                     let _ = fs::remove_dir_all(&temp_dir);
@@ -897,6 +898,25 @@ impl<'a> Recon<'a> {
 }
 
 impl MediaCore {
+    /// Read one cached recon frame artifact by its opaque artifact id. Used by the worker RPC
+    /// layer to register the frame for a later bounded artifact pull without re-running ffmpeg.
+    /// Bytes are read only from the worker-owned frame cache; no source path is returned.
+    pub(crate) fn recon_frame_artifact(&self, media_id: &str, artifact_id: &str) -> MediaResult<Option<super::ArtifactBytes>> {
+        if artifact_id.is_empty() || artifact_id.len() > 128 { return Ok(None); }
+        let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+        let row: Option<(String, i64, i64, i64, String, String)> = conn.query_row(
+            "SELECT media_type, width, height, byte_length, sha256, file_name FROM media_inspect_frames WHERE artifact_id=?1 AND media_id=?2",
+            params![artifact_id, media_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        ).optional().map_err(|_| MediaError::storage())?;
+        let Some((media_type, width, height, byte_length, sha256, file_name)) = row else { return Ok(None); };
+        if width <= 0 || height <= 0 || byte_length <= 0 || byte_length as u64 > super::INSPECT_MAX_FRAME_BYTES { return Ok(None); }
+        let bytes = match fs::read(self.frame_cache_path(media_id, &file_name)) { Ok(bytes) => bytes, Err(_) => return Ok(None) };
+        if bytes.len() as i64 != byte_length || super::sha256_hex(&bytes) != sha256 { return Ok(None); }
+        let reference = dsh_copilot_contracts::core::ArtifactRef { artifact_id: artifact_id.to_string(), media_type, bytes: bytes.len() as u64, sha256 };
+        Ok(Some(super::ArtifactBytes { reference, bytes }))
+    }
+
     fn mark_recon_job_failed(&self, job_id: &str, error: &MediaError) -> MediaResult<()> {
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let now = self.now();

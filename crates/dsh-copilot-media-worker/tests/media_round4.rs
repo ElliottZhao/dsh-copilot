@@ -65,7 +65,7 @@ fn open_fixture_with(port: Option<Arc<dyn HostInferPort>>, tweak: impl FnOnce(&m
     config.maintenance_interval_ms = 0;
     tweak(&mut config);
     let core = MediaCore::open_with_config(config).expect("open media core");
-    let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "round4-open")).expect("open media");
+    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "round4-open")).expect("open media");
     let conn = rusqlite::Connection::open(&db).unwrap();
     let stream_id: String = conn.query_row("SELECT stream_id FROM media_streams WHERE media_id=?1 AND kind='audio' ORDER BY stream_index LIMIT 1", [&opened.media_id], |row| row.get(0)).unwrap();
     Opened { dir, db, source, core, media_id: opened.media_id, stream_id }
@@ -288,7 +288,7 @@ fn diarization_progress_cancel_and_resume_share_the_tag_lifecycle() {
     let (done_tx, done_rx) = mpsc::channel();
     let overview_source = opened.source.clone();
     thread::spawn(move || {
-        let result = overview_core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { media_id: overview_media, range: None, level: None, limit: None, confirm: None }, media_ctx(&overview_source, "overview-while-diarizing"));
+        let result = overview_core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { media_id: overview_media, range: None, level: None, limit: None, confirm: None, recon: None }, media_ctx(&overview_source, "overview-while-diarizing"));
         let _ = done_tx.send(result.map(|value| value.duration_ms));
     });
     assert!(done_rx.recv_timeout(Duration::from_secs(5)).expect("overview must not wait for diarization").unwrap() > 0);

@@ -655,6 +655,47 @@ fn media_finish_serialized<T: serde::Serialize>(shared: &Shared, req_id: ReqId, 
     }
 }
 
+/// Register a bounded set of recon frame artifacts in the terminal pull cache under the host
+/// request id (`ctx.requestId`), so the host can pull the same verified frame bytes right after
+/// an explicit recon open/overview without re-running ffmpeg. Sounds/transcripts are not artifacts.
+fn register_recon_artifacts(
+    shared: &Shared,
+    core: &MediaCore,
+    job_id: &str,
+    media_id: &str,
+    reconnaissance: Option<&dsh_copilot_contracts::media::MediaReconnaissance>,
+) {
+    use dsh_copilot_contracts::media::MediaReconObservationKind;
+    let Some(reconnaissance) = reconnaissance else { return; };
+    if job_id.trim().is_empty() || job_id.len() > MAX_JOB_ID_CHARS { return; }
+    let mut collected: Vec<(String, Vec<u8>)> = Vec::new();
+    for observation in &reconnaissance.observations {
+        if observation.kind != MediaReconObservationKind::Frame { continue; }
+        let Some(artifact_id) = observation.artifact_id.as_deref() else { continue; };
+        if collected.iter().any(|(existing, _)| existing == artifact_id) { continue; }
+        if collected.len() >= 8 { break; }
+        if let Ok(Some(artifact)) = core.recon_frame_artifact(media_id, artifact_id) {
+            collected.push((artifact.reference.artifact_id, artifact.bytes));
+        }
+    }
+    if collected.is_empty() { return; }
+    let mut state = shared.state.lock().expect("state lock");
+    let mut artifact_ids = Vec::new();
+    for (artifact_id, bytes) in collected {
+        state.artifacts.insert(artifact_id.clone(), Arc::new(Artifact { bytes }));
+        artifact_ids.push(artifact_id);
+    }
+    if !state.jobs.contains_key(job_id) {
+        let order = state.next_job_order;
+        state.next_job_order += 1;
+        state.jobs.insert(job_id.to_string(), JobState { req_id: 0, terminal: true, order, events_credit: 0, bytes_credit: 0, artifact_ids: Vec::new(), next_event_seq: 0 });
+    }
+    if let Some(job) = state.jobs.get_mut(job_id) {
+        for artifact_id in artifact_ids { if !job.artifact_ids.contains(&artifact_id) { job.artifact_ids.push(artifact_id); } }
+    }
+    prune_terminal_state(&mut state);
+}
+
 fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
     use dsh_copilot_contracts::media::{MediaIndexAdminRequest, MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaSearchRequest};
     let Some(params) = req.params.as_ref().and_then(JsonValue::as_object) else {
@@ -668,6 +709,7 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
         Err(_) => return finish_request_failure(shared, req.id, DomainErrorCode::MediaInvalidInput, "media call context is invalid"),
     };
     ctx.call.signal = Some(cancel_signal.clone());
+    let host_request_id = ctx.call.request_id.clone();
     if req.deadline_ms.is_some() {
         let deadline = chrono::Utc::now() + chrono::Duration::milliseconds(req.deadline_ms.unwrap_or(0).min(i64::MAX as u64) as i64);
         ctx.call.deadline = Some(deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
@@ -679,11 +721,23 @@ fn run_media_req(shared: &Shared, req: &Req, cancel_signal: &CancelSignal) {
     match req.method.as_str() {
         "media.open" => {
             let Some(input) = media_decode_failure::<MediaOpenRequest>(shared, req, serde_json::from_value(input_value), "media open input is invalid") else { return; };
-            match core.open_media(input, ctx) { Ok(result) => media_finish_serialized(shared, req.id, &result), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+            match core.open_media(input, ctx) {
+                Ok(result) => {
+                    register_recon_artifacts(shared, &core, &host_request_id, &result.media_id, result.reconnaissance.as_ref());
+                    media_finish_serialized(shared, req.id, &result)
+                }
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
         }
         "media.overview" => {
             let Some(input) = media_decode_failure::<MediaOverviewRequest>(shared, req, serde_json::from_value(input_value), "media overview input is invalid") else { return; };
-            match core.overview(input, ctx) { Ok(result) => media_finish_serialized(shared, req.id, &result), Err(error) => finish_request_failure(shared, req.id, error.code, error.message) }
+            match core.overview(input, ctx) {
+                Ok(result) => {
+                    register_recon_artifacts(shared, &core, &host_request_id, &result.media_id, result.reconnaissance.as_ref());
+                    media_finish_serialized(shared, req.id, &result)
+                }
+                Err(error) => finish_request_failure(shared, req.id, error.code, error.message),
+            }
         }
         "media.read" => {
             let Some(input) = media_decode_failure::<MediaReadRequest>(shared, req, serde_json::from_value(input_value), "media read input is invalid") else { return; };

@@ -52,7 +52,7 @@ fn open_fixture(tweak: impl FnOnce(&mut MediaCoreConfig)) -> Opened {
     config.maintenance_interval_ms = 0;
     tweak(&mut config);
     let core = MediaCore::open_with_config(config).expect("open media core");
-    let opened = core.open_media(MediaOpenRequest { source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "retention-open")).expect("open media");
+    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, media_ctx(&source, "retention-open")).expect("open media");
     Opened { dir, db, source, core, media_id: opened.media_id }
 }
 
@@ -96,7 +96,7 @@ fn ttl_retention_dry_run_purges_expired_asset_through_ttl_trigger_and_removes_la
     assert!(evidence_before > 0);
     // Touching on successful use refreshes the idle-retention anchor (legacy touchMedia semantics).
     set_updated_at(&opened.db, &opened.media_id, "2000-01-01T00:00:00.000Z");
-    opened.core.overview(MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None }, media_ctx(&opened.source, "retention-overview")).expect("overview");
+    opened.core.overview(MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None, recon: None }, media_ctx(&opened.source, "retention-overview")).expect("overview");
     let touched = updated_at(&opened.db, &opened.media_id);
     assert_ne!(touched, "2000-01-01T00:00:00.000Z", "a successful read/use refreshes the retention anchor");
     set_updated_at(&opened.db, &opened.media_id, "2000-01-01T00:00:00.000Z");
@@ -137,7 +137,7 @@ fn ttl_retention_dry_run_purges_expired_asset_through_ttl_trigger_and_removes_la
     let maintenance_audit: i64 = conn.query_row("SELECT count(*) FROM media_cleanup_audit WHERE media_id='maintenance' AND trigger='maintenance'", [], |row| row.get(0)).unwrap();
     assert!(maintenance_audit >= 1);
     drop(conn);
-    let err = opened.core.overview(MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None }, media_ctx(&opened.source, "retention-overview-after")).expect_err("purged asset is not readable");
+    let err = opened.core.overview(MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None, recon: None }, media_ctx(&opened.source, "retention-overview-after")).expect_err("purged asset is not readable");
     // Authorization is checked before asset existence so a missing grant never reveals whether a
     // purged/foreign media id exists.
     assert_eq!(err.code, DomainErrorCode::MediaSourceUnauthorized);

@@ -479,6 +479,19 @@ impl MediaCore {
     /// Internal data-layer check seam for a job-scoped attenuated capability. The persisted row is
     /// authoritative: the capability must match the row's job/owner/media binding, be live, and be
     /// derived from a still-live parent grant that also allows the operation.
+    pub fn revoke_job_grant(&self, grant_id: &str) -> MediaResult<()> {
+        let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+        let now = self.grant_now_ms();
+        conn.execute(
+            "UPDATE media_access_grants SET revoked_at_ms=?1 WHERE grant_id=?2 AND scope='job' AND revoked_at_ms IS NULL",
+            params![now, grant_id],
+        ).map_err(|_| MediaError::write_failed())?;
+        Ok(())
+    }
+
+    /// Internal data-layer check seam for a job-scoped attenuated capability. The persisted row is
+    /// authoritative: the capability must match the row's job/owner/media binding, be live, and be
+    /// derived from a still-live parent grant that also allows the operation.
     pub fn authorize_job_capability(&self, capability: &MediaJobCapability, operation: MediaGrantOp) -> MediaResult<()> {
         if !capability.operations.contains(&operation) { return Err(unauthorized()); }
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
