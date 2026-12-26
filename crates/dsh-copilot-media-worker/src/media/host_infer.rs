@@ -39,6 +39,9 @@ pub trait HostInferPort: Send + Sync {
     fn is_available(&self) -> bool { true }
     /// Whether this port is configured to serve the given host inference operation.
     fn supports(&self, operation: HostInferOperation) -> bool { let _ = operation; self.is_available() }
+    /// `analyzer.requiredFreeVramBytes` for the host-delegated analyzer behind this operation.
+    /// The speech safety margin (`config.speechMinFreeVramBytes`) is added by the caller.
+    fn required_free_vram_bytes(&self, operation: HostInferOperation) -> u64 { let _ = operation; 0 }
 }
 
 /// Map a host inference failure code into a stable media-domain failure with a fixed message.

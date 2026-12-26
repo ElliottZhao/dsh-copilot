@@ -129,6 +129,10 @@ function workerEnvironment(dataDir: string, resolvedConfig: MediaConfig, overrid
     DSH_MEDIA_RETENTION_TTL_MS: String(resolvedConfig.retentionTtlMs),
     DSH_MEDIA_MAINTENANCE_INTERVAL_MS: String(resolvedConfig.maintenanceIntervalMs),
     DSH_MEDIA_MAINTENANCE_BATCH_SIZE: String(resolvedConfig.maintenanceBatchSize),
+    // Worker-owned budgets: the single inspect range limit (shared with recon frame
+    // extraction) and the VRAM safety margin used by recon analyzer admission.
+    DSH_MEDIA_INSPECT_MAX_DURATION_MS: String(resolvedConfig.inspectMaxDurationMs),
+    DSH_MEDIA_SPEECH_MIN_FREE_VRAM_BYTES: String(resolvedConfig.speechMinFreeVramBytes),
     ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
     ...(process.env.DSH_MEDIA_FFMPEG === undefined ? {} : { DSH_MEDIA_FFMPEG: process.env.DSH_MEDIA_FFMPEG }),
     ...(process.env.DSH_MEDIA_FFPROBE === undefined ? {} : { DSH_MEDIA_FFPROBE: process.env.DSH_MEDIA_FFPROBE }),

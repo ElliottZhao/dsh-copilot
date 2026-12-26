@@ -15,6 +15,7 @@ mod sidecar;
 mod types;
 
 pub use admin::{AnalysisProgress, SpeakerAnalyzerIdentity, TagAnalyzerIdentity};
+pub use recon::{ReconBudget, VramProbe};
 pub use error::{MediaError, MediaResult};
 pub use grants::{ManualMediaClock, MediaClock, MediaJobCapability, MediaJobOwner, SystemMediaClock, DEFAULT_GRANT_TTL_MS, MAX_GRANT_TTL_MS};
 pub use host_infer::{host_infer_error, HostInferCall, HostInferPort, DEFAULT_HOST_INFER_TIMEOUT_MS, MAX_HOST_INFER_REQUEST_BYTES, MAX_HOST_INFER_RESPONSE_BYTES, MAX_HOST_INFER_TIMEOUT_MS};
@@ -84,6 +85,17 @@ pub struct MediaCoreConfig {
     /// Lifetime of a durable media access grant; renewed only by media_open re-provisioning the
     /// source (or an explicit host-only re-grant).
     pub grant_ttl_ms: i64,
+    /// Upper bound (ms) for one `media_inspect` range and every recon frame extraction range.
+    pub inspect_max_duration_ms: u64,
+    /// `config.speechMinFreeVramBytes` safety margin added to `analyzer.requiredFreeVramBytes`
+    /// before any recon model analyzer call is admitted.
+    pub speech_min_free_vram_bytes: u64,
+    /// Live free-VRAM reading source (same hardware probe as the runtime supervisor). `None` or
+    /// unreadable means "unknown" and fails closed as `vram_insufficient`.
+    pub vram_probe: Option<Arc<dyn VramProbe>>,
+    /// Hard reconnaissance budget. Defaults are the Spec #55 / #58 policy maxima; callers may
+    /// only tighten them (the budget is clamped before use).
+    pub recon_budget: ReconBudget,
 }
 
 impl MediaCoreConfig {
@@ -104,6 +116,10 @@ impl MediaCoreConfig {
             maintenance_batch_size: std::env::var("DSH_MEDIA_MAINTENANCE_BATCH_SIZE").ok().and_then(|value| value.parse::<usize>().ok()).filter(|value| *value > 0).unwrap_or(100),
             clock: None,
             grant_ttl_ms: std::env::var("DSH_MEDIA_GRANT_TTL_MS").ok().and_then(|value| value.parse::<i64>().ok()).filter(|value| *value > 0).unwrap_or(DEFAULT_GRANT_TTL_MS),
+            inspect_max_duration_ms: std::env::var("DSH_MEDIA_INSPECT_MAX_DURATION_MS").ok().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0).unwrap_or(30_000),
+            speech_min_free_vram_bytes: std::env::var("DSH_MEDIA_SPEECH_MIN_FREE_VRAM_BYTES").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(1024 * 1024 * 1024),
+            vram_probe: Some(Arc::new(recon::SystemVramProbe::new(data_dir, 2_000))),
+            recon_budget: ReconBudget::default(),
         }
     }
 }
@@ -784,6 +800,16 @@ impl MediaCore {
         Ok(Some(MediaInspectAudio { stream_index: stream.stream_index, language, segments, analyzer_id: identity.analyzer_id, analyzer_version: identity.analyzer_version, model: identity.model, reused: false }))
     }
 
+    /// Shared single-range duration guard for `media_inspect` and recon's internal frame
+    /// extraction. Recon never bypasses the public inspect limit.
+    fn check_inspect_range_budget(&self, range: TimeRange) -> Result<()> {
+        let max_ms = self.config.inspect_max_duration_ms.max(1) as i64;
+        if range.end_ms - range.start_ms > max_ms {
+            return Err(MediaError::new(DomainErrorCode::MediaBudgetExceeded, "inspect range exceeds the configured duration budget"));
+        }
+        Ok(())
+    }
+
     pub fn inspect(&self, input: MediaInspectRequest, ctx: MediaCallCtx) -> Result<InspectOutcome> {
         self.check_call(&ctx)?;
         validate_media_id(&input.media_id)?;
@@ -792,6 +818,7 @@ impl MediaCore {
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let asset = self.get_asset(&conn, &input.media_id)?;
         let range = resolve_range(input.range, asset.duration_ms)?;
+        self.check_inspect_range_budget(range)?;
         self.refresh_source_state(&conn, &asset.media_id)?;
         let requested_modalities: Vec<MediaInspectModality> = match &input.modalities {
             None => vec![MediaInspectModality::Frames],

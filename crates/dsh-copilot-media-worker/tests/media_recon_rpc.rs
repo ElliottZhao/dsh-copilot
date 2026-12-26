@@ -158,7 +158,8 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
         assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
 
-    // Explicit recon:true without a whisper CLI/model: honest partial with a real ffmpeg frame.
+    // Explicit recon:true without a whisper CLI/model: honest partial with real ffmpeg keyframes
+    // spread across the whole timeline (up to four within the hard pixel budget).
     let overview_request_id = "rpc-recon-overview-explicit";
     let overview = harness.done(req(10, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx(None, overview_request_id)), None, None));
     let recon = overview.get("reconnaissance").expect("explicit recon overview returns reconnaissance");
@@ -174,10 +175,11 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
     assert!(windows.is_empty(), "no audio window is reported as sampled when the speech analyzer is unconfigured");
     assert_eq!(sampled["sampledAudioMs"], 0);
     let frame_times = sampled["frameTimesMs"].as_array().unwrap();
-    assert_eq!(frame_times.len(), 1);
+    assert_eq!(frame_times.len(), 4);
+    assert!(frame_times.windows(2).all(|pair| pair[0].as_u64().unwrap() < pair[1].as_u64().unwrap()));
     let frame_at = frame_times[0].as_u64().unwrap();
     let observations = recon["observations"].as_array().unwrap();
-    assert_eq!(observations.len(), 1, "no transcript is fabricated when speech analysis is unconfigured");
+    assert_eq!(observations.len(), 4, "no transcript is fabricated when speech analysis is unconfigured");
     let frame = &observations[0];
     assert_eq!(frame["kind"], "frame");
     assert_eq!(frame["atMs"].as_u64().unwrap(), frame_at);
@@ -201,7 +203,7 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).unwrap();
         assert_eq!((status.as_str(), reason.as_str(), origin.as_str(), owner.as_str()), ("partial", "analyzer_unavailable", "explicit", "owner"));
-        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 4);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1 AND reconnaissance_json IS NOT NULL", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id=?1 AND modality='visual' AND kind='frame'", [&evidence_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
@@ -251,7 +253,7 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
     {
         let conn = rusqlite::Connection::open(&db).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 1, "repeat explicit/default calls must not multiply recon jobs");
-        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations", [], |row| row.get::<_, i64>(0)).unwrap(), 4);
     }
     harness.close();
     let _ = fs::remove_dir_all(&dir);
@@ -279,6 +281,45 @@ fn real_worker_recon_requires_an_idempotency_key_for_open_and_validates_input() 
     // media.open without idempotencyKey remains rejected, independent of recon.
     let missing_key = harness.fail(req(4, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}, "recon": true}), ctx(Some(&source), "rpc-recon2-open-nokey")), None, None));
     assert_eq!(missing_key.code, DomainErrorCode::MediaInvalidInput);
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_rejects_inspect_ranges_longer_than_thirty_seconds() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let source = dir.join("long-31s.wav");
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:sample_rate=8000:duration=31")
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&source)
+        .status()
+        .expect("ffmpeg is required to synthesize the 31s fixture");
+    assert!(status.success(), "ffmpeg could synthesize the 31s fixture");
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-30s-open")), None, Some("idem-30s-open")));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+    assert!(opened["durationMs"].as_u64().unwrap() > 30_000);
+    // 30.001s is inside the media duration but over the worker's hard single-range inspect limit.
+    let over = harness.fail(
+        req(2, "media.inspect", media_params(json!({"mediaId": media_id, "range": {"startMs": 0, "endMs": 30001}, "modalities": ["frames"]}), ctx(None, "rpc-30s-over")),
+        None, Some("idem-30s-over")),
+    );
+    assert_eq!(over.code, DomainErrorCode::MediaBudgetExceeded, "the worker RPC rejects inspect ranges over 30s");
+    assert!(!over.message.contains(source.to_string_lossy().as_ref()));
+    // Exactly 30s remains accepted by the same worker endpoint.
+    let boundary = harness.done(
+        req(3, "media.inspect", media_params(json!({"mediaId": media_id, "range": {"startMs": 0, "endMs": 30000}, "modalities": ["audio"]}), ctx(None, "rpc-30s-boundary")),
+        None, Some("idem-30s-boundary")),
+    );
+    assert!(boundary["missing"].as_array().unwrap().iter().any(|value| value == "audio_not_configured"), "the exact 30s boundary request reaches analysis (no speech CLI configured) instead of the range budget error");
+    assert!(boundary.get("audio").is_none() || boundary["audio"].is_null(), "no transcript is fabricated at the boundary");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "inspecting never starts reconnaissance");
+    }
     harness.close();
     let _ = fs::remove_dir_all(&dir);
 }

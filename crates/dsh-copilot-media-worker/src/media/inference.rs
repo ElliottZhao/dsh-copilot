@@ -22,6 +22,11 @@ use super::sidecar::find_executable;
 
 static NEXT_WORK_DIR: AtomicU64 = AtomicU64::new(1);
 
+/// GPU headroom held by the bundled Whisper large-v3-turbo Q5_0 analyzer
+/// (`analyzer.requiredFreeVramBytes`). It is added to `config.speechMinFreeVramBytes`
+/// before any reconnaissance speech window is admitted; there is no separate recon VRAM cap.
+pub const DEFAULT_SPEECH_REQUIRED_FREE_VRAM_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Public analyzer identity recorded on evidence. It never contains a filesystem path or credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeechAnalyzerIdentity {
@@ -49,6 +54,9 @@ pub struct TranscriptResult {
 pub trait SpeechTranscriber: Send + Sync {
     fn identity(&self) -> SpeechAnalyzerIdentity;
     fn transcribe(&self, path: &Path, stream_index: u32, range: TimeRange, ctx: &MediaCallCtx) -> MediaResult<TranscriptResult>;
+    /// `analyzer.requiredFreeVramBytes`: GPU memory the analyzer itself needs before a call.
+    /// Defaults to the pinned GPU Whisper route; CPU/custom adapters may override it with zero.
+    fn required_free_vram_bytes(&self) -> u64 { DEFAULT_SPEECH_REQUIRED_FREE_VRAM_BYTES }
 }
 
 /// Real whisper.cpp CLI adapter. Configuration: DSH_MEDIA_WHISPER_CLI and DSH_MEDIA_WHISPER_MODEL
@@ -189,6 +197,8 @@ impl SpeechTranscriber for WhisperCppTranscriber {
     fn transcribe(&self, path: &Path, stream_index: u32, range: TimeRange, ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
         self.transcribe_inner(path, stream_index, range, ctx)
     }
+
+    fn required_free_vram_bytes(&self) -> u64 { if self.use_cpu { 0 } else { DEFAULT_SPEECH_REQUIRED_FREE_VRAM_BYTES } }
 }
 
 fn non_empty_env(name: &str) -> Option<String> { std::env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) }

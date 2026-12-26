@@ -70,7 +70,7 @@ export function reconContractProbe(
     observationId: 'obs-1', kind, streamId: 'str-1', startMs: 0, endMs: 1000, atMs: 500, text, label: text,
     evidenceIds: ['evd-1'], artifactId: 'artifact-1', basis, analyzer: 'analyzer', version: '1', sourceStream, verification,
   };
-  const limits: MediaReconLimits = { policyVersion: 1, maxAudioMs: 30000, maxAudioWindows: 3, maxFrames: 4, maxFramePixels: 1036800, maxTotalPixels: 4147200, maxWallMs: 60000, maxAnalyzerCalls: 8, maxObservationChars: 400, maxObservations: 20, maxTotalChars: 4000, maxTagWindows: 2, used };
+  const limits: MediaReconLimits = { policyVersion: 1, maxAudioMs: 30000, maxAudioWindows: 3, maxFrames: 4, maxFramePixels: 1036800, maxTotalPixels: 4147200, maxWallMs: 60000, maxAnalyzerCalls: 8, maxObservationChars: 400, maxObservations: 20, maxTotalChars: 4000, maxTagWindows: 2, maxRetries: 0, used };
   const reconnaissance: MediaReconnaissance = { status, jobId: 'recon-1', sampled, coverageUnknown: true, observations: [observation], limits, notice: { value: 'notice', provenance: 'system' }, truncated: false, reused: false, reason };
   const openRequest: MediaOpenRequest = { source: { kind: 'local_path', locator: 'D:/media/demo.mp4' }, recon: true };
   const overviewRequest: MediaOverviewRequest = { mediaId: 'media-1', recon: false };
