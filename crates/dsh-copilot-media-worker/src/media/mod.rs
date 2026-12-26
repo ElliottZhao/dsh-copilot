@@ -165,6 +165,12 @@ pub struct MediaCoreConfig {
     /// Maximum time one `media_open`/`media_overview` call waits for a reconnaissance job before
     /// returning `status:'running'` plus the durable job id (default 15000 ms).
     pub recon_wait_ms: u64,
+    /// Host-owned isolated frame-observation capability (#63). The isolated extractor API (fixed
+    /// schema, no tool/task context, signed binding to frame hash/PTS/model/run/prompt version)
+    /// does not exist in this build, so this is always `false` (fail closed). Without it the worker
+    /// never produces, caches or returns `frame_observation`; raw `frame` artifacts remain the only
+    /// frame-derived output and any frame description is session-local model output.
+    pub host_isolated_frame_observation: bool,
 }
 
 impl MediaCoreConfig {
@@ -192,6 +198,7 @@ impl MediaCoreConfig {
             recon_enabled: std::env::var("DSH_MEDIA_RECON_ENABLED").map(|value| !matches!(value.trim(), "0" | "false" | "off")).unwrap_or(true),
             recon_gate_passed: std::env::var("DSH_MEDIA_RECON_GATE_PASSED").map(|value| matches!(value.trim(), "1" | "true" | "on")).unwrap_or(false),
             recon_wait_ms: std::env::var("DSH_MEDIA_RECON_WAIT_MS").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(15_000),
+            host_isolated_frame_observation: false,
         }
     }
 
@@ -223,6 +230,10 @@ pub struct MediaCore {
     /// Short-lived serialization of reconnaissance "find or create job" decisions so concurrent
     /// open/overview calls for the same owner/media share one job instead of racing to insert two.
     pub(crate) recon_create: Arc<Mutex<()>>,
+    /// Observation ids already returned for a reconnaissance job in this worker lifetime. A
+    /// reused projection never repeats previously delivered observations; it lists none and the
+    /// system notice points to media_read/media_search/media_inspect for the same evidence.
+    pub(crate) recon_delivered: Arc<Mutex<HashMap<String, Vec<String>>>>,
     /// Bounded LRU of host query embeddings keyed by the media's embedding index identity + query.
     query_embedding_cache: Arc<Mutex<QueryEmbeddingCache>>,
 }
@@ -270,6 +281,7 @@ impl MediaCore {
             active_analyses: Arc::new(Mutex::new(HashMap::new())),
             recon_signals: Arc::new(Mutex::new(HashMap::new())),
             recon_create: Arc::new(Mutex::new(())),
+            recon_delivered: Arc::new(Mutex::new(HashMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(QueryEmbeddingCache::new())),
         })
     }
