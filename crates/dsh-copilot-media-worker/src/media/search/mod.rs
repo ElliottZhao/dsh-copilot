@@ -203,6 +203,7 @@ impl MediaCore {
     pub fn search_with_embedding(&self, input: MediaSearchRequest, ctx: MediaCallCtx, query_embedding: Option<&SearchEmbeddingQuery>) -> MediaResult<MediaSearchResult> {
         self.check_call(&ctx)?;
         if input.media_id.is_empty() || input.media_id.len() > 128 { return Err(MediaError::invalid("mediaId must be a bounded non-empty string")); }
+        self.authorize_media_operation(&ctx, &input.media_id, MediaGrantOp::Search)?;
         if input.query.is_empty() { return Err(MediaError::invalid("query must be a non-empty string")); }
         if input.query.len() > 500 { return Err(MediaError::query_too_long()); }
         let query_info = prepare_media_search_query(&input.query);
@@ -803,6 +804,7 @@ impl MediaCore {
     /// port that fails or returns an invalid embedding fails explicitly instead of pretending success.
     pub fn search_with_host_embedding(&self, input: MediaSearchRequest, ctx: MediaCallCtx) -> MediaResult<MediaSearchResult> {
         self.check_call(&ctx)?;
+        self.authorize_media_operation(&ctx, &input.media_id, MediaGrantOp::Search)?;
         let requested_mode = input.mode.unwrap_or(MediaSearchMode::Hybrid);
         if requested_mode == MediaSearchMode::Lexical { return self.search_with_embedding(input, ctx, None); }
         let Some(port) = self.host_infer.clone().filter(|port| port.supports(HostInferOperation::Embed)) else { return self.search_with_embedding(input, ctx, None); };

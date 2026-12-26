@@ -52,7 +52,7 @@ impl Drop for ActiveAnalysisGuard<'_> {
 }
 
 fn media_call_ctx(call: &CallCtx) -> MediaCallCtx {
-    MediaCallCtx { call: call.clone(), turn_id: String::new(), inputs: Vec::new(), image_capability: MediaImageCapability::Unknown }
+    MediaCallCtx { call: call.clone(), turn_id: String::new(), inputs: Vec::new(), image_capability: MediaImageCapability::Unknown, lineage: None }
 }
 
 fn error_code_str(code: DomainErrorCode) -> String {

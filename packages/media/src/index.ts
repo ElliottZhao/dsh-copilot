@@ -56,7 +56,7 @@ export {
 export { MediaService } from './service.ts';
 export { createMediaTools } from './tools.ts';
 export type { MediaToolExecContext, MediaToolHost, MediaToolModule, ToolDefinitionLike } from './tools.ts';
-export { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext, extractPathCandidates } from './host.ts';
+export { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext, extractPathCandidates, resolveMediaCallLineage } from './host.ts';
 export { createOperatorOutboundPolicy, OPERATOR_OUTBOUND_SOURCE_KINDS } from './outbound-policy.ts';
 export type { OperatorOutboundPolicy, OperatorOutboundPolicyAuditEvent, OperatorOutboundPolicyOptions } from './outbound-policy.ts';
 export { RustMediaModule, createRustMediaModule } from './adapters/rust-media-module.ts';

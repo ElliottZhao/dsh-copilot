@@ -5,7 +5,7 @@
     "MemoryModule": ["ingest", "recall", "remember", "govern", "transfer", "maintain"],
     "MediaModule": ["open", "overview", "search", "read", "inspect"],
     "MemoryAdministration": ["status", "query", "review", "manageSkills", "manageControl", "inspectAudit"],
-    "MediaAdministration": ["runtime", "index", "analyze", "maintain", "music", "inspectDelivery"],
+    "MediaAdministration": ["runtime", "index", "analyze", "maintain", "music", "inspectDelivery", "access"],
     "Reconnaissance": ["ensure", "snapshot", "cancel"],
     "MemoryDecisionModule": ["decision"],
     "MemoryCreditModule": ["credit"],
@@ -1288,7 +1288,46 @@
         "kind": "dsh_attachment", "locator": "attachment-7", "hostPath": "C:/data/attachments/attachment-7.mp4",
         "attachmentId": "attachment-7", "displayName": "meeting.mp4", "declaredBytes": 204800
       }],
-      "imageCapability": "supported"
+      "imageCapability": "supported",
+      "lineage": {
+        "sessionId": "session-1", "instanceId": "inst-7", "origin": "fresh", "parentSessionId": "session-0"
+      }
+    },
+    "MediaCallLineage": {
+      "sessionId": "session-1", "instanceId": "inst-7", "origin": "fresh", "parentSessionId": "session-0"
+    },
+    "MediaAccessAdminRequest": {
+      "action": "grant", "mediaId": "media-1", "grantId": "grant-1", "sourceId": "src-1", "principalId": "owner",
+      "sessionId": "session-2", "instanceId": "inst-9", "origin": "fork", "parentSessionId": "session-1",
+      "ops": ["overview", "read", "search", "inspect"], "ttlMs": 3600000
+    },
+    "MediaAccessGrantSummary": {
+      "grantId": "grant-1", "scope": "interactive", "principalId": "owner", "sessionId": "session-1",
+      "instanceId": "inst-7", "lineageOrigin": "fresh", "mediaId": "media-1", "sourceId": "src-1",
+      "contentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ops": ["overview", "read", "search", "inspect"], "issuedAt": "2026-12-23T10:00:00.000Z",
+      "renewedAt": "2026-12-23T10:05:00.000Z", "expiresAt": "2026-12-24T10:05:00.000Z",
+      "revokedAt": "2026-12-23T11:00:00.000Z", "jobId": "job-1"
+    },
+    "MediaAccessAdminResult": {
+      "ok": true,
+      "grants": [{
+        "grantId": "grant-1", "scope": "interactive", "principalId": "owner", "sessionId": "session-1",
+        "instanceId": "inst-7", "lineageOrigin": "fresh", "mediaId": "media-1", "sourceId": "src-1",
+        "contentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "ops": ["overview", "read", "search", "inspect"], "issuedAt": "2026-12-23T10:00:00.000Z",
+        "renewedAt": "2026-12-23T10:05:00.000Z", "expiresAt": "2026-12-24T10:05:00.000Z",
+        "revokedAt": "2026-12-23T11:00:00.000Z", "jobId": "job-1"
+      }],
+      "grant": {
+        "grantId": "grant-1", "scope": "interactive", "principalId": "owner", "sessionId": "session-1",
+        "instanceId": "inst-7", "lineageOrigin": "fresh", "mediaId": "media-1", "sourceId": "src-1",
+        "contentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "ops": ["overview", "read", "search", "inspect"], "issuedAt": "2026-12-23T10:00:00.000Z",
+        "renewedAt": "2026-12-23T10:05:00.000Z", "expiresAt": "2026-12-24T10:05:00.000Z",
+        "revokedAt": "2026-12-23T11:00:00.000Z", "jobId": "job-1"
+      },
+      "revoked": 1
     },
     "DecisionTokenUsage": {"inputTokens":1,"outputTokens":1,"totalTokens":1},
     "DecisionInterval": {"low":0.1,"high":0.9},

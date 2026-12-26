@@ -27,6 +27,7 @@ function wireContext(ctx: MediaCallCtx): JsonValue {
     turnId: ctx.turnId, inputs, imageCapability: ctx.imageCapability,
   };
   if (ctx.deadline !== undefined) context.deadline = ctx.deadline;
+  if (ctx.lineage !== undefined) context.lineage = ctx.lineage;
   return wireValue(context);
 }
 

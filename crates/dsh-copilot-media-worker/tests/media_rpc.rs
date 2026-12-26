@@ -127,6 +127,58 @@ fn media_method_golden_matches_protocol_constants_and_versions() {
     }
 }
 
+#[test]
+fn media_rpc_rejects_reads_without_a_live_grant_for_the_callers_lineage() {
+    let dir = temp_dir(); let db = dir.join("media.sqlite"); let source = dir.join("tiny.mkv"); fs::copy(fixture("tiny-2s.mkv"), &source).unwrap();
+    let mut harness = Harness::spawn(&db);
+    let opened = harness.done(req(1, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), ctx(Some(&source), "rpc-grant-open")), None, Some("idem-grant-open"), None));
+    let media_id = opened["mediaId"].as_str().unwrap().to_string();
+
+    // A direct RPC caller naming a different live session / principal has no grant.
+    let mut foreign = ctx(None, "rpc-grant-foreign");
+    foreign["actor"]["principal"]["id"] = json!("intruder");
+    foreign["actor"]["scopes"] = json!([{"kind":"session","id":"session-2"}]);
+    let denied = harness.fail(req(2, "media.overview", media_params(json!({"mediaId":media_id}), foreign.clone()), None, None, None));
+    assert_eq!(denied.code, DomainErrorCode::MediaSourceUnauthorized);
+    assert!(!denied.message.contains(&media_id));
+    let denied_read = harness.fail(req(3, "media.read", media_params(json!({"mediaId":media_id}), foreign.clone()), None, Some("idem-grant-foreign-read"), None));
+    assert_eq!(denied_read.code, DomainErrorCode::MediaSourceUnauthorized);
+    let denied_search = harness.fail(req(4, "media.search", media_params(json!({"mediaId":media_id,"query":"needle"}), foreign.clone()), None, None, None));
+    assert_eq!(denied_search.code, DomainErrorCode::MediaSourceUnauthorized);
+    let denied_inspect = harness.fail(req(5, "media.inspect", media_params(json!({"mediaId":media_id,"range":{"startMs":0,"endMs":1000},"resolution":"80x60"}), foreign.clone()), Some("job-grant-foreign-inspect"), Some("idem-grant-foreign-inspect"), None));
+    assert_eq!(denied_inspect.code, DomainErrorCode::MediaSourceUnauthorized);
+
+    // A resumed instance of the same session id is a different lineage until re-provisioned.
+    let mut resumed = ctx(None, "rpc-grant-resumed");
+    resumed["lineage"] = json!({"sessionId":"session-1","instanceId":"resumed-instance","origin":"resume","parentSessionId":"session-1"});
+    let denied_resumed = harness.fail(req(6, "media.overview", media_params(json!({"mediaId":media_id}), resumed.clone()), None, None, None));
+    assert_eq!(denied_resumed.code, DomainErrorCode::MediaSourceUnauthorized);
+
+    // Re-providing the same source in that lineage creates a fresh grant.
+    let mut resumed_open_ctx = resumed.clone();
+    resumed_open_ctx["requestId"] = json!("rpc-grant-resumed-open");
+    resumed_open_ctx["inputs"] = json!([{"kind":"local_path","locator":source.to_string_lossy(),"hostPath":source.to_string_lossy(),"displayName":"fixture"}]);
+    let resumed_open = harness.done(req(7, "media.open", media_params(json!({"source":{"kind":"local_path","locator":source.to_string_lossy()}}), resumed_open_ctx), None, Some("idem-grant-resumed-open"), None));
+    assert_eq!(resumed_open["mediaId"], media_id);
+    let _ = resumed_open;
+    // The original owner/session lineage still has its grant.
+    let ok = harness.done(req(8, "media.overview", media_params(json!({"mediaId":media_id}), ctx(None, "rpc-grant-owner")), None, None, None));
+    assert_eq!(ok["mediaId"], media_id);
+
+    // Host-only admin can list and revoke by grant id; after revoke the original lineage is denied.
+    let admin = json!({"actor":{"principal":{"id":"owner","kind":"owner"},"scopes":[{"kind":"session","id":"session-1"}],"isSubagent":false,"roles":["media-admin"]},"purpose":"admin","requestId":"rpc-grant-admin"});
+    let listed = harness.done(req(9, "media.admin.access", media_params(json!({"action":"list","mediaId":media_id}), admin.clone()), None, Some("idem-admin-list-grants"), None));
+    let grants = listed["grants"].as_array().unwrap();
+    assert!(grants.len() >= 2, "interactive + job-independent grants are listed");
+    let owner_grant = grants.iter().find(|grant| grant["sessionId"] == "session-1" && grant["instanceId"] == "session-1").unwrap();
+    let grant_id = owner_grant["grantId"].as_str().unwrap().to_string();
+    let revoked = harness.done(req(10, "media.admin.access", media_params(json!({"action":"revoke","grantId":grant_id}), admin), None, Some("idem-admin-revoke-grant"), None));
+    assert!(revoked["revoked"].as_u64().unwrap() >= 1);
+    let after_revoke = harness.fail(req(11, "media.overview", media_params(json!({"mediaId":media_id}), ctx(None, "rpc-grant-after-revoke")), None, None, None));
+    assert_eq!(after_revoke.code, DomainErrorCode::MediaSourceUnauthorized);
+    harness.close(); let _ = fs::remove_dir_all(&dir);
+}
+
 
 #[test]
 fn media_rpc_cancel_stops_inflight_ffmpeg_and_keeps_existing_evidence_readable() {

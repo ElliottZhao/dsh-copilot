@@ -2,7 +2,7 @@ use rusqlite::Connection;
 use std::time::Duration;
 use super::error::{MediaError, MediaResult};
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 8;
+pub const CURRENT_SCHEMA_VERSION: i64 = 9;
 pub const WAL_AUTOCHECKPOINT_PAGES: i64 = 512;
 pub struct Migration { pub version: i64, pub name: &'static str, pub sql: &'static str }
 const V1: &str = include_str!("sql/v1.sql");
@@ -13,6 +13,7 @@ const V5: &str = include_str!("sql/v5.sql");
 const V6: &str = include_str!("sql/v6.sql");
 const V7: &str = include_str!("sql/v7.sql");
 const V8: &str = include_str!("sql/v8.sql");
+const V9: &str = include_str!("sql/v9.sql");
 pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, name: "media-tracer-schema-v1", sql: V1 },
     Migration { version: 2, name: "media-speech-read-v2", sql: V2 },
@@ -22,6 +23,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 6, name: "media-retention-cleanup-v6", sql: V6 },
     Migration { version: 7, name: "media-sampling-policy-v7", sql: V7 },
     Migration { version: 8, name: "media-analyzer-identity-v8", sql: V8 },
+    Migration { version: 9, name: "media-access-grants-v9", sql: V9 },
 ];
 
 fn migration_failed() -> MediaError { MediaError::new(dsh_copilot_contracts::error::DomainErrorCode::MediaMigrationFailed, "media store schema migration failed; writes are refused") }
@@ -60,4 +62,4 @@ pub fn migrate(conn: &mut Connection) -> MediaResult<i64> {
     Ok(CURRENT_SCHEMA_VERSION)
 }
 
-#[cfg(test)] mod tests { use super::*; #[test] fn fresh_database_reaches_v8_and_failed_migration_is_atomic() { let mut c = Connection::open_in_memory().unwrap(); configure(&c).unwrap(); assert_eq!(migrate(&mut c).unwrap(), 8); let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap(); assert_eq!(v, 8); let tables: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('media_assets','media_evidence','media_recon_jobs','media_analyzer_identities')", [], |r| r.get(0)).unwrap(); assert_eq!(tables, 4); } }
+#[cfg(test)] mod tests { use super::*; #[test] fn fresh_database_reaches_v9_and_failed_migration_is_atomic() { let mut c = Connection::open_in_memory().unwrap(); configure(&c).unwrap(); assert_eq!(migrate(&mut c).unwrap(), 9); let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap(); assert_eq!(v, 9); let tables: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('media_assets','media_evidence','media_recon_jobs','media_analyzer_identities','media_access_grants')", [], |r| r.get(0)).unwrap(); assert_eq!(tables, 5); } }

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DomainError } from 'dsh-copilot-contracts';
 import type { CallCtx, JsonValue } from 'dsh-copilot-contracts';
 import type {
+  MediaAccessAdminRequest, MediaAccessAdminResult,
   MediaAdministration, MediaAnalysisAdminOptions, MediaAnalysisAdminRequest, MediaAnalysisAdminResult, MediaIndexAdminRequest,
   MediaIndexAdminResult, MediaInspectDeliveryAdminRequest, MediaInspectDeliveryAdminResult,
   MediaMaintenanceAdminRequest, MediaMaintenanceAdminResult, MediaMusicAdminRequest, MediaMusicAdminResult,
@@ -67,6 +68,10 @@ export class RustMediaAdministration implements MediaAdministration {
   }
   inspectDelivery(input: MediaInspectDeliveryAdminRequest, ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult> {
     return this.#call<MediaInspectDeliveryAdminResult>('media.admin.inspectDelivery', input, ctx);
+  }
+  /** Host-only access-grant administration: explicit opt-in re-grant, revocation and listing (never a model tool). */
+  access(input: MediaAccessAdminRequest, ctx: CallCtx): Promise<MediaAccessAdminResult> {
+    return this.#call<MediaAccessAdminResult>('media.admin.access', input, ctx);
   }
 }
 

@@ -41,11 +41,13 @@ export function makeSessionEvents({ text = '', files = [], turn = 1, previousTex
   return events;
 }
 
-export function makeExec({ sessionId = 'session-1', events, text = '', files = [], previousText = null, cwd = tmpdir(), provider = 'fake-provider', model = 'fake-vision', signal = undefined, readEvents } = {}) {
+export function makeExec({ sessionId = 'session-1', events, text = '', files = [], previousText = null, cwd = tmpdir(), provider = 'fake-provider', model = 'fake-vision', signal = undefined, readEvents, origin, parentSession, instanceId } = {}) {
   const sessionEvents = events ?? makeSessionEvents({ text, files, previousText });
   const session = {
     id: sessionId,
-    header: { cwd },
+    // Host-resolved live session instance identity. Tests that model the same live session across
+    // turns share it; a resumed instance or fork passes a different `instanceId` / `origin`.
+    header: { cwd, instanceId: instanceId ?? `${sessionId}:live`, ...(origin === undefined ? {} : { origin }), ...(parentSession === undefined ? {} : { parentSession }) },
     readEvents: readEvents ?? (async () => sessionEvents.map((event) => structuredClone(event))),
     requestHeader() { return { config: { provider, model } }; },
   };

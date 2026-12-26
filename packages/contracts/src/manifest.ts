@@ -50,7 +50,7 @@ export function contractManifest(): ContractManifest {
       MemoryModule: [...MEMORY_USE_CASES],
       MediaModule: ['open', 'overview', 'search', 'read', 'inspect'],
       MemoryAdministration: [...MEMORY_ADMINISTRATION_METHODS],
-      MediaAdministration: ['runtime', 'index', 'analyze', 'maintain', 'music', 'inspectDelivery'],
+      MediaAdministration: ['runtime', 'index', 'analyze', 'maintain', 'music', 'inspectDelivery', 'access'],
       Reconnaissance: ['ensure', 'snapshot', 'cancel'],
       MemoryDecisionModule: ['decision'],
       MemoryCreditModule: ['credit'],

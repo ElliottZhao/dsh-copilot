@@ -42,6 +42,7 @@ fn base_ctx(request_id: &str) -> MediaCallCtx {
         turn_id: "turn-1".into(),
         inputs: vec![],
         image_capability: MediaImageCapability::Supported,
+        lineage: None,
     }
 }
 
@@ -165,7 +166,7 @@ fn media_search_returns_deterministic_lexical_hits_scores_coverage_and_index_sta
     let punctuation = env.core.search(MediaSearchRequest { media_id: env.media_id.clone(), query: "... ---".into(), range: None, modalities: None, speaker_id: None, label: None, limit: None, max_chars: None, mode: None }, base_ctx("x")).unwrap_err();
     assert_eq!(punctuation.code, DomainErrorCode::MediaInvalidInput);
     let missing = env.core.search(MediaSearchRequest { media_id: "med_missing".into(), query: "Apollo".into(), range: None, modalities: None, speaker_id: None, label: None, limit: None, max_chars: None, mode: None }, base_ctx("x")).unwrap_err();
-    assert_eq!(missing.code, DomainErrorCode::MediaNotFound);
+    assert_eq!(missing.code, DomainErrorCode::MediaSourceUnauthorized, "a missing grant is rejected before existence is disclosed");
 }
 
 #[test]

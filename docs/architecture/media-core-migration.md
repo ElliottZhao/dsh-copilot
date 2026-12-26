@@ -10,8 +10,9 @@
 
 | 领域 | Rust 位置与行为 |
 |---|---|
-| 存储/迁移 | `media/migrations.rs` + `media/sql/v1.sql`…`v7.sql`：旧 v6 schema（含 FTS5、证据不可变触发器与级联）可原地升级 v7；v7 增加 `sampling_plans` 策略列与预留 recon 表。单事务迁移，`PRAGMA user_version` 权威；失败回滚并保持旧版本（`MEDIA_MIGRATION_FAILED`）。 |
-| 资产 | `MediaCore::open_media`：校验当前 turn 的 `MediaInputGrant`，哈希文件、按 content hash 去重、登记/失效来源引用；返回不含原始路径的 DTO。 |
+| 存储/迁移 | `media/migrations.rs` + `media/sql/v1.sql`…`v9.sql`：旧 schema 原地升级到 v9；v7 增加 `sampling_plans` 策略列与预留 recon 表，v8 增加 analyzer identify，**v9（#56）新增 `media_access_grants` 持久授权表**（principal + 会话 lineage/instance + 来源 source_id + mediaId/contentHash + 允许操作 + 签发/续期/过期/撤销时间 + job_id/parent_grant_id）。单事务迁移，`PRAGMA user_version` 权威；失败回滚并保持旧版本（`MEDIA_MIGRATION_FAILED`）。 |
+| 资产/授权 | `MediaCore::open_media`：校验当前 turn 的 `MediaInputGrant` provenance 与 host-resolved lineage，哈希文件、按 content hash 去重、登记/失效来源引用，并在同一事务中为「principal + 当前 live session lineage + 具体 source_id + mediaId」创建或续期 grant（#56）。 |
+| 授权校验（#56） | `media/grants.rs`：`overview/read/search/inspect` 在 `MediaCore` 数据层强制校验 live grant（主体、session_id、instance_id、lineage origin、mediaId、content_hash、允许 op、未过期未撤销）；`mediaId` 不再是能力；过期/撤销/foreign/无 grant 返回 `MEDIA_SOURCE_UNAUTHORIZED`。`MediaAdministration.access`（worker `media.admin.access`，host-only，非模型工具）支持 `list/grant/revoke`：显式 opt-in 重新签发、撤销与无路径的 grant 投影；`MediaCoreConfig.clock` 可注入确定性时钟。job-scoped attenuated capability 由 `MediaCore::issue_job_capability` 从 live interactive grant 衰减出（绑定 job_id/owner/ops/过期），`authorize_job_capability`/`authorize_job_operation` 在数据层校验，供 #57+ 后台 recon 使用。 |
 | 结构证据/覆盖 | `sidecar.rs` 以 argv 调用 ffprobe 归一化时间基，并调用 ffmpeg silencedetect/scene-detect 生成 `audio_activity`/`shot_cut` 证据与覆盖。 |
 | 读 | `MediaCore::read`：canonical `(start,end,evidenceId)` 排序、range/modality 过滤、`limit`/`maxChars` 与不透明 cursor 分页；`media_requests` 分存 requested/delivered 并标记 reused。 |
 | 采样/对齐/inspect | `MediaCore::inspect`：校验 range/fps/分辨率/crop 与硬预算；生成 sampling plan、真实 ffmpeg 抽帧、写入证据/覆盖与 frame 缓存，以可校验的 `ArtifactRef` 暴露帧，支持缓存复用。 |

@@ -1287,6 +1287,8 @@ export interface MediaTurnAuthorization {
   readonly localPaths: readonly string[];
   readonly attachments: readonly MediaAttachmentGrant[];
   readonly cwd: string | null;
+  /** Host-resolved live session lineage (never model-supplied); absent when no live session exists. */
+  readonly lineage?: import('dsh-copilot-contracts/media').MediaCallLineage | undefined;
 }
 
 export interface MediaOpenInput {

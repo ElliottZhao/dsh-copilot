@@ -3,6 +3,7 @@
 mod admin;
 mod consistency;
 mod error;
+mod grants;
 pub mod host_embedding;
 mod host_infer;
 mod inference;
@@ -14,6 +15,7 @@ mod types;
 
 pub use admin::{AnalysisProgress, SpeakerAnalyzerIdentity, TagAnalyzerIdentity};
 pub use error::{MediaError, MediaResult};
+pub use grants::{ManualMediaClock, MediaClock, MediaJobCapability, MediaJobOwner, SystemMediaClock, DEFAULT_GRANT_TTL_MS, MAX_GRANT_TTL_MS};
 pub use host_infer::{host_infer_error, HostInferCall, HostInferPort, DEFAULT_HOST_INFER_TIMEOUT_MS, MAX_HOST_INFER_REQUEST_BYTES, MAX_HOST_INFER_RESPONSE_BYTES, MAX_HOST_INFER_TIMEOUT_MS};
 pub use inference::{parse_whisper_json, SpeechAnalyzerIdentity, SpeechTranscriber, TranscriptResult, TranscriptSegment, WhisperCppTranscriber};
 pub use migrations::{configure, migrate, schema_version, CURRENT_SCHEMA_VERSION};
@@ -35,7 +37,7 @@ use dsh_copilot_contracts::media::{
     MediaInspectAudio, MediaInspectAudioSegment, MediaInspectModality, MediaInspectRequest, MediaInspectResult, MediaInspectStatus, MediaInputKind,
     MediaOpenRequest, MediaOpenResult, MediaOpenStatus, MediaOverviewRequest, MediaOverviewResult,
     MediaReadItem, MediaReadRequest, MediaReadResult, MediaReadStatus, MediaSourceKind, MediaSourceRequest,
-    MediaTaskSummary,
+    MediaTaskSummary, MediaGrantOp,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
@@ -76,6 +78,11 @@ pub struct MediaCoreConfig {
     pub maintenance_interval_ms: u64,
     /// Maximum assets examined by one maintenance sweep (legacy default 100).
     pub maintenance_batch_size: usize,
+    /// Injectable wall clock for durable access grants (tests inject a deterministic clock).
+    pub clock: Option<Arc<dyn MediaClock>>,
+    /// Lifetime of a durable media access grant; renewed only by media_open re-provisioning the
+    /// source (or an explicit host-only re-grant).
+    pub grant_ttl_ms: i64,
 }
 
 impl MediaCoreConfig {
@@ -94,6 +101,8 @@ impl MediaCoreConfig {
             retention_ttl_ms: std::env::var("DSH_MEDIA_RETENTION_TTL_MS").ok().and_then(|value| value.parse::<i64>().ok()).filter(|value| *value >= 0).unwrap_or(30 * 24 * 60 * 60 * 1000),
             maintenance_interval_ms: std::env::var("DSH_MEDIA_MAINTENANCE_INTERVAL_MS").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(60 * 60 * 1000),
             maintenance_batch_size: std::env::var("DSH_MEDIA_MAINTENANCE_BATCH_SIZE").ok().and_then(|value| value.parse::<usize>().ok()).filter(|value| *value > 0).unwrap_or(100),
+            clock: None,
+            grant_ttl_ms: std::env::var("DSH_MEDIA_GRANT_TTL_MS").ok().and_then(|value| value.parse::<i64>().ok()).filter(|value| *value > 0).unwrap_or(DEFAULT_GRANT_TTL_MS),
         }
     }
 }
@@ -294,6 +303,7 @@ impl MediaCore {
 
     pub fn open_media(&self, request: MediaOpenRequest, ctx: MediaCallCtx) -> Result<MediaOpenResult> {
         let source = self.authorized_open(&request, &ctx)?;
+        let owner = grants::resolve_owner(&ctx)?;
         let (content_hash, hashed_size) = self.hash_file(&source.path, &ctx)?;
         let now = self.now();
         let size = hashed_size;
@@ -301,7 +311,8 @@ impl MediaCore {
             let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
             if let Some(asset) = self.find_asset_by_hash(&conn, &content_hash)? {
                 let tx = conn.unchecked_transaction().map_err(|_| MediaError::write_failed())?;
-                self.add_source_reference(&tx, &asset.media_id, &source, &now)?;
+                let source_id = self.add_source_reference(&tx, &asset.media_id, &source, &now)?;
+                self.upsert_interactive_grant(&tx, &owner, &asset.media_id, &source_id, &asset.content_hash)?;
                 tx.execute("UPDATE media_assets SET updated_at = ?1, availability = 'available', availability_reason = NULL, availability_checked_at = ?1 WHERE media_id = ?2", params![now, asset.media_id]).map_err(|_| MediaError::write_failed())?;
                 tx.commit().map_err(|_| MediaError::write_failed())?;
                 return self.open_result(&conn, &asset, source.kind, true);
@@ -361,6 +372,8 @@ impl MediaCore {
                 tx.execute("INSERT INTO media_streams(stream_id, media_id, stream_index, kind, codec, metadata_json) VALUES (?1,?2,?3,?4,?5,?6)", params![&stream.stream_id, &media_id, stream.stream_index as i64, &stream.kind, &stream.codec, stream.metadata.to_string()]).map_err(|_| MediaError::write_failed())?;
             }
             self.insert_source_reference_tx(&tx, &media_id, &source, &now, &content_hash)?;
+            let source_id: String = tx.query_row("SELECT source_id FROM media_sources WHERE media_id=?1 AND kind=?2 AND locator=?3 LIMIT 1", params![media_id, source.kind_str(), source.locator], |row| row.get(0)).map_err(|_| MediaError::write_failed())?;
+            self.upsert_interactive_grant(&tx, &owner, &media_id, &source_id, &content_hash)?;
             for item in &evidence { self.insert_evidence_tx(&tx, item)?; }
             for item in &coverages { self.insert_coverage_tx(&tx, item)?; }
             if !evidence.is_empty() {
@@ -373,7 +386,8 @@ impl MediaCore {
             let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
             if let Some(existing) = self.find_asset_by_hash(&conn, &content_hash)? {
                 let tx2 = conn.unchecked_transaction().map_err(|_| MediaError::write_failed())?;
-                self.add_source_reference(&tx2, &existing.media_id, &source, &now)?;
+                let source_id = self.add_source_reference(&tx2, &existing.media_id, &source, &now)?;
+                self.upsert_interactive_grant(&tx2, &owner, &existing.media_id, &source_id, &existing.content_hash)?;
                 tx2.commit().map_err(|_| MediaError::write_failed())?;
                 return self.open_result(&conn, &existing, source.kind, true);
             }
@@ -397,7 +411,7 @@ impl MediaCore {
         Ok(MediaOpenResult { media_id: asset.media_id.clone(), status: if deduplicated { MediaOpenStatus::Existing } else { MediaOpenStatus::Opened }, content_hash: asset.content_hash.clone(), size_bytes: asset.size_bytes, duration_ms: asset.duration_ms as u64, deduplicated, source_kind, indexing: dsh_copilot_contracts::media::MediaIndexingState { state: "structure_only".into(), heavy_analysis: false }, coverage_unknown: summary.coverage_unknown, notice: "Media is registered from a current-turn grant. This call never transcribes, runs a local model or returns raw media bytes.".into() })
     }
 
-    fn insert_source_reference_tx(&self, tx: &rusqlite::Transaction<'_>, media_id: &str, source: &AuthorizedSource, now: &str, _hash: &str) -> Result<()> {
+    fn insert_source_reference_tx(&self, tx: &rusqlite::Transaction<'_>, media_id: &str, source: &AuthorizedSource, now: &str, _hash: &str) -> Result<String> {
         let kind = source.kind_str();
         let old_media: Vec<String> = {
             let mut stmt = tx.prepare("SELECT DISTINCT media_id FROM media_sources WHERE kind = ?1 AND locator = ?2 AND media_id <> ?3").map_err(|_| MediaError::write_failed())?;
@@ -408,15 +422,20 @@ impl MediaCore {
         let existing: Option<String> = tx.query_row("SELECT source_id FROM media_sources WHERE media_id=?1 AND kind=?2 AND locator=?3 LIMIT 1", params![media_id, kind, source.locator], |row| row.get(0)).optional().map_err(|_| MediaError::write_failed())?;
         if let Some(source_id) = existing {
             tx.execute("UPDATE media_sources SET attachment_id=?1, display_name=?2, size_bytes=?3, availability='available', availability_reason=NULL, last_seen_at=?4, mtime_ms=?5, availability_checked_at=?4 WHERE source_id=?6", params![source.attachment_id, source.display_name, source.size_bytes as i64, now, source.mtime_ms, source_id]).map_err(|_| MediaError::write_failed())?;
+            let source_id = source_id.clone();
+            for old in old_media { self.recompute_asset_availability(tx, &old, now)?; }
+            self.recompute_asset_availability(tx, media_id, now)?;
+            return Ok(source_id);
         } else {
-            tx.execute("INSERT INTO media_sources(source_id,media_id,kind,locator,attachment_id,display_name,size_bytes,availability,first_seen_at,last_seen_at,mtime_ms,availability_reason,availability_checked_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'available',?8,?8,?9,NULL,?8)", params![self.next_id("src"), media_id, kind, source.locator, source.attachment_id, source.display_name, source.size_bytes as i64, now, source.mtime_ms]).map_err(|_| MediaError::write_failed())?;
+            let source_id = self.next_id("src");
+            tx.execute("INSERT INTO media_sources(source_id,media_id,kind,locator,attachment_id,display_name,size_bytes,availability,first_seen_at,last_seen_at,mtime_ms,availability_reason,availability_checked_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'available',?8,?8,?9,NULL,?8)", params![source_id, media_id, kind, source.locator, source.attachment_id, source.display_name, source.size_bytes as i64, now, source.mtime_ms]).map_err(|_| MediaError::write_failed())?;
+            for old in old_media { self.recompute_asset_availability(tx, &old, now)?; }
+            self.recompute_asset_availability(tx, media_id, now)?;
+            return Ok(source_id);
         }
-        for old in old_media { self.recompute_asset_availability(tx, &old, now)?; }
-        self.recompute_asset_availability(tx, media_id, now)?;
-        Ok(())
     }
 
-    fn add_source_reference(&self, tx: &rusqlite::Transaction<'_>, media_id: &str, source: &AuthorizedSource, now: &str) -> Result<()> {
+    fn add_source_reference(&self, tx: &rusqlite::Transaction<'_>, media_id: &str, source: &AuthorizedSource, now: &str) -> Result<String> {
         self.insert_source_reference_tx(tx, media_id, source, now, "")
     }
 
@@ -503,6 +522,7 @@ impl MediaCore {
         validate_media_id(&input.media_id)?;
         let limit = input.limit.unwrap_or(DEFAULT_OVERVIEW_LIMIT);
         if limit == 0 || limit > MAX_OVERVIEW_LIMIT { return Err(MediaError::invalid("overview limit is out of range")); }
+        self.authorize_media_operation(&ctx, &input.media_id, MediaGrantOp::Overview)?;
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let asset = self.get_asset(&conn, &input.media_id)?;
         let range = resolve_range(input.range, asset.duration_ms)?;
@@ -590,6 +610,7 @@ impl MediaCore {
         let max_chars = input.max_chars.unwrap_or(READ_DEFAULT_MAX_CHARS);
         if max_chars < READ_MIN_MAX_CHARS || max_chars > READ_MAX_MAX_CHARS { return Err(MediaError::invalid("read maxChars is out of range")); }
         if input.cursor.as_ref().is_some_and(|cursor| cursor.is_empty() || cursor.len() > 2048) { return Err(MediaError::invalid("read cursor is invalid")); }
+        self.authorize_media_operation(&ctx, &input.media_id, MediaGrantOp::Read)?;
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let asset = self.get_asset(&conn, &input.media_id)?;
         let range = resolve_range(input.range, asset.duration_ms)?;
@@ -734,6 +755,7 @@ impl MediaCore {
         self.check_call(&ctx)?;
         validate_media_id(&input.media_id)?;
         validate_inspect_request(&input)?;
+        self.authorize_media_operation(&ctx, &input.media_id, MediaGrantOp::Inspect)?;
         let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let asset = self.get_asset(&conn, &input.media_id)?;
         let range = resolve_range(input.range, asset.duration_ms)?;

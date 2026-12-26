@@ -24,11 +24,27 @@ export interface MediaInputGrant {
   readonly declaredBytes?: number;
 }
 
-/** Host-issued media call context. Grants come only from the current turn's user-provided inputs. */
+/**
+ * Host-resolved live session lineage. Constructed only by the host adapter from live Session/agent
+ * state (never from model arguments); a fork or resume gets a new opaque instanceId. The worker
+ * binds durable access grants to this lineage instead of trusting a mediaId or a turn id.
+ */
+export interface MediaCallLineage {
+  readonly sessionId: string;
+  readonly instanceId: string;
+  readonly origin: 'fresh' | 'fork' | 'resume' | 'subagent';
+  readonly parentSessionId?: string;
+}
+
+/**
+ * Host-issued media call context. `inputs` is only current-turn source provenance; durable access
+ * grants live in the Rust worker data layer and are bound to the caller's principal and lineage.
+ */
 export interface MediaCallCtx extends CallCtx {
   readonly turnId: string;
   readonly inputs: readonly MediaInputGrant[];
   readonly imageCapability: MediaImageCapability;
+  readonly lineage?: MediaCallLineage;
 }
 
 export type MediaSourceRequest =
@@ -520,6 +536,53 @@ export interface MediaInspectDeliveryAdminResult {
   readonly code?: DomainErrorCode;
 }
 
+/**
+ * Host-only access-grant administration (Spec #55 / #56). Not a model tool and never callable by
+ * model arguments: `grant` is the explicit opt-in + re-grant path for a new session lineage,
+ * `revoke` invalidates a live grant, and `list` projects grant metadata without source paths.
+ */
+export interface MediaAccessAdminRequest {
+  readonly action: 'list' | 'grant' | 'revoke';
+  readonly mediaId?: string;
+  readonly grantId?: string;
+  readonly sourceId?: string;
+  readonly principalId?: string;
+  readonly sessionId?: string;
+  readonly instanceId?: string;
+  readonly origin?: 'fresh' | 'fork' | 'resume' | 'subagent';
+  readonly parentSessionId?: string;
+  readonly ops?: readonly MediaGrantOp[];
+  readonly ttlMs?: number;
+}
+
+/** Opaque, path-free projection of one durable access grant (interactive or job-scoped). */
+export interface MediaAccessGrantSummary {
+  readonly grantId: string;
+  readonly scope: 'interactive' | 'job';
+  readonly principalId: string;
+  readonly sessionId: string;
+  readonly instanceId: string;
+  readonly lineageOrigin: 'fresh' | 'fork' | 'resume' | 'subagent';
+  readonly mediaId: string;
+  readonly sourceId: string;
+  readonly contentHash: string;
+  readonly ops: readonly MediaGrantOp[];
+  readonly issuedAt: string;
+  readonly renewedAt: string;
+  readonly expiresAt: string;
+  readonly revokedAt?: string;
+  readonly jobId?: string;
+}
+
+export interface MediaAccessAdminResult {
+  readonly ok: boolean;
+  readonly grants?: readonly MediaAccessGrantSummary[];
+  readonly grant?: MediaAccessGrantSummary;
+  readonly revoked?: number;
+}
+
+type MediaGrantOp = 'overview' | 'read' | 'search' | 'inspect';
+
 /** Settings/model-management role. Kept separate from the five model-facing use cases. */
 export interface MediaAdministration {
   runtime(input: MediaRuntimeAdminRequest, ctx: CallCtx): Promise<MediaRuntimeStatus>;
@@ -528,6 +591,7 @@ export interface MediaAdministration {
   maintain(input: MediaMaintenanceAdminRequest, ctx: CallCtx): Promise<MediaMaintenanceAdminResult>;
   music(input: MediaMusicAdminRequest, ctx: CallCtx): Promise<MediaMusicAdminResult>;
   inspectDelivery(input: MediaInspectDeliveryAdminRequest, ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult>;
+  access(input: MediaAccessAdminRequest, ctx: CallCtx): Promise<MediaAccessAdminResult>;
 }
 
 export interface ReconEnsureRequest {

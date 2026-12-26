@@ -1,6 +1,7 @@
 /** Compile-only media role probes; no host/Cordis types are involved. */
 import type { CallCtx } from '../../src/core.ts';
 import type {
+  MediaAccessAdminRequest, MediaAccessAdminResult,
   MediaAdministration,
   MediaAnalysisAdminRequest, MediaAnalysisAdminResult,
   MediaCallCtx,
@@ -36,6 +37,7 @@ class MediaAdministrationSkeleton implements MediaAdministration {
   async maintain(_input: MediaMaintenanceAdminRequest, _ctx: CallCtx): Promise<MediaMaintenanceAdminResult> { throw new Error('contract skeleton'); }
   async music(_input: MediaMusicAdminRequest, _ctx: CallCtx): Promise<MediaMusicAdminResult> { throw new Error('contract skeleton'); }
   async inspectDelivery(_input: MediaInspectDeliveryAdminRequest, _ctx: CallCtx): Promise<MediaInspectDeliveryAdminResult> { throw new Error('contract skeleton'); }
+  async access(_input: MediaAccessAdminRequest, _ctx: CallCtx): Promise<MediaAccessAdminResult> { throw new Error('contract skeleton'); }
 }
 
 class ReconnaissanceSkeleton implements Reconnaissance {
