@@ -422,7 +422,7 @@ fn unavailable_projection(
 /// Bounded-wait projection returned when `reconWaitMs` elapsed before the background job reached
 /// a terminal state. No observations are invented: everything remains coverage unknown until the
 /// same job completes and `media_overview` reads it.
-fn running_projection(job_id: &str, duration_ms: u64, budget: &ReconBudget) -> MediaReconnaissance {
+fn running_projection(job_id: &str, duration_ms: u64, budget: &ReconBudget, reused: bool) -> MediaReconnaissance {
     MediaReconnaissance {
         status: MediaReconStatus::Running,
         job_id: Some(job_id.to_string()),
@@ -435,7 +435,7 @@ fn running_projection(job_id: &str, duration_ms: u64, budget: &ReconBudget) -> M
             provenance: MediaReconProvenance::System, truncated: Some(false),
         },
         truncated: false,
-        reused: false,
+        reused,
         reason: None,
     }
 }
@@ -763,7 +763,7 @@ impl<'a> Recon<'a> {
                     ReconTrigger::Explicit => Err(MediaError::new(DomainErrorCode::MediaTimeout, "reconnaissance job did not finish in time")),
                     ReconTrigger::Automatic => Ok(ReconEnsureOutcome {
                         job_id: job_id.to_string(), snapshot_id: None,
-                        reconnaissance: running_projection(job_id, asset.duration_ms as u64, budget),
+                        reconnaissance: running_projection(job_id, asset.duration_ms as u64, budget, attached_existing),
                     }),
                 };
             }
@@ -1627,10 +1627,13 @@ impl MediaCore {
         Ok(())
     }
 
-    /// Run the explicit bounded reconnaissance for `media_id` and attach it to an overview/open
-    /// result. Only called when the caller requested `recon:true`; default behavior is untouched.
-    pub(crate) fn recon_preview_for_call(&self, media_id: &str, range: Option<TimeRange>, ctx: &MediaCallCtx) -> MediaResult<(MediaReconnaissance, String)> {
-        let outcome = self.recon().ensure(ReconEnsureRequest { media_id: media_id.to_string(), range, policy: None, confirm: None }, ctx)?;
+    /// Run the bounded reconnaissance for `media_id` and attach it to an open/overview result.
+    /// `automatic` is only true when the caller omitted `recon` and the effective policy (user
+    /// preference AND host publication gate) enables it; the explicit `recon:true` path keeps #57's
+    /// terminal-result semantics.
+    pub(crate) fn recon_preview_for_call(&self, media_id: &str, range: Option<TimeRange>, ctx: &MediaCallCtx, automatic: bool) -> MediaResult<(MediaReconnaissance, String)> {
+        let request = ReconEnsureRequest { media_id: media_id.to_string(), range, policy: None, confirm: None };
+        let outcome = if automatic { self.recon().ensure_auto(request, ctx)? } else { self.recon().ensure(request, ctx)? };
         Ok((outcome.reconnaissance, outcome.job_id))
     }
 }
