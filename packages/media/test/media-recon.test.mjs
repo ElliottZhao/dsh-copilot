@@ -205,7 +205,8 @@ test('real worker through createMediaTools: explicit recon returns a real frame 
     assert.equal(recon.jobId, explicit.reconJobId);
     assert.equal(recon.notice.provenance, 'system');
     assert.equal(recon.limits.policyVersion, 1);
-    assert.equal(recon.sampled.frameTimesMs.length, 1, 'exactly one frame is sampled');
+    assert.equal(recon.sampled.frameTimesMs.length, 4, 'up to four keyframes are sampled across the timeline');
+    assert.ok(recon.sampled.frameTimesMs.every((value, index, all) => index === 0 || all[index - 1] < value), 'frame times are distinct and ordered');
     assert.equal(recon.observations.some((obs) => obs.kind === 'transcript'), false, 'no transcript may be fabricated when the speech analyzer is unavailable');
     const frame = recon.observations.find((obs) => obs.kind === 'frame');
     assert.ok(frame, JSON.stringify(recon.observations));
@@ -228,19 +229,19 @@ test('real worker through createMediaTools: explicit recon returns a real frame 
     assert.ok(rendered.includes(frame.artifactId), 'rendered recon includes the frame artifact id');
     assert.match(rendered, /basis observed · verification frame_confirmed · sourceStream video · analyzer ffmpeg-frame-extractor@1/);
     assert.equal(rendered.includes(source), false, 'rendered output must not include the raw source path');
-    assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 1, snapshots: 1 });
+    assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 4, snapshots: 1 });
 
     // Repeating explicit recon reuses the owner's completed job; default stays off afterwards.
     const repeated = await overviewTool.execute({ mediaId: opened.mediaId, recon: true }, exec);
     assert.equal(repeated.ok, true, JSON.stringify(repeated));
     assert.equal(repeated.reconJobId, explicit.reconJobId);
     assert.equal(repeated.reconnaissance.reused, true);
-    assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 1, snapshots: 1 }, 'repeat explicit recon must not multiply jobs or observations');
+    assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 4, snapshots: 1 }, 'repeat explicit recon must not multiply jobs or observations');
     const defaultAgain = await overviewTool.execute({ mediaId: opened.mediaId }, exec);
     assert.equal(defaultAgain.ok, true);
     assert.equal(defaultAgain.reconnaissance, undefined);
     assert.equal(defaultAgain.reconJobId, undefined);
-    assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 1, snapshots: 1 });
+    assert.deepEqual(reconCounts(dbPath), { jobs: 1, observations: 4, snapshots: 1 });
   } finally {
     const worker = mounted.ctx.get('copilotMediaWorker');
     await mounted.dispose();

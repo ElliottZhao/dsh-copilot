@@ -158,7 +158,8 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
         assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
 
-    // Explicit recon:true without a whisper CLI/model: honest partial with a real ffmpeg frame.
+    // Explicit recon:true without a whisper CLI/model: honest partial with real ffmpeg keyframes
+    // spread across the whole timeline (up to four within the hard pixel budget).
     let overview_request_id = "rpc-recon-overview-explicit";
     let overview = harness.done(req(10, "media.overview", media_params(json!({"mediaId": media_id, "recon": true}), ctx(None, overview_request_id)), None, None));
     let recon = overview.get("reconnaissance").expect("explicit recon overview returns reconnaissance");
@@ -174,10 +175,11 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
     assert!(windows.is_empty(), "no audio window is reported as sampled when the speech analyzer is unconfigured");
     assert_eq!(sampled["sampledAudioMs"], 0);
     let frame_times = sampled["frameTimesMs"].as_array().unwrap();
-    assert_eq!(frame_times.len(), 1);
+    assert_eq!(frame_times.len(), 4);
+    assert!(frame_times.windows(2).all(|pair| pair[0].as_u64().unwrap() < pair[1].as_u64().unwrap()));
     let frame_at = frame_times[0].as_u64().unwrap();
     let observations = recon["observations"].as_array().unwrap();
-    assert_eq!(observations.len(), 1, "no transcript is fabricated when speech analysis is unconfigured");
+    assert_eq!(observations.len(), 4, "no transcript is fabricated when speech analysis is unconfigured");
     let frame = &observations[0];
     assert_eq!(frame["kind"], "frame");
     assert_eq!(frame["atMs"].as_u64().unwrap(), frame_at);
@@ -201,7 +203,7 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).unwrap();
         assert_eq!((status.as_str(), reason.as_str(), origin.as_str(), owner.as_str()), ("partial", "analyzer_unavailable", "explicit", "owner"));
-        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 4);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1 AND reconnaissance_json IS NOT NULL", [&job_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id=?1 AND modality='visual' AND kind='frame'", [&evidence_id], |row| row.get::<_, i64>(0)).unwrap(), 1);
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", [&media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
@@ -251,7 +253,7 @@ fn real_worker_explicit_recon_overview_extracts_a_real_frame_and_defaults_never_
     {
         let conn = rusqlite::Connection::open(&db).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 1, "repeat explicit/default calls must not multiply recon jobs");
-        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations", [], |row| row.get::<_, i64>(0)).unwrap(), 4);
     }
     harness.close();
     let _ = fs::remove_dir_all(&dir);
