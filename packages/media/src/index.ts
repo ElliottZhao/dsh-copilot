@@ -56,6 +56,8 @@ export {
 export { MediaService } from './service.ts';
 export { createMediaTools } from './tools.ts';
 export type { MediaToolExecContext, MediaToolHost, MediaToolModule, ToolDefinitionLike } from './tools.ts';
+export { projectReconnaissanceForModel } from './tools.ts';
+export { RECON_MAX_OBSERVATIONS, RECON_MAX_OBSERVATION_CHARS, RECON_MAX_TOTAL_CHARS, boundMediaText, escapeMediaUntrusted, renderSystemText, truncateUnicode } from './untrusted-text.ts';
 export { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext, extractPathCandidates, resolveMediaCallLineage } from './host.ts';
 export { createOperatorOutboundPolicy, OPERATOR_OUTBOUND_SOURCE_KINDS } from './outbound-policy.ts';
 export type { OperatorOutboundPolicy, OperatorOutboundPolicyAuditEvent, OperatorOutboundPolicyOptions } from './outbound-policy.ts';
