@@ -138,7 +138,7 @@ fn system_notice(
         _ => {}
     }
     if truncated {
-        value.push_str(" Delivered observations were truncated at the hard observation or character cap.");
+        value.push_str(" Delivered observations were truncated at a hard observation or character cap; additional evidence may remain. Continue with media_read (by time range or evidence id), media_search, or media_inspect (for specific times/frames).");
     }
     if tag_fallback_triggered {
         value.push_str(" No speech text was present across the sampled audio windows; audio-tag fallback was attempted only within its own bounded tag-window budget.");
@@ -338,6 +338,42 @@ fn load_projection(conn: &rusqlite::Connection, job_id: &str) -> MediaResult<Opt
         [job_id], |row| row.get(0),
     ).optional().map_err(|_| MediaError::storage())?;
     Ok(text.and_then(|text| serde_json::from_str::<MediaReconnaissance>(&text).ok()))
+}
+
+/// System-authored suffix appended when a reused projection omits observations that were already
+/// delivered to the model. Media-derived observation text is never repeated in this notice.
+const ALREADY_DELIVERED_NOTICE: &str = "Observation(s) already delivered for this job were omitted from this reused result and are not repeated; use media_read, media_search or media_inspect (by time range or evidence id) to read the same evidence again.";
+
+/// Deliver each stored observation at most once per job in this worker lifetime. The immutable
+/// snapshot keeps the full observation list for audit and media_read/media_search; the wire
+/// projection returned by open/overview only lists observations not yet delivered for this job.
+fn mark_delivered_once(core: &MediaCore, job_id: &str, recon: &mut MediaReconnaissance) {
+    if recon.observations.is_empty() { return; }
+    let mut guard = match core.recon_delivered.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            recon.observations.clear();
+            recon.reused = true;
+            if !recon.notice.value.contains(ALREADY_DELIVERED_NOTICE) {
+                recon.notice.value.push(' ');
+                recon.notice.value.push_str(ALREADY_DELIVERED_NOTICE);
+            }
+            return;
+        }
+    };
+    let delivered = guard.entry(job_id.to_string()).or_default();
+    let before = recon.observations.len();
+    recon.observations.retain(|observation| !delivered.contains(&observation.observation_id));
+    let omitted = recon.observations.len() < before;
+    let remaining: Vec<String> = recon.observations.iter().map(|observation| observation.observation_id.clone()).collect();
+    if omitted {
+        recon.reused = true;
+        if !recon.notice.value.contains(ALREADY_DELIVERED_NOTICE) {
+            recon.notice.value.push(' ');
+            recon.notice.value.push_str(ALREADY_DELIVERED_NOTICE);
+        }
+    }
+    delivered.extend(remaining);
 }
 
 #[derive(Clone)]
@@ -569,7 +605,6 @@ impl<'a> Recon<'a> {
         // Serialize this short "find or create" decision. Waiting for a job and executing it never
         // hold this lock or the SQLite mutex.
         let create_guard = core.recon_create.lock().map_err(|_| MediaError::storage())?;
-
         // Prepare the deterministic plan before looking up idempotency so the key covers the
         // complete plan/budget/analyzer/model/params fingerprint.
         let streams = {
@@ -667,6 +702,7 @@ impl<'a> Recon<'a> {
                     if let Some(mut recon) = loaded {
                         recon.reused = true;
                         recon.job_id = Some(job_id.clone());
+                        mark_delivered_once(core, &job_id, &mut recon);
                         drop(create_guard);
                         return Ok(ReconEnsureOutcome { job_id, snapshot_id, reconnaissance: recon });
                     }
@@ -837,6 +873,7 @@ impl<'a> Recon<'a> {
                         Some(mut recon) => {
                             if attached_existing { recon.reused = true; }
                             recon.job_id = Some(job_id.to_string());
+                            mark_delivered_once(core, job_id, &mut recon);
                             Ok(ReconEnsureOutcome { job_id: job_id.to_string(), snapshot_id, reconnaissance: recon })
                         }
                         None if trigger == ReconTrigger::Explicit => Err(MediaError::new(DomainErrorCode::MediaInternalError, "reconnaissance snapshot projection is unavailable")),
@@ -1547,6 +1584,19 @@ impl<'a> Recon<'a> {
                 budget_stopped = true;
                 push_reason(&mut reasons, MediaReconReason::BudgetExhausted);
             }
+            // #63 fail-closed gate: this worker has no host-owned isolated frame-observation API
+            // (fixed schema, no tool context, signed binding to frame hash/PTS/model/run/prompt
+            // version), so it must never produce or cache model-inferred `frame_observation`
+            // rows, even if a future producer forgets the gate. Raw `frame` artifacts remain the
+            // only frame-derived output and any description is session-local model text.
+            if !core.config.host_isolated_frame_observation {
+                observations.retain(|observation| observation.kind != MediaReconObservationKind::FrameObservation);
+            }
+            // Fail closed on kind/basis/verification/sourceStream/provenance contradictions before
+            // any snapshot or observation row is committed.
+            if observations.iter().any(|observation| observation.semantics_error().is_some()) {
+                return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "reconnaissance observation failed its provenance/verification semantics"));
+            }
             used.observations = observations.len() as u64;
             used.chars = total_chars as u64;
             ledger::settle_tx(&tx, job_id, ledger::ReconActual {
@@ -1579,6 +1629,9 @@ impl<'a> Recon<'a> {
                 truncated: observations_truncated, reused: reused_evidence, reason,
                 deferred_media_ids: None,
             };
+            if reconnaissance.semantics_error().is_some() {
+                return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "reconnaissance projection failed its provenance semantics contract"));
+            }
             let mut missing: Vec<String> = Vec::new();
             for item in &reasons {
                 let name = enum_name(item);
@@ -1675,6 +1728,7 @@ impl<'a> Recon<'a> {
         if let Some(recon) = reconnaissance.as_mut() {
             recon.reused = true;
             recon.job_id = Some(job_id.clone());
+            mark_delivered_once(core, &job_id, recon);
         }
         Ok(ReconSnapshotOutcome {
             snapshot: ReconSnapshot { snapshot_id, media_id: asset.media_id, captured_at, ready: true, coverage: stored_coverage, tasks, missing },
