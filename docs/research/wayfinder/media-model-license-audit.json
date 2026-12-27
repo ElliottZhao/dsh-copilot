@@ -1,0 +1,1299 @@
+{
+  "schemaVersion": 1,
+  "auditId": "media-license-audit-2026-12-27",
+  "issue": 159,
+  "sourceDecision": 128,
+  "map": 113,
+  "auditedAt": "2026-12-27",
+  "auditedAtZone": "Asia/Shanghai",
+  "auditor": "lead (DSH agent)",
+  "disclaimer": "License evidence review, not legal advice. Verdicts are evidence-backed and fail-closed: an artifact without an auditable license chain is blocked, never 'presumed compliant'.",
+  "scope": {
+    "included": [
+      "Current packages/media/model-manifest.json artifacts (whisper.cpp runtime, Whisper ggml Q5_0/Q8_0, pyannote segmentation ONNX, 3D-Speaker embedding ONNX)",
+      "phase0B candidates referenced by #128 (AST AudioSet ONNX q8, CLAP ONNX combined/audio/text towers)",
+      "Native runtimes pinned by #128: whisper.cpp v1.9.2, ONNX Runtime v1.32.0, sherpa-onnx v2.0.4",
+      "Clean replacement candidates for VAD, speaker embedding, text embedding, image embedding and forced alignment"
+    ],
+    "excluded": [
+      "Remaining 308 sherpa-onnx assets (static / Debug / x86 / win-arm64 / jni / cuda13 / ORT-versioned macOS variants / python wheels / models)",
+      "Non-target ONNX Runtime archives (aarch64, win-arm64, cuda13)",
+      "@fugood/whisper.node, sherpa-onnx-node CUDA npm package, ONNX Whisper q4 (already excluded for quality/runtime reasons in phase0A/0B; no license review performed here)",
+      "Model quality, accuracy, performance and real-hardware acceptance (#129, #130, #161)"
+    ]
+  },
+  "verdictVocabulary": {
+    "allow": "License chain auditable, redistribution permitted, obligations enumerable.",
+    "allow-with-attribution": "Permitted but carries a mandatory attribution obligation beyond plain notice retention (CC-BY).",
+    "allow-with-conditions": "Archive as a whole is redistributable, but only after trimming non-required bundled components or adding externally supplied notices.",
+    "blocked": "No auditable license chain for the exact bytes to be redistributed; must not enter catalog, preset or mirror.",
+    "pending-legal": "Terms exist but external legal confirmation is required before relying on them (does not block the CPU route)."
+  },
+  "models": [
+    {
+      "artifactId": "whisper-large-v3-turbo-ggml-q5_0",
+      "manifestArtifactId": "whisper-turbo-q5_0",
+      "capability": "speech.transcribe",
+      "source": {
+        "repo": "ggerganov/whisper.cpp",
+        "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+        "path": "ggml-large-v3-turbo-q5_0.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+      },
+      "sizeBytes": 574041195,
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "weightsUpstream": "openai/whisper-large-v3-turbo (MIT)",
+        "licenseTextUrl": "https://raw.githubusercontent.com/openai/whisper/main/LICENSE",
+        "conversionRepoLicenseUrl": "https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/README.md",
+        "conversionRepoDeclaredLicense": "mit",
+        "evidence": [
+          "https://huggingface.co/api/models/ggerganov/whisper.cpp",
+          "https://huggingface.co/api/models/openai/whisper-large-v3-turbo"
+        ]
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Ship the OpenAI MIT text (Copyright (c) 2022 OpenAI) and the ggml conversion repo MIT text when redistributing the ggml weights."
+      ],
+      "verdict": "allow",
+      "notes": "Default ASR weights of the balanced tier; license recorded in phase0A is confirmed by both upstream model card and conversion repo card."
+    },
+    {
+      "artifactId": "whisper-turbo-q8_0",
+      "capability": "speech.transcribe",
+      "source": {
+        "repo": "ggerganov/whisper.cpp",
+        "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+        "path": "ggml-large-v3-turbo-q8_0.bin",
+        "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin"
+      },
+      "sizeBytes": 874188075,
+      "sha256": "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "licenseTextUrl": "https://raw.githubusercontent.com/openai/whisper/main/LICENSE",
+        "conversionRepoDeclaredLicense": "mit"
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Same MIT notice obligations as Q5_0."
+      ],
+      "verdict": "allow",
+      "notes": "Explicit high-quality tier."
+    },
+    {
+      "artifactId": "diarization-segmentation-3.0",
+      "capability": "speakers.diarize",
+      "source": {
+        "repo": "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0",
+        "revision": "9403a6902bb58e3d5ae8c7e77c3422de279db2e0",
+        "path": "model.onnx",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+        "upstreamRepo": "pyannote/segmentation-3.0",
+        "upstreamRevision": "e66f3d3b9eb0873085418a7b813d3b369bf160bb"
+      },
+      "sizeBytes": 5992913,
+      "sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "copyright": "Copyright (c) 2022 CNRS",
+        "licenseTextUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/blob/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/LICENSE",
+        "licenseTextSha256": "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba",
+        "upstreamDeclaredLicense": "mit",
+        "upstreamEvidence": "https://huggingface.co/api/models/pyannote/segmentation-3.0"
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Ship the MIT text with the CNRS copyright line.",
+        "Record the upstream gated access (pyannote/segmentation-3.0 requires accepting terms) as a provenance note; the converted artifact itself carries the MIT text."
+      ],
+      "verdict": "allow",
+      "notes": "License chain is auditable end-to-end: upstream card declares MIT and the conversion repo ships the MIT text naming CNRS.",
+      "residualRisk": "gated-upstream provenance; if legal demands first-party acceptance of the upstream terms, self-export instead."
+    },
+    {
+      "artifactId": "diarization-embedding-3dspeaker",
+      "capability": "speakers.diarize",
+      "source": {
+        "repo": "csukuangfj/speaker-embedding-models",
+        "revision": "7829dca2f727a909e19d85983779c16db91a8f98",
+        "path": "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+        "url": "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+      },
+      "sizeBytes": 39593762,
+      "sha256": "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498",
+      "license": {
+        "spdx": null,
+        "name": "Unverified",
+        "mirrorRepoLicense": "ABSENT (no LICENSE file, no card license field, no license tag)",
+        "upstreamModelCard": "https://modelscope.cn/api/v1/models/iic/speech_eres2net_base_sv_zh-cn_3dspeaker_16k",
+        "upstreamModelCardLicense": "Apache License 2.0",
+        "upstreamModelCardLicenseLink": "",
+        "upstreamCodeRepo": "https://github.com/modelscope/3D-Speaker",
+        "upstreamCodeRepoLicense": "Apache-2.0",
+        "evidence": [
+          "https://huggingface.co/api/models/csukuangfj/speaker-embedding-models",
+          "https://modelscope.cn/api/v1/models/iic/speech_eres2net_base_sv_zh-cn_3dspeaker_16k",
+          "https://api.github.com/repos/modelscope/3D-Speaker"
+        ]
+      },
+      "redistribution": "not-established",
+      "mirroring": "forbidden",
+      "obligations": [
+        "Cannot enumerate obligations without an auditable license for the mirrored ONNX bytes."
+      ],
+      "verdict": "blocked",
+      "notes": "The ModelScope model card names Apache-2.0 but exports an empty LicenseLink, and the code repository license does not extend to a third-party re-hosted ONNX conversion. Per #128 §2.2 this artifact leaves catalog/preset/mirror until written confirmation is obtained.",
+      "replacement": "diarization-embedding-wespeaker-onnx",
+      "handlingForExistingInstalls": "mark license_blocked; do not activate; do not auto-delete"
+    },
+    {
+      "artifactId": "audio-tag-ast-audioset-q8",
+      "capability": "audio.tag",
+      "source": {
+        "repo": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+        "revision": "2fe67046c486b8b8bc90a7b469239b2dec822f72",
+        "path": "onnx/model_quantized.onnx",
+        "url": "https://huggingface.co/onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX/resolve/2fe67046c486b8b8bc90a7b469239b2dec822f72/onnx/model_quantized.onnx"
+      },
+      "sizeBytes": 90592065,
+      "sha256": "65116d63d3a34eae4dbb9c403e0f2dd48ef5c576aa38eb4e298e15c5c3d5f741",
+      "license": {
+        "spdx": null,
+        "name": "Unverified (conversion repo declares no license)",
+        "upstreamRepo": "MIT/ast-finetuned-audioset-10-10-0.4593",
+        "upstreamRevision": "f826b80d28226b62986cc218e5cec390b1096902",
+        "upstreamDeclaredLicense": "bsd-3-clause",
+        "upstreamLicenseTextUrl": "https://raw.githubusercontent.com/YuanGongND/ast/master/LICENSE",
+        "upstreamLicenseTextSha256": "3b8967711439804577c6022cc9c9cc18c9e5312bf1ac3fc6e448784793df2bdc",
+        "conversionRepoCardUrl": "https://huggingface.co/onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX/blob/2fe67046c486b8b8bc90a7b469239b2dec822f72/README.md",
+        "evidence": [
+          "https://huggingface.co/api/models/onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+          "https://huggingface.co/api/models/MIT/ast-finetuned-audioset-10-10-0.4593"
+        ]
+      },
+      "redistribution": "not-established",
+      "mirroring": "forbidden",
+      "obligations": [
+        "If self-exported from the BSD-3-Clause upstream: retain the copyright notice, the list of conditions and the disclaimer in documentation, and do not use the copyright holder's or contributors' names to endorse the derived product."
+      ],
+      "verdict": "blocked",
+      "notes": "Upstream weights are BSD-3-Clause but the auto-converted ONNX repo declares no license (base_model tag only). 'Upstream is permissive' is not evidence of redistribution permission for these converted bytes.",
+      "replacement": "self-export from MIT/ast-finetuned-audioset-10-10-0.4593"
+    },
+    {
+      "artifactId": "audio-embed-clap-combined-q8",
+      "capability": "audio.embed",
+      "source": {
+        "repo": "Xenova/larger_clap_music_and_speech",
+        "revision": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+        "path": "onnx/model_quantized.onnx",
+        "url": "https://huggingface.co/Xenova/larger_clap_music_and_speech/resolve/e9fd5ac1dbf3280936a7fc3ec8a020453ff184db/onnx/model_quantized.onnx"
+      },
+      "sizeBytes": 204941195,
+      "sha256": "1118620d1f8c0585e8aff047f5ca464f6b4618dafa0422b4125a7f4beb05f191",
+      "license": {
+        "spdx": null,
+        "name": "Unverified (conversion repo declares no license)",
+        "upstreamRepo": "laion/larger_clap_music_and_speech",
+        "upstreamRevision": "195c3a3e68faebb3e2088b9a79e79b43ddbda76b",
+        "upstreamDeclaredLicense": "apache-2.0",
+        "upstreamCardUrl": "https://huggingface.co/laion/larger_clap_music_and_speech/blob/195c3a3e68faebb3e2088b9a79e79b43ddbda76b/README.md",
+        "conversionRepoCardUrl": "https://huggingface.co/Xenova/larger_clap_music_and_speech/blob/e9fd5ac1dbf3280936a7fc3ec8a020453ff184db/README.md",
+        "evidence": [
+          "https://huggingface.co/api/models/Xenova/larger_clap_music_and_speech",
+          "https://huggingface.co/api/models/laion/larger_clap_music_and_speech"
+        ]
+      },
+      "redistribution": "not-established",
+      "mirroring": "forbidden",
+      "obligations": [
+        "If self-exported from the Apache-2.0 upstream: ship the Apache-2.0 text, preserve copyright/patent/attribution notices, and state that the ONNX form is a modified derivative."
+      ],
+      "verdict": "blocked",
+      "notes": "LAION's card declares Apache-2.0 for the PyTorch checkpoint only; the Xenova ONNX conversion (2023-12-05) declares no license. Also note the cited paper is CC-BY-4.0, which is unrelated to the weights license.",
+      "replacement": "self-export from laion/larger_clap_music_and_speech"
+    },
+    {
+      "artifactId": "audio-embed-clap-towers-q8",
+      "capability": "audio.embed",
+      "source": {
+        "repo": "Xenova/larger_clap_music_and_speech",
+        "revision": "e9fd5ac1dbf3280936a7fc3ec8a020453ff184db",
+        "paths": {
+          "audio": {
+            "path": "onnx/audio_model_quantized.onnx",
+            "sizeBytes": 78155433,
+            "sha256": "021dd4fb962b4ed20cc3a6730b09e0ccf9f9c49931047032118a3b64828513a6"
+          },
+          "text": {
+            "path": "onnx/text_model_quantized.onnx",
+            "sizeBytes": 126603262,
+            "sha256": "8f9f29c5f6adee917553d4b3a70729c731c0d18b88efca0ae67c1a1fc278f3b6"
+          }
+        }
+      },
+      "license": {
+        "spdx": null,
+        "name": "Unverified (same conversion repo as the combined model)"
+      },
+      "redistribution": "not-established",
+      "mirroring": "forbidden",
+      "verdict": "blocked",
+      "notes": "Same repository-level license gap as the combined CLAP model."
+    },
+    {
+      "artifactId": "speech-vad-silero",
+      "capability": "speech.vad",
+      "source": {
+        "repo": "snakers4/silero-vad",
+        "revision": "446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4",
+        "path": "src/silero_vad/data/silero_vad.onnx",
+        "url": "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/silero_vad.onnx"
+      },
+      "sizeBytes": 2204103,
+      "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "copyright": "Copyright (c) 2020-present Silero Team",
+        "licenseTextUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/LICENSE",
+        "licenseTextSha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+        "repoLicenseApi": "https://api.github.com/repos/snakers4/silero-vad",
+        "evidence": [
+          "https://huggingface.co/api/models/onnx-community/silero-vad (third-party mirrors exist; not used)",
+          "https://github.com/snakers4/silero-vad/blob/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/README.md"
+        ]
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Ship the Silero MIT text including the 2020-present Silero Team copyright line."
+      ],
+      "verdict": "allow",
+      "notes": "Artifact taken from the official repository at a pinned commit rather than a third-party mirror; SHA-256 computed locally from the fetched file.",
+      "pinningNote": "Pinned by full commit; no further revision exists for this path as of the audit date."
+    },
+    {
+      "artifactId": "text-embed-multilingual-e5-small",
+      "capability": "text.embed",
+      "source": {
+        "repo": "intfloat/multilingual-e5-small",
+        "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+        "variants": {
+          "fp32": {
+            "path": "onnx/model.onnx",
+            "sizeBytes": 470268510,
+            "sha256": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+          },
+          "int8_dynamic": {
+            "path": "onnx/model_qint8_avx512_vnni.onnx",
+            "sizeBytes": 118346824,
+            "sha256": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88"
+          }
+        }
+      },
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "copyright": "Copyright (c) Microsoft Corporation",
+        "licenseTextUrl": "https://raw.githubusercontent.com/microsoft/unilm/master/LICENSE",
+        "cardDeclaredLicense": "mit",
+        "cardUrl": "https://huggingface.co/intfloat/multilingual-e5-small/blob/614241f622f53c4eeff9890bdc4f31cfecc418b3/README.md",
+        "evidence": [
+          "https://huggingface.co/api/models/intfloat/multilingual-e5-small"
+        ]
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Ship the MIT text with the Microsoft copyright line.",
+        "Keep the 'query:'/'passage:' prompt convention documented but do not treat it as a license term."
+      ],
+      "verdict": "allow",
+      "notes": "The ONNX files ship inside the upstream MIT-licensed repo (same org as the published weights), so no separate conversion license is at issue."
+    },
+    {
+      "artifactId": "image-embed-clip-vit-b32-vision-q8",
+      "capability": "image.embed",
+      "source": {
+        "repo": "Xenova/clip-vit-base-patch32",
+        "revision": "6b7c523703ae26e39be4b03774966f8571c7f523",
+        "path": "onnx/vision_model_quantized.onnx",
+        "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_quantized.onnx"
+      },
+      "sizeBytes": 89117001,
+      "sha256": "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "conversionRepoDeclaredLicense": "mit",
+        "conversionRepoCardUrl": "https://huggingface.co/Xenova/clip-vit-base-patch32/blob/6b7c523703ae26e39be4b03774966f8571c7f523/README.md",
+        "upstreamRepo": "openai/clip-vit-base-patch32",
+        "upstreamLicenseTextUrl": "https://raw.githubusercontent.com/openai/CLIP/main/LICENSE",
+        "upstreamLicenseTextSha256": "987e63b32f6c89ff5160e429458a872ff048e6860b590a3912e938f9da8f14db",
+        "evidence": [
+          "https://huggingface.co/api/models/Xenova/clip-vit-base-patch32"
+        ]
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Ship OpenAI's MIT text (Copyright (c) 2021 OpenAI) and the Xenova card license declaration."
+      ],
+      "verdict": "allow",
+      "notes": "Only CLAP-family conversion repo in this audit that explicitly declares MIT; contrasted with the CLAP and AST conversions that declare nothing."
+    },
+    {
+      "artifactId": "text-embed-clip-vit-b32-text-q8",
+      "capability": "text.embed",
+      "source": {
+        "repo": "Xenova/clip-vit-base-patch32",
+        "revision": "6b7c523703ae26e39be4b03774966f8571c7f523",
+        "path": "onnx/text_model_quantized.onnx",
+        "sizeBytes": 64504507,
+        "sha256": "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a"
+      },
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT",
+        "conversionRepoDeclaredLicense": "mit"
+      },
+      "redistribution": "allowed",
+      "mirroring": "allowed",
+      "obligations": [
+        "Same as the vision tower."
+      ],
+      "verdict": "allow",
+      "notes": "CLIP text tower for image/text shared space."
+    },
+    {
+      "artifactId": "align-wav2vec2-960h-xenova-q8",
+      "capability": "speech.align",
+      "source": {
+        "repo": "Xenova/wav2vec2-base-960h",
+        "revision": "a19f851b3d42865797e410752b4c570c871e4825",
+        "path": "onnx/model_quantized.onnx",
+        "sizeBytes": 95286046,
+        "sha256": "cd5040c147381580ed73258143dd8e0c28e800a09e74ee42ee2b3e8cb4d760a3"
+      },
+      "license": {
+        "spdx": null,
+        "name": "Unverified (conversion repo declares no license)",
+        "upstreamRepo": "facebook/wav2vec2-base-960h",
+        "upstreamRevision": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156",
+        "upstreamDeclaredLicense": "apache-2.0",
+        "upstreamLicenseTextUrl": "https://huggingface.co/facebook/wav2vec2-base-960h/blob/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/README.md",
+        "evidence": [
+          "https://huggingface.co/api/models/Xenova/wav2vec2-base-960h"
+        ]
+      },
+      "redistribution": "not-established",
+      "mirroring": "forbidden",
+      "verdict": "blocked",
+      "notes": "Wav2Vec2 CTC is the standard forced-alignment backbone used by WhisperX-style pipelines, but both examined ONNX conversions lack a license field.",
+      "replacement": "whisper.cpp built-in DTW (--dtw) producing word-level timings with no additional model; or self-export from facebook/wav2vec2-base-960h"
+    },
+    {
+      "artifactId": "align-wav2vec2-960h-community-q8",
+      "capability": "speech.align",
+      "source": {
+        "repo": "onnx-community/wav2vec2-base-960h-ONNX",
+        "revision": "729c1a6730fb549c20a1c73a3d3f96f11020225e",
+        "path": "onnx/model_quantized.onnx",
+        "sizeBytes": 95212816,
+        "sha256": "1d9a366c27b2966625cd5035ac3db8847c53bba617169912bb251b42975a3a22"
+      },
+      "license": {
+        "spdx": null,
+        "name": "Unverified (conversion repo declares no license)",
+        "upstreamDeclaredLicense": "apache-2.0",
+        "evidence": [
+          "https://huggingface.co/api/models/onnx-community/wav2vec2-base-960h-ONNX"
+        ]
+      },
+      "redistribution": "not-established",
+      "mirroring": "forbidden",
+      "verdict": "blocked",
+      "notes": "Second conversion of the same Apache-2.0 upstream; also license-less."
+    },
+    {
+      "artifactId": "diarization-embedding-wespeaker-onnx",
+      "capability": "speakers.diarize",
+      "source": {
+        "repo": "onnx-community/wespeaker-voxceleb-resnet34-LM",
+        "revision": "6a61a1833ff2583aabeba044f5c8221f00b67ceb",
+        "path": "onnx/model_quantized.onnx",
+        "sizeBytes": 6685134,
+        "sha256": "f73f647730ae440ae411c2241290f42ff5b2106dd3176c897fe6fbb1950d5393",
+        "upstreamRepo": "pyannote/wespeaker-voxceleb-resnet34-LM",
+        "upstreamRevision": "837717ddb9ff5507820346191109dc79c958d614"
+      },
+      "license": {
+        "spdx": "CC-BY-4.0",
+        "name": "Creative Commons Attribution 4.0 International",
+        "licenseTextUrl": "https://creativecommons.org/licenses/by/4.0/legalcode",
+        "conversionRepoDeclaredLicense": "cc-by-4.0",
+        "upstreamDeclaredLicense": "cc-by-4.0",
+        "upstreamCardExplanation": "https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM/blob/837717ddb9ff5507820346191109dc79c958d614/README.md",
+        "evidence": [
+          "https://huggingface.co/api/models/onnx-community/wespeaker-voxceleb-resnet34-LM",
+          "https://huggingface.co/api/models/pyannote/wespeaker-voxceleb-resnet34-LM"
+        ]
+      },
+      "redistribution": "allowed-with-attribution",
+      "mirroring": "allowed-with-attribution",
+      "obligations": [
+        "Attribute the WeSpeaker/pyannote model and VoxCeleb-derived weights as CC-BY-4.0 requires, name the license and link the legal code, and indicate any modifications (ONNX conversion, int8 quantization).",
+        "Do not imply endorsement by the licensors."
+      ],
+      "verdict": "allow-with-attribution",
+      "notes": "Replaces the blocked 3D-Speaker embedding. Attribution must appear in the in-product notices and the mirror release page, not only in the repository."
+    }
+  ],
+  "runtimes": [
+    {
+      "artifactId": "whisper-cpp-v1.9.2-win-x64-cuda12.4",
+      "engine": "whisper.cpp",
+      "version": "v1.9.2",
+      "source": {
+        "releasePage": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2",
+        "asset": "whisper-cublas-12.4.0-bin-x64.zip",
+        "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-cublas-12.4.0-bin-x64.zip"
+      },
+      "platform": "win32",
+      "arch": "x64",
+      "backend": "CUDA 12.4",
+      "sizeBytes": 670611449,
+      "sha256": "443110ddaad70d4290ab2e77179e31cf712035bbc4fad56bb4519a90c917b39c",
+      "memberCount": 44,
+      "bundledComponents": [
+        {
+          "path": "Release/whisper-cli.exe",
+          "sizeBytes": 489984,
+          "sha256": "92205834c7e2dfa35fac242fb438c285f70bcf942474f80f7dcf5fdac0d7a6dc",
+          "license": "MIT",
+          "role": "required entry binary"
+        },
+        {
+          "path": "Release/whisper.dll",
+          "sizeBytes": 1310208,
+          "license": "MIT",
+          "role": "required"
+        },
+        {
+          "path": "Release/ggml.dll",
+          "sizeBytes": 66560,
+          "license": "MIT",
+          "role": "required"
+        },
+        {
+          "path": "Release/ggml-base.dll",
+          "sizeBytes": 650752,
+          "license": "MIT",
+          "role": "required"
+        },
+        {
+          "path": "Release/ggml-cuda.dll",
+          "sizeBytes": 536766976,
+          "license": "MIT",
+          "role": "required (GPU backend)"
+        },
+        {
+          "path": "Release/cublas64_12.dll",
+          "sizeBytes": 100033536,
+          "sha256": "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c",
+          "license": "NVIDIA CUDA Toolkit EULA",
+          "role": "required if CUDA backend shipped"
+        },
+        {
+          "path": "Release/cublasLt64_12.dll",
+          "sizeBytes": 473551360,
+          "sha256": "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f",
+          "license": "NVIDIA CUDA Toolkit EULA",
+          "role": "required if CUDA backend shipped"
+        },
+        {
+          "path": "Release/cudart64_12.dll",
+          "sizeBytes": 553984,
+          "sha256": "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc",
+          "license": "NVIDIA CUDA Toolkit EULA",
+          "role": "required if CUDA backend shipped"
+        },
+        {
+          "path": "Release/nvblas64_12.dll",
+          "sizeBytes": 331776,
+          "sha256": "e42a77405e6e4b1cc661dcfcddead35ec62dcf59c6f9be1a3b5fab73d1f4c616",
+          "license": "NVIDIA CUDA Toolkit EULA",
+          "role": "not needed by whisper-cli; do not ship"
+        },
+        {
+          "path": "Release/nvrtc64_120_0.dll",
+          "sizeBytes": 44738048,
+          "sha256": "3aa3cd8aa10437e212760c0e1ed730807811ec3bc330216dbfde4b26211d2243",
+          "license": "NVIDIA CUDA Toolkit EULA",
+          "role": "not needed by whisper-cli; do not ship"
+        },
+        {
+          "path": "Release/nvrtc-builtins64_124.dll",
+          "sizeBytes": 5367808,
+          "sha256": "79888dba26c51475ea21fc7b47d2b9dd5b1ffaecc8e5ea22a49fa5f5a722eb43",
+          "license": "NVIDIA CUDA Toolkit EULA",
+          "role": "not needed by whisper-cli; do not ship"
+        },
+        {
+          "path": "Release/SDL2.dll",
+          "sizeBytes": 2500096,
+          "sha256": "de23db1694a3c7a4a735e7ecd3d214b2023cc2267922c6c35d30c7fc7370d677",
+          "license": "zlib (SDL 2.28.5)",
+          "role": "imported only by interactive binaries (whisper-command/whisper-stream/wchess); NOT imported by whisper-cli.exe"
+        }
+      ],
+      "unrelatedMembersDoNotShip": [
+        "Release/wchess.exe",
+        "Release/whisper-server.exe",
+        "Release/whisper-command.exe",
+        "Release/whisper-stream.exe",
+        "Release/whisper-bench.exe",
+        "Release/whisper-lsp.exe",
+        "Release/whisper-quantize.exe",
+        "Release/whisper-talk-llama.exe",
+        "Release/whisper-vad-speech-segments.exe",
+        "Release/bench.exe",
+        "Release/command.exe",
+        "Release/main.exe",
+        "Release/stream.exe",
+        "Release/parakeet*.dll/.exe",
+        "Release/test-*.exe"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT (whisper.cpp) + NVIDIA CUDA Toolkit EULA (runtime DLLs) + zlib (SDL2)",
+        "whisperCppLicenseTextUrl": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/LICENSE",
+        "whisperCppLicenseTextSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "nvidiaEulaUrl": "https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html",
+        "nvidiaEulaCachedUrl": "https://docs.nvidia.com/cuda/eula/index.html",
+        "sdlLicenseTextUrl": "https://raw.githubusercontent.com/libsdl-org/SDL/SDL2/LICENSE.txt"
+      },
+      "redistribution": "allowed-with-conditions",
+      "mirroring": "allowed-with-conditions",
+      "obligations": [
+        "Ship the whisper.cpp MIT text (Copyright (c) 2023-2026 The ggml authors).",
+        "Ship the NVIDIA CUDA Toolkit EULA 12.4 text/URL and the Attachment A excerpt for cudart/cublas/cublasLt; the application must provide substantial additional functionality and the SDK portions must be accessed only by this application; the SDK may not be redistributed as a stand-alone product.",
+        "Do not remove NVIDIA copyright or proprietary notices from the DLLs.",
+        "If SDL2.dll is retained, include the zlib notice (Copyright (C) 1997-2023 Sam Lantinga) and do not misrepresent origin."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Only ship the whisper-cli dependency closure (whisper-cli.exe, whisper.dll, ggml.dll, ggml-base.dll, CPU ggml-cpu dll, ggml-cuda.dll, cudart/cublas/cublasLt).",
+        "Do not ship nvrtc*, nvblas, SDL2.dll, or the unrelated executables listed above.",
+        "Prefer a separate CPU-only artifact for the CPU route so non-GPU users do not receive NVIDIA binaries."
+      ],
+      "notes": "Manifest currently records only 'MIT (whisper.cpp runtime and Whisper weights)'; that single SPDX understates three separate license families in the same archive."
+    },
+    {
+      "artifactId": "whisper-cpp-v1.9.2-win-x64-cpu",
+      "engine": "whisper.cpp",
+      "version": "v1.9.2",
+      "source": {
+        "releasePage": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2",
+        "asset": "whisper-bin-x64.zip",
+        "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip"
+      },
+      "platform": "win32",
+      "arch": "x64",
+      "backend": "CPU",
+      "sizeBytes": 8194445,
+      "sha256": "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a",
+      "memberCount": 37,
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT (whisper.cpp) + zlib (SDL2)",
+        "licenseTextUrl": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/LICENSE"
+      },
+      "redistribution": "allowed-with-conditions",
+      "obligations": [
+        "Ship the whisper.cpp MIT text.",
+        "If SDL2.dll is retained, include the zlib notice; it is not required by whisper-cli.exe and should be dropped."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Ship only the whisper-cli dependency closure; exclude SDL2.dll and unrelated executables."
+      ],
+      "notes": "Recommended default artifact for the CPU route; avoids shipping NVIDIA binaries."
+    },
+    {
+      "artifactId": "whisper-cpp-v1.9.2-linux-x64-cpu",
+      "engine": "whisper.cpp",
+      "version": "v1.9.2",
+      "source": {
+        "releasePage": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2",
+        "asset": "whisper-bin-ubuntu-x64.tar.gz",
+        "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-ubuntu-x64.tar.gz"
+      },
+      "platform": "linux",
+      "arch": "x64",
+      "backend": "CPU",
+      "sizeBytes": 9497583,
+      "sha256": "46811a3ecf584307480a220b9ef5ff81b7b22dc41577cbc274ce3afc61f753b1",
+      "memberCount": 44,
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT (whisper.cpp)",
+        "licenseTextUrl": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/LICENSE",
+        "licenseNoticeInside": {
+          "path": "whisper-bin-ubuntu-x64/LICENSE",
+          "sizeBytes": 1078
+        }
+      },
+      "redistribution": "allowed",
+      "obligations": [
+        "Ship the MIT text already present in the archive."
+      ],
+      "verdict": "allow",
+      "notes": "Archive carries its own LICENSE, unlike the Windows zips."
+    },
+    {
+      "artifactId": "onnxruntime-v1.32.0-win-x64-cpu",
+      "engine": "ONNX Runtime",
+      "version": "1.32.0",
+      "source": {
+        "releasePage": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-win-x64-1.32.0.zip",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip"
+      },
+      "platform": "win32",
+      "arch": "x64",
+      "provider": "CPU",
+      "sizeBytes": 96945131,
+      "sha256": "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127",
+      "memberCount": 47,
+      "bundledNotices": [
+        {
+          "path": "LICENSE",
+          "sizeBytes": 1094,
+          "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+          "note": "CRLF variant of the upstream 1073-byte MIT"
+        },
+        {
+          "path": "ThirdPartyNotices.txt",
+          "sizeBytes": 341120,
+          "sha256": "bf8073fd6a112ac2a656bb60799652127e881689e51d37ad20df446cd5188b2d",
+          "note": "CRLF variant of the upstream 334795-byte file"
+        },
+        {
+          "path": "Privacy.md",
+          "sizeBytes": 6635
+        },
+        {
+          "path": "README.md",
+          "sizeBytes": 3139
+        },
+        {
+          "path": "VERSION_NUMBER",
+          "content": "1.32.0"
+        },
+        {
+          "path": "GIT_COMMIT_ID",
+          "content": "fab30a46491a40f5e4c968b80e8a59acbbb91b53"
+        }
+      ],
+      "bundledLibraries": [
+        "lib/onnxruntime.dll (20,602,168 B)",
+        "lib/onnxruntime_providers_shared.dll (21,816 B)"
+      ],
+      "externalDependencies": [
+        "MSVC runtime (MSVCP140/VCRUNTIME140/api-ms-win-crt-*), Windows system DLLs"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT (ONNX Runtime) + 70 third-party components in ThirdPartyNotices.txt",
+        "licenseTextUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.32.0/LICENSE",
+        "licenseTextSha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+        "thirdPartyNoticesUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.32.0/ThirdPartyNotices.txt",
+        "thirdPartyNoticesSha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270",
+        "thirdPartyComponentCount": 70,
+        "thirdPartyLicenseFamilies": {
+          "MIT": 18,
+          "Apache-2.0": 22,
+          "BSD-3-Clause": 14,
+          "BSD-2-Clause": 5,
+          "BSL-1.0": 2,
+          "MPL-2.0": 1,
+          "ISC": 1,
+          "Zlib": 1,
+          "Unlicense": 1,
+          "public-domain": 2,
+          "HPND-style": 1,
+          "Apache-2.0-stated": 1
+        }
+      },
+      "redistribution": "allowed",
+      "obligations": [
+        "Ship LICENSE and the full ThirdPartyNotices.txt with the redistributed binaries; MIT alone does not discharge Apache-2.0 NOTICE/patent, BSD attribution/no-endorsement, MPL file-level copyleft or Boost terms.",
+        "Keep Privacy.md available if telemetry behaviour is retained; recommend shipping with ORT_DISABLE_TELEMETRY=1 default for an offline local product."
+      ],
+      "verdict": "allow",
+      "notes": "CPU archives are the clean default; archive already carries both required notice files."
+    },
+    {
+      "artifactId": "onnxruntime-v1.32.0-linux-x64-cpu",
+      "engine": "ONNX Runtime",
+      "version": "1.32.0",
+      "source": {
+        "releasePage": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-linux-x64-1.32.0.tgz",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz"
+      },
+      "platform": "linux",
+      "arch": "x64",
+      "provider": "CPU",
+      "sizeBytes": 13425244,
+      "sha256": "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503",
+      "memberCount": 42,
+      "bundledNotices": [
+        {
+          "path": "LICENSE",
+          "sizeBytes": 1073,
+          "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+        },
+        {
+          "path": "ThirdPartyNotices.txt",
+          "sizeBytes": 334795,
+          "sha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270"
+        }
+      ],
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT + 70 third-party components"
+      },
+      "redistribution": "allowed",
+      "obligations": [
+        "Same as the Windows CPU archive."
+      ],
+      "verdict": "allow"
+    },
+    {
+      "artifactId": "onnxruntime-v1.32.0-osx-arm64",
+      "engine": "ONNX Runtime",
+      "version": "1.32.0",
+      "source": {
+        "releasePage": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-osx-arm64-1.32.0.tgz",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz"
+      },
+      "platform": "darwin",
+      "arch": "arm64",
+      "provider": "CPU + CoreML (statically compiled into the single dylib)",
+      "sizeBytes": 38721388,
+      "sha256": "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043",
+      "memberCount": 54,
+      "bundledLibraries": [
+        "lib/libonnxruntime.1.32.0.dylib (47,589,736 B, SHA-256 51c5a25a3dfafd74f62f403e6e0dc7881d97c0e627c703a4d9548c5677abc8fd)"
+      ],
+      "externalDependencies": [
+        "/System/Library/Frameworks/CoreML.framework (CoreML EP is inside the dylib; the framework itself is an Apple OS component and is NOT bundled)",
+        "Other Apple system frameworks and /usr/lib dylibs"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT + 70 third-party components"
+      },
+      "redistribution": "allowed",
+      "obligations": [
+        "Same as CPU archives; no Apple binary is redistributed, so Apple SDK terms are not triggered by this archive itself."
+      ],
+      "verdict": "allow",
+      "skillsNote": "CoreML usage is an OS framework call; Apple platform terms apply to the product, not to a redistributed binary."
+    },
+    {
+      "artifactId": "onnxruntime-v1.32.0-win-x64-cuda12",
+      "engine": "ONNX Runtime",
+      "version": "1.32.0",
+      "source": {
+        "releasePage": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-win-x64-gpu_cuda12-1.32.0.zip",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-gpu_cuda12-1.32.0.zip"
+      },
+      "platform": "win32",
+      "arch": "x64",
+      "provider": "CUDA 12 + TensorRT provider shims",
+      "sizeBytes": 463230136,
+      "sha256": "11b2ee6bc3c25b559503ec52eca14515d6e38dc4c532cc3017644b0f01d83a39",
+      "bundledLibraries": [
+        "lib/onnxruntime.dll (21,034,296 B)",
+        "lib/onnxruntime_providers_cuda.dll (440,230,200 B)",
+        "lib/onnxruntime_providers_tensorrt.dll (877,920 B)",
+        "lib/onnxruntime_providers_shared.dll (21,856 B)"
+      ],
+      "externalDependencies": [
+        "NVIDIA CUDA 12 runtime: cublasLt64_12.dll, cublas64_12.dll, cudart64_12.dll",
+        "NVIDIA driver: nvcuda.dll",
+        "NVIDIA cuDNN 9: cudnn64_9.dll (lookup string, not bundled)",
+        "TensorRT: nvinfer_10.dll, nvonnxparser_10.dll (not bundled)"
+      ],
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT + 70 third-party components; NVIDIA libraries are external and separately licensed",
+        "nvidiaEulaUrl": "https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html",
+        "cudnnEulaUrl": "https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html"
+      },
+      "redistribution": "allowed",
+      "obligations": [
+        "Ship LICENSE + ThirdPartyNotices.txt for the ORT-shipped files.",
+        "Any NVIDIA CUDA/cuDNN libraries added to the product are governed by the NVIDIA EULA (Attachment A redistribution list) and must be pinned and noticed separately.",
+        "Exclude onnxruntime_providers_tensorrt.dll unless TensorRT terms are audited."
+      ],
+      "verdict": "allow",
+      "verdictForTensorRt": "pending-legal",
+      "conditions": [
+        "Ship without the TRT provider; install CUDA/cuDNN libraries under NVIDIA terms or require a user-provided system runtime."
+      ],
+      "notes": "ORT does not bundle NVIDIA binaries, so this archive itself is clear; the GPU route's NVIDIA obligation is a packaging decision covered by the whisper.cpp entry."
+    },
+    {
+      "artifactId": "onnxruntime-v1.32.0-linux-x64-cuda12",
+      "engine": "ONNX Runtime",
+      "version": "1.32.0",
+      "source": {
+        "releasePage": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-linux-x64-gpu_cuda12-1.32.0.tgz",
+        "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-gpu_cuda12-1.32.0.tgz"
+      },
+      "platform": "linux",
+      "arch": "x64",
+      "provider": "CUDA 12 + TensorRT provider shims",
+      "sizeBytes": 464621578,
+      "sha256": "78d4893569fb3a9ed61cb860a89241133c33e09b08d25043a1b6e72bd918099b",
+      "license": {
+        "spdx": "MIT",
+        "name": "MIT + 70 third-party components"
+      },
+      "redistribution": "allowed",
+      "obligations": [
+        "Same as the Windows CUDA archive."
+      ],
+      "verdict": "allow",
+      "verdictForTensorRt": "pending-legal"
+    },
+    {
+      "artifactId": "sherpa-onnx-v2.0.4-win-x64-shared-MD-Release",
+      "engine": "sherpa-onnx",
+      "version": "v2.0.4",
+      "source": {
+        "releasePage": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4",
+        "auditedFullTtsVariant": {
+          "asset": "sherpa-onnx-v2.0.4-win-x64-shared-MD-Release.tar.bz2",
+          "sizeBytes": 28718737,
+          "sha256": "5a1ad01f99cc4ccb4dfd2078d55bd96a3b22b369e9c55d293202f5851919a84a",
+          "memberCount": 33
+        },
+        "auditedVariantNote": "This exact archive (with TTS enabled) was audited; no -no-tts variant was inspected, so none is approved by this record."
+      },
+      "platform": "win32",
+      "arch": "x64",
+      "provider": "CPU",
+      "license": {
+        "spdx": "Apache-2.0",
+        "name": "Apache-2.0 (sherpa-onnx) + MIT (embedded ONNX Runtime 1.28.2)",
+        "licenseTextUrl": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE",
+        "licenseTextSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "upstreamNoticesPresent": false,
+        "embeddedOrt": {
+          "version": "1.28.2",
+          "buildCommit": "33ca962",
+          "licenseTextUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/LICENSE",
+          "licenseTextSha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+          "thirdPartyNoticesUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt"
+        }
+      },
+      "redistribution": "allowed-with-conditions",
+      "obligations": [
+        "Ship the sherpa-onnx Apache-2.0 text (upstream ships only LICENSE, no NOTICE).",
+        "Supply the ONNX Runtime 1.28.2 MIT text and its ThirdPartyNotices.txt: neither is inside any sherpa-onnx archive.",
+        "State modifications per Apache-2.0 section 4(b) if any are made; none were found in the official binaries.",
+        "List the statically linked open-source components (kaldi-native-fbank Apache-2.0, OpenFst Apache-2.0, utf8proc MIT, sentencepiece Apache-2.0, cppjieba MIT) in the notices; exact versions remain to be verified."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Add the ONNX Runtime 1.28.2 MIT text and ThirdPartyNotices.txt (absent from the archive).",
+        "espeak-ng appears only in a deprecation warning string and no espeak_ng symbol was found; if a GPL-free build is preferred, audit a -no-tts variant separately before pinning it."
+      ],
+      "notes": "All five audited sherpa-onnx archives contain zero license/notice files despite embedding ONNX Runtime."
+    },
+    {
+      "artifactId": "sherpa-onnx-v2.0.4-linux-x64-shared",
+      "engine": "sherpa-onnx",
+      "version": "v2.0.4",
+      "source": {
+        "releasePage": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4",
+        "auditedFullTtsVariant": {
+          "asset": "sherpa-onnx-v2.0.4-linux-x64-shared.tar.bz2",
+          "sizeBytes": 45551496,
+          "sha256": "941e4d2617bd6cc7a57c0b5db13d1066cecaf1972c500e885bbfd754d441f4d0",
+          "memberCount": 45
+        },
+        "auditedVariantNote": "This exact archive (with TTS enabled) was audited; no -no-tts variant was inspected, so none is approved by this record."
+      },
+      "platform": "linux",
+      "arch": "x64",
+      "provider": "CPU",
+      "license": {
+        "spdx": "Apache-2.0",
+        "name": "Apache-2.0 + embedded ORT 1.28.2 MIT"
+      },
+      "redistribution": "allowed-with-conditions",
+      "obligations": [
+        "Same as the Windows CPU variant."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Add the ONNX Runtime 1.28.2 MIT text and ThirdPartyNotices.txt (absent from the archive).",
+        "espeak-ng appears only in a deprecation warning string and no espeak_ng symbol was found; if a GPL-free build is preferred, audit a -no-tts variant separately before pinning it."
+      ]
+    },
+    {
+      "artifactId": "sherpa-onnx-v2.0.4-osx-arm64-shared",
+      "engine": "sherpa-onnx",
+      "version": "v2.0.4",
+      "source": {
+        "releasePage": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4",
+        "auditedFullTtsVariant": {
+          "asset": "sherpa-onnx-v2.0.4-osx-arm64-shared.tar.bz2",
+          "sizeBytes": 32212661,
+          "sha256": "c90764fa60b1a9df34e67e2770a41d1f55e7e412c0f8a38cf43415b5ab8e028e",
+          "memberCount": 37
+        },
+        "auditedVariantNote": "This exact archive (with TTS enabled) was audited; no -no-tts variant was inspected, so none is approved by this record."
+      },
+      "platform": "darwin",
+      "arch": "arm64",
+      "provider": "CPU + CoreML (compiled into the embedded ORT dylib)",
+      "license": {
+        "spdx": "Apache-2.0",
+        "name": "Apache-2.0 + embedded ORT 1.28.2 MIT"
+      },
+      "redistribution": "allowed-with-conditions",
+      "obligations": [
+        "Same as the Windows CPU variant."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Add the ONNX Runtime 1.28.2 MIT text and ThirdPartyNotices.txt (absent from the archive).",
+        "espeak-ng appears only in a deprecation warning string and no espeak_ng symbol was found; if a GPL-free build is preferred, audit a -no-tts variant separately before pinning it."
+      ]
+    },
+    {
+      "artifactId": "sherpa-onnx-v2.0.4-win-x64-cuda12",
+      "engine": "sherpa-onnx",
+      "version": "v2.0.4",
+      "source": {
+        "releasePage": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4",
+        "asset": "sherpa-onnx-v2.0.4-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-win-x64-cuda.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-win-x64-cuda.tar.bz2"
+      },
+      "platform": "win32",
+      "arch": "x64",
+      "provider": "CUDA 12 + TensorRT shim",
+      "sizeBytes": 607010805,
+      "sha256": "86a80e72f1decb73cd287c811d95c9bacbd604c3957eefa51f53346484ec42e3",
+      "memberCount": 46,
+      "bundledLibraries": [
+        "bin/onnxruntime.dll (16,283,448 B)",
+        "bin/onnxruntime_providers_cuda.dll (496,742,712 B)",
+        "bin/onnxruntime_providers_shared.dll (21,816 B)",
+        "bin/onnxruntime_providers_tensorrt.dll (843,576 B)"
+      ],
+      "externalDependencies": [
+        "NVIDIA CUDA 12/13 runtime (cudart, cublas, cublasLt, curand), NVIDIA cuDNN 9, NVIDIA TensorRT (not bundled)"
+      ],
+      "license": {
+        "spdx": "Apache-2.0",
+        "name": "Apache-2.0 + embedded ORT 1.28.2 MIT; NVIDIA libraries external"
+      },
+      "redistribution": "allowed-with-conditions",
+      "obligations": [
+        "Ship the sherpa-onnx Apache-2.0 text and the ORT 1.28.2 MIT text plus ThirdPartyNotices.",
+        "NVIDIA CUDA/cuDNN libraries added by the packaging step fall under the NVIDIA EULA (Attachment A)."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Add the ONNX Runtime 1.28.2 MIT text and ThirdPartyNotices.txt (absent from the archive).",
+        "Exclude the TensorRT provider shim (TRT terms unaudited); NVIDIA CUDA/cuDNN libraries supplied externally fall under the NVIDIA EULA.",
+        "espeak-ng dependency status as above; audit a -no-tts variant if a GPL-free build is required."
+      ],
+      "verdictForTensorRt": "pending-legal"
+    },
+    {
+      "artifactId": "sherpa-onnx-v2.0.4-linux-x64-cuda12",
+      "engine": "sherpa-onnx",
+      "version": "v2.0.4",
+      "source": {
+        "releasePage": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4",
+        "asset": "sherpa-onnx-v2.0.4-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu.tar.bz2"
+      },
+      "platform": "linux",
+      "arch": "x64",
+      "provider": "CUDA 12 + TensorRT shim",
+      "sizeBytes": 410709961,
+      "sha256": "2667bc0a9994d4cf07d3f212bf968a5bef7e4a2a989a80e689d345a9defd1cb1",
+      "memberCount": 48,
+      "license": {
+        "spdx": "Apache-2.0",
+        "name": "Apache-2.0 + embedded ORT 1.28.2 MIT; NVIDIA libraries external"
+      },
+      "redistribution": "allowed-with-conditions",
+      "obligations": [
+        "Same as the Windows CUDA variant."
+      ],
+      "verdict": "allow-with-conditions",
+      "conditions": [
+        "Add the ONNX Runtime 1.28.2 MIT text and ThirdPartyNotices.txt (absent from the archive).",
+        "Exclude the TensorRT provider shim (TRT terms unaudited); NVIDIA CUDA/cuDNN libraries supplied externally fall under the NVIDIA EULA.",
+        "espeak-ng dependency status as above; audit a -no-tts variant if a GPL-free build is required."
+      ],
+      "verdictForTensorRt": "pending-legal"
+    }
+  ],
+  "excluded": [
+    {
+      "id": "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+      "reason": "Mirror repo has no license file or license field; upstream ModelScope card states Apache-2.0 but with an empty LicenseLink; upstream code repo license does not cover a re-hosted ONNX conversion.",
+      "action": "Remove from catalog/preset/mirror; mark existing installs license_blocked; do not auto-delete.",
+      "unblockCondition": "Written redistribution confirmation from the model owner or converter covering these exact ONNX bytes."
+    },
+    {
+      "id": "Xenova/larger_clap_music_and_speech ONNX (combined, audio tower, text tower)",
+      "reason": "Conversion repo declares no license; LAION weights are Apache-2.0 but that does not license a third-party conversion.",
+      "action": "Remove from catalog/preset/mirror.",
+      "unblockCondition": "Self-export from laion/larger_clap_music_and_speech with recorded export script, upstream revision and output SHA-256."
+    },
+    {
+      "id": "onnx-community/ast-finetuned-audioset-10-10-0.4593-ONNX",
+      "reason": "Conversion repo declares no license; upstream weights are BSD-3-Clause.",
+      "action": "Remove from catalog/preset/mirror.",
+      "unblockCondition": "Self-export from MIT/ast-finetuned-audioset-10-10-0.4593 with BSD-3-Clause notice retained."
+    },
+    {
+      "id": "Xenova/wav2vec2-base-960h and onnx-community/wav2vec2-base-960h-ONNX",
+      "reason": "Both conversion repos declare no license; upstream is Apache-2.0.",
+      "action": "Do not enable a standalone WordAligner yet; default to whisper.cpp DTW word timings.",
+      "unblockCondition": "Self-export from facebook/wav2vec2-base-960h or a licensed conversion."
+    },
+    {
+      "id": "onnxruntime_providers_tensorrt.dll / libonnxruntime_providers_tensorrt.so",
+      "reason": "TensorRT provider terms were not audited and the hardware matrix does not require them.",
+      "action": "Do not ship the TRT provider file.",
+      "unblockCondition": "Separate NVIDIA TensorRT license review."
+    },
+    {
+      "id": "Microsoft.AI.DirectML",
+      "reason": "Separate Microsoft license (Windows/Xbox application-scoped redistribution), not ORT MIT.",
+      "action": "If a DML EP is ever enabled, list this license and its NuGet source explicitly.",
+      "unblockCondition": "n/a - permitted within a Windows application, but must be noticed separately."
+    },
+    {
+      "id": "sherpa-onnx variants with TTS (espeak-ng surface) and all unaudited assets",
+      "reason": "espeak-ng is GPL-3.0; only -no-tts variants avoid that surface. The other ~308 assets were not inspected.",
+      "action": "Pin -no-tts shared variants only; do not treat unaudited variants as approved.",
+      "unblockCondition": "Per-asset audit if a non-no-tts variant is ever needed."
+    }
+  ],
+  "noticesManifest": [
+    {
+      "id": "mit-openai-whisper",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2022 OpenAI",
+      "source": "https://raw.githubusercontent.com/openai/whisper/main/LICENSE",
+      "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d"
+    },
+    {
+      "id": "mit-ggml-whisper-cpp",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-2026 The ggml authors",
+      "source": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.9.2/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "id": "mit-cnrs-pyannote-segmentation",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2022 CNRS",
+      "source": "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/blob/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/LICENSE",
+      "sha256": "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba"
+    },
+    {
+      "id": "mit-silero-vad",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2020-present Silero Team",
+      "source": "https://raw.githubusercontent.com/snakers4/silero-vad/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/LICENSE",
+      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+    },
+    {
+      "id": "mit-microsoft-e5",
+      "license": "MIT",
+      "copyright": "Copyright (c) Microsoft Corporation",
+      "source": "https://raw.githubusercontent.com/microsoft/unilm/master/LICENSE",
+      "sha256": "904dc4d8749877f1dba1cda48200d2462dccbeb7c134d5e4ef6fa75e0198c8fe"
+    },
+    {
+      "id": "mit-openai-clip",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2021 OpenAI",
+      "source": "https://raw.githubusercontent.com/openai/CLIP/main/LICENSE",
+      "sha256": "987e63b32f6c89ff5160e429458a872ff048e6860b590a3912e938f9da8f14db"
+    },
+    {
+      "id": "apache-2.0-sherpa-onnx",
+      "license": "Apache-2.0",
+      "source": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "id": "mit-onnxruntime-1.32.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) Microsoft Corporation",
+      "source": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.32.0/LICENSE",
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    {
+      "id": "third-party-notices-onnxruntime-1.32.0",
+      "license": "70 components (MIT/Apache-2.0/BSD/BSL/MPL/ISC/Zlib/Unlicense/public-domain)",
+      "source": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.32.0/ThirdPartyNotices.txt",
+      "sha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270",
+      "sizeBytes": 334795
+    },
+    {
+      "id": "third-party-notices-onnxruntime-1.28.2-embedded-in-sherpa",
+      "license": "70 components",
+      "source": "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2/ThirdPartyNotices.txt"
+    },
+    {
+      "id": "nvidia-cuda-eula-12.4-attachment-a",
+      "license": "NVIDIA CUDA Toolkit EULA",
+      "source": "https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html",
+      "requiredIf": "any CUDA runtime DLL is redistributed"
+    },
+    {
+      "id": "zlib-sdl2-2.28.5",
+      "license": "zlib",
+      "copyright": "Copyright (C) 1997-2023 Sam Lantinga",
+      "source": "https://raw.githubusercontent.com/libsdl-org/SDL/SDL2/LICENSE.txt",
+      "requiredIf": "SDL2.dll is retained"
+    },
+    {
+      "id": "cc-by-4.0-wespeaker",
+      "license": "CC-BY-4.0",
+      "source": "https://creativecommons.org/licenses/by/4.0/legalcode",
+      "requiredIf": "the WeSpeaker embedding model is used"
+    }
+  ],
+  "catalogSchemaRequirements": [
+    "Every artifact needs license.spdx (non-null) plus license.textUrl and at least one evidence URL.",
+    "Every runtime needs notices[] entries with a relative path and SHA-256, and embeddedDeps[] naming each bundled library, its version and its license.",
+    "A conversion artifact whose repository declares no license must be rejected with MEDIA_MODEL_LICENSE_BLOCKED, regardless of the upstream license.",
+    "Mirrors may only host artifacts with verdict allow, allow-with-attribution or allow-with-conditions after their conditions are met; blocked artifacts are never mirrored.",
+    "Existing installs of blocked artifacts are marked license_blocked, not activated and not auto-deleted."
+  ],
+  "presetRecommendation": {
+    "preset": "local-complete-v1",
+    "readyNow": [
+      "whisper-turbo-q5_0",
+      "whisper-turbo-q8_0",
+      "diarization-segmentation-3.0",
+      "speech-vad-silero",
+      "text-embed-multilingual-e5-small",
+      "image-embed-clip-vit-b32-vision-q8",
+      "text-embed-clip-vit-b32-text-q8"
+    ],
+    "pendingReplacement": [
+      {
+        "capability": "speakers.diarize.embedding",
+        "status": "use CC-BY-4.0 WeSpeaker with attribution, or report unavailable"
+      },
+      {
+        "capability": "audio.tag",
+        "status": "self-export AST from BSD-3-Clause upstream"
+      },
+      {
+        "capability": "audio.embed",
+        "status": "self-export CLAP from Apache-2.0 upstream"
+      },
+      {
+        "capability": "speech.align",
+        "status": "use whisper.cpp DTW word timing; no standalone aligner model"
+      }
+    ],
+    "honestyRule": "Any capability without a cleared default artifact must report MEDIA_NOT_INSTALLED / license_blocked rather than silently substituting an unlicensed file."
+  },
+  "legalPendingItems": [
+    {
+      "item": "NVIDIA CUDA Toolkit EULA redistribution for bundled cudart/cublas/cublasLt alongside the GPU product",
+      "severity": "medium",
+      "blocksCpuRoute": false
+    },
+    {
+      "item": "NVIDIA TensorRT provider terms",
+      "severity": "low",
+      "blocksCpuRoute": false,
+      "handling": "excluded by not shipping the TRT provider"
+    },
+    {
+      "item": "Apple CoreML framework usage under Apple platform terms",
+      "severity": "low",
+      "blocksCpuRoute": false,
+      "handling": "no Apple binary is redistributed"
+    },
+    {
+      "item": "sherpa-onnx statically linked third-party components (kaldi-native-fbank, OpenFst, utf8proc, sentencepiece, cppjieba) exact versions",
+      "severity": "medium",
+      "blocksCpuRoute": false,
+      "handling": "list names and licenses in notices; P2 verification"
+    }
+  ],
+  "residualRisks": [
+    "License family labels for ONNX Runtime's ThirdPartyNotices were produced by mechanical text classification, not a per-binary SBOM.",
+    "No binary was executed on GPU or macOS during this audit; provider conclusions come from PE/ELF/Mach-O imports and lookup strings.",
+    "pyannote/segmentation-3.0 upstream is gated; the audited ONNX artifact is a third-party conversion that does carry the MIT text.",
+    "No legal advice was obtained; verdicts are evidence-driven review conclusions.",
+    "Evidence provenance: the ONNX Runtime and sherpa-onnx runtime findings come from delegated audits that delivered findings.json/findings.md; the whisper.cpp runtime facts were assembled by the lead from GitHub release metadata, a range-read ZIP central-directory listing of all 44 archive members, the crashed audit's extracted DLL SHA-256 and PE import-table records (read and re-checked against the member listing), and the NVIDIA CUDA 12.4 EULA Attachment A text. The delegated whisper.cpp audit crashed before writing its own deliverable, so no subagent findings file is cited for that engine; its intermediate evidence is referenced instead."
+  ],
+  "evidenceFiles": {
+    "localScratchRoot": ".local/license-159 (not committed; contains downloads and intermediate evidence)",
+    "runtimeFindings": [
+      {
+        "path": ".local/license-159/subagents/ort/findings.json",
+        "scope": "ONNX Runtime v1.32.0, 5 archives, full member inventories"
+      },
+      {
+        "path": ".local/license-159/subagents/ort/findings.md",
+        "scope": "ONNX Runtime v1.32.0 readable summary with ThirdPartyNotices breakdown"
+      },
+      {
+        "path": ".local/license-159/subagents/sherpa/findings.json",
+        "scope": "sherpa-onnx v2.0.4, 5 archives, 209 members"
+      },
+      {
+        "path": ".local/license-159/subagents/sherpa/findings.md",
+        "scope": "sherpa-onnx v2.0.4 readable summary and missing-notice finding"
+      }
+    ],
+    "whisperCppIntermediateEvidence": [
+      ".local/license-159/whisper-cublas-12.4-v1.9.2-files.json (ZIP central directory, 44 members, lead-produced)",
+      ".local/license-159/subagents/whisper-runtime/extracted/cuda-sha256.txt (per-DLL SHA-256, crashed-audit intermediate)",
+      ".local/license-159/subagents/whisper-runtime/extracted/cuda-imports.txt (PE import tables, crashed-audit intermediate)",
+      ".local/license-159/subagents/whisper-runtime/raw/SDL-LICENSE-2.28.5.txt (zlib notice)",
+      ".local/license-159/evidence/thirdparty/cuda-eula-archive-12.4.html (NVIDIA CUDA 12.4 EULA incl. Attachment A, lead-produced)"
+    ],
+    "modelMetadata": ".local/license-159/api (Hugging Face / ModelScope / GitHub release JSON at pinned revisions)",
+    "licenseTexts": ".local/license-159/raw and .local/license-159/evidence (raw LICENSE texts with SHA-256)"
+  }
+}
