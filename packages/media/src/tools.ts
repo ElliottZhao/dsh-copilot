@@ -282,6 +282,14 @@ function renderReconnaissance(value: unknown): string[] {
     + ' · reused ' + (value.reused === true ? 'yes' : 'no')
     + ' · truncated ' + (value.truncated === true ? 'yes' : 'no')
     + ' · coverageUnknown ' + (value.coverageUnknown === true ? 'yes' : 'no') + '.');
+  const deferredMediaIds = Array.isArray(value.deferredMediaIds)
+    ? value.deferredMediaIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  if (deferredMediaIds.length > 0) {
+    lines.push('Recon deferred media (quota reached; no analysis or coverage is claimed for these): '
+      + deferredMediaIds.map((id) => untrustedInline(id, 128)).join(', ')
+      + ' · continue this media in a later turn once the turn quota resets; the session quota still applies.');
+  }
   const sampled = isRecord(value.sampled) ? value.sampled : undefined;
   if (sampled !== undefined) {
     const windows = Array.isArray(sampled.audioWindows) ? sampled.audioWindows : [];

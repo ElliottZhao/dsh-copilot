@@ -168,6 +168,31 @@ pub struct MediaCoreConfig {
     pub recon_wait_ms: u64,
 }
 
+fn env_recon_u64(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|value| value.trim().parse::<u64>().ok())
+}
+
+fn env_recon_u32(name: &str) -> Option<u32> {
+    env_recon_u64(name).and_then(|value| u32::try_from(value).ok())
+}
+
+/// Host/operator configuration may only tighten the versioned reconnaissance quotas. Any value
+/// above the hard policy maximum is clamped later; malformed values keep the documented default.
+fn recon_budget_from_env() -> ReconBudget {
+    let defaults = ReconBudget::default();
+    ReconBudget {
+        max_media_per_turn: env_recon_u32("DSH_MEDIA_RECON_MAX_MEDIA_PER_TURN").unwrap_or(defaults.max_media_per_turn),
+        max_audio_ms_per_turn: env_recon_u64("DSH_MEDIA_RECON_MAX_AUDIO_MS_PER_TURN").unwrap_or(defaults.max_audio_ms_per_turn),
+        max_frames_per_turn: env_recon_u32("DSH_MEDIA_RECON_MAX_FRAMES_PER_TURN").unwrap_or(defaults.max_frames_per_turn),
+        max_jobs_per_turn: env_recon_u32("DSH_MEDIA_RECON_MAX_JOBS_PER_TURN").unwrap_or(defaults.max_jobs_per_turn),
+        max_audio_ms_per_session: env_recon_u64("DSH_MEDIA_RECON_MAX_AUDIO_MS_PER_SESSION").unwrap_or(defaults.max_audio_ms_per_session),
+        max_frames_per_session: env_recon_u32("DSH_MEDIA_RECON_MAX_FRAMES_PER_SESSION").unwrap_or(defaults.max_frames_per_session),
+        max_speech_calls_per_session: env_recon_u32("DSH_MEDIA_RECON_MAX_SPEECH_CALLS_PER_SESSION").unwrap_or(defaults.max_speech_calls_per_session),
+        max_jobs_per_session: env_recon_u32("DSH_MEDIA_RECON_MAX_JOBS_PER_SESSION").unwrap_or(defaults.max_jobs_per_session),
+        ..defaults
+    }
+}
+
 impl MediaCoreConfig {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         let db_path = db_path.into();
@@ -189,7 +214,7 @@ impl MediaCoreConfig {
             inspect_max_duration_ms: std::env::var("DSH_MEDIA_INSPECT_MAX_DURATION_MS").ok().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0).unwrap_or(30_000),
             speech_min_free_vram_bytes: std::env::var("DSH_MEDIA_SPEECH_MIN_FREE_VRAM_BYTES").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(1024 * 1024 * 1024),
             vram_probe: Some(Arc::new(recon::SystemVramProbe::new(data_dir, 2_000))),
-            recon_budget: ReconBudget::default(),
+            recon_budget: recon_budget_from_env(),
             recon_enabled: std::env::var("DSH_MEDIA_RECON_ENABLED").map(|value| !matches!(value.trim(), "0" | "false" | "off")).unwrap_or(true),
             recon_gate_passed: std::env::var("DSH_MEDIA_RECON_GATE_PASSED").map(|value| matches!(value.trim(), "1" | "true" | "on")).unwrap_or(false),
             recon_wait_ms: std::env::var("DSH_MEDIA_RECON_WAIT_MS").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(15_000),

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
 import { MEDIA_CONTRACT_VERSION, MEDIA_OPEN_NOTICE, RustMediaModule, createMediaTools, resolveMediaConfig } from '../dist/index.js';
-import { cleanupDir, copyFixture, makeExec, makeFakeAttachments, makeFakeLlm, makeFakeTools, makeTempDir, mountMedia } from '../test-support/harness.mjs';
+import { cleanupDir, copyFixture, makeExec, makeFakeAttachments, makeFakeLlm, makeFakeTools, makeSessionEvents, makeTempDir, mountMedia } from '../test-support/harness.mjs';
 
 function textOf(blocks) {
   return blocks.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
@@ -548,6 +548,145 @@ test('real worker through createMediaTools: reconWaitMs 0 returns running with a
     assert.equal(reused.reconJobId, jobId);
     assert.equal(reused.reconnaissance.reused, true);
     assert.deepEqual(reconCounts(dbPath), counts, 'completed job is reused without duplicating rows');
+  } finally {
+    const worker = mounted.ctx.get('copilotMediaWorker');
+    await mounted.dispose();
+    if (worker !== undefined) assert.equal(worker.state, 'stopped');
+    cleanupDir(mounted.home);
+    cleanupDir(workspace);
+  }
+});
+
+test('real worker through createMediaTools: per-turn media quota defers the second attachment, reuses the same deferred job, and continues in the next turn', async () => {
+  const workspace = makeTempDir('dsh-media-quota-workspace-');
+  const first = copyFixture(workspace, 'tiny-2s.mkv', 'first.mkv');
+  const second = copyFixture(workspace, 'large-2s.mkv', 'second.mkv');
+  const tools = makeFakeTools();
+  const mounted = await mountMedia({
+    config: { reconWaitMs: 10_000 },
+    tools,
+    attachments: makeFakeAttachments({}),
+    llm: makeFakeLlm({ 'fake-vision': ['text', 'image'] }),
+    runtimeOptions: {
+      reconGatePassed: true,
+      workerEnvironment: {
+        DSH_MEDIA_WHISPER_CLI: '',
+        DSH_MEDIA_WHISPER_MODEL: '',
+        DSH_MEDIA_RECON_MAX_MEDIA_PER_TURN: '1',
+      },
+    },
+  });
+  try {
+    const firstText = 'Please look at "' + first + '" and "' + second + '".';
+    const exec = makeExec({ cwd: workspace, text: firstText, model: 'fake-vision' });
+    const openTool = tools.get('media_open');
+    const overviewTool = tools.get('media_overview');
+    const dbPath = join(mounted.dataDir, 'media.sqlite');
+
+    let firstOpened = await openTool.execute({ path: first }, exec);
+    assert.equal(firstOpened.ok, true, JSON.stringify(firstOpened));
+    assertToolOutputConforms(openTool, firstOpened);
+    assert.equal(typeof firstOpened.reconJobId, 'string');
+    const firstJobId = firstOpened.reconJobId;
+    const finishDeadline = Date.now() + 20_000;
+    while (firstOpened.reconnaissance.status === 'running' || firstOpened.reconnaissance.status === 'queued') {
+      assert.ok(Date.now() < finishDeadline, 'the first attachment reconnaissance should finish within the bounded test wait');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      firstOpened = await overviewTool.execute({ mediaId: firstOpened.mediaId }, exec);
+      assert.equal(firstOpened.ok, true, JSON.stringify(firstOpened));
+      assert.equal(firstOpened.reconJobId, firstJobId);
+      assertToolOutputConforms(overviewTool, firstOpened);
+    }
+    assert.equal(firstOpened.reconnaissance.status, 'partial');
+    assert.equal(firstOpened.reconnaissance.reason, 'analyzer_unavailable');
+    assert.ok(firstOpened.reconnaissance.observations.some((observation) => observation.kind === 'frame'));
+
+    const deferred = await openTool.execute({ path: second }, exec);
+    assert.equal(deferred.ok, true, JSON.stringify(deferred));
+    assert.equal(typeof deferred.mediaId, 'string');
+    assert.notEqual(deferred.mediaId, firstOpened.mediaId);
+    assert.equal(typeof deferred.reconJobId, 'string');
+    assert.notEqual(deferred.reconJobId, firstJobId);
+    assert.equal(deferred.reconnaissance.status, 'deferred_budget');
+    assert.equal(deferred.reconnaissance.reason, 'turn_quota');
+    assert.equal(deferred.reconnaissance.coverageUnknown, true);
+    assert.deepEqual(deferred.reconnaissance.observations, [], 'a deferred attachment must not deliver observations');
+    assert.deepEqual(deferred.reconnaissance.sampled.audioWindows, []);
+    assert.deepEqual(deferred.reconnaissance.sampled.frameTimesMs, []);
+    assert.deepEqual(deferred.reconnaissance.deferredMediaIds, [deferred.mediaId]);
+    assert.equal(deferred.reconnaissance.notice.provenance, 'system');
+    assert.match(deferred.reconnaissance.notice.value.toLowerCase(), /quota/);
+    assert.match(deferred.reconnaissance.notice.value.toLowerCase(), /continue/);
+    assert.equal(deferred.indexing.state, 'structure_only');
+    assert.equal(deferred.indexing.heavyAnalysis, false);
+    assert.equal(JSON.stringify(deferred).includes(second), false);
+    assertToolOutputConforms(openTool, deferred);
+    const renderedDeferred = textOf(openTool.output.render({}, deferred));
+    assert.match(renderedDeferred, /Reconnaissance: status deferred_budget/);
+    assert.match(renderedDeferred, /reason turn_quota/);
+    assert.match(renderedDeferred, /Recon deferred media/);
+    assert.equal(renderedDeferred.includes(second), false);
+
+    // Same-turn reopen and default overview reuse the same deferred job; quota is not charged again.
+    const repeatedDeferred = await openTool.execute({ path: second }, exec);
+    assert.equal(repeatedDeferred.ok, true, JSON.stringify(repeatedDeferred));
+    assert.equal(repeatedDeferred.reconJobId, deferred.reconJobId);
+    assert.equal(repeatedDeferred.reconnaissance.status, 'deferred_budget');
+    assert.equal(repeatedDeferred.reconnaissance.reused, true);
+    const firstAgain = await overviewTool.execute({ mediaId: firstOpened.mediaId }, exec);
+    assert.equal(firstAgain.ok, true, JSON.stringify(firstAgain));
+    assert.equal(firstAgain.reconJobId, firstJobId);
+    assert.equal(firstAgain.reconnaissance.status, 'partial');
+    assert.equal(firstAgain.reconnaissance.reused, true);
+    assert.deepEqual(reconCounts(dbPath), {
+      jobs: 2,
+      observations: firstOpened.reconnaissance.observations.length,
+      snapshots: 2,
+    });
+    {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        assert.equal(Number(db.prepare("SELECT count(*) AS n FROM media_recon_jobs WHERE status='deferred_budget' AND attempts=0").get().n), 1);
+        assert.equal(Number(db.prepare("SELECT count(*) AS n FROM media_recon_observations WHERE job_id=?").get(deferred.reconJobId).n), 0);
+        assert.equal(Number(db.prepare("SELECT count(*) AS n FROM media_recon_ledger WHERE scope_kind='turn'").get().n), 1);
+        assert.equal(Number(db.prepare("SELECT COALESCE(SUM(jobs),0) AS n FROM media_recon_ledger WHERE scope_kind='session'").get().n), 1);
+      } finally { db.close(); }
+    }
+
+    // A later turn resets only the turn quota; the deferred row stays terminal and a new
+    // owner-scoped job is admitted for the second attachment under the same shared session ledger.
+    const nextExec = makeExec({
+      cwd: workspace,
+      events: makeSessionEvents({ text: 'Please continue with "' + second + '".', turn: 2, previousText: firstText }),
+      model: 'fake-vision',
+    });
+    const continued = await overviewTool.execute({ mediaId: deferred.mediaId }, nextExec);
+    assert.equal(continued.ok, true, JSON.stringify(continued));
+    assert.equal(typeof continued.reconJobId, 'string');
+    assert.notEqual(continued.reconJobId, deferred.reconJobId);
+    const continuedDeadline = Date.now() + 20_000;
+    let finished = continued;
+    while (finished.reconnaissance.status === 'running' || finished.reconnaissance.status === 'queued') {
+      assert.ok(Date.now() < continuedDeadline, 'the continued attachment reconnaissance should finish within the bounded test wait');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      finished = await overviewTool.execute({ mediaId: deferred.mediaId }, nextExec);
+      assert.equal(finished.ok, true, JSON.stringify(finished));
+      assert.equal(finished.reconJobId, continued.reconJobId);
+    }
+    assert.equal(finished.reconJobId, continued.reconJobId);
+    assert.equal(finished.reconnaissance.status, 'partial');
+    assert.equal(finished.reconnaissance.reason, 'analyzer_unavailable');
+    assert.ok(finished.reconnaissance.observations.some((observation) => observation.kind === 'frame'));
+    assertToolOutputConforms(overviewTool, finished);
+    {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        assert.equal(Number(db.prepare("SELECT count(*) AS n FROM media_recon_jobs").get().n), 3);
+        assert.equal(Number(db.prepare("SELECT count(*) AS n FROM media_recon_jobs WHERE job_id=? AND status='deferred_budget' AND attempts=0").get(deferred.reconJobId).n), 1, 'the deferred row remains terminal and is never retried automatically');
+        assert.equal(Number(db.prepare("SELECT count(*) AS n FROM media_recon_ledger WHERE scope_kind='turn'").get().n), 2);
+        assert.equal(Number(db.prepare("SELECT COALESCE(SUM(jobs),0) AS n FROM media_recon_ledger WHERE scope_kind='session'").get().n), 2);
+      } finally { db.close(); }
+    }
   } finally {
     const worker = mounted.ctx.get('copilotMediaWorker');
     await mounted.dispose();
