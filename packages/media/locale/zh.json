@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "副驾驶媒体",
-    "description": "DeepSeek Harness 副驾驶的本地、可审计音视频证据。插件拥有的 Rust 媒体 worker 独占 SQLite、来源哈希/探测、ffmpeg 抽帧、证据与覆盖语义、有界默认媒体侦察（仅当用户偏好与宿主发布门同时允许时自动运行）、派生 FTS/embedding 检索及固定清单的模型/运行时管理；薄 TypeScript 宿主只负责当前 turn 来源授权、图像能力与同意、宿主附件回写、固定五个媒体工具和原生 Settings 远程方法。配置了本地 whisper.cpp CLI 与模型时使用本地 Whisper 转写；声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口，未配置时如实报告不可用。不使用云端音频 API；未覆盖范围保持未知。"
+    "description": "DeepSeek Harness 副驾驶的本地、可审计音视频证据。插件拥有的 Rust 媒体 worker 独占 SQLite、来源哈希/探测、ffmpeg 抽帧、证据与覆盖语义、有界默认媒体侦察（仅当已保存的用户偏好与宿主发布门同时允许时自动运行）、派生 FTS/embedding 检索及固定清单的模型/运行时管理。原生 Settings 页只有一个可写开关用于保存侦察偏好：关闭会立即生效并取消排队中或运行中的侦察；单次 recon:false 与宿主/会话 opt-out 同样有效。本地转写只采样少量音频窗口；宿主允许图像时，抽样关键帧可能按当前会话模型路由发送；派生数据遵循配置的保留期与清理策略。薄 TypeScript 宿主只负责当前 turn 来源授权、图像能力与同意、宿主附件回写、固定五个媒体工具和 Settings 远程方法。配置了本地 whisper.cpp CLI 与模型时使用本地 Whisper 转写；声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口，未配置时如实报告不可用。不使用云端音频 API；未覆盖范围保持未知。"
   }
 }

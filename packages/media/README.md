@@ -8,12 +8,13 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 
 | 路径 | 作用 |
 | --- | --- |
-| `src/index.ts` | Cordis 插件入口与生命周期。每个插件实例拥有一个懒启动的 `MediaWorkerSupervisor`；`apply(ctx, config, runtimeOptions)` 只注入 dataDir/worker 环境、注册五个工具、提供 `copilotMedia`/`copilotMediaWorker`、在卸载时关闭 worker。 |
+| `src/index.ts` | Cordis 插件入口与生命周期。每个插件实例拥有一个懒启动的 `MediaWorkerSupervisor`；`apply(ctx, config, runtimeOptions)` 只注入 dataDir/worker 环境与宿主 opt-out/审计端口、注册五个工具、提供 `copilotMedia`/`copilotMediaWorker`、在卸载时关闭 worker。 |
 | `src/adapters/rust-media-module.ts` | `MediaModule` 的 RPC 翻译适配器：`open/overview/search/read/inspect` 与 out-of-band inspect artifact pull；只序列化 `MediaCallCtx`、deadline、AbortSignal、幂等键并映射错误码。 |
-| `src/adapters/rust-media-administration.ts` | `MediaAdministration` 翻译适配器：`runtime`/`maintain`/`index`/`analyze`/`music`/`inspectDelivery` 均经 worker RPC 转发。 |
+| `src/adapters/rust-media-administration.ts` | `MediaAdministration` 翻译适配器：`runtime`/`maintain`/`index`/`analyze`/`music`/`inspectDelivery`/`access`/`recon` 均经 worker RPC 转发（`recon` 仅宿主管理，绝不是模型工具）。 |
 | `src/tools.ts` | 固定五个 Host-only 工具 `media_open/media_overview/media_search/media_read/media_inspect` 的参数校验、领域请求翻译、输出 schema、纯 render 与结构化错误。工具不依赖旧 TS 领域服务。 |
 | `src/host.ts` | 身份与来源适配：只从当前 turn 的直接用户消息/附件生成 `MediaCallCtx`（Actor、inputs、turnId）；`ctx.llm.resolveModelInfo` 解析图像能力。 |
-| `src/service.ts` | `ctx.copilotMedia` 的薄 Host facade，仅服务 Settings remote-methods；九个 remote 方法只校验固定 ID/确认参数并翻译为 `MediaAdministration.runtime` 动作，不含 SQL/模型/授权状态机。 |
+| `src/service.ts` | `ctx.copilotMedia` 的薄 Host facade，仅服务 Settings remote-methods；十个 remote 方法只校验固定 ID/布尔参数并翻译为 `MediaAdministration.runtime`/`recon` 动作，不含 SQL/模型/授权状态机。 |
+| `src/recon-control.ts` | 宿主侧侦察设置接缝：仅包含用户偏好的原子文件持久化（`recon-preference.json`）、content-free 审计事件类型/默认 stderr sink 与 admin CallCtx 构造；不复制 worker 的优先级规则。 |
 | `src/contracts.ts` | 媒体宿主错误、配置解析、通知与旧版工具/远程 DTO 类型。领域协议 DTO 的唯一来源是 `packages/contracts/src/media.ts` 与 Rust `crates/dsh-copilot-contracts`。 |
 | `src/infrastructure/media-worker/` | 独立命名的运行时基础设施：长度前缀 CBOR 协议、握手/信用/取消、进程监督、Windows Job Object/Unix 进程组清理与 artifact 拉取。仅此项允许 spawn 固定 worker 二进制。 |
 | `client.js` / `locale/*.json` | 原生 Settings 页面框架。Host `status()` 返回领域 `MediaRuntimeStatus`，并由 worker 的 `detail` 投影提供既有页面需要的硬件/清单/档位/运行时目录。 |
@@ -30,6 +31,17 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 - `media_overview` 默认（effective 开启时）等待并读取 `media_open` 启动的同一持久侦察 job，不重复启动；完成则直接复用并返回结构化 `reconnaissance`。`recon?: boolean` 可覆盖本次调用（`true` 显式请求，`false` 跳过），不是 `confirm` 的别名。worker 按全时间轴分层采样，最多 3 个音频窗（合计 ≤30 秒）与 4 张关键帧，遵守 VRAM/像素/wall/观察上限；无音频/无画面/无语音/分析失败/未配置本地分析器时如实返回 partial/unavailable/deferred_budget 与原因，不编造观察。不持久化自由文本摘要，采样区间之外保持 `coverageUnknown`。未配置本地 Whisper 时不会伪造转写（`analyzer_unavailable`）；标签/说话人/embedding 仅在宿主注入 host-infer 端口时可用。
 - 授权只由 `host.ts` 从 live Session 当前 turn 的直接用户消息/附件派生；模型给出的 `mediaId`、路径、attachmentId 不能提升权限。跨 turn 或伪造来源由 worker 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝。
 - renderer 将转写/标签/流元数据当作不可信文本（换行/控制字符转义），时间、evidence/artifact id 与覆盖 unknown 语义保持显式。
+
+## 默认侦察设置、opt-out 与审计（#64）
+
+`reconEnabled` 是用户偏好（默认 true）；自动侦察的 effective 状态始终是 `preference && host publication gate`。当前构建的发布门默认 fail closed（false），Settings 保存偏好不会强开它；页面/status 会显示 `gate_unavailable` 或 `disabled` 原因与 `activeJobs`/`queuedJobs`。
+
+- **可写 Settings 开关**：原生 Settings 页只新增一个复选框与说明（不展示媒体内容、不新增页面/iframe/播放器）。它调用 `MediaService.setReconEnabled(enabled: boolean)` Remote（严格一个布尔参数）。`MediaAdministration.recon({action:'set-preference', enabled})` 经 `media.admin.recon` 更新运行中 worker 的 live preference；`enabled:false` 在同一管理调用内把所有 owner 的 queued/running recon job 标记取消并 cancel 其信号，ASR/抽帧/标签步骤在下一检查点停止，已提交的部分证据保留为 partial，未运行的工作不执行。重新开启不会自动重启之前取消的 job；新的 open/overview 会创建一个新 job（取消的 job 不会被复用）。
+- **持久化边界**：偏好由宿主写入插件数据目录的 `recon-preference.json`（仅 `schemaVersion` + 布尔值，原子替换），重启插件/worker 时从该文件恢复并下发为初始 `DSH_MEDIA_RECON_ENABLED`；worker 内存态是即时生效值，worker SQLite 不是该偏好的源，也不写 memory。
+- **优先级**：宿主发布门/能力未通过时 automatic effective 恒为 false；`recon:false` 单次关闭与宿主/会话 opt-out 压过用户设置和显式 `recon:true`；用户设置决定缺省自动路径；最终默认偏好 true。显式 `recon:true` 仍可越过发布门执行（`#57/#59` 既有有界显式路径），但不能覆盖 host/session opt-out。单次 `recon:false` 不创建 job、不运行分析，只影响该次调用。
+- **宿主/会话 opt-out**：`MediaRuntimeOptions.reconOptOut` 可为布尔（宿主全局）或由宿主基于自己的 session/turn 状态回答的函数 `({principalId, sessionId, instanceId, turnId}) => boolean | Promise<boolean>`——不是模型参数。命中时 adapter 只传递 host-attested `reconOptOut:true`（DTO additive 字段），worker 跳过自动与显式侦察并给出 `opted out` notice，同时 adapter 以 host-only admin `cancel {sessionId}` 取消该会话的在途 job（只匹配该 session）。回调抛错按 opt-out 处理（fail closed）。
+- **审计**：`MediaRuntimeOptions.reconAudit(event)` 接收 content-free 事件（仅 `at` 时间、`type` = preference/opt-out/decision、`source`、布尔、闭集 `reason` 与不透明 `sessionId`/`turnId`/`jobIds`；不含媒体文本、路径、凭据或自由摘要），默认 sink 在 stderr 输出一行 JSON。开关成功/拒绝、host opt-out、`recon:false` 以及自动侦察被关闭的拒绝原因（`gate_unavailable`/`disabled`）都会产生事件；审计 sink 抛错不会改变任何决定，不写 memory。
+- **边界**：不新增第六个模型工具、Session 事件或系统提示；不改原媒体，不默认做 diarization/embedding/CLAP。in-flight 真正停止与 grant/临时目录清理由 Rust worker 测试以确定性阻塞 `SpeechTranscriber` 验证；TS 真实 worker 测试覆盖开关、持久化、优先级、审计与 `recon:false` 全链路。
 
 ## 派生图像出站许可（operator 显式 opt-in）
 
