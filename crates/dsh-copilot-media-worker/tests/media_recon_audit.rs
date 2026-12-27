@@ -149,10 +149,14 @@ fn clue(kind: MediaReconObservationKind, source_stream: MediaReconSourceStream) 
     }
 }
 
-fn core_with_default_speech(db: &Path) -> (MediaCore, Arc<AtomicU64>) {
+fn core_with_default_speech_gate(db: &Path, isolated_frame_observation: bool) -> (MediaCore, Arc<AtomicU64>) {
     let calls = Arc::new(AtomicU64::new(0));
     let speech = Arc::new(WorkingSpeech { calls: calls.clone() });
-    (core_with_budget(db, Some(speech), None, ReconBudget::default()), calls)
+    (core_with_config(db, Some(speech), None, ReconBudget::default(), isolated_frame_observation), calls)
+}
+
+fn core_with_default_speech(db: &Path) -> (MediaCore, Arc<AtomicU64>) {
+    core_with_default_speech_gate(db, false)
 }
 
 struct WorkingSpeech {
@@ -270,11 +274,10 @@ fn produced_kinds_keep_kind_specific_verification_and_never_cache_frame_observat
     let default_config = MediaCoreConfig::new(&db);
     assert!(!default_config.host_isolated_frame_observation, "no host-owned isolated frame extractor exists in this build: the capability gate defaults to false");
 
-    // Even when a caller claims the isolated capability, this worker has no extractor port and
-    // therefore must not fabricate a frame_observation.
+    // Even when a caller claims the isolated capability flag, this worker has no extractor port
+    // and therefore must not fabricate a frame_observation.
     for (tag, isolated_flag) in [("audit-nofo", false), ("audit-nofo-flag-on", true)] {
-        let (core, _calls) = core_with_default_speech(&db.with_file_name(format!("{tag}.sqlite")));
-        let _ = isolated_flag; // default-constructed cores are the production path; no extractor exists
+        let (core, _calls) = core_with_default_speech_gate(&db.with_file_name(format!("{tag}.sqlite")), isolated_flag);
         let (media_id, recon) = open_and_recon(&core, &source, tag);
 
         let transcripts: Vec<&MediaReconObservation> = recon.observations.iter().filter(|o| o.kind == MediaReconObservationKind::Transcript).collect();
