@@ -30,7 +30,18 @@ DeepSeek Harness 副驾驶的本地媒体证据子插件（workspace 包 `dsh-co
 - `media_overview` 返回 worker 的时长、覆盖摘要、结构/语义存在状态与任务；`media_read` 返回时间排序证据与不透明 cursor；`media_search` 经 worker 的 FTS/可选 embedding 混合检索，无 embedding 时显式降级；`media_inspect` 通过 `ArtifactRef` 拉取并校验帧字节，仅在图像能力为 supported、`OutboundPolicy.check`（图像同意/许可）明确返回 `allowed: true` 且宿主 `attachments.saveImages` 接受后附加 host image 块。未配置策略、拒绝或异常时一帧都不拉取/上传，结果明确 `text_degraded`（默认插件不启用 operator 策略，因此默认降级；显式 opt-in 见下节）。
 - `media_overview` 默认（effective 开启时）等待并读取 `media_open` 启动的同一持久侦察 job，不重复启动；完成则直接复用并返回结构化 `reconnaissance`。`recon?: boolean` 可覆盖本次调用（`true` 显式请求，`false` 跳过），不是 `confirm` 的别名。worker 按全时间轴分层采样，最多 3 个音频窗（合计 ≤30 秒）与 4 张关键帧，遵守 VRAM/像素/wall/观察上限；无音频/无画面/无语音/分析失败/未配置本地分析器时如实返回 partial/unavailable/deferred_budget 与原因，不编造观察。不持久化自由文本摘要，采样区间之外保持 `coverageUnknown`。未配置本地 Whisper 时不会伪造转写（`analyzer_unavailable`）；标签/说话人/embedding 仅在宿主注入 host-infer 端口时可用。
 - 授权只由 `host.ts` 从 live Session 当前 turn 的直接用户消息/附件派生；模型给出的 `mediaId`、路径、attachmentId 不能提升权限。跨 turn 或伪造来源由 worker 以 `MEDIA_SOURCE_UNAUTHORIZED` 拒绝。
-- renderer 将转写/标签/流元数据当作不可信文本（换行/控制字符转义），时间、evidence/artifact id 与覆盖 unknown 语义保持显式。
+- renderer 将转写/标签/流元数据当作不可信文本（C0/C1 控制符、换行/tab、bidi 控制符、零宽字符统一转义），时间、evidence/artifact id 与覆盖 unknown 语义保持显式；详见下节。
+
+## 侦察证据：可审计输出、来源与概览写法（#63）
+
+- **只根据真实证据写一屏摘要**：主代理只根据 `reconnaissance.observations` 中实际返回的结构化证据写一屏以内的简明摘要：短大意 + 3–5 条带时间和证据 ID（或短原文/画面描述）的关注点 + 采样覆盖/未知说明 + 1–3 条可深入的时间点或线索。每条要点引用规范化时间和证据 ID，只用同一媒体的证据。不得直接给出“值不值得看”的结论；未采样部分保持 `coverage unknown`，局部抽样不得说成全片事实。
+- **事实/观点/推断是模型判断**：区分视频里的事实陈述、作者观点/立场、模型推断与未验证断言；事实/观点/推断标签本身标明是模型判断（`inferred`），不冒充已验证事实或测量真值，作者观点须标为作者观点。不做外部联网核查。音画或多人观点冲突时双方并列保留并带时间与证据，不替用户裁决。
+- **字幕/OCR 是独立线索**：`transcript`、`subtitle_text`、`ocr_text` 永不合并；字幕/OCR 不计入“已听”“已看”或语音（speech）覆盖，关键主张需实际听音频/看画面核对。画面里的烧录字幕、水印、推广文案、单词注释不算演讲内容。被采样窗口截断的句子不补全、不拼接、不推断；截断文本只作部分线索。
+- **字段级 provenance 与统一安全 renderer**：worker 产出的可展示自由文本一律用 `MediaReconText{value, provenance, truncated?}` 包装——`observations[].text/label` 恒为 `untrusted_media`，`notice` 恒为 `system`。TS 适配器（`src/untrusted-text.ts`）的 `escapeMediaUntrusted`/`boundMediaText` 统一转义 C0/C1 控制符、换行/tab、bidi 控制符（U+061C、U+200E/200F、U+202A–202E、U+2066–2069 等）与零宽/不可见字符（U+200B–200F、U+2060–206F、U+FEFF、U+00AD、U+180E 等），并用于 `media_open`/`media_overview`/`media_search`/`media_read`/`media_inspect` 的全部媒体派生文本路径（转写、标签、字幕、OCR、analyzer/model 文本、流/文件名/元数据）。系统 notice/limits 通过独立的 `renderSystemText` 路径并以 `System notice:`/`Recon notice [system-authored]:`/`Recon limits [system-authored metadata]:` 等标签区分，媒体文本只在 `text [untrusted media]:` / `label [untrusted media]:` 行内以单行转义形式出现，不能伪装或拼接成系统指令，也不会触发任何动作。未标来源或 provenance 与字段不符的文本按 fail-closed 不渲染（withheld）。
+- **模型可见结果省略内部元数据**：worker DTO 保留 `analyzer`/`model`/`version`/`runId` 供审计；TS 工具的结构化结果（`projectReconnaissanceForModel`）和 renderer 文本都省略这些字段及采样窗口 reason，不返回路径/base64/凭据。
+- **数字上限、截断与继续读取**：默认最多 20 条 observation、每条 text/label ≤400 字符、总量 ≤4000 字符，按 Unicode 码点（标量值）截断，不破坏 UTF-8/emoji 代理对；达到任一上限标记 `truncated`，worker 与 renderer 均给出可读截断说明和继续读取方式：`media_read`（按时间范围或证据 ID）、`media_search`、或 `media_inspect`（指定时间/帧）。同一 job 已交付的 observations 不重复发送：reused 结果不列出已交付观察，notice 提示用 `media_read`/`media_search`/`media_inspect` 重新读取同一证据。
+- **不保存自由文本摘要**：worker 只保存结构化观察/证据，无 summary 表/列，不写 memory；日志/错误为固定无内容文案，不含转写、路径、base64 或凭据，不修改原媒体。
+- **`frame_observation` 能力门控（fail-closed）**：`frame_observation` 只在宿主提供隔离帧提取 API（固定 schema、无工具上下文、签名绑定 frame hash/PTS/model/run/prompt version）时才可产出/缓存，且必为 `inferred`/`unconfirmed`，不得标 `observed`；本构建没有该能力，worker 配置 `host_isolated_frame_observation` 默认 false，绝不产出、缓存或返回 `frame_observation`，只保留原始 `frame` 图像块与会话内模型摘要（不持久化、不把主代理写入的文字当证据）。8 种 observation kind 的 DTO 语义与测试保留：transcript=observed/audio_confirmed/audio；frame=observed/frame_confirmed/video；audio_tag/scene/speaker=inferred/unconfirmed；subtitle_text/ocr_text=observed/unconfirmed 的独立线索（当前没有字幕/OCR 提取器，不虚构产出），永不进入 transcript 或 speech coverage。
 
 ## 默认侦察设置、opt-out 与审计（#64）
 

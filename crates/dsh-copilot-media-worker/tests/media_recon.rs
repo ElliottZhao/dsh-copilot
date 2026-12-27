@@ -430,7 +430,9 @@ fn explicit_recon_overview_returns_real_transcript_and_frame_observations_and_re
     assert_eq!(repeated.recon_job_id.as_deref(), Some(job_id.as_str()));
     assert!(reused.reused, "repeat returns the stored projection flagged reused");
     assert_eq!(reused.job_id.as_deref(), Some(job_id.as_str()));
-    assert_eq!(reused.observations.len(), recon.observations.len());
+    assert!(reused.observations.is_empty(), "already delivered observations are not repeated in a reused result");
+    assert!(reused.notice.value.contains("already delivered"));
+    assert!(reused.notice.value.contains("media_read") && reused.notice.value.contains("media_search") && reused.notice.value.contains("media_inspect"));
     assert_eq!(calls.load(Ordering::SeqCst), 3, "repeat explicit overview must not run speech again");
     assert_eq!(count_jobs(&db), 1);
     // Refresh policy creates a fresh explicit job (no default expansion; same stratified plan).

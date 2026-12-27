@@ -1154,6 +1154,78 @@ pub struct MediaReconObservation {
     pub verification: MediaReconVerification,
 }
 
+impl MediaReconObservation {
+    /// Coverage modality this observation kind may ever contribute to. `subtitle_text` and
+    /// `ocr_text` are separate text clues (never transcripts) and map to `subtitle` / `ocr`,
+    /// never `speech`. Inferred labels/scene/speaker descriptions do not create coverage here.
+    pub fn coverage_modality(&self) -> Option<&'static str> {
+        match self.kind {
+            MediaReconObservationKind::Transcript => Some("speech"),
+            MediaReconObservationKind::Frame | MediaReconObservationKind::FrameObservation => Some("visual"),
+            MediaReconObservationKind::SubtitleText => Some("subtitle"),
+            MediaReconObservationKind::OcrText => Some("ocr"),
+            MediaReconObservationKind::AudioTag | MediaReconObservationKind::Scene | MediaReconObservationKind::Speaker => None,
+        }
+    }
+
+    /// True only for a transcript that was observed and audio-confirmed from the audio stream.
+    /// Inferred labels, subtitles and OCR clues NEVER count as "audio was heard" coverage, even
+    /// if a producer mislabels their basis or verification (the kind gate is absolute).
+    pub fn counts_as_speech_coverage(&self) -> bool {
+        self.kind == MediaReconObservationKind::Transcript
+            && self.basis == MediaReconBasis::Observed
+            && self.verification == MediaReconVerification::AudioConfirmed
+            && self.source_stream == MediaReconSourceStream::Audio
+    }
+
+    /// Fail-closed semantics for the eight observation kinds (#63). A worker-produced observation
+    /// must satisfy this before it may be cached or returned. Subtitle/OCR stay observed but
+    /// unconfirmed clues; inferred kinds (audio_tag/scene/speaker and frame_observation) stay
+    /// inferred/unconfirmed; frame_observation is always model inference from pixels, never an
+    /// observed frame. Media-derived text/labels must carry `untrusted_media` provenance.
+    pub fn semantics_error(&self) -> Option<&'static str> {
+        use MediaReconObservationKind::*;
+        if self.evidence_ids.is_empty() {
+            return Some("recon observation must cite at least one evidence id");
+        }
+        for value in [self.text.as_ref(), self.label.as_ref()].into_iter().flatten() {
+            if value.provenance != MediaReconProvenance::UntrustedMedia {
+                return Some("media-derived recon text must carry untrusted_media provenance");
+            }
+        }
+        let (basis, verification, streams): (MediaReconBasis, MediaReconVerification, &[MediaReconSourceStream]) = match self.kind {
+            Transcript => (MediaReconBasis::Observed, MediaReconVerification::AudioConfirmed, &[MediaReconSourceStream::Audio]),
+            Frame => (MediaReconBasis::Observed, MediaReconVerification::FrameConfirmed, &[MediaReconSourceStream::Video]),
+            FrameObservation => (MediaReconBasis::Inferred, MediaReconVerification::Unconfirmed, &[MediaReconSourceStream::Video]),
+            SubtitleText => (MediaReconBasis::Observed, MediaReconVerification::Unconfirmed, &[MediaReconSourceStream::Subtitle]),
+            OcrText => (MediaReconBasis::Observed, MediaReconVerification::Unconfirmed, &[MediaReconSourceStream::Video]),
+            AudioTag => (MediaReconBasis::Inferred, MediaReconVerification::Unconfirmed, &[MediaReconSourceStream::Audio]),
+            Scene => (MediaReconBasis::Inferred, MediaReconVerification::Unconfirmed, &[MediaReconSourceStream::Video]),
+            Speaker => (MediaReconBasis::Inferred, MediaReconVerification::Unconfirmed, &[MediaReconSourceStream::Audio]),
+        };
+        if self.basis != basis {
+            return Some("recon observation basis does not match its kind");
+        }
+        if self.verification != verification {
+            return Some("recon observation verification does not match its kind");
+        }
+        if !streams.contains(&self.source_stream) {
+            return Some("recon observation sourceStream does not match its kind");
+        }
+        let invalid_shape = match self.kind {
+            Transcript | SubtitleText | OcrText => self.text.is_none() || self.label.is_some(),
+            Frame => self.text.is_some() || self.label.is_some() || self.artifact_id.is_none(),
+            FrameObservation => self.text.is_none() && self.label.is_none(),
+            AudioTag | Speaker => self.label.is_none() || self.text.is_some(),
+            Scene => self.text.is_none() && self.label.is_none(),
+        };
+        if invalid_shape {
+            return Some("recon observation text/label/artifactId shape does not match its kind");
+        }
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReconAudioWindow {
@@ -1219,6 +1291,18 @@ pub struct MediaReconnaissance {
     pub reused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<MediaReconReason>,
+}
+
+impl MediaReconnaissance {
+    /// Fail-closed provenance check for a whole projection: the notice must be system-authored
+    /// and every observation must satisfy its kind's semantics. The worker validates this before
+    /// committing a snapshot; invalid media text is never relabeled as system text.
+    pub fn semantics_error(&self) -> Option<&'static str> {
+        if self.notice.provenance != MediaReconProvenance::System {
+            return Some("only the fixed reconnaissance notice may carry system provenance");
+        }
+        self.observations.iter().find_map(MediaReconObservation::semantics_error)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
