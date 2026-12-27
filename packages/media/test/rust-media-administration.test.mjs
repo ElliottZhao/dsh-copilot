@@ -121,5 +121,41 @@ test('media admin method golden matches worker method policy on both ends', () =
     assert.equal(policy.idempotent, entry.idempotent, entry.name + ' idempotent policy');
     assert.equal(policy.requiresIdempotencyKey, entry.requiresIdempotencyKey, entry.name + ' key policy');
   }
-  assert.deepEqual(golden.methods.map((entry) => entry.name), ['media.admin.runtime', 'media.admin.maintain', 'media.admin.index', 'media.admin.analyze', 'media.admin.music', 'media.admin.inspectDelivery', 'media.admin.access']);
+  assert.deepEqual(golden.methods.map((entry) => entry.name), ['media.admin.runtime', 'media.admin.maintain', 'media.admin.index', 'media.admin.analyze', 'media.admin.music', 'media.admin.inspectDelivery', 'media.admin.access', 'media.admin.recon']);
+});
+
+test('RustMediaAdministration transfers recon status/preference through media.admin.recon with strict argument validation', async () => {
+  assert.ok(existsSync(defaultMediaWorkerBinaryPath()), 'test runner builds the real worker binary first');
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-rust-media-admin-recon-'));
+  const worker = new MediaWorkerSupervisor({ idleTimeoutMs: 0, stopGraceMs: 120, env: { DSH_MEDIA_DB_PATH: join(dir, 'media.sqlite'), DSH_MEDIA_MODEL_MANIFEST: manifestPath } });
+  const admin = new RustMediaAdministration(worker);
+  try {
+    const initial = await admin.recon({ action: 'status' }, adminCtx('node-recon-admin-status-1'));
+    assert.deepEqual(initial, { ok: true, preference: true, gatePassed: false, effectiveEnabled: false, reason: 'gate_unavailable', activeJobs: 0, queuedJobs: 0, cancelledJobIds: [] });
+    const runtime = await admin.runtime({ action: 'status' }, adminCtx('node-recon-admin-runtime-1'));
+    assert.deepEqual(runtime.recon, { preference: true, gatePassed: false, effectiveEnabled: false, reason: 'gate_unavailable', activeJobs: 0, queuedJobs: 0 },
+      'runtime status carries the same live recon projection as the admin status action');
+    await assert.rejects(admin.recon({ action: 'status', bogus: true }, adminCtx('node-recon-admin-bad-1')), (error) => error instanceof DomainError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(admin.recon({ action: 'set-preference' }, adminCtx('node-recon-admin-bad-2')), (error) => error instanceof DomainError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(admin.recon({ action: 'set-preference', enabled: 'false' }, adminCtx('node-recon-admin-bad-3')), (error) => error instanceof DomainError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(admin.recon({ action: 'set-preference', enabled: false, sessionId: 'session-1' }, adminCtx('node-recon-admin-bad-4')), (error) => error instanceof DomainError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(admin.recon({ action: 'cancel' }, adminCtx('node-recon-admin-bad-5')), (error) => error instanceof DomainError && error.code === 'MEDIA_INVALID_INPUT');
+    const off = await admin.recon({ action: 'set-preference', enabled: false }, adminCtx('node-recon-admin-off'));
+    assert.equal(off.ok, true);
+    assert.equal(off.preference, false);
+    assert.equal(off.gatePassed, false);
+    assert.equal(off.effectiveEnabled, false);
+    assert.equal(off.reason, 'disabled');
+    assert.deepEqual(off.cancelledJobIds, []);
+    const offRuntime = await admin.runtime({ action: 'status' }, adminCtx('node-recon-admin-runtime-2'));
+    assert.equal(offRuntime.recon.preference, false);
+    assert.equal(offRuntime.recon.reason, 'disabled');
+    const on = await admin.recon({ action: 'set-preference', enabled: true }, adminCtx('node-recon-admin-on'));
+    assert.equal(on.preference, true);
+    assert.equal(on.gatePassed, false);
+    assert.equal(on.effectiveEnabled, false, 'saving true cannot open the publication gate');
+    assert.equal(on.reason, 'gate_unavailable');
+    const unauthorizedCtx = { actor: { principal: { id: 'user', kind: 'user' }, scopes: [], isSubagent: false, roles: ['media-user'] }, purpose: 'admin', requestId: 'node-recon-admin-unauth' };
+    await assert.rejects(admin.recon({ action: 'status' }, unauthorizedCtx), (error) => error instanceof DomainError && error.code === 'MEDIA_SOURCE_UNAUTHORIZED');
+  } finally { await worker.close(); rmSync(dir, { recursive: true, force: true }); }
 });

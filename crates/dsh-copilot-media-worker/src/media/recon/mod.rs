@@ -22,17 +22,18 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use dsh_copilot_contracts::core::{CancelSignal, TimeRange};
+use dsh_copilot_contracts::core::{CallCtx, CancelSignal, TimeRange};
 use dsh_copilot_contracts::error::DomainErrorCode;
 use dsh_copilot_contracts::media::{
     MediaCallCtx, MediaCoverageSummary, MediaGrantOp, MediaInspectAudioSegment, MediaLineageOrigin, MediaReconBasis,
-    MediaReconObservation, MediaReconObservationKind, MediaReconProvenance, MediaReconReason, MediaReconSampled,
+    MediaReconAdminAction, MediaReconAdminRequest, MediaReconAdminResult, MediaReconObservation, MediaReconObservationKind, MediaReconProvenance, MediaReconReason, MediaReconRuntimeState, MediaReconSampled,
     MediaReconSourceStream, MediaReconStatus, MediaReconText, MediaReconVerification, MediaReconnaissance, MediaReconUsed,
     MediaTaskSummary, ReconAudioWindow, ReconCancelRequest, ReconCancelResult, ReconCancelStatus, ReconEnsureRequest,
     ReconPolicy, ReconSnapshot, ReconSnapshotRequest,
 };
 use dsh_copilot_contracts::ports::HostInferOperation;
 use rusqlite::{params, OptionalExtension};
+use std::sync::atomic::Ordering;
 
 pub use budget::{ReconBudget, SystemVramProbe, VramProbe};
 use super::admin::tag_cache_keys;
@@ -556,10 +557,10 @@ impl<'a> Recon<'a> {
         // Automatic and explicit calls share the same persistent job. A refresh policy always
         // creates a new job; no other owner's job is ever read here.
         if matches!(policy, ReconPolicy::Default) {
-            let latest: Option<(String, String, Option<String>, Option<String>)> = {
+            let latest: Option<(String, String, Option<String>, Option<String>, i64)> = {
                 let conn = core.conn.lock().map_err(|_| MediaError::storage())?;
                 conn.query_row(
-                    "SELECT job_id, status, snapshot_id, diagnostic_code FROM media_recon_jobs \
+                    "SELECT job_id, status, snapshot_id, diagnostic_code, cancel_requested FROM media_recon_jobs \
                      WHERE media_id=?1 AND content_hash=?2 AND range_start_ms=?3 AND range_end_ms=?4 \
                      AND policy='default' AND policy_version=?5 \
                      AND owner_principal_id=?6 AND owner_session_id=?7 AND owner_instance_id=?8 \
@@ -568,10 +569,14 @@ impl<'a> Recon<'a> {
                     params![asset.media_id, asset.content_hash, range.start_ms, range.end_ms, plan::POLICY_VERSION,
                         owner.principal_id, owner.session_id, owner.instance_id, owner.origin_str(),
                         owner.parent_session_id.clone().unwrap_or_default()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                 ).optional().map_err(|_| MediaError::storage())?
             };
-            if let Some((job_id, status, snapshot_id, diagnostic_code)) = latest {
+            if let Some((job_id, status, snapshot_id, diagnostic_code, cancel_requested)) = latest {
+                // A cancelled job is terminal and is never resumed or reused. Fall through so a
+                // new explicit call, or a new automatic call after re-enabling the preference,
+                // creates one fresh job. The old job stays terminal and is not run again.
+                if cancel_requested == 0 {
                 if is_reusable_status(&status) {
                     let loaded = {
                         let conn = core.conn.lock().map_err(|_| MediaError::storage())?;
@@ -618,6 +623,7 @@ impl<'a> Recon<'a> {
                 }
                 // Explicit requests keep their #57 behavior: only terminal reusable/active jobs
                 // are reused; a failed/refresh request may create a new job.
+                }
             }
         }
         // Fresh job for this owner. Its idempotency key contains the host-visible job id, so a
@@ -713,6 +719,12 @@ impl<'a> Recon<'a> {
         if let Ok(mut signals) = core.recon_signals.lock() {
             signals.insert(job_id.clone(), job_signal.clone());
         }
+        // Close the registration race: an administration cancellation that landed between the
+        // job-row commit and the in-memory signal registration must still stop this job.
+        let cancel_already_requested = core.conn.lock().ok().and_then(|conn| {
+            conn.query_row("SELECT cancel_requested FROM media_recon_jobs WHERE job_id=?1", [&job_id], |row| row.get::<_, i64>(0)).optional().ok().flatten()
+        }).unwrap_or(0) != 0;
+        if cancel_already_requested { job_signal.cancel(); }
         // Detach job execution from the triggering RPC: the caller's signal/deadline only bounds
         // this wait, while the job's own signal and wall budget bound background work.
         let mut job_ctx = ctx.clone();
@@ -1684,5 +1696,155 @@ impl MediaCore {
         let request = ReconEnsureRequest { media_id: media_id.to_string(), range, policy: None, confirm: None };
         let outcome = if automatic { self.recon().ensure_auto(request, ctx)? } else { self.recon().ensure(request, ctx)? };
         Ok((outcome.reconnaissance, outcome.job_id))
+    }
+}
+
+/// Host-only reconnaissance administration and live preference state (Spec #64).
+///
+/// The saved user preference lives in the host and is seeded into the worker through
+/// `DSH_MEDIA_RECON_ENABLED`; `media.admin.recon {action:'set-preference'}` updates the live worker
+/// value immediately and, when turned off, cancels every active (queued or running) job for all
+/// owners. Turning it on never restarts cancelled work: a later call creates a fresh job.
+impl MediaCore {
+    fn recon_active_counts(&self) -> MediaResult<(u32, u32)> {
+        let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+        let (all, queued): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status='queued' THEN 1 ELSE 0 END),0) FROM media_recon_jobs WHERE status IN ('queued','running')",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).map_err(|_| MediaError::storage())?;
+        Ok((all.max(0) as u32, queued.max(0) as u32))
+    }
+
+    /// Live worker projection embedded in `MediaRuntimeStatus.recon`.
+    pub(crate) fn recon_runtime_state(&self) -> MediaReconRuntimeState {
+        let preference = self.recon_preference_enabled();
+        let gate_passed = self.config.recon_gate_passed;
+        let effective_enabled = preference && gate_passed;
+        let reason = if effective_enabled {
+            None
+        } else if !preference {
+            Some(MediaReconReason::Disabled)
+        } else {
+            Some(MediaReconReason::GateUnavailable)
+        };
+        let (active_jobs, queued_jobs) = self.recon_active_counts().unwrap_or((0, 0));
+        MediaReconRuntimeState { preference, gate_passed, effective_enabled, reason, active_jobs, queued_jobs }
+    }
+
+    fn recon_admin_result(&self, cancelled_job_ids: Vec<String>) -> MediaReconAdminResult {
+        let state = self.recon_runtime_state();
+        MediaReconAdminResult {
+            ok: true, preference: state.preference, gate_passed: state.gate_passed, effective_enabled: state.effective_enabled,
+            reason: state.reason, active_jobs: state.active_jobs, queued_jobs: state.queued_jobs, cancelled_job_ids,
+        }
+    }
+
+    /// Cancel every active job matching the provided (AND-combined) filter. Returns the ids that
+    /// were newly marked cancelled by this call (a repeated cancel is idempotent and returns none).
+    fn cancel_recon_jobs(&self, session_id: Option<&str>, job_id: Option<&str>, media_id: Option<&str>, reason: &str) -> MediaResult<Vec<String>> {
+        let now = self.now();
+        // Short lock: record the persistent cancel intent and collect the matching active jobs.
+        let (rows, newly): (Vec<(String, String)>, Vec<String>) = {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            let mut stmt = conn.prepare(
+                "SELECT job_id, status, cancel_requested FROM media_recon_jobs \
+                 WHERE status IN ('queued','running') AND (?1 IS NULL OR owner_session_id=?1) \
+                 AND (?2 IS NULL OR job_id=?2) AND (?3 IS NULL OR media_id=?3) ORDER BY created_at, job_id",
+            ).map_err(|_| MediaError::storage())?;
+            let rows: Vec<(String, String, i64)> = stmt.query_map(params![session_id, job_id, media_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(|_| MediaError::storage())?.filter_map(std::result::Result::ok).collect();
+            drop(stmt);
+            let mut newly = Vec::new();
+            for (id, _status, cancel_requested) in &rows {
+                let updated = conn.execute(
+                    "UPDATE media_recon_jobs SET cancel_requested=1, cancel_reason=?1, updated_at=?2 WHERE job_id=?3 AND status IN ('queued','running') AND cancel_requested=0",
+                    params![reason, now, id],
+                ).map_err(|_| MediaError::write_failed())?;
+                if updated == 1 && *cancel_requested == 0 { newly.push(id.clone()); }
+            }
+            (rows.iter().map(|(id, status, _)| (id.clone(), status.clone())).collect(), newly)
+        };
+        // Wake live jobs through their own cancel signal (never through the triggering RPC's signal).
+        let mut queued_without_worker = Vec::new();
+        {
+            let signals = self.recon_signals.lock().map_err(|_| MediaError::storage())?;
+            for (id, status) in &rows {
+                match signals.get(id) {
+                    Some(signal) => signal.cancel(),
+                    None if status == "queued" => queued_without_worker.push(id.clone()),
+                    None => {}
+                }
+            }
+        }
+        // A queued job with no in-process worker cannot run: finalize it honestly as cancelled.
+        if !queued_without_worker.is_empty() {
+            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+            for id in &queued_without_worker {
+                conn.execute(
+                    "UPDATE media_recon_jobs SET status='cancelled', diagnostic_code='MEDIA_CANCELLED', reason='cancelled', finished_at=?1, updated_at=?1 WHERE job_id=?2 AND status='queued' AND cancel_requested=1",
+                    params![now, id],
+                ).map_err(|_| MediaError::write_failed())?;
+            }
+        }
+        Ok(newly)
+    }
+
+    fn validate_admin_id(value: Option<&str>, name: &str) -> MediaResult<()> {
+        if let Some(value) = value {
+            if value.is_empty() || value.len() > 128 || value.chars().any(|ch| ch.is_control()) {
+                let _ = name;
+                return Err(MediaError::invalid("recon admin target id must be a bounded opaque id"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Host-only `media.admin.recon`: live preference, effective state and cancellation of queued
+    /// or running jobs by session/job/media. The saved preference is persisted by the host; the
+    /// worker keeps the live value in memory (seeded from config/env on each worker start).
+    pub fn recon_admin(&self, input: &MediaReconAdminRequest, ctx: &CallCtx) -> MediaResult<MediaReconAdminResult> {
+        if ctx.is_cancelled() { return Err(MediaError::new(DomainErrorCode::MediaCancelled, "media operation was cancelled")); }
+        if let Some(deadline) = ctx.deadline.as_deref() {
+            if let Ok(at) = DateTime::parse_from_rfc3339(deadline) {
+                if Utc::now() >= at.with_timezone(&Utc) { return Err(MediaError::new(DomainErrorCode::MediaTimeout, "media operation exceeded its deadline")); }
+            }
+        }
+        Self::require_admin(ctx)?;
+        Self::validate_admin_id(input.session_id.as_deref(), "sessionId")?;
+        Self::validate_admin_id(input.job_id.as_deref(), "jobId")?;
+        Self::validate_admin_id(input.media_id.as_deref(), "mediaId")?;
+        match input.action {
+            MediaReconAdminAction::Status => {
+                if input.enabled.is_some() || input.session_id.is_some() || input.job_id.is_some() || input.media_id.is_some() {
+                    return Err(MediaError::invalid("recon admin status does not accept target arguments"));
+                }
+                Ok(self.recon_admin_result(Vec::new()))
+            }
+            MediaReconAdminAction::SetPreference => {
+                if input.session_id.is_some() || input.job_id.is_some() || input.media_id.is_some() {
+                    return Err(MediaError::invalid("recon admin set-preference accepts only enabled"));
+                }
+                let enabled = input.enabled.ok_or_else(|| MediaError::invalid("recon admin set-preference requires a boolean enabled"))?;
+                // Persist the policy flip before cancelling so no new automatic job can start
+                // between the cancellation sweep and the response.
+                self.recon_preference.store(enabled, Ordering::SeqCst);
+                let cancelled = if enabled {
+                    Vec::new()
+                } else {
+                    self.cancel_recon_jobs(None, None, None, "disabled")?
+                };
+                Ok(self.recon_admin_result(cancelled))
+            }
+            MediaReconAdminAction::Cancel => {
+                if input.enabled.is_some() {
+                    return Err(MediaError::invalid("recon admin cancel does not accept enabled"));
+                }
+                if input.session_id.is_none() && input.job_id.is_none() && input.media_id.is_none() {
+                    return Err(MediaError::invalid("recon admin cancel requires sessionId, jobId or mediaId"));
+                }
+                let cancelled = self.cancel_recon_jobs(input.session_id.as_deref(), input.job_id.as_deref(), input.media_id.as_deref(), "opted_out")?;
+                Ok(self.recon_admin_result(cancelled))
+            }
+        }
     }
 }

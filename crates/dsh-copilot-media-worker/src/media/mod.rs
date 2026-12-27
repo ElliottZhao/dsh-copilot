@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -85,13 +85,20 @@ fn recon_status_name(status: MediaReconStatus) -> &'static str {
 }
 
 /// Truthful content-free notice suffix when this call does not create or wait for a recon job.
-fn recon_not_run_notice(config: &MediaCoreConfig, requested: Option<bool>) -> String {
-    let why = match requested {
-        Some(false) => "Bounded reconnaissance was skipped for this call because recon:false was requested.",
-        Some(true) => "Bounded reconnaissance was not started for this call.",
-        None if !config.recon_enabled => "Automatic bounded reconnaissance is disabled by the user preference; pass recon:true to explicitly request it.",
-        None if !config.recon_gate_passed => "Automatic bounded reconnaissance is unavailable in this build because the host publication gate has not passed; pass recon:true to explicitly request bounded reconnaissance.",
-        None => "Automatic bounded reconnaissance is not enabled for this call.",
+/// Precedence (Spec #64): host/session opt-out (or per-call `recon:false`) > live user preference
+/// > host publication gate default. `preference_enabled` is the live worker value, not the
+/// startup config snapshot.
+fn recon_not_run_notice(config: &MediaCoreConfig, preference_enabled: bool, requested: Option<bool>, host_opt_out: bool) -> String {
+    let why = if host_opt_out {
+        "Bounded reconnaissance was skipped for this call because the host or session opted out."
+    } else {
+        match requested {
+            Some(false) => "Bounded reconnaissance was skipped for this call because recon:false was requested.",
+            Some(true) => "Bounded reconnaissance was not started for this call.",
+            None if !preference_enabled => "Automatic bounded reconnaissance is disabled by the user preference; pass recon:true to explicitly request it.",
+            None if !config.recon_gate_passed => "Automatic bounded reconnaissance is unavailable in this build because the host publication gate has not passed; pass recon:true to explicitly request bounded reconnaissance.",
+            None => "Automatic bounded reconnaissance is not enabled for this call.",
+        }
     };
     format!("{why} {NOT_RUN_HEAVY_NOTE}")
 }
@@ -227,6 +234,9 @@ pub struct MediaCore {
     /// In-flight reconnaissance job signals (job_id -> signal); the seam later background
     /// tickets use for cancellation and shutdown. Entries are removed when a job finishes.
     pub(crate) recon_signals: Arc<Mutex<HashMap<String, CancelSignal>>>,
+    /// Live user preference for automatic reconnaissance. Seeded from the startup config/env and
+    /// changed at runtime only by host-only `media.admin.recon` (never by model arguments).
+    pub(crate) recon_preference: Arc<AtomicBool>,
     /// Short-lived serialization of reconnaissance "find or create job" decisions so concurrent
     /// open/overview calls for the same owner/media share one job instead of racing to insert two.
     pub(crate) recon_create: Arc<Mutex<()>>,
@@ -275,11 +285,13 @@ impl MediaCore {
         let sidecar = Sidecar::new(config.ffprobe_path.clone(), config.ffmpeg_path.clone());
         let speech = config.speech.clone();
         let host_infer = config.host_infer.clone();
+        let recon_preference = Arc::new(AtomicBool::new(config.recon_enabled));
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)), config, sidecar: Arc::new(sidecar), speech, host_infer, artifact_dir,
             sequence: Arc::new(AtomicU64::new(1)),
             active_analyses: Arc::new(Mutex::new(HashMap::new())),
             recon_signals: Arc::new(Mutex::new(HashMap::new())),
+            recon_preference,
             recon_create: Arc::new(Mutex::new(())),
             recon_delivered: Arc::new(Mutex::new(HashMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(QueryEmbeddingCache::new())),
@@ -428,6 +440,7 @@ impl MediaCore {
 
     pub fn open_media(&self, request: MediaOpenRequest, ctx: MediaCallCtx) -> Result<MediaOpenResult> {
         let requested_recon = request.recon;
+        let host_opt_out = request.recon_opt_out == Some(true);
         let source = self.authorized_open(&request, &ctx)?;
         let owner = grants::resolve_owner(&ctx)?;
         let (content_hash, hashed_size) = self.hash_file(&source.path, &ctx)?;
@@ -443,7 +456,7 @@ impl MediaCore {
                 tx.commit().map_err(|_| MediaError::write_failed())?;
                 let result = self.open_result(&conn, &asset, source.kind, true)?;
                 drop(conn);
-                return self.attach_open_recon(result, requested_recon, &ctx);
+                return self.attach_open_recon(result, requested_recon, host_opt_out, &ctx);
             }
         }
         self.check_call(&ctx)?;
@@ -519,7 +532,7 @@ impl MediaCore {
                 tx2.commit().map_err(|_| MediaError::write_failed())?;
                 let result = self.open_result(&conn, &existing, source.kind, true)?;
                 drop(conn);
-                return self.attach_open_recon(result, requested_recon, &ctx);
+                return self.attach_open_recon(result, requested_recon, host_opt_out, &ctx);
             }
             return Err(error);
         }
@@ -527,25 +540,38 @@ impl MediaCore {
         let asset = self.find_asset_by_hash(&conn, &content_hash)?.ok_or_else(|| MediaError::new(DomainErrorCode::MediaInternalError, "media asset was not persisted"))?;
         let result = self.open_result(&conn, &asset, source.kind, false)?;
         drop(conn);
-        self.attach_open_recon(result, requested_recon, &ctx)
+        self.attach_open_recon(result, requested_recon, host_opt_out, &ctx)
     }
 
     /// Effective automatic policy for one call: the user preference AND the host publication gate
-    /// must both be true. Explicit `recon:true` remains the #57 path; `recon:false` skips this call.
-    pub(crate) fn recon_call_mode(&self, requested: Option<bool>) -> ReconCallMode {
+    /// must both be true. A host/session opt-out or `recon:false` skips this call unconditionally.
+    /// Explicit `recon:true` remains the #57 path (it only overrides whether the default is
+    /// automatic, never the publication gate or an opt-out).
+    pub(crate) fn recon_call_mode(&self, requested: Option<bool>, host_opt_out: bool) -> ReconCallMode {
+        if host_opt_out { return ReconCallMode::Off; }
         match requested {
             Some(true) => ReconCallMode::Explicit,
             Some(false) => ReconCallMode::Off,
-            None if self.config.effective_recon_enabled() => ReconCallMode::Automatic,
+            None if self.recon_effective_enabled() => ReconCallMode::Automatic,
             None => ReconCallMode::Off,
         }
     }
 
-    fn attach_open_recon(&self, mut result: MediaOpenResult, requested_recon: Option<bool>, ctx: &MediaCallCtx) -> Result<MediaOpenResult> {
-        let mode = self.recon_call_mode(requested_recon);
+    /// Live user preference: seeded from startup config/env, updated by host-only administration.
+    pub(crate) fn recon_preference_enabled(&self) -> bool {
+        self.recon_preference.load(Ordering::SeqCst)
+    }
+
+    /// Effective automatic default: live user preference AND host publication gate.
+    pub(crate) fn recon_effective_enabled(&self) -> bool {
+        self.recon_preference_enabled() && self.config.recon_gate_passed
+    }
+
+    fn attach_open_recon(&self, mut result: MediaOpenResult, requested_recon: Option<bool>, host_opt_out: bool, ctx: &MediaCallCtx) -> Result<MediaOpenResult> {
+        let mode = self.recon_call_mode(requested_recon, host_opt_out);
         if mode == ReconCallMode::Off {
             result.indexing = MediaIndexingState { state: "structure_only".into(), heavy_analysis: false };
-            result.notice = format!("{OPEN_NOTICE_BASE} {}", recon_not_run_notice(&self.config, requested_recon));
+            result.notice = format!("{OPEN_NOTICE_BASE} {}", recon_not_run_notice(&self.config, self.recon_preference_enabled(), requested_recon, host_opt_out));
             return Ok(result);
         }
         let (reconnaissance, job_id) = self.recon_preview_for_call(&result.media_id, None, ctx, mode == ReconCallMode::Automatic)?;
@@ -686,6 +712,7 @@ impl MediaCore {
         self.check_call(&ctx)?;
         validate_media_id(&input.media_id)?;
         let requested_recon = input.recon;
+        let host_opt_out = input.recon_opt_out == Some(true);
         let limit = input.limit.unwrap_or(DEFAULT_OVERVIEW_LIMIT);
         if limit == 0 || limit > MAX_OVERVIEW_LIMIT { return Err(MediaError::invalid("overview limit is out of range")); }
         self.authorize_media_operation(&ctx, &input.media_id, MediaGrantOp::Overview)?;
@@ -711,9 +738,9 @@ impl MediaCore {
         // Omitted recon follows the effective policy (user preference AND host publication gate);
         // explicit recon:true always requests bounded reconnaissance and recon:false skips it.
         // `recon` is never an alias of `confirm`.
-        let mode = self.recon_call_mode(requested_recon);
+        let mode = self.recon_call_mode(requested_recon, host_opt_out);
         if mode == ReconCallMode::Off {
-            result.notice = format!("{OVERVIEW_NOTICE_BASE} {}", recon_not_run_notice(&self.config, requested_recon));
+            result.notice = format!("{OVERVIEW_NOTICE_BASE} {}", recon_not_run_notice(&self.config, self.recon_preference_enabled(), requested_recon, host_opt_out));
         } else {
             let (reconnaissance, job_id) = self.recon_preview_for_call(&result.media_id, result.range, &ctx, mode == ReconCallMode::Automatic)?;
             result.notice = overview_notice_for_recon(&reconnaissance);

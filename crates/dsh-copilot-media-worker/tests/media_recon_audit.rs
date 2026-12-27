@@ -69,11 +69,11 @@ fn ctx_for(host_path: Option<&Path>, request_id: &str) -> MediaCallCtx {
 }
 
 fn open_request(source: &Path) -> MediaOpenRequest {
-    MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }
+    MediaOpenRequest { recon: None, recon_opt_out: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }
 }
 
 fn overview(media_id: &str, recon: Option<bool>) -> MediaOverviewRequest {
-    MediaOverviewRequest { media_id: media_id.into(), range: None, level: None, limit: None, confirm: None, recon }
+    MediaOverviewRequest { media_id: media_id.into(), range: None, level: None, limit: None, confirm: None, recon, recon_opt_out: None }
 }
 
 fn scalar(conn: &Connection, sql: &str, media_id: &str) -> i64 {

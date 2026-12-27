@@ -65,7 +65,7 @@ fn open_hashes_dedupes_and_keeps_raw_paths_out_of_results() {
     let core = MediaCore::open(&db).expect("open media core");
     let path = fixture("tone-2s.wav");
     let hash = sha256_file(&path);
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }, ctx_for(Some(&path), "req-open-1")).expect("open fixture");
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }, ctx_for(Some(&path), "req-open-1")).expect("open fixture");
     assert_eq!(opened.status, MediaOpenStatus::Opened);
     assert_eq!(opened.content_hash, hash);
     assert_eq!(opened.size_bytes, fs::metadata(&path).unwrap().len());
@@ -78,7 +78,7 @@ fn open_hashes_dedupes_and_keeps_raw_paths_out_of_results() {
     assert!(!serialized.contains(path.to_string_lossy().as_ref()), "raw path must not leak");
     assert!(!serialized.contains(dir.to_string_lossy().as_ref()), "db path must not leak");
 
-    let reopened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }, ctx_for(Some(&path), "req-open-2")).expect("reopen fixture");
+    let reopened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }, ctx_for(Some(&path), "req-open-2")).expect("reopen fixture");
     assert_eq!(reopened.status, MediaOpenStatus::Existing);
     assert_eq!(reopened.media_id, opened.media_id);
     assert_eq!(reopened.content_hash, hash);
@@ -86,7 +86,7 @@ fn open_hashes_dedupes_and_keeps_raw_paths_out_of_results() {
 
     let copy = dir.join("copy.wav");
     fs::copy(&path, &copy).unwrap();
-    let aliased = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: copy.to_string_lossy().into() } }, ctx_for(Some(&copy), "req-open-3")).expect("open copy");
+    let aliased = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: copy.to_string_lossy().into() } }, ctx_for(Some(&copy), "req-open-3")).expect("open copy");
     assert_eq!(aliased.status, MediaOpenStatus::Existing);
     assert_eq!(aliased.media_id, opened.media_id);
     assert!(aliased.deduplicated);
@@ -102,14 +102,14 @@ fn open_requires_a_current_turn_grant_and_refuses_non_files_with_stable_codes() 
     let db = dir.join("media.sqlite");
     let core = MediaCore::open(&db).expect("open media core");
     let path = fixture("tone-2s.wav");
-    let err = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }, ctx_for(None, "req-denied")).expect_err("must deny ungranted source");
+    let err = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }, ctx_for(None, "req-denied")).expect_err("must deny ungranted source");
     assert_eq!(err.code, DomainErrorCode::MediaSourceUnauthorized);
     let missing = dir.join("missing.wav");
-    let err = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: missing.to_string_lossy().into() } }, ctx_for(Some(&missing), "req-missing")).expect_err("must reject missing file");
+    let err = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: missing.to_string_lossy().into() } }, ctx_for(Some(&missing), "req-missing")).expect_err("must reject missing file");
     assert_eq!(err.code, DomainErrorCode::MediaSourceNotFile);
     let empty = dir.join("empty.wav");
     fs::write(&empty, []).unwrap();
-    let err = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: empty.to_string_lossy().into() } }, ctx_for(Some(&empty), "req-empty")).expect_err("must reject empty file");
+    let err = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: empty.to_string_lossy().into() } }, ctx_for(Some(&empty), "req-empty")).expect_err("must reject empty file");
     assert_eq!(err.code, DomainErrorCode::MediaSourceEmpty);
     assert!(!serialized_error(&err).contains(dir.to_string_lossy().as_ref()));
     drop(core);
@@ -120,8 +120,8 @@ fn serialized_error(error: &dsh_copilot_media_worker::media::MediaError) -> Stri
     serde_json::to_string(&error.to_domain_error()).unwrap()
 }
 
-fn open_request(path: &Path) -> MediaOpenRequest {
-    MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }
+fn open_request(path: &Path) -> MediaOpenRequest { 
+    MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: path.to_string_lossy().into() } }
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn overview_read_are_derived_from_evidence_and_cursor_paging_is_lossless() {
     let source = dir.join("lecture.wav"); fs::copy(fixture("lecture-english-events-10s.wav"), &source).unwrap();
     let opened = core.open_media(open_request(&source), ctx_for(Some(&source), "open-lecture")).unwrap();
     assert_eq!(opened.status, MediaOpenStatus::Opened);
-    let overview = core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(None, "overview-1")).unwrap();
+    let overview = core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { recon_opt_out: None,  media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(None, "overview-1")).unwrap();
     assert_eq!(overview.media_id, opened.media_id);
     assert_eq!(overview.duration_ms, opened.duration_ms);
     assert!(overview.coverage.audio_ms > 0);
@@ -184,7 +184,7 @@ fn evidence_is_append_only_and_source_staleness_or_deletion_retains_then_cascade
     let unaffected: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
     assert_eq!(unaffected, before);
     fs::remove_file(&source).unwrap();
-    let err = core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(None, "overview-stale")).unwrap_err();
+    let err = core.overview(dsh_copilot_contracts::media::MediaOverviewRequest { recon_opt_out: None,  media_id: opened.media_id.clone(), range: None, level: None, limit: None, confirm: None, recon: None }, ctx_for(None, "overview-stale")).unwrap_err();
     assert_eq!(err.code, DomainErrorCode::MediaSourceNotFile);
     let retained: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE media_id=?1", [&opened.media_id], |row| row.get(0)).unwrap();
     assert_eq!(retained, before, "stale source must not discard historical evidence");

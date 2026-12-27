@@ -99,6 +99,11 @@ pub struct MediaOpenRequest {
     /// structural-only behavior; this is not an alias of any confirmation flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recon: Option<bool>,
+    /// Host-attested per-call opt-out (Spec #64): comes only from the host's own user/session
+    /// preference seam, never from model tool arguments. It skips both automatic and explicit
+    /// reconnaissance for this call and is stronger than the saved user preference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon_opt_out: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +183,9 @@ pub struct MediaOverviewRequest {
     /// never an alias of `confirm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recon: Option<bool>,
+    /// Host-attested per-call opt-out (Spec #64). Skips both automatic and explicit reconnaissance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon_opt_out: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -665,6 +673,62 @@ pub struct MediaRuntimeStatus {
     /// Optional worker-produced presentation detail for host Settings; domain callers never require it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,
+    /// Live reconnaissance preference/effective state (Spec #64). Filled by the worker when the
+    /// status comes from `media.admin.runtime`; omitted by older/standalone constructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recon: Option<MediaReconRuntimeState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaReconAdminAction {
+    Status,
+    SetPreference,
+    Cancel,
+}
+
+/// Host-only reconnaissance administration request (Spec #64). Never a model-facing tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconAdminRequest {
+    pub action: MediaReconAdminAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<String>,
+}
+
+/// Worker-owned live reconnaissance state: saved user preference, host publication gate and the
+/// resulting effective default. `reason` explains why the effective default is off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconRuntimeState {
+    pub preference: bool,
+    pub gate_passed: bool,
+    pub effective_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MediaReconReason>,
+    pub active_jobs: u32,
+    pub queued_jobs: u32,
+}
+
+/// Result of a host-only reconnaissance administration action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaReconAdminResult {
+    pub ok: bool,
+    pub preference: bool,
+    pub gate_passed: bool,
+    pub effective_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MediaReconReason>,
+    pub active_jobs: u32,
+    pub queued_jobs: u32,
+    pub cancelled_job_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1342,6 +1406,7 @@ pub trait MediaModule {
 #[allow(async_fn_in_trait)]
 pub trait MediaAdministration {
     async fn runtime(&self, input: MediaRuntimeAdminRequest, ctx: CallCtx) -> Result<MediaRuntimeStatus, DomainErrorInfo>;
+    async fn recon(&self, input: MediaReconAdminRequest, ctx: CallCtx) -> Result<MediaReconAdminResult, DomainErrorInfo>;
     async fn index(&self, input: MediaIndexAdminRequest, ctx: CallCtx) -> Result<MediaIndexAdminResult, DomainErrorInfo>;
     async fn analyze(&self, input: MediaAnalysisAdminRequest, ctx: CallCtx) -> Result<MediaAnalysisAdminResult, DomainErrorInfo>;
     async fn maintain(&self, input: MediaMaintenanceAdminRequest, ctx: CallCtx) -> Result<MediaMaintenanceAdminResult, DomainErrorInfo>;

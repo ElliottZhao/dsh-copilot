@@ -54,12 +54,12 @@ fn admin_ctx(request_id: &str) -> CallCtx {
     }
 }
 
-fn open_request(source: &Path) -> MediaOpenRequest {
-    MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }
+fn open_request(source: &Path) -> MediaOpenRequest { 
+    MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }
 }
 
-fn overview(media_id: &str) -> MediaOverviewRequest {
-    MediaOverviewRequest { media_id: media_id.into(), range: None, level: None, limit: None, confirm: None, recon: None }
+fn overview(media_id: &str) -> MediaOverviewRequest { 
+    MediaOverviewRequest { recon_opt_out: None,  media_id: media_id.into(), range: None, level: None, limit: None, confirm: None, recon: None }
 }
 fn read(media_id: &str) -> MediaReadRequest {
     MediaReadRequest { media_id: media_id.into(), range: Some(dsh_copilot_contracts::core::TimeRange { start_ms: 0, end_ms: 2000 }), modalities: None, limit: Some(5), max_chars: Some(4000), cursor: None, confirm: None }

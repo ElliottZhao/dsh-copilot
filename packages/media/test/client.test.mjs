@@ -136,6 +136,7 @@ function statusFixture(overrides = {}) {
     policy: { vramSafetyMarginBytes: 512 * MiB, minFreeDiskBytes: 1024 ** 3, idleTtlMs: 300000 },
     manifest: { schemaVersion: 1, artifactCount: 7, excludedCount: 5, notice: 'Pinned manifest.' },
     capabilities: { lightProbe: true, lightStructural: true, speechRecognition: false, semanticSearch: false, frameInspection: true, modelDownload: true, runtimeManagement: true, smokeTest: true },
+    recon: { preference: true, gatePassed: true, effectiveEnabled: true, activeJobs: 0, queuedJobs: 0 },
     notice: 'Hardware facts are read-only.',
     ...overrides,
   };
@@ -155,12 +156,19 @@ function fakeService(fixture = statusFixture(), overrides = {}) {
     async removeArtifact(id) { calls.push(['removeArtifact', id]); return { ok: true, value: structuredClone(current) }; },
     async removeAllArtifacts() { calls.push(['removeAllArtifacts']); return { ok: true, value: structuredClone(current) }; },
     async runSmokeTest() { calls.push(['runSmokeTest']); return { ok: true, value: structuredClone(current) }; },
+    async setReconEnabled(enabled) {
+      calls.push(['setReconEnabled', enabled]);
+      const gatePassed = current.recon?.gatePassed === true;
+      const recon = { preference: enabled, gatePassed, effectiveEnabled: enabled && gatePassed, activeJobs: 0, queuedJobs: 0, ...(enabled && gatePassed ? {} : { reason: enabled ? 'gate_unavailable' : 'disabled' }) };
+      current = { ...current, recon };
+      return { ok: true, value: structuredClone(current) };
+    },
     ...overrides,
   };
   return service;
 }
 
-test('browser client registers native settings.section and nine strict, ID-only model-management Remote descriptors', async () => {
+test('browser client registers native settings.section and ten strict, ID-only model-management Remote descriptors', async () => {
   const definition = loadClient();
   const fakeReact = {
     createElement() { return {}; },
@@ -193,7 +201,7 @@ test('browser client registers native settings.section and nine strict, ID-only 
   assert.equal(slotRegistration.options.order, 61);
   assert.equal(typeof slotRegistration.Component, 'function');
   const descriptors = mountCalls[0].descriptors;
-  assert.deepEqual(Array.from(descriptors.map((d) => d.method)), ['status', 'downloadArtifact', 'retryDownload', 'cancelDownload', 'selectTier', 'selectRuntime', 'removeArtifact', 'removeAllArtifacts', 'runSmokeTest']);
+  assert.deepEqual(Array.from(descriptors.map((d) => d.method)), ['status', 'downloadArtifact', 'retryDownload', 'cancelDownload', 'selectTier', 'selectRuntime', 'removeArtifact', 'removeAllArtifacts', 'runSmokeTest', 'setReconEnabled']);
   for (const descriptor of descriptors) {
     assert.equal(descriptor.namespace, 'copilotMedia');
     assert.equal(descriptor.service, 'copilotMedia');
@@ -201,12 +209,13 @@ test('browser client registers native settings.section and nine strict, ID-only 
     assert.deepEqual(JSON.parse(JSON.stringify(descriptor.invocation)), { kind: 'direct' });
     for (const parameter of descriptor.parameters) {
       assert.equal(parameter.codec.mode, 'strict');
-      assert.equal(['artifactId', 'confirmed', 'tierId', 'runtimeId'].includes(parameter.name), true);
+      assert.equal(['artifactId', 'confirmed', 'tierId', 'runtimeId', 'enabled'].includes(parameter.name), true);
       assert.equal(['string', 'boolean'].includes(parameter.codec.typeSymbol), true);
     }
   }
   assert.deepEqual(JSON.parse(JSON.stringify(descriptors.find((d) => d.method === 'downloadArtifact').parameters.map((p) => [p.name, p.codec.typeSymbol]))), [['artifactId', 'string'], ['confirmed', 'boolean']]);
   assert.deepEqual(JSON.parse(JSON.stringify(descriptors.find((d) => d.method === 'retryDownload').parameters.map((p) => [p.name, p.codec.typeSymbol]))), [['artifactId', 'string'], ['confirmed', 'boolean']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(descriptors.find((d) => d.method === 'setReconEnabled').parameters.map((p) => [p.name, p.codec.typeSymbol]))), [['enabled', 'boolean']]);
   assert.deepEqual(Object.keys(localeDictionaries.en).sort(), Object.keys(localeDictionaries.zh).sort(), 'en and zh dictionaries must expose the same keys');
   const usedKeys = [...clientCode.matchAll(/\bt\('([A-Za-z0-9_]+)'/g)].map((match) => match[1]);
   assert.ok(usedKeys.length > 60);
@@ -463,4 +472,117 @@ test('default view keeps the active tier and its actions visible while long deta
   const beforeCalls = r.findAll(tree, (node) => node.props && node.props['data-media-select-tier'] === 'high-quality').length;
   assert.equal(beforeCalls, 1);
   for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
+});
+
+test('native recon switch renders checked/off/gate-disabled/unavailable states and sends exactly one boolean Remote intent', async () => {
+  const definition = loadClient();
+  {
+    const service = fakeService();
+    const r = createRenderer(definition, service);
+    let { tree } = r.render(); await r.flush(); ({ tree } = r.render());
+    const toggle = r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true');
+    assert.ok(toggle, 'recon switch exists in the native settings page');
+    assert.equal(toggle.props.type, 'checkbox');
+    assert.equal(toggle.props.role, 'switch');
+    assert.equal(toggle.props.checked, true);
+    assert.equal(toggle.props.disabled, false);
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon'] === 'available'));
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon-effective'] === 'on'));
+    const text = r.text(tree);
+    for (const key of ['reconHeading', 'reconHint', 'reconToggleLabel', 'reconEffectiveOn', 'reconPrivacyNote']) assert.ok(text.includes(key), 'visible recon copy ' + key);
+    // Toggle from on to off: exactly one strict boolean goes to the Host Remote.
+    toggle.props.onChange();
+    await settle(); ({ tree } = r.render());
+    assert.deepEqual(service.calls.find((call) => call[0] === 'setReconEnabled'), ['setReconEnabled', false]);
+    assert.equal(r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true').props.checked, false);
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon-effective'] === 'off'));
+    assert.equal(r.find(tree, (node) => node.props && node.props['data-media-recon-reason'] === 'disabled') !== undefined, true);
+    assert.match(r.text(tree), /reconEffectiveOff/);
+    // Toggle back on.
+    tree = r.render().tree;
+    r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true').props.onChange();
+    await settle(); ({ tree } = r.render());
+    assert.deepEqual(service.calls.filter((call) => call[0] === 'setReconEnabled')[1], ['setReconEnabled', true]);
+    assert.equal(r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true').props.checked, true);
+    for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
+  }
+  {
+    // Publication gate not passed: the user preference is saved and shown, but effective stays off with a clear reason.
+    const fixture = statusFixture();
+    fixture.recon = { preference: true, gatePassed: false, effectiveEnabled: false, reason: 'gate_unavailable', activeJobs: 0, queuedJobs: 0 };
+    const service = fakeService(fixture);
+    const r = createRenderer(definition, service);
+    let { tree } = r.render(); await r.flush(); ({ tree } = r.render());
+    const toggle = r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true');
+    assert.equal(toggle.props.checked, true, 'the saved preference is visible even when the gate blocks the effective default');
+    assert.equal(toggle.props.disabled, false, 'the preference can still be saved while the gate is closed');
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon-effective'] === 'off'));
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon-gate'] === 'false'));
+    assert.equal(r.find(tree, (node) => node.props && node.props['data-media-recon-reason'] === 'gate_unavailable') !== undefined, true);
+    assert.match(r.text(tree), /reconEffectiveOff/);
+    for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
+  }
+  {
+    // Older/unavailable worker: the switch is disabled and says why, without guessing an effective state.
+    const fixture = statusFixture();
+    delete fixture.recon;
+    const r = createRenderer(definition, fakeService(fixture));
+    let { tree } = r.render(); await r.flush(); ({ tree } = r.render());
+    const toggle = r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true');
+    assert.equal(toggle.props.disabled, true);
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon'] === 'unavailable'));
+    assert.ok(r.find(tree, (node) => node.props && node.props['data-media-recon-effective'] === 'unavailable'));
+    assert.match(r.text(tree), /reconUnavailable/);
+    for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
+  }
+  {
+    // Host rejects the toggle: the page shows only the short stable code and keeps the previous state visible.
+    const service = fakeService(statusFixture(), { async setReconEnabled() { return { ok: false, error: { code: 'MEDIA_INVALID_INPUT', message: 'C:\\secret\\token' } }; } });
+    const r = createRenderer(definition, service);
+    let { tree } = r.render(); await r.flush(); ({ tree } = r.render());
+    r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true').props.onChange();
+    await settle(); ({ tree } = r.render());
+    const text = r.text(tree);
+    assert.match(text, /actionFailed/);
+    assert.ok(text.includes('MEDIA_INVALID_INPUT'));
+    assert.equal(text.includes('C:\\secret'), false);
+    assert.equal(text.includes('token'), false);
+    assert.equal(r.find(tree, (node) => node.props && node.props['data-media-recon-toggle'] === 'true').props.checked, true);
+    for (const cleanup of r.cleanups) { try { cleanup(); } catch { /* fixture cleanup */ } }
+  }
+});
+
+test('recon settings copy explains local audio sampling, routed keyframe upload, retention and immediate cancellation in en and zh', () => {
+  const definition = loadClient();
+  let dictionaries = null;
+  const fakeReact = { createElement() { return {}; }, useState(initial) { return [initial, () => {}]; }, useRef(initial) { return { current: initial }; }, useEffect() {} };
+  const module = definition.factory((name) => {
+    if (name === 'react') return fakeReact;
+    throw new Error('unexpected client runtime import: ' + name);
+  });
+  module.apply({
+    locale: { bind() { return (key) => key; }, register(ns, values) { dictionaries = values; return () => {}; } },
+    remote: { $mount() { return Promise.resolve(() => {}); } },
+    slots: { inject(_name, callback) { callback(); }, register() { return () => {}; } },
+    effect(fn) { return fn(); },
+    get() { return undefined; },
+  });
+  assert.ok(dictionaries);
+  assert.match(dictionaries.en.reconPrivacyNote, /audio/i);
+  assert.match(dictionaries.en.reconPrivacyNote, /keyframe/i);
+  assert.match(dictionaries.en.reconPrivacyNote, /current session model route/i);
+  assert.match(dictionaries.en.reconPrivacyNote, /TTL|retention/i);
+  assert.match(dictionaries.en.reconPrivacyNote, /cleanup/i);
+  assert.match(dictionaries.en.reconPrivacyNote, /cancel/i);
+  assert.match(dictionaries.en.reconPrivacyNote, /recon:false/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /音频/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /关键帧/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /会话模型路由/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /保留期/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /清理/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /取消/);
+  assert.match(dictionaries.zh.reconPrivacyNote, /recon:false/);
+  assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries.zh).sort());
+  assert.equal(dictionaries.en.action_setReconEnabled, 'reconnaissance switch');
+  assert.equal(dictionaries.zh.action_setReconEnabled, '侦察开关');
 });

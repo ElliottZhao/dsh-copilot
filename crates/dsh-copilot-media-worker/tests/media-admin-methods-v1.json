@@ -37,6 +37,11 @@
       "name": "media.admin.access",
       "idempotent": false,
       "requiresIdempotencyKey": true
+    },
+    {
+      "name": "media.admin.recon",
+      "idempotent": false,
+      "requiresIdempotencyKey": true
     }
   ]
 }

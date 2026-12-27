@@ -320,7 +320,7 @@ impl MediaCore {
                 || matches!(ctx.actor.principal.kind, PrincipalKind::Host | PrincipalKind::OwnerConsole))
     }
 
-    fn require_admin(ctx: &CallCtx) -> MediaResult<()> {
+    pub(super) fn require_admin(ctx: &CallCtx) -> MediaResult<()> {
         if Self::is_admin_call(ctx) { Ok(()) } else { Err(MediaError::new(DomainErrorCode::MediaSourceUnauthorized, "media grant administration requires the host-only media-admin role")) }
     }
 

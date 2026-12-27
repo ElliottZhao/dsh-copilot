@@ -50,7 +50,7 @@ fn maintenance_runs_inside_the_worker_and_cleans_recon_tables_and_audit() {
     let source = dir.join("tone.wav");
     fs::copy(fixture("tone-2s.wav"), &source).unwrap();
     let core = MediaCore::open(&db).expect("open media core");
-    let opened = core.open_media(MediaOpenRequest { recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "maint-open-1")).expect("open");
+    let opened = core.open_media(MediaOpenRequest { recon_opt_out: None,  recon: None, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }, ctx_for(&source, "maint-open-1")).expect("open");
     let media_id = opened.media_id.clone();
 
     let other = rusqlite::Connection::open(&db).unwrap();

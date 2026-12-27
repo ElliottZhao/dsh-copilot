@@ -14,6 +14,7 @@ import type {
   MediaOpenRequest, MediaOpenResult,
   MediaOverviewRequest, MediaOverviewResult,
   MediaReadRequest, MediaReadResult,
+  MediaReconAdminRequest, MediaReconAdminResult,
   MediaReconnaissance, MediaReconBasis, MediaReconLimits, MediaReconObservation, MediaReconObservationKind,
   MediaReconReason, MediaReconSampled, MediaReconSourceStream, MediaReconStatus, MediaReconText, MediaReconVerification,
   MediaRuntimeAdminRequest, MediaRuntimeStatus,
@@ -34,6 +35,7 @@ class MediaModuleSkeleton implements MediaModule {
 
 class MediaAdministrationSkeleton implements MediaAdministration {
   async runtime(_input: MediaRuntimeAdminRequest, _ctx: CallCtx): Promise<MediaRuntimeStatus> { throw new Error('contract skeleton'); }
+  async recon(_input: MediaReconAdminRequest, _ctx: CallCtx): Promise<MediaReconAdminResult> { throw new Error('contract skeleton'); }
   async index(_input: MediaIndexAdminRequest, _ctx: CallCtx): Promise<MediaIndexAdminResult> { throw new Error('contract skeleton'); }
   async analyze(_input: MediaAnalysisAdminRequest, _ctx: CallCtx): Promise<MediaAnalysisAdminResult> { throw new Error('contract skeleton'); }
   async maintain(_input: MediaMaintenanceAdminRequest, _ctx: CallCtx): Promise<MediaMaintenanceAdminResult> { throw new Error('contract skeleton'); }

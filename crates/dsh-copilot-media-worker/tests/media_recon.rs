@@ -14,7 +14,7 @@ use dsh_copilot_contracts::ports::HostInferOperation;
 use dsh_copilot_contracts::media::{
     MediaCallCtx, MediaImageCapability, MediaInputGrant, MediaInputKind, MediaInspectModality,
     MediaInspectRequest, MediaOpenRequest, MediaOverviewRequest, MediaReadRequest, MediaReconBasis,
-    MediaReconObservationKind, MediaReconProvenance, MediaReconReason, MediaReconSourceStream, MediaReconStatus,
+    MediaReconAdminAction, MediaReconAdminRequest, MediaReconObservationKind, MediaReconProvenance, MediaReconReason, MediaReconSourceStream, MediaReconStatus,
     MediaReconnaissance,
     MediaReconVerification, MediaSourceRequest, ReconCancelRequest, ReconCancelStatus, ReconEnsureRequest, ReconPolicy,
     ReconSnapshotRequest,
@@ -80,12 +80,12 @@ fn foreign_ctx(request_id: &str) -> MediaCallCtx {
     ctx
 }
 
-fn open_request(source: &Path, recon: Option<bool>) -> MediaOpenRequest {
-    MediaOpenRequest { recon, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }
+fn open_request(source: &Path, recon: Option<bool>) -> MediaOpenRequest { 
+    MediaOpenRequest { recon_opt_out: None,  recon, source: MediaSourceRequest::LocalPath { locator: source.to_string_lossy().into() } }
 }
 
-fn overview(media_id: &str, recon: Option<bool>) -> MediaOverviewRequest {
-    MediaOverviewRequest { media_id: media_id.into(), range: None, level: None, limit: None, confirm: None, recon }
+fn overview(media_id: &str, recon: Option<bool>) -> MediaOverviewRequest { 
+    MediaOverviewRequest { recon_opt_out: None,  media_id: media_id.into(), range: None, level: None, limit: None, confirm: None, recon }
 }
 
 fn scalar(conn: &Connection, sql: &str, media_id: &str) -> i64 {

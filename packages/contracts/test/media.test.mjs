@@ -48,3 +48,26 @@ test('reconnaissance DTO golden is additive, carries field provenance and reserv
   assert.equal(golden.samples.MediaReconObservation.verification, 'audio_confirmed');
   assert.equal('summary' in golden.samples.MediaReconnaissance, false, 'reconnaissance never persists a free-text summary');
 });
+
+test('recon settings, opt-out and admin DTOs are additive, synced and never add a model-facing tool', () => {
+  assert.deepEqual([...golden.enumValues.MediaReconAdminAction].sort(), ['cancel', 'set-preference', 'status']);
+  assert.ok(golden.methods.MediaAdministration.includes('recon'), 'MediaAdministration exposes the host-only recon admin action');
+  assert.equal(golden.methods.MediaModule.length, 5, 'recon adds no sixth model-facing use case');
+  assert.doesNotMatch(JSON.stringify(golden.methods.MediaModule), /recon/i);
+  assert.equal(golden.samples.MediaOpenRequest.reconOptOut, false);
+  assert.equal(golden.samples.MediaOverviewRequest.reconOptOut, false);
+  const status = golden.samples.MediaRuntimeStatus;
+  assert.deepEqual(Object.keys(status.recon).sort(), ['activeJobs', 'effectiveEnabled', 'gatePassed', 'preference', 'queuedJobs', 'reason']);
+  const admin = golden.samples.MediaReconAdminResult;
+  assert.equal(admin.ok, true);
+  assert.equal(typeof admin.preference, 'boolean');
+  assert.equal(typeof admin.gatePassed, 'boolean');
+  assert.equal(typeof admin.effectiveEnabled, 'boolean');
+  assert.ok(Array.isArray(admin.cancelledJobIds));
+  assert.equal(typeof admin.activeJobs, 'number');
+  assert.equal(typeof admin.queuedJobs, 'number');
+  assert.equal(golden.samples.MediaReconAdminRequest.action, 'set-preference');
+  assert.equal(typeof golden.samples.MediaReconAdminRequest.enabled, 'boolean');
+  assert.equal(typeof golden.samples.MediaReconRuntimeState.effectiveEnabled, 'boolean');
+  assert.equal('summary' in admin, false, 'recon administration never carries media content or a summary');
+});

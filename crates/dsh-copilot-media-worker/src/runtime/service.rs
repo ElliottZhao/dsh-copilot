@@ -374,6 +374,7 @@ impl RuntimeService {
             semantic_search_available,
             notice: "Model and runtime management lives in the media worker; only pinned manifest ids are accepted and no path or credential is exposed.".into(),
             detail: Some(detail),
+            recon: None,
         }
     }
 

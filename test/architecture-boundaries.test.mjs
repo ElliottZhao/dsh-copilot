@@ -171,7 +171,7 @@ function publicClassMethods(relativeFile, className) {
 test('legacy MediaService is still mapped; the removed MemoryService mapping remains historical record only', () => {
   const mapping = JSON.parse(read('docs/architecture/service-method-mapping.json'));
   const validTargets = {
-    MediaService: /^(?:MediaModule\.(?:open|overview|search|read|inspect)|MediaAdministration\.(?:runtime|index|analyze|maintain|music|inspectDelivery)|host-adapter:[a-z-]+)$/,
+    MediaService: /^(?:MediaModule\.(?:open|overview|search|read|inspect)|MediaAdministration\.(?:runtime|index|analyze|maintain|music|inspectDelivery|access|recon)|host-adapter:[a-z-]+)$/,
   };
   for (const [service, config] of Object.entries(mapping.services)) {
     assert.equal(config.source, service === 'MemoryService' ? 'packages/memory/src/service.ts' : 'packages/media/src/service.ts');

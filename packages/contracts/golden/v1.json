@@ -5,7 +5,7 @@
     "MemoryModule": ["ingest", "recall", "remember", "govern", "transfer", "maintain"],
     "MediaModule": ["open", "overview", "search", "read", "inspect"],
     "MemoryAdministration": ["status", "query", "review", "manageSkills", "manageControl", "inspectAudit"],
-    "MediaAdministration": ["runtime", "index", "analyze", "maintain", "music", "inspectDelivery", "access"],
+    "MediaAdministration": ["runtime", "index", "analyze", "maintain", "music", "inspectDelivery", "access", "recon"],
     "Reconnaissance": ["ensure", "snapshot", "cancel"],
     "MemoryDecisionModule": ["decision"],
     "MemoryCreditModule": ["credit"],
@@ -485,6 +485,11 @@
       "remove-artifact",
       "remove-all-artifacts",
       "smoke-test"
+    ],
+    "MediaReconAdminAction": [
+      "status",
+      "set-preference",
+      "cancel"
     ],
     "MediaReconStatus": [
       "complete",
@@ -1133,7 +1138,7 @@
       "kind": "dsh_attachment", "locator": "attachment-7", "hostPath": "C:/data/attachments/attachment-7.mp4",
       "attachmentId": "attachment-7", "displayName": "meeting.mp4", "declaredBytes": 204800
     },
-    "MediaOpenRequest": { "source": { "kind": "local_path", "locator": "D:/media/meeting.mp4" }, "recon": true },
+    "MediaOpenRequest": { "source": { "kind": "local_path", "locator": "D:/media/meeting.mp4" }, "recon": true, "reconOptOut": false },
     "MediaIndexingState": { "state": "structure_and_recon", "heavyAnalysis": false },
     "MediaOpenResult": {
       "mediaId": "media-1", "status": "opened", "contentHash": "sha256:media", "sizeBytes": 204800,
@@ -1166,7 +1171,7 @@
     },
     "MediaTaskSummary": { "jobId": "job-1", "kind": "speech", "status": "running", "progress": 0.5 },
     "MediaOverviewRequest": {
-      "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "level": "standard", "limit": 20, "confirm": false, "recon": true
+      "mediaId": "media-1", "range": { "startMs": 0, "endMs": 60000 }, "level": "standard", "limit": 20, "confirm": false, "recon": true, "reconOptOut": false
     },
     "MediaOverviewResult": {
       "mediaId": "media-1", "durationMs": 60000, "range": { "startMs": 0, "endMs": 60000 },
@@ -1267,7 +1272,18 @@
     "MediaRuntimeStatus": {
       "generatedAt": "2026-12-23T10:00:03.000Z", "ready": true, "degraded": [], "selectedTier": "balanced",
       "selectedRuntime": "cpu", "installedArtifacts": ["whisper-cpp"], "speechAvailable": true, "tagAvailable": false,
-      "semanticSearchAvailable": false, "notice": "Runtime status is diagnostic only."
+      "semanticSearchAvailable": false, "notice": "Runtime status is diagnostic only.",
+      "recon": { "preference": false, "gatePassed": true, "effectiveEnabled": false, "reason": "disabled", "activeJobs": 0, "queuedJobs": 0 }
+    },
+    "MediaReconRuntimeState": {
+      "preference": false, "gatePassed": true, "effectiveEnabled": false, "reason": "disabled", "activeJobs": 0, "queuedJobs": 0
+    },
+    "MediaReconAdminRequest": {
+      "action": "set-preference", "enabled": false, "sessionId": "session-1", "jobId": "recon-job-1", "mediaId": "media-1"
+    },
+    "MediaReconAdminResult": {
+      "ok": true, "preference": false, "gatePassed": true, "effectiveEnabled": false, "reason": "disabled",
+      "activeJobs": 0, "queuedJobs": 0, "cancelledJobIds": ["recon-job-1"]
     },
     "MediaRuntimeAdminRequest": {
       "action": "download", "artifactId": "whisper-cpp", "confirmed": true, "tierId": "balanced", "runtimeId": "cpu"
