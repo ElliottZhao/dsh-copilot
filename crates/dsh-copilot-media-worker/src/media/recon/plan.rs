@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn configured_limits_only_tighten_and_degenerate_budgets_block_sampling() {
         let defaults = ReconBudget::default();
-        let raised = ReconBudget { max_audio_ms: 999_999, max_audio_windows: 99, max_frames: 99, max_frame_pixels: u64::MAX, max_total_pixels: u64::MAX, max_wall_ms: u64::MAX, max_analyzer_calls: 99, max_observations: 99, max_observation_chars: 9999, max_total_chars: 99_999, max_tag_windows: 99, max_retries: 9 };
+        let raised = ReconBudget { max_audio_ms: 999_999, max_audio_windows: 99, max_frames: 99, max_frame_pixels: u64::MAX, max_total_pixels: u64::MAX, max_wall_ms: u64::MAX, max_analyzer_calls: 99, max_observations: 99, max_observation_chars: 9999, max_total_chars: 99_999, max_tag_windows: 99, max_retries: 9, max_media_per_turn: 99, max_audio_ms_per_turn: 999_999, max_frames_per_turn: 99, max_jobs_per_turn: 99, max_audio_ms_per_session: 999_999, max_frames_per_session: 99, max_speech_calls_per_session: 99, max_jobs_per_session: 99 };
         assert_eq!(raised.clamped(), defaults);
         let lowered = ReconBudget { max_audio_ms: 6_000, max_frames: 2, max_total_pixels: 500_000, ..ReconBudget::default() };
         let plan = build_plan(range(75_000), &[], &[], true, Some((1280, 720)), &lowered);

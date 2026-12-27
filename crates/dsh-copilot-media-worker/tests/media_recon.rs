@@ -23,7 +23,7 @@ use dsh_copilot_media_worker::media::{
     ArtifactBytes, HostInferCall, HostInferPort, MediaCore, MediaCoreConfig, MediaError, MediaResult, ReconBudget,
     SpeechAnalyzerIdentity, SpeechTranscriber, TranscriptResult, TranscriptSegment, VramProbe,
 };
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -1513,9 +1513,9 @@ fn v9_to_v10_is_additive_and_a_failed_migration_rolls_back_and_refuses_writes() 
     let db = dir.join("media.sqlite");
     build_v9_db(&db, false);
     let core = MediaCore::open(&db).expect("v9 upgrades to v10");
-    assert_eq!(core.schema_version().unwrap(), 10);
+    assert_eq!(core.schema_version().unwrap(), 11);
     let conn = Connection::open(&db).unwrap();
-    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 10);
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 11);
     // Old evidence, coverage and reserved recon rows are preserved.
     assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id='evd_v9' AND payload_json LIKE '%legacy v9 transcript%'", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
     let legacy: (String, String, String, Option<String>, i64) = conn.query_row(
@@ -2263,6 +2263,608 @@ fn explicit_open_recon_wait_is_also_bounded_by_recon_wait_ms_and_overview_finish
     assert!(done.observations.iter().any(|o| o.kind == MediaReconObservationKind::Frame));
     assert_eq!(count_jobs(&db), 1);
     assert_eq!(speech.calls.load(Ordering::SeqCst), 3);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// #60 public-behavior tests: a dedicated recon queue (global concurrency 1),
+// persistent turn/session quota ledger, deferred_budget, idempotent reuse,
+// raw-artifact-only cross-session reuse, cancellation while queued, and
+// interactive speech independence.
+// ---------------------------------------------------------------------------
+
+fn queue_core(
+    db: &Path,
+    speech: Option<Arc<dyn SpeechTranscriber>>,
+    budget: ReconBudget,
+    automatic: bool,
+    wait_ms: u64,
+) -> MediaCore {
+    let mut config = MediaCoreConfig::new(db);
+    config.speech = speech;
+    config.vram_probe = Some(Arc::new(FixedVramProbe(Some(4 * GIB))));
+    config.recon_budget = budget;
+    config.recon_enabled = automatic;
+    config.recon_gate_passed = automatic;
+    config.recon_wait_ms = wait_ms;
+    MediaCore::open_with_config(config).expect("open media core with queue quota test configuration")
+}
+
+fn identity_ctx(principal: &str, session: &str, turn: &str, host_path: Option<&Path>, request_id: &str) -> MediaCallCtx {
+    let mut ctx = ctx_for(host_path, request_id);
+    ctx.call.actor.principal.id = principal.to_string();
+    ctx.call.actor.scopes = vec![ScopeRef { kind: ScopeKind::Session, id: session.to_string() }];
+    ctx.turn_id = turn.to_string();
+    ctx.lineage = None;
+    ctx
+}
+
+fn tone_wav(dir: &Path, name: &str, frequency: u32) -> PathBuf {
+    let source = dir.join(name);
+    let input = format!("sine=frequency={frequency}:sample_rate=8000:duration=2");
+    ffmpeg_to(&source, &["-f", "lavfi", "-i", &input, "-c:a", "pcm_s16le"]);
+    source
+}
+
+fn wait_job_terminal(db: &Path, job_id: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let conn = Connection::open(db).unwrap();
+        let status: String = conn.query_row("SELECT status FROM media_recon_jobs WHERE job_id=?1", [job_id], |row| row.get(0)).unwrap();
+        if !matches!(status.as_str(), "queued" | "running") { return status; }
+        assert!(Instant::now() < deadline, "job {job_id} did not reach a terminal status");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn ledger_totals(db: &Path, scope_kind: &str) -> (i64, i64, i64, i64) {
+    let conn = Connection::open(db).unwrap();
+    conn.query_row(
+        "SELECT COALESCE(SUM(audio_ms),0), COALESCE(SUM(frames),0), COALESCE(SUM(speech_calls),0), COALESCE(SUM(jobs),0) FROM media_recon_ledger WHERE scope_kind=?1",
+        [scope_kind],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ).unwrap()
+}
+
+/// A deterministic speech adapter that blocks only reconnaissance calls. Interactive
+/// `media_inspect` speech runs through the same adapter without entering the recon slot.
+struct SlotProbeSpeech {
+    release: (Mutex<bool>, Condvar),
+    entered: (Mutex<bool>, Condvar),
+    recon_calls: AtomicU64,
+    interactive_calls: AtomicU64,
+    active_recon: AtomicU64,
+    max_active_recon: AtomicU64,
+}
+
+impl SlotProbeSpeech {
+    fn new() -> Self {
+        Self {
+            release: (Mutex::new(false), Condvar::new()),
+            entered: (Mutex::new(false), Condvar::new()),
+            recon_calls: AtomicU64::new(0),
+            interactive_calls: AtomicU64::new(0),
+            active_recon: AtomicU64::new(0),
+            max_active_recon: AtomicU64::new(0),
+        }
+    }
+    fn wait_entered(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut flag = self.entered.0.lock().unwrap();
+        while !*flag {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false; };
+            let (guard, _) = self.entered.1.wait_timeout(flag, left).unwrap();
+            flag = guard;
+        }
+        true
+    }
+    fn force_release(&self) {
+        *self.release.0.lock().unwrap() = true;
+        self.release.1.notify_all();
+    }
+}
+
+impl SpeechTranscriber for SlotProbeSpeech {
+    fn identity(&self) -> SpeechAnalyzerIdentity {
+        SpeechAnalyzerIdentity { analyzer_id: "slot-probe-asr".into(), analyzer_version: "1".into(), model: Some("slot-fixture".into()), language: Some("en".into()) }
+    }
+    fn transcribe(&self, _path: &Path, _stream_index: u32, range: TimeRange, ctx: &MediaCallCtx) -> MediaResult<TranscriptResult> {
+        if ctx.call.request_id.starts_with("recon_") {
+            let active = self.active_recon.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active_recon.fetch_max(active, Ordering::SeqCst);
+            self.recon_calls.fetch_add(1, Ordering::SeqCst);
+            *self.entered.0.lock().unwrap() = true;
+            self.entered.1.notify_all();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                if ctx.call.is_cancelled() {
+                    self.active_recon.fetch_sub(1, Ordering::SeqCst);
+                    return Err(MediaError::new(DomainErrorCode::MediaCancelled, "slot probe cancelled"));
+                }
+                let released = self.release.0.lock().unwrap();
+                if *released || Instant::now() >= deadline { break; }
+                let _ = self.release.1.wait_timeout(released, Duration::from_millis(10)).unwrap();
+            }
+            self.active_recon.fetch_sub(1, Ordering::SeqCst);
+        } else {
+            self.interactive_calls.fetch_add(1, Ordering::SeqCst);
+        }
+        let start = range.start_ms.max(0) as u64;
+        let end = range.end_ms.max(0) as u64;
+        let mid = start + end.saturating_sub(start) / 2;
+        Ok(TranscriptResult {
+            language: Some("en".into()),
+            segments: vec![
+                TranscriptSegment { start_ms: start, end_ms: mid.max(start + 1), text: "Slot probe first bounded transcript.".into() },
+                TranscriptSegment { start_ms: mid.max(start + 1), end_ms: end.max(mid + 2), text: "Slot probe second bounded transcript.".into() },
+            ],
+        })
+    }
+}
+
+#[test]
+fn default_quota_policy_is_versioned_and_the_ledger_settles_to_actual_usage() {
+    let defaults = ReconBudget::default();
+    assert_eq!(defaults.max_media_per_turn, 3);
+    assert_eq!(defaults.max_audio_ms_per_turn, 60_000);
+    assert_eq!(defaults.max_frames_per_turn, 8);
+    assert_eq!(defaults.max_audio_ms_per_session, 180_000);
+    assert_eq!(defaults.max_frames_per_session, 24);
+    assert_eq!(defaults.max_speech_calls_per_session, 20);
+    assert_eq!(defaults.max_jobs_per_session, 10);
+    assert_eq!(defaults.max_retries, 0);
+
+    let dir = temp_dir("quota-default");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = queue_core(&db, Some(Arc::new(speech)), defaults, true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "quota-default-open")).unwrap();
+    let recon = opened.reconnaissance.expect("default automatic recon");
+    assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
+    let quota = recon.limits.quota.expect("quota policy is reported with the limits");
+    assert_eq!((quota.turn.media, quota.turn.audio_ms, quota.turn.frames), (3, 60_000, 8));
+    assert_eq!((quota.session.audio_ms, quota.session.frames, quota.session.speech_calls, quota.session.jobs), (180_000, 24, 20, 10));
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    drop(core);
+    // Audio and frame work settle to actual usage; jobs and media stay charged per accepted job.
+    assert_eq!(ledger_totals(&db, "turn"), (opened.duration_ms as i64, 4, 3, 1));
+    assert_eq!(ledger_totals(&db, "session"), (opened.duration_ms as i64, 4, 3, 1));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multi_attachment_turn_recon_runs_the_first_three_and_defers_the_fourth_with_continue_notice_and_per_media_evidence() {
+    let dir = temp_dir("multi-attachment");
+    let db = dir.join("media.sqlite");
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = queue_core(&db, Some(Arc::new(speech)), ReconBudget::default(), true, 5_000);
+    let mut jobs = Vec::new();
+    let mut evidence_by_job = Vec::new();
+    let mut deferred_media = None;
+    for index in 0..4u32 {
+        if index == 3 {
+            let dir2 = temp_dir("multi-attachment-fourth");
+            let source3 = tone_wav(&dir2, "fourth.wav", 777);
+            let opened = core.open_media(open_request(&source3, None), ctx_for(Some(&source3), "multi-open-3")).unwrap();
+            let recon = opened.reconnaissance.expect("fourth automatic recon result is explicit deferred_budget");
+            assert_eq!(recon.status, MediaReconStatus::DeferredBudget);
+            assert_eq!(recon.reason, Some(MediaReconReason::TurnQuota));
+            assert!(recon.coverage_unknown);
+            assert!(recon.observations.is_empty(), "a deferred attachment is never silently analyzed");
+            assert!(recon.sampled.audio_windows.is_empty() && recon.sampled.frame_times_ms.is_empty());
+            assert_eq!(opened.indexing.state, "structure_only");
+            assert_eq!(recon.deferred_media_ids, Some(vec![opened.media_id.clone()]));
+            let notice = recon.notice.value.to_ascii_lowercase();
+            assert!(notice.contains("deferred") && notice.contains("quota") && notice.contains("continue"), "notice gives a truthful quota and continuation option: {}", recon.notice.value);
+            assert_eq!(recon.notice.provenance, MediaReconProvenance::System);
+            assert_eq!(opened.recon_job_id.as_deref(), recon.job_id.as_deref());
+            let conn = Connection::open(&db).unwrap();
+            let (status, reason, attempts): (String, Option<String>, i64) = conn.query_row(
+                "SELECT status, reason, attempts FROM media_recon_jobs WHERE job_id=?1", [recon.job_id.as_deref().unwrap()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            ).unwrap();
+            assert_eq!((status.as_str(), reason.as_deref(), attempts), ("deferred_budget", Some("turn_quota"), 0));
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", recon.job_id.as_deref().unwrap()), 0);
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", &opened.media_id), 0);
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", &opened.media_id), 0);
+            deferred_media = Some(opened.media_id.clone());
+            jobs.push(opened.recon_job_id.clone().unwrap());
+            evidence_by_job.push(Vec::<String>::new());
+            let _ = fs::remove_dir_all(&dir2);
+            break;
+        }
+        let source = tone_wav(&dir, &format!("tone-{index}.wav"), 350 + index * 110);
+        let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), &format!("multi-open-{index}"))).unwrap();
+        let recon = opened.reconnaissance.expect("first three automatic recon results");
+        assert_ne!(recon.status, MediaReconStatus::DeferredBudget, "attachment {} should have an admitted recon", index);
+        assert_eq!(recon.reason, Some(MediaReconReason::NoVideo));
+        assert!(recon.coverage_unknown);
+        assert!(!recon.observations.is_empty());
+        let job_id = opened.recon_job_id.clone().unwrap();
+        let conn = Connection::open(&db).unwrap();
+        let mut ids = Vec::new();
+        for observation in &recon.observations {
+            assert_eq!(observation.kind, MediaReconObservationKind::Transcript);
+            for evidence_id in &observation.evidence_ids {
+                let belongs: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id=?1 AND media_id=?2", params![evidence_id, opened.media_id], |row| row.get(0)).unwrap();
+                assert_eq!(belongs, 1, "every observation evidence id must belong to exactly its own media");
+                ids.push(evidence_id.clone());
+            }
+        }
+        let belongs_to_job: i64 = conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1 AND media_id=?2", params![job_id, opened.media_id], |row| row.get(0)).unwrap();
+        assert_eq!(belongs_to_job as usize, recon.observations.len());
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1", &job_id), 1);
+        jobs.push(job_id);
+        evidence_by_job.push(ids);
+    }
+    assert_eq!(jobs.len(), 4);
+    assert_eq!(deferred_media.is_some(), true);
+    for left in 0..3 {
+        for right in (left + 1)..3 {
+            assert_ne!(jobs[left], jobs[right], "each accepted attachment has its own durable job");
+            assert!(evidence_by_job[left].iter().all(|id| !evidence_by_job[right].contains(id)), "evidence is never cross-attributed between attachments");
+        }
+    }
+    assert_eq!(count_jobs(&db), 4, "three accepted jobs plus one terminal deferred row (for idempotency)");
+    assert_eq!(calls.load(Ordering::SeqCst), 9, "three admitted jobs run three speech windows each; the deferred fourth makes no call");
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs WHERE status='deferred_budget'", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_ledger WHERE scope_kind='turn'", [], |row| row.get::<_, i64>(0)).unwrap(), 3);
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tightened_turn_and_session_quotas_return_terminal_deferred_budget_without_analysis() {
+    for (tag, mode, expected_reason) in [
+        ("turn-audio", "turn-audio", MediaReconReason::TurnQuota),
+        ("turn-frames", "turn-frames", MediaReconReason::TurnQuota),
+        ("session-audio", "session-audio", MediaReconReason::SessionQuota),
+        ("session-frames", "session-frames", MediaReconReason::SessionQuota),
+        ("session-speech-calls", "session-speech-calls", MediaReconReason::SessionQuota),
+    ] {
+        let dir = temp_dir(tag);
+        let db = dir.join("media.sqlite");
+        let source = match mode {
+            "turn-audio" | "session-audio" | "session-speech-calls" => tone_wav(&dir, "tone.wav", 440),
+            _ => test_video_source(&dir),
+        };
+        let mut budget = ReconBudget::default();
+        match mode {
+            "turn-audio" => budget.max_audio_ms_per_turn = 1_000,
+            "turn-frames" => budget.max_frames_per_turn = 1,
+            "session-audio" => budget.max_audio_ms_per_session = 1_000,
+            "session-frames" => budget.max_frames_per_session = 1,
+            "session-speech-calls" => budget.max_speech_calls_per_session = 2,
+            _ => unreachable!(),
+        }
+        let (speech, calls, _ranges) = WorkingSpeech::new();
+        let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 5_000);
+        let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), &format!("{tag}-open"))).unwrap();
+        let recon = opened.reconnaissance.expect("quota admission answers with a reconnaissance");
+        assert_eq!(recon.status, MediaReconStatus::DeferredBudget, "{tag}: {:?}", recon.reason);
+        assert_eq!(recon.reason, Some(expected_reason), "{tag}");
+        assert!(recon.coverage_unknown, "{tag}: nothing is covered");
+        assert!(recon.observations.is_empty(), "{tag}");
+        assert!(recon.sampled.audio_windows.is_empty() && recon.sampled.frame_times_ms.is_empty(), "{tag}");
+        assert_eq!(recon.deferred_media_ids, Some(vec![opened.media_id.clone()]), "{tag}");
+        assert_eq!(recon.notice.provenance, MediaReconProvenance::System);
+        assert!(recon.notice.value.to_ascii_lowercase().contains("deferred"), "{tag}: {}", recon.notice.value);
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "{tag}: no analyzer may run for a quota-deferred job");
+        let job_id = opened.recon_job_id.clone().expect("deferred result carries its durable job id");
+        assert_eq!(recon.job_id.as_deref(), Some(job_id.as_str()));
+        let conn = Connection::open(&db).unwrap();
+        let (status, reason, attempts): (String, Option<String>, i64) = conn.query_row(
+            "SELECT status, reason, attempts FROM media_recon_jobs WHERE job_id=?1", [&job_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!((status.as_str(), attempts), ("deferred_budget", 0), "{tag}");
+        assert_eq!(reason.as_deref(), Some(match expected_reason { MediaReconReason::TurnQuota => "turn_quota", _ => "session_quota" }), "{tag}");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_id), 0, "{tag}");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", &opened.media_id), 0, "{tag}");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality IN ('speech','visual')", &opened.media_id), 0, "{tag}");
+        let ledger_rows: i64 = conn.query_row("SELECT count(*) FROM media_recon_ledger", [], |row| row.get(0)).unwrap();
+        assert_eq!(ledger_rows, 0, "{tag}: a deferred admission must not charge the ledger");
+        drop(conn);
+        // A later open/overview must reuse the same terminal deferred result and never retry silently.
+        let repeated = core.overview(overview(&opened.media_id, Some(true)), ctx_for(None, &format!("{tag}-repeat"))).unwrap();
+        let recon = repeated.reconnaissance.unwrap();
+        assert_eq!(repeated.recon_job_id.as_deref(), Some(job_id.as_str()), "{tag}");
+        assert!(recon.reused, "{tag}");
+        assert_eq!(recon.status, MediaReconStatus::DeferredBudget, "{tag}");
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "{tag}");
+        assert_eq!(count_jobs(&db), 1, "{tag}");
+        drop(core);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn session_jobs_quota_survives_worker_restart_and_a_new_session_cannot_bypass_it() {
+    let dir = temp_dir("session-jobs");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let budget = ReconBudget { max_jobs_per_session: 1, ..ReconBudget::default() };
+    {
+        let (speech, calls, _ranges) = WorkingSpeech::new();
+        let core = queue_core(&db, Some(Arc::new(speech)), budget.clone(), true, 5_000);
+        let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "jobs-first-open")).unwrap();
+        assert_eq!(opened.reconnaissance.expect("first job").status, MediaReconStatus::Complete);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(ledger_totals(&db, "session"), (opened.duration_ms as i64, 4, 3, 1));
+    }
+    // Reopen the same worker store: completed jobs keep their ledger, counters are not reset.
+    let second = dir.join("other-tone.wav");
+    let input = "sine=frequency=660:sample_rate=8000:duration=2";
+    ffmpeg_to(&second, &["-f", "lavfi", "-i", input, "-c:a", "pcm_s16le"]);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 5_000);
+    let other_ctx = identity_ctx("owner", "session-2", "turn-2", Some(&second), "jobs-second-open");
+    let opened = core.open_media(open_request(&second, None), other_ctx).unwrap();
+    let recon = opened.reconnaissance.expect("session quota result");
+    assert_eq!(recon.status, MediaReconStatus::DeferredBudget);
+    assert_eq!(recon.reason, Some(MediaReconReason::SessionQuota));
+    assert!(recon.coverage_unknown && recon.observations.is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the second session cannot bypass the persistent session ledger");
+    let job_id = opened.recon_job_id.unwrap();
+    let conn = Connection::open(&db).unwrap();
+    let (status, attempts): (String, i64) = conn.query_row("SELECT status, attempts FROM media_recon_jobs WHERE job_id=?1", [&job_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!((status.as_str(), attempts), ("deferred_budget", 0));
+    let owners: Vec<(String, String)> = conn.prepare("SELECT owner_session_id, status FROM media_recon_jobs ORDER BY created_at, job_id").unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().filter_map(std::result::Result::ok).collect();
+    assert_eq!(owners.len(), 2);
+    assert!(owners.iter().any(|(session, status)| session == "session-1" && status == "complete"));
+    assert!(owners.iter().any(|(session, status)| session == "session-2" && status == "deferred_budget"));
+    assert_eq!(ledger_totals(&db, "session").3, 1, "a deferred admission does not consume another job");
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repeated_open_overview_is_idempotent_and_does_not_charge_quota_twice() {
+    let dir = temp_dir("quota-idempotent");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let budget = ReconBudget { max_media_per_turn: 1, max_jobs_per_session: 1, ..ReconBudget::default() };
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "idem-open-1")).unwrap();
+    let first = opened.reconnaissance.expect("first automatic recon");
+    assert_eq!(first.status, MediaReconStatus::Complete);
+    let job_id = opened.recon_job_id.clone().unwrap();
+    let observations = first.observations.len();
+    let reopened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "idem-open-2")).unwrap();
+    let second = reopened.reconnaissance.expect("repeat returns the same recon");
+    assert_eq!(reopened.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(second.status, MediaReconStatus::Complete);
+    assert!(second.reused);
+    let over = core.overview(overview(&opened.media_id, None), ctx_for(None, "idem-overview")).unwrap();
+    let third = over.reconnaissance.expect("overview returns the same recon");
+    assert_eq!(over.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert_eq!(third.status, MediaReconStatus::Complete);
+    assert!(third.reused);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(count_jobs(&db), 1);
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_id) as usize, observations);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1", &job_id), 1);
+    drop(conn);
+    assert_eq!(ledger_totals(&db, "turn"), (opened.duration_ms as i64, 4, 3, 1));
+    assert_eq!(ledger_totals(&db, "session"), (opened.duration_ms as i64, 4, 3, 1));
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_automatic_recon_is_attempted_once_and_never_requeued() {
+    let dir = temp_dir("quota-no-retry");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let calls = Arc::new(AtomicU64::new(0));
+    let core = queue_core(&db, Some(Arc::new(FailingSpeech { calls: calls.clone() })), ReconBudget::default(), true, 5_000);
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "no-retry-open")).unwrap();
+    let recon = opened.reconnaissance.expect("failing analyzer still returns a structured result");
+    assert_eq!(recon.status, MediaReconStatus::Partial);
+    assert_eq!(recon.reason, Some(MediaReconReason::AnalysisFailed));
+    let job_id = opened.recon_job_id.clone().unwrap();
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the queue must never auto-retry a failed analyzer");
+    let conn = Connection::open(&db).unwrap();
+    let (status, attempts): (String, i64) = conn.query_row("SELECT status, attempts FROM media_recon_jobs WHERE job_id=?1", [&job_id], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    assert_eq!((status.as_str(), attempts), ("partial", 1));
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs WHERE status IN ('queued','running')", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    drop(conn);
+    let again = core.overview(overview(&opened.media_id, None), ctx_for(None, "no-retry-overview")).unwrap();
+    assert_eq!(again.recon_job_id.as_deref(), Some(job_id.as_str()));
+    assert!(again.reconnaissance.unwrap().reused);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(count_jobs(&db), 1);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn two_owner_sessions_share_only_raw_artifacts_and_never_jobs_observations_or_grants() {
+    let dir = temp_dir("quota-cross-session");
+    let db = dir.join("media.sqlite");
+    let source = test_video_source(&dir);
+    let (speech, calls, _ranges) = WorkingSpeech::new();
+    let core = queue_core(&db, Some(Arc::new(speech)), ReconBudget::default(), false, 5_000);
+    let opened = core.open_media(open_request(&source, Some(true)), ctx_for(Some(&source), "cross-session-one-open")).unwrap();
+    let media_id = opened.media_id.clone();
+    let first = opened.reconnaissance.expect("session one explicit recon");
+    assert_eq!(first.status, MediaReconStatus::Complete);
+    let job_one = opened.recon_job_id.clone().unwrap();
+    let observations_one: Vec<String> = first.observations.iter().map(|o| o.observation_id.clone()).collect();
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let conn = Connection::open(&db).unwrap();
+    let evidence_before = scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1", &media_id);
+    let observations_before = scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_one) as usize;
+    assert_eq!(observations_before, observations_one.len());
+    let snapshot_one = core.recon().snapshot(ReconSnapshotRequest { media_id: media_id.clone(), range: None }, &ctx_for(None, "cross-snapshot-one")).unwrap().snapshot.snapshot_id;
+    drop(conn);
+
+    let second_turn = identity_ctx("owner", "session-2", "turn-2", None, "cross-session-two-denied");
+    let denied = core.overview(overview(&media_id, Some(true)), second_turn).unwrap_err();
+    assert_eq!(denied.code, DomainErrorCode::MediaSourceUnauthorized);
+    let denied_snapshot = core.recon().snapshot(ReconSnapshotRequest { media_id: media_id.clone(), range: None }, &identity_ctx("owner", "session-2", "turn-2", None, "cross-snapshot-denied")).unwrap_err();
+    assert_eq!(denied_snapshot.code, DomainErrorCode::MediaSourceUnauthorized);
+    let denied_cancel = core.recon().cancel(ReconCancelRequest { media_id: media_id.clone(), job_id: Some(job_one.clone()), reason: None }, &identity_ctx("owner", "session-2", "turn-2", None, "cross-cancel-denied")).unwrap_err();
+    assert_eq!(denied_cancel.code, DomainErrorCode::MediaSourceUnauthorized);
+    assert_eq!(count_jobs(&db), 1, "denied reads/grants create no job");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+    // Session two independently provides the source, receives its own grant, and only then
+    // triggers its own owner-scoped job. Raw speech/frame caches are reused without new ASR.
+    let grant_ctx = identity_ctx("owner", "session-2", "turn-2", Some(&source), "cross-session-two-open");
+    let reopened = core.open_media(open_request(&source, Some(false)), grant_ctx).unwrap();
+    assert_eq!(reopened.media_id, media_id);
+    assert!(reopened.deduplicated);
+    assert!(reopened.reconnaissance.is_none());
+    let second = core.overview(overview(&media_id, Some(true)), identity_ctx("owner", "session-2", "turn-2", None, "cross-session-two-recon")).unwrap();
+    let second_recon = second.reconnaissance.expect("session two own recon");
+    assert_eq!(second_recon.status, MediaReconStatus::Complete);
+    let job_two = second.recon_job_id.expect("session two has its own durable job");
+    assert_ne!(job_one, job_two);
+    assert!(second_recon.reused, "raw artifacts are reused after the second grant");
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "cross-session raw cache reuse never calls ASR again");
+    assert!(!second_recon.observations.is_empty());
+    assert!(second_recon.observations.iter().all(|o| !observations_one.contains(&o.observation_id)), "observation rows are fresh and owner-scoped");
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1", &media_id), evidence_before, "only raw evidence/frame artifacts were reused; no new raw evidence was needed");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_one) as usize, observations_one.len(), "the first owner's observations are unchanged");
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_two) as usize, second_recon.observations.len());
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1 AND media_id<>?2", params![job_one, media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1 AND media_id<>?2", params![job_two, media_id], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    let owners: Vec<(String, String)> = conn.prepare("SELECT job_id, owner_session_id FROM media_recon_jobs ORDER BY job_id").unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().filter_map(std::result::Result::ok).collect();
+    assert!(owners.contains(&(job_one.clone(), "session-1".into())));
+    assert!(owners.contains(&(job_two.clone(), "session-2".into())));
+    drop(conn);
+    let snapshot_two = core.recon().snapshot(ReconSnapshotRequest { media_id: media_id.clone(), range: None }, &identity_ctx("owner", "session-2", "turn-2", None, "cross-snapshot-two")).unwrap();
+    assert_ne!(snapshot_two.snapshot.snapshot_id, snapshot_one);
+    assert_eq!(snapshot_two.reconnaissance.unwrap().job_id.as_deref(), Some(job_two.as_str()));
+    let snapshot_one_again = core.recon().snapshot(ReconSnapshotRequest { media_id, range: None }, &ctx_for(None, "cross-snapshot-one-again")).unwrap();
+    assert_eq!(snapshot_one_again.snapshot.snapshot_id, snapshot_one);
+    assert_eq!(snapshot_one_again.reconnaissance.unwrap().job_id.as_deref(), Some(job_one.as_str()));
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn recon_queue_is_global_concurrency_one_while_explicit_inspect_speech_is_not_blocked_or_charged() {
+    let dir = temp_dir("quota-queue-serial");
+    let db = dir.join("media.sqlite");
+    let first_source = test_video_source(&dir);
+    let second_source = tone_wav(&dir, "second.wav", 520);
+    let speech = Arc::new(SlotProbeSpeech::new());
+    let core = Arc::new(queue_core(&db, Some(speech.clone()), ReconBudget::default(), true, 10));
+    let started = Instant::now();
+    let first = core.open_media(open_request(&first_source, None), ctx_for(Some(&first_source), "queue-open-one")).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(first.reconnaissance.as_ref().unwrap().status, MediaReconStatus::Running);
+    let job_one = first.recon_job_id.clone().unwrap();
+    assert!(speech.wait_entered(Duration::from_secs(5)), "job one is actually running in the dedicated recon slot");
+    let second = core.open_media(open_request(&second_source, None), ctx_for(Some(&second_source), "queue-open-two")).unwrap();
+    let second_recon = second.reconnaissance.clone().unwrap();
+    assert_eq!(second_recon.status, MediaReconStatus::Running, "a queued job is projected as running to the model");
+    assert!(second_recon.coverage_unknown && second_recon.observations.is_empty());
+    let job_two = second.recon_job_id.clone().unwrap();
+    assert_ne!(job_one, job_two);
+    let conn = Connection::open(&db).unwrap();
+    let status = |job: &str| -> String { conn.query_row("SELECT status FROM media_recon_jobs WHERE job_id=?1", [job], |row| row.get(0)).unwrap() };
+    assert_eq!(status(&job_one), "running");
+    assert_eq!(status(&job_two), "queued", "the second job is durably queued, not running concurrently");
+    assert_eq!(speech.recon_calls.load(Ordering::SeqCst), 1, "only one recon job may call speech");
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(speech.recon_calls.load(Ordering::SeqCst), 1, "the queued job stays blocked behind the one recon slot");
+
+    // Explicit user speech inspect is a separate interactive slot/budget: it must finish while
+    // the recon job is still blocked in its own analyzer call.
+    let inspect = core.inspect(MediaInspectRequest {
+        media_id: first.media_id.clone(),
+        range: Some(TimeRange { start_ms: 0, end_ms: 1000 }),
+        modalities: Some(vec![MediaInspectModality::Audio]),
+        fps: None, resolution: None, size: None, crop: None, defer_delivery: None,
+    }, ctx_for(None, "interactive-inspect-slot")).unwrap();
+    assert!(inspect.result.audio.is_some(), "explicit media_inspect speech completed while recon is blocked");
+    assert_eq!(speech.interactive_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(speech.recon_calls.load(Ordering::SeqCst), 1, "explicit speech did not consume the recon slot or trigger another recon call");
+    drop(conn);
+
+    speech.force_release();
+    let outcomes = vec![wait_job_terminal(&db, &job_one), wait_job_terminal(&db, &job_two)];
+    assert!(outcomes.iter().all(|status| matches!(status.as_str(), "complete" | "partial")), "outcomes={outcomes:?}");
+    assert_eq!(speech.max_active_recon.load(Ordering::SeqCst), 1, "global recon concurrency must be exactly one");
+    assert_eq!(speech.recon_calls.load(Ordering::SeqCst), 6, "each admitted job runs its own 3 bounded windows, one after the other");
+    assert_eq!(speech.interactive_calls.load(Ordering::SeqCst), 1, "interactive inspect was not counted in recon speech calls");
+    let conn = Connection::open(&db).unwrap();
+    let row_speech_calls: i64 = conn.query_row("SELECT SUM(speech_calls) FROM media_recon_ledger WHERE scope_kind='session'", [], |row| row.get(0)).unwrap();
+    assert_eq!(row_speech_calls, 6, "the recon ledger counts only the 6 recon speech calls, never the explicit inspect call");
+    drop(conn);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cancelling_a_queued_recon_job_prevents_its_analysis_releases_its_reservation_and_allows_explicit_continuation() {
+    let dir = temp_dir("quota-cancel-queued");
+    let db = dir.join("media.sqlite");
+    let first_source = test_video_source(&dir);
+    let second_source = tone_wav(&dir, "second.wav", 620);
+    let speech = Arc::new(SlotProbeSpeech::new());
+    let core = Arc::new(queue_core(&db, Some(speech.clone()), ReconBudget::default(), true, 10));
+    let first = core.open_media(open_request(&first_source, None), ctx_for(Some(&first_source), "cancel-open-one")).unwrap();
+    let job_one = first.recon_job_id.clone().unwrap();
+    assert!(speech.wait_entered(Duration::from_secs(5)));
+    let second = core.open_media(open_request(&second_source, None), ctx_for(Some(&second_source), "cancel-open-two")).unwrap();
+    let job_two = second.recon_job_id.clone().unwrap();
+    assert_ne!(job_one, job_two);
+    {
+        let conn = Connection::open(&db).unwrap();
+        let status: String = conn.query_row("SELECT status FROM media_recon_jobs WHERE job_id=?1", [&job_two], |row| row.get(0)).unwrap();
+        assert_eq!(status, "queued");
+    }
+    let cancelled = core.recon().cancel(ReconCancelRequest { media_id: second.media_id.clone(), job_id: Some(job_two.clone()), reason: Some("user cancelled queued recon".into()) }, &ctx_for(None, "cancel-queued-call")).unwrap();
+    assert!(cancelled.cancelled);
+    assert_eq!(cancelled.job_ids, vec![job_two.clone()]);
+    assert_eq!(cancelled.status, ReconCancelStatus::Cancelled);
+    {
+        let conn = Connection::open(&db).unwrap();
+        let (status, cancel_requested, attempts): (String, i64, i64) = conn.query_row("SELECT status, cancel_requested, attempts FROM media_recon_jobs WHERE job_id=?1", [&job_two], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        assert_eq!((status.as_str(), cancel_requested, attempts), ("cancelled", 1, 0), "a queued cancel is terminal without claiming a run attempt");
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_two), 0);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_snapshots WHERE job_id=?1", &job_two), 0);
+    }
+    let second_cancel = core.recon().cancel(ReconCancelRequest { media_id: second.media_id.clone(), job_id: Some(job_two.clone()), reason: None }, &ctx_for(None, "cancel-queued-again")).unwrap();
+    assert!(!second_cancel.cancelled, "cancel is idempotent for an already-terminal queued job");
+
+    speech.force_release();
+    assert_eq!(wait_job_terminal(&db, &job_one), "complete");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(speech.recon_calls.load(Ordering::SeqCst), 3, "the cancelled queued job never started its analyzer windows");
+    let conn = Connection::open(&db).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_recon_observations WHERE job_id=?1", &job_two), 0);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM media_evidence WHERE media_id=?1 AND modality='speech'", &second.media_id), 0);
+    drop(conn);
+    let expected = (first.duration_ms as i64, 4, 3, 2);
+    assert_eq!(ledger_totals(&db, "turn"), expected, "a cancelled queued job releases audio/frames/speech reservation but remains an accepted job count");
+    assert_eq!(ledger_totals(&db, "session"), expected);
+
+    // Explicit continuation after the turn/queue is free creates a new job (never reuses cancelled)
+    // and is subject to the same persistent session ledger.
+    let continued = core.overview(overview(&second.media_id, Some(true)), ctx_for(None, "cancel-continue-explicit")).unwrap();
+    let recon = continued.reconnaissance.expect("explicit continuation result");
+    let job_three = continued.recon_job_id.expect("continued job id");
+    assert_ne!(job_three, job_two);
+    assert_eq!(recon.status, MediaReconStatus::Partial, "reason={:?}", recon.reason);
+    assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
+    assert_eq!(wait_job_terminal(&db, &job_three), "partial");
+    assert_eq!(speech.recon_calls.load(Ordering::SeqCst), 6, "the explicit continuation runs the audio job once; the cancelled attempt never runs");
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 }

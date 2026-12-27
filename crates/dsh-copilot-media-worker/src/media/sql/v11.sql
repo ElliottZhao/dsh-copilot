@@ -13,6 +13,7 @@ CREATE TABLE media_recon_ledger (
   speech_calls INTEGER NOT NULL DEFAULT 0 CHECK(speech_calls >= 0),
   jobs INTEGER NOT NULL DEFAULT 0 CHECK(jobs >= 0),
   media INTEGER NOT NULL DEFAULT 0 CHECK(media IN (0,1)),
+  observations INTEGER NOT NULL DEFAULT 0 CHECK(observations >= 0),
   updated_at TEXT NOT NULL,
   PRIMARY KEY(scope_kind, scope_id, media_id)
 );
@@ -23,5 +24,6 @@ CREATE TABLE media_recon_ledger_settlements (
   actual_audio_ms INTEGER NOT NULL DEFAULT 0 CHECK(actual_audio_ms >= 0),
   actual_frames INTEGER NOT NULL DEFAULT 0 CHECK(actual_frames >= 0),
   actual_speech_calls INTEGER NOT NULL DEFAULT 0 CHECK(actual_speech_calls >= 0),
+  actual_observations INTEGER NOT NULL DEFAULT 0 CHECK(actual_observations >= 0),
   settled_at TEXT NOT NULL
 );

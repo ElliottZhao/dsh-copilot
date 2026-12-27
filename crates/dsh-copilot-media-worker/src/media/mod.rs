@@ -224,6 +224,10 @@ pub struct MediaCore {
     /// Short-lived serialization of reconnaissance "find or create job" decisions so concurrent
     /// open/overview calls for the same owner/media share one job instead of racing to insert two.
     pub(crate) recon_create: Arc<Mutex<()>>,
+    /// Dedicated single-thread reconnaissance queue (global recon concurrency 1). The scheduler
+    /// thread holds a copy of `MediaCore` with this field cleared, so dropping the last normal
+    /// clone stops and joins the thread without a reference cycle.
+    recon_scheduler: Option<Arc<recon::ReconScheduler>>,
     /// Bounded LRU of host query embeddings keyed by the media's embedding index identity + query.
     query_embedding_cache: Arc<Mutex<QueryEmbeddingCache>>,
 }
@@ -265,14 +269,26 @@ impl MediaCore {
         let sidecar = Sidecar::new(config.ffprobe_path.clone(), config.ffmpeg_path.clone());
         let speech = config.speech.clone();
         let host_infer = config.host_infer.clone();
-        Ok(Self {
+        let mut core = Self {
             conn: Arc::new(Mutex::new(conn)), config, sidecar: Arc::new(sidecar), speech, host_infer, artifact_dir,
             sequence: Arc::new(AtomicU64::new(1)),
             active_analyses: Arc::new(Mutex::new(HashMap::new())),
             recon_signals: Arc::new(Mutex::new(HashMap::new())),
             recon_create: Arc::new(Mutex::new(())),
+            recon_scheduler: None,
             query_embedding_cache: Arc::new(Mutex::new(QueryEmbeddingCache::new())),
-        })
+        };
+        core.recover_interrupted_recon_jobs()?;
+        core.recon_scheduler = Some(recon::ReconScheduler::start(&core)?);
+        Ok(core)
+    }
+
+    /// Clone used by the scheduler thread: it shares every worker-owned resource except the
+    /// scheduler handle itself, avoiding an Arc cycle and keeping the thread joinable on drop.
+    pub(crate) fn recon_scheduler_core(&self) -> Self {
+        let mut core = self.clone();
+        core.recon_scheduler = None;
+        core
     }
 
     pub fn retention_ttl_ms(&self) -> i64 { self.config.retention_ttl_ms }

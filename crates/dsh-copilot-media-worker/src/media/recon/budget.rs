@@ -121,28 +121,6 @@ impl ReconBudget {
     }
 }
 
-/// Durable reservation for one queued reconnaissance job. `jobs`/`media` are charged for the
-/// accepted attempt; audio/frames/speech calls are released down to actual use on settlement.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ReconScopeReservation {
-    pub scope_kind: String,
-    pub scope_id: String,
-    pub media_id: String,
-    pub audio_ms: u64,
-    pub frames: u64,
-    pub speech_calls: u64,
-    pub jobs: u64,
-    pub media: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ReconReservation {
-    pub turn: ReconScopeReservation,
-    pub session: ReconScopeReservation,
-}
-
 /// Synchronous live free-VRAM source for analyzer admission. The production implementation uses
 /// the same `SystemHardwareProbe` + `max_free_vram` reading as the worker's runtime supervisor.
 pub trait VramProbe: Send + Sync {

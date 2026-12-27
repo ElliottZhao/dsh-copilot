@@ -33,7 +33,7 @@ test('RustMediaAdministration drives worker-owned runtime and maintenance method
     await assert.rejects(admin.runtime({ action: 'status' }, { ...adminCtx('node-admin-5'), deadline: '2000-01-01T00:00:00.000Z' }), (error) => error instanceof DomainError && error.code === 'MEDIA_TIMEOUT');
     const migration = await admin.maintain({ action: 'migration-status' }, adminCtx('node-admin-6'));
     assert.equal(migration.ok, true);
-    assert.equal(migration.report.schemaVersion, 10);
+    assert.equal(migration.report.schemaVersion, 11);
     const maintenance = await admin.maintain({ action: 'run-maintenance' }, adminCtx('node-admin-7'));
     assert.equal(maintenance.status, 'completed');
     const audit = await admin.maintain({ action: 'list-cleanup-audit' }, adminCtx('node-admin-8'));
