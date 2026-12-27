@@ -456,6 +456,12 @@
           ]
         },
         {
+          "target": "MediaAdministration.recon",
+          "methods": [
+            "setReconEnabled"
+          ]
+        },
+        {
           "target": "host-adapter:diagnostics",
           "methods": [
             "addDegraded",

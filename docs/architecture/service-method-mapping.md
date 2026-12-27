@@ -2,7 +2,7 @@
 
 > **#79 最终验收修订（2026-12-24）**：本文件是分票实现记录；其中“未完成/未验收/旧实现仍保留”等表述以 [Spec #67 最终验收报告](../acceptance/spec-67-final-acceptance.md) 为准。win32-x64 的 Node 26.14 与 DSH Electron Node 24.22 加载、真实 DSH 0.3.0-rc.5 clean profile 最小全链路、打包内容校验与迁移后性能基线已实测；跨平台/代码签名、未迁入 Rust 的能力与旧 342 条测试的逐条等价迁移仍未完成。
 
-本表把Memory 侧仍保留旧 `MemoryService`（340 个公共方法/访问器）的历史映射；媒体侧 #78 已切换，`MediaService` 现在是只含 15 个公共方法/访问器的薄宿主 facade，映射到 `MediaAdministration.runtime` 与明确 host-adapter 职责。
+本表把Memory 侧仍保留旧 `MemoryService`（340 个公共方法/访问器）的历史映射；媒体侧 #78 已切换，`MediaService` 现在是只含 16 个公共方法/访问器的薄宿主 facade，映射到 `MediaAdministration.runtime`、host-only `MediaAdministration.recon` 与明确 host-adapter 职责。
 
 机器可读、被架构测试强制校验的唯一来源是 [`service-method-mapping.json`](service-method-mapping.json)；本 Markdown 面向评审阅读。旧方法名仅出现在本表和对应 JSON 中，作为迁移输入，不构成新的公共接口。
 
@@ -503,12 +503,18 @@ Cordis 插件生命周期、配置、组合根接线与外部运行时协调；�
 - `removeAllArtifacts`
 - `runSmokeTest`
 
-### 2. `host-adapter:diagnostics`（2）
+### 2. `MediaAdministration.recon`（1，host-only #64）
+
+- `setReconEnabled`
+
+保存用户侦察偏好的唯一 Remote 入口：严格布尔参数，经 `media.admin.recon set-preference` 更新运行中 worker 并触发在途 job 取消；不含模型可达路径。
+
+### 3. `host-adapter:diagnostics`（2）
 
 - `addDegraded`
 - `removeDegraded`
 
-### 3. `host-adapter:plugin-lifecycle`（2）
+### 4. `host-adapter:plugin-lifecycle`（2）
 
 - `setToolsRegistered`
 - `toolTimeoutMs`
