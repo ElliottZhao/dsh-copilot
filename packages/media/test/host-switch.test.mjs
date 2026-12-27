@@ -180,7 +180,7 @@ test('Settings remote-methods translate to MediaAdministration runtime actions a
     const descriptor = Object.getOwnPropertyDescriptor(MediaService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods');
     assert.ok(descriptor?.value);
     assert.deepEqual(descriptor.value.methods.map((entry) => entry.method), [
-      'status', 'downloadArtifact', 'retryDownload', 'cancelDownload', 'selectTier', 'selectRuntime', 'removeArtifact', 'removeAllArtifacts', 'runSmokeTest',
+      'status', 'downloadArtifact', 'retryDownload', 'cancelDownload', 'selectTier', 'selectRuntime', 'removeArtifact', 'removeAllArtifacts', 'runSmokeTest', 'setReconEnabled',
     ]);
     const status = await service.status();
     assert.equal(typeof status.generatedAt, 'string');
@@ -190,6 +190,8 @@ test('Settings remote-methods translate to MediaAdministration runtime actions a
     assert.ok(Array.isArray(status.installedArtifacts));
     assert.equal(typeof status.speechAvailable, 'boolean');
     assert.equal(typeof status.notice, 'string');
+    assert.deepEqual(status.recon, { preference: true, gatePassed: false, effectiveEnabled: false, reason: 'gate_unavailable', activeJobs: 0, queuedJobs: 0 },
+      'the worker reports the live preference, the fail-closed publication gate and the effective default');
     // The worker projects enough pinned manifest/hardware data for the existing native Settings page.
     assert.equal(Array.isArray(status.artifacts), true);
     assert.ok(status.artifacts.length > 0);
@@ -207,6 +209,22 @@ test('Settings remote-methods translate to MediaAdministration runtime actions a
     await assert.rejects(service.selectTier('does-not-exist'), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
     await assert.rejects(service.selectRuntime('does-not-exist'), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
     await assert.rejects(service.runSmokeTest({ bogus: true }), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
+    // The recon preference Remote is strictly a single boolean; the publication gate cannot be enabled from Settings.
+    await assert.rejects(service.setReconEnabled('false'), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(service.setReconEnabled(1), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(service.setReconEnabled(), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
+    await assert.rejects(service.setReconEnabled(true, { extra: true }), (error) => error instanceof MediaError && error.code === 'MEDIA_INVALID_INPUT');
+    const reconOff = await service.setReconEnabled(false);
+    assert.equal(reconOff.recon.preference, false);
+    assert.equal(reconOff.recon.gatePassed, false);
+    assert.equal(reconOff.recon.effectiveEnabled, false);
+    assert.equal(reconOff.recon.reason, 'disabled');
+    assert.equal(service.getStatus().recon.preference, false, 'getStatus projects the live worker recon state');
+    const reconOn = await service.setReconEnabled(true);
+    assert.equal(reconOn.recon.preference, true);
+    assert.equal(reconOn.recon.effectiveEnabled, false, 'saving true must not force the effective default on while the host gate is closed');
+    assert.equal(reconOn.recon.reason, 'gate_unavailable');
+    assert.equal(service.getStatus().recon.preference, true);
 
     const updated = await service.selectTier(status.selectedTier);
     assert.equal(updated.selectedTier, status.selectedTier);

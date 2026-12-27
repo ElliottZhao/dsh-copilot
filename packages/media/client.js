@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     var en = {
       nav: 'Copilot media',
       title: 'Copilot media',
-      description: 'Choose a local model tier and check media capabilities.',
+      description: 'Choose a local model tier, check media capabilities and control default media reconnaissance.',
       modelDetailsSummary: 'Show tier details',
       otherTiersHeading: 'Other tiers ({count})',
       otherTiersHint: 'Expand a tier to compare its download size, requirements and fit.',
@@ -145,9 +145,21 @@ window.__ModuleLoader__.load({
       action_remove: 'cleanup',
       action_removeAll: 'clean all artifacts',
       action_smoke: 'smoke test',
+      action_setReconEnabled: 'reconnaissance switch',
       actionFailed: 'Action failed: {code}',
       actionFailedGeneric: 'Action failed. Refresh the status and try again.',
       policyLine: 'Policy: VRAM safety margin {vram} · keep {disk} free disk · idle unload {ttl}',
+      reconHeading: 'Default media reconnaissance',
+      reconHint: 'When the host publication gate passes, media_open automatically samples a few short audio windows and keyframes within fixed limits. Full-media analysis is never started automatically.',
+      reconToggleLabel: 'Automatically analyse new media',
+      reconEffectiveOn: 'Effective now: automatic bounded reconnaissance is on.',
+      reconEffectiveOff: 'Effective now: automatic bounded reconnaissance is off ({reason}).',
+      reconReason_gate_unavailable: 'host publication gate not passed',
+      reconReason_disabled: 'turned off by this preference',
+      reconReason_opted_out: 'host or session opted out',
+      reconReasonUnavailable: 'worker did not report reconnaissance state',
+      reconUnavailable: 'Reconnaissance state is unavailable from this worker.',
+      reconPrivacyNote: 'Local audio transcription samples a few short windows; sampled keyframes may be sent through the current session model route when the host permits images. Derived evidence and caches follow the configured retention TTL and cleanup. Turning this switch off takes effect immediately and cancels queued or running reconnaissance. A per-call recon:false or a host/session opt-out is also respected. No media content is shown here.',
       capabilitiesHeading: 'Capabilities in this build',
       capabilitiesLine: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, ffprobe/ffmpeg structural evidence and coverage, bounded frame extraction with verified host attachment write-back, bounded reconnaissance when the user preference AND host publication gate allow it (or when explicitly requested), derived FTS search with explicit lexical fallback when no query embedding is available, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Local Whisper transcription is available only when the worker has a configured local whisper.cpp CLI and model (or an installed runtime). Sound/music labels, anonymous speaker attribution and semantic embeddings require a configured host-infer port. Unconfigured or unsupported capabilities are reported honestly as unavailable rather than simulated; no cloud audio API is used and missing coverage remains unknown.',
       capabilitiesLineSpeech: 'Available through the plugin-owned Rust media worker: source hashing/deduplication, structural evidence and coverage, bounded frame extraction with host image gating, bounded reconnaissance when the user preference AND host publication gate allow it (or when explicitly requested), local Whisper transcription using the configured analyzer, derived FTS search with explicit lexical fallback, pinned model/runtime download verification, tier/runtime selection, cleanup and minimal runtime smoke test. Sound/music labels, anonymous speaker attribution and semantic embeddings require a configured host-infer port and are reported unavailable when absent. No cloud audio API is used and missing coverage remains unknown.',
@@ -157,13 +169,13 @@ window.__ModuleLoader__.load({
       ready: 'ready',
       degraded: 'degraded',
       degradedLine: 'Degraded: {reasons}',
-      readyNote: 'All media domain rules, SQLite access and sidecar supervision live in the Rust worker; this page only shows a read-only worker projection. Configured local or host-provided analyzers are reported by worker status; unavailable capabilities stay explicitly unavailable. Bounded reconnaissance is automatic only when the user preference AND host publication gate allow it, and an explicit recon:true request remains bounded. Frame inspection uses worker-side ffmpeg/ffprobe and the current session image-capable route, otherwise returning explicit text-only degradation. Missing coverage stays unknown.',
-      privacy: 'Only read-only hardware facts, pinned manifest metadata and model/runtime state are shown. This page never renders media content, filesystem paths or credentials. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
+      readyNote: 'All media domain rules, SQLite access and sidecar supervision live in the Rust worker; this page shows a worker projection and the only writable control is the automatic reconnaissance preference. Configured local or host-provided analyzers are reported by worker status; unavailable capabilities stay explicitly unavailable. Bounded reconnaissance is automatic only when the user preference AND host publication gate allow it, and an explicit recon:true request remains bounded. Frame inspection uses worker-side ffmpeg/ffprobe and the current session image-capable route, otherwise returning explicit text-only degradation. Missing coverage stays unknown.',
+      privacy: 'Only hardware facts, pinned manifest metadata, model/runtime state and reconnaissance controls are shown. No media content, filesystem paths or credentials are rendered. Client timers and in-flight listeners are cleaned on unmount or disconnect.'
     };
     var zh = {
       nav: '副驾驶媒体',
       title: '副驾驶媒体',
-      description: '选择本地模型档位并查看媒体能力概览。',
+      description: '选择本地模型档位，查看媒体能力概览并控制默认媒体侦察。',
       modelDetailsSummary: '展开档位详情',
       otherTiersHeading: '其他档位（{count}）',
       otherTiersHint: '展开档位以比较下载体积、依赖和硬件适配。',
@@ -300,9 +312,21 @@ window.__ModuleLoader__.load({
       action_remove: '清理',
       action_removeAll: '清理全部制品',
       action_smoke: 'smoke test',
+      action_setReconEnabled: '侦察开关',
       actionFailed: '操作失败：{code}',
       actionFailedGeneric: '操作失败。请刷新状态后重试。',
       policyLine: '策略：显存安全余量 {vram} · 保留空闲磁盘 {disk} · 空闲卸载 {ttl}',
+      reconHeading: '默认媒体侦察',
+      reconHint: '宿主支持时，在 media_open 后自动分析少量短音频窗口和抽样关键帧，并在固定预算内等待；不会自动启动全片分析。',
+      reconToggleLabel: '自动分析新媒体',
+      reconEffectiveOn: '当前生效：自动有界侦察已开启。',
+      reconEffectiveOff: '当前生效：自动有界侦察已关闭（{reason}）。',
+      reconReason_gate_unavailable: '宿主发布门未通过',
+      reconReason_disabled: '已在此设置中关闭',
+      reconReason_opted_out: '宿主或会话已选择不分析',
+      reconReasonUnavailable: '此 worker 未报告侦察状态',
+      reconUnavailable: '此 worker 未能提供侦察状态。',
+      reconPrivacyNote: '本地音频转写仅使用抽样窗口；在宿主允许图像时，抽样关键帧可能按当前会话模型路由发送。派生证据与缓存遵循配置的保留期与清理策略。关闭此开关会立即生效并取消排队中或运行中的侦察；单次 recon:false 以及宿主/会话 opt-out 同样有效。本页不显示任何媒体内容。',
       capabilitiesHeading: '本构建的能力',
       capabilitiesLine: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、ffprobe/ffmpeg 结构证据与覆盖、带宿主附件回写校验的有界抽帧、在用户偏好与宿主发布门同时允许时（或显式请求时）运行的有界侦察、派生 FTS 检索（无查询 embedding 时显式词法降级）、固定清单模型/运行时下载校验、档位切换、清理和最小 smoke test。本地 Whisper 转写仅在 worker 配置了本地 whisper.cpp CLI 与模型（或已安装运行时）时可用；声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口。未配置或不支持的能力按事实报告不可用、不做模拟；不使用云端音频 API，未覆盖范围保持未知。',
       capabilitiesLineSpeech: '由插件拥有的 Rust 媒体 worker 提供：来源哈希/去重、结构证据与覆盖、受图像能力门控的有界抽帧、在用户偏好与宿主发布门同时允许时（或显式请求时）运行的有界侦察、使用已配置本地 Whisper 分析器的转写、派生 FTS 检索及显式词法降级、固定模型/运行时下载校验、档位切换、清理和最小 smoke test。声音/音乐标签、匿名说话人归因与语义 embedding 需要配置 host-infer 端口，未配置时如实报告不可用；不使用云端音频 API，未覆盖范围保持未知。',
@@ -312,8 +336,8 @@ window.__ModuleLoader__.load({
       ready: '就绪',
       degraded: '降级',
       degradedLine: '降级原因：{reasons}',
-      readyNote: '全部媒体领域规则、SQLite 与 sidecar 监督都在 Rust worker 中；本页只展示 worker 的只读投影。已配置的本地或宿主分析器由 worker 状态如实报告，不可用能力保持明确不可用。只有在用户偏好与宿主发布门同时允许时才会自动运行有界侦察，显式 recon:true 请求同样有界。抽帧使用 worker 内 ffmpeg/ffprobe 与当前会话图像能力路由，否则明确纯文字降级；未覆盖范围保持未知。',
-      privacy: '仅显示只读硬件事实、固定清单元数据与模型/运行时状态。此页从不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
+      readyNote: '全部媒体领域规则、SQLite 与 sidecar 监督都在 Rust worker 中；本页展示 worker 投影，唯一可写控件是自动侦察偏好。已配置的本地或宿主分析器由 worker 状态如实报告，不可用能力保持明确不可用。只有在用户偏好与宿主发布门同时允许时才会自动运行有界侦察，显式 recon:true 请求同样有界。抽帧使用 worker 内 ffmpeg/ffprobe 与当前会话图像能力路由，否则明确纯文字降级；未覆盖范围保持未知。',
+      privacy: '仅显示硬件事实、固定清单元数据、模型/运行时状态与侦察控件。不渲染媒体内容、文件系统路径或凭据。客户端定时器与在途监听器在卸载或断开时清理。'
     };
     function strictCodec(typeSymbol) {
       return { mode: 'strict', typeSymbol: typeSymbol, create: function () { return { parse: function (value) { return value; } }; } };
@@ -342,6 +366,7 @@ window.__ModuleLoader__.load({
       endpoint('removeArtifact', [['artifactId', 'string']]),
       endpoint('removeAllArtifacts', []),
       endpoint('runSmokeTest', []),
+      endpoint('setReconEnabled', [['enabled', 'boolean']]),
     ];
     var style = {
       root: { display: 'grid', gap: '16px', minWidth: 0, padding: '4px 0', fontSize: '13px', lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
@@ -531,6 +556,27 @@ window.__ModuleLoader__.load({
           var summaryDegraded = array(status.degraded);
           children.push(h('p', { key: 'summary', style: status.ready === true && summaryDegraded.length === 0 ? style.ok : style.error, 'data-media-summary': status.ready === true ? 'ready' : 'degraded' },
             (status.ready === true ? t('ready') : t('degraded')) + (summaryDegraded.length > 0 ? ' · ' + t('degradedLine', { reasons: summaryDegraded.join(', ') }) : '')));
+          // Lightweight recon switch (Spec #64): preference, effective gate state and a clear reason.
+          var recon = asRecord(status.recon);
+          var reconKnown = typeof recon.preference === 'boolean';
+          var reconPreference = recon.preference === true;
+          var reconEffective = recon.effectiveEnabled === true;
+          var reconReason = reconKnown ? translateState(t, 'reconReason_', recon.reason || 'gate_unavailable') : t('reconReasonUnavailable');
+          children.push(h('section', { key: 'recon', style: style.section, 'aria-label': t('reconHeading'), 'data-media-recon': reconKnown ? 'available' : 'unavailable' }, [
+            h('h2', { key: 'heading', style: style.heading }, t('reconHeading')),
+            h('p', { key: 'hint', style: style.hint }, t('reconHint')),
+            h('div', { key: 'toggle', style: style.row }, [
+              h('input', { key: 'checkbox', type: 'checkbox', role: 'switch', id: 'dsh-copilot-media-recon-toggle', checked: reconPreference, disabled: !reconKnown || action.busy !== '', 'aria-label': t('reconToggleLabel'), 'data-media-recon-toggle': 'true', 'data-media-recon-disabled': (!reconKnown || action.busy !== '') ? 'true' : 'false', onChange: function () {
+                if (!reconKnown || action.busy !== '') return;
+                var service = getService();
+                runAction('setReconEnabled', function () { return service.setReconEnabled(!reconPreference); });
+              } }),
+              h('label', { key: 'label', htmlFor: 'dsh-copilot-media-recon-toggle', style: style.line }, t('reconToggleLabel')),
+            ]),
+            h('p', { key: 'effective', style: reconEffective ? style.ok : style.line, 'data-media-recon-effective': reconKnown ? (reconEffective ? 'on' : 'off') : 'unavailable', 'data-media-recon-preference': reconKnown ? String(reconPreference) : 'unknown', 'data-media-recon-gate': reconKnown ? String(recon.gatePassed === true) : 'unknown', 'data-media-recon-reason': reconKnown ? String(recon.reason || '') : 'unavailable' },
+              reconEffective ? t('reconEffectiveOn') : (reconKnown ? t('reconEffectiveOff', { reason: reconReason }) : t('reconUnavailable'))),
+            h('p', { key: 'note', style: style.hint, 'data-media-recon-note': 'true' }, t('reconPrivacyNote')),
+          ]));
         }
         function artifactById(id) {
           for (var i = 0; i < artifacts.length; i += 1) { if (asRecord(artifacts[i]).id === id) return asRecord(artifacts[i]); }

@@ -7,6 +7,7 @@ import type {
   MediaAdministration, MediaAnalysisAdminOptions, MediaAnalysisAdminRequest, MediaAnalysisAdminResult, MediaIndexAdminRequest,
   MediaIndexAdminResult, MediaInspectDeliveryAdminRequest, MediaInspectDeliveryAdminResult,
   MediaMaintenanceAdminRequest, MediaMaintenanceAdminResult, MediaMusicAdminRequest, MediaMusicAdminResult,
+  MediaReconAdminRequest, MediaReconAdminResult,
   MediaRuntimeAdminRequest, MediaRuntimeStatus,
 } from 'dsh-copilot-contracts/media';
 import type { MediaWorker, MediaWorkerJobEvent } from 'dsh-copilot-contracts/worker';
@@ -72,6 +73,10 @@ export class RustMediaAdministration implements MediaAdministration {
   /** Host-only access-grant administration: explicit opt-in re-grant, revocation and listing (never a model tool). */
   access(input: MediaAccessAdminRequest, ctx: CallCtx): Promise<MediaAccessAdminResult> {
     return this.#call<MediaAccessAdminResult>('media.admin.access', input, ctx);
+  }
+  /** Host-only reconnaissance administration: saved preference, effective gate state and cancellation. Never a model tool. */
+  recon(input: MediaReconAdminRequest, ctx: CallCtx): Promise<MediaReconAdminResult> {
+    return this.#call<MediaReconAdminResult>('media.admin.recon', input, ctx);
   }
 }
 

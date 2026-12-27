@@ -12,11 +12,13 @@ import {
 } from './contracts.ts';
 import { MediaService } from './service.ts';
 import type { OutboundPolicy } from 'dsh-copilot-contracts/ports';
-import { createMediaTools, type MediaInspectImageUpload, type MediaToolExecContext, type MediaToolHost, type ToolDefinitionLike } from './tools.ts';
+import { createMediaTools, type MediaInspectImageUpload, type MediaToolExecContext, type MediaToolHost, type MediaToolModule, type ToolDefinitionLike } from './tools.ts';
+import type { MediaCallCtx, MediaOpenResult, MediaOverviewResult } from 'dsh-copilot-contracts/media';
 import { authorizationFromExec, createImageCapabilityResolver, createMediaCallContext } from './host.ts';
 import { createOperatorOutboundPolicy, type OperatorOutboundPolicyAuditEvent } from './outbound-policy.ts';
 import { RustMediaModule } from './adapters/rust-media-module.ts';
 import { RustMediaAdministration } from './adapters/rust-media-administration.ts';
+import { createReconPreferenceStore, operatorReconAuditToStderr, reconAdminCallCtx, reconSubject, type MediaReconAuditEvent, type MediaReconAuditSink, type MediaReconOptOut } from './recon-control.ts';
 import { MediaWorkerSupervisor } from './infrastructure/media-worker/index.ts';
 import type { MediaWorkerHostInferConfig } from './infrastructure/media-worker/index.ts';
 
@@ -61,6 +63,8 @@ export { createOperatorOutboundPolicy, OPERATOR_OUTBOUND_SOURCE_KINDS } from './
 export type { OperatorOutboundPolicy, OperatorOutboundPolicyAuditEvent, OperatorOutboundPolicyOptions } from './outbound-policy.ts';
 export { RustMediaModule, createRustMediaModule } from './adapters/rust-media-module.ts';
 export { RustMediaAdministration, createRustMediaAdministration } from './adapters/rust-media-administration.ts';
+export { createReconPreferenceStore, operatorReconAuditToStderr, RECON_PREFERENCE_FILE_NAME } from './recon-control.ts';
+export type { MediaReconAuditEvent, MediaReconAuditReason, MediaReconAuditSink, MediaReconOptOut, MediaReconOptOutQuery } from './recon-control.ts';
 
 /** Optional host-only overrides (data directory, extra worker environment). Domain behavior cannot be overridden in TypeScript. */
 export interface MediaRuntimeOptions {
@@ -72,6 +76,14 @@ export interface MediaRuntimeOptions {
    * recon:true remains available. The real host capability gate is wired in #65.
    */
   readonly reconGatePassed?: boolean;
+  /**
+   * Host/session-owned opt-out (Spec #64). `true` opts out host-wide; a function answers from the
+   * host's own session/turn state (for example a host-recorded "不要分析"/"don't analyze"). Never
+   * derived from model arguments. Applied to open/overview and cancels in-flight jobs for the session.
+   */
+  readonly reconOptOut?: MediaReconOptOut;
+  /** Host audit sink for content-free recon preference/opt-out/denial decisions. Defaults to one JSON line on stderr. */
+  readonly reconAudit?: MediaReconAuditSink;
   /** Host/operator outbound image policy (consent/license). When absent, frame images are never uploaded. */
   readonly outboundPolicy?: OutboundPolicy;
   /** Host audit sink for config-driven operator outbound policy decisions (allow and deny). Never receives frame bytes. */
@@ -173,16 +185,33 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
 
   // One plugin instance owns one lazy media worker supervisor. Constructing it spawns nothing;
   // the Rust worker starts on first use, drains on hot reload and is cleaned up on unload.
+  const reconPreferenceStore = createReconPreferenceStore(dataDir);
+  const initialReconEnabled = reconPreferenceStore.load() ?? resolvedConfig.reconEnabled;
+  const workerEnv = workerEnvironment(dataDir, { ...resolvedConfig, reconEnabled: initialReconEnabled }, {
+    ...(runtimeOptions.reconGatePassed === undefined ? {} : { DSH_MEDIA_RECON_GATE_PASSED: runtimeOptions.reconGatePassed === true ? '1' : '0' }),
+    ...(runtimeOptions.workerEnvironment ?? {}),
+  });
   const mediaWorker = new MediaWorkerSupervisor({
-    env: workerEnvironment(dataDir, resolvedConfig, {
-      ...(runtimeOptions.reconGatePassed === undefined ? {} : { DSH_MEDIA_RECON_GATE_PASSED: runtimeOptions.reconGatePassed === true ? '1' : '0' }),
-      ...(runtimeOptions.workerEnvironment ?? {}),
-    }),
+    env: workerEnv,
     ...(runtimeOptions.hostInfer === undefined ? {} : { hostInfer: runtimeOptions.hostInfer }),
   });
   const mediaModule = new RustMediaModule(mediaWorker);
   const mediaAdministration = new RustMediaAdministration(mediaWorker);
-  const service = new MediaService({ administration: mediaAdministration, toolTimeoutMs: resolvedConfig.toolTimeoutMs });
+  const reconAuditSink: MediaReconAuditSink = runtimeOptions.reconAudit ?? operatorReconAuditToStderr;
+  const auditRecon = (event: MediaReconAuditEvent): void => {
+    try { reconAuditSink(event); } catch { /* a host audit sink failure never changes a media decision */ }
+  };
+  const service = new MediaService({
+    administration: mediaAdministration,
+    toolTimeoutMs: resolvedConfig.toolTimeoutMs,
+    reconAudit: auditRecon,
+    persistReconEnabled: (enabled: boolean): void => {
+      reconPreferenceStore.save(enabled);
+      // A fresh/lazily restarted worker is seeded from this same env object, so a saved preference
+      // survives worker restarts without making the worker database the source of the user setting.
+      workerEnv.DSH_MEDIA_RECON_ENABLED = enabled ? '1' : '0';
+    },
+  });
 
   ctx.effect(() => () => mediaWorker.close(), 'dsh-copilot-media: media-worker');
   ctx.effect(() => ctx.provide('copilotMediaWorker', mediaWorker), 'dsh-copilot-media: media-worker service');
@@ -222,7 +251,90 @@ export async function apply(ctx: Context, config: MediaConfig = {}, runtimeOptio
       return refs;
     },
   };
-  const tools = createMediaTools(mediaModule, toolHost);
+  // Host-only recon boundary: pass host/session opt-out facts into the domain (never model
+  // arguments), cancel that session's in-flight jobs on opt-out, and emit content-free audit.
+  const reconOptOutOption = runtimeOptions.reconOptOut;
+  const isHostOptedOut = async (ctx: MediaCallCtx): Promise<boolean> => {
+    if (reconOptOutOption === undefined) return false;
+    if (typeof reconOptOutOption === 'boolean') return reconOptOutOption;
+    try { return (await reconOptOutOption(reconSubject(ctx))) === true; }
+    catch { return true; } // fail closed: a failed host opt-out lookup never starts analysis
+  };
+  const cancelSessionRecon = async (sessionId: string | undefined): Promise<readonly string[]> => {
+    if (sessionId === undefined) return [];
+    try {
+      const result = await mediaAdministration.recon({ action: 'cancel', sessionId }, reconAdminCallCtx(resolvedConfig.toolTimeoutMs));
+      return result.cancelledJobIds;
+    } catch { return []; }
+  };
+  const auditSkippedRecon = async (result: MediaOpenResult | MediaOverviewResult, requested: boolean | undefined, subject: ReturnType<typeof reconSubject>): Promise<void> => {
+    if (result.reconnaissance !== undefined || requested === false) return;
+    try {
+      const state = await mediaAdministration.recon({ action: 'status' }, reconAdminCallCtx(resolvedConfig.toolTimeoutMs));
+      if (state.reason === undefined) return;
+      auditRecon({
+        at: new Date().toISOString(), type: 'decision', source: 'host', enabled: false, effectiveEnabled: state.effectiveEnabled,
+        reason: state.reason,
+        ...(subject.sessionId === undefined ? {} : { sessionId: subject.sessionId }),
+        ...(subject.turnId === undefined ? {} : { turnId: subject.turnId }),
+      });
+    } catch { /* a policy read failure must not alter the tool result; its notice already explains the skip */ }
+  };
+  const auditHostOptOut = async (ctx: MediaCallCtx, requested: boolean | undefined): Promise<{ subject: ReturnType<typeof reconSubject>; jobIds: readonly string[] }> => {
+    const subject = reconSubject(ctx);
+    const jobIds = await cancelSessionRecon(subject.sessionId);
+    auditRecon({
+      at: new Date().toISOString(), type: 'opt-out', source: 'host', reason: 'opted_out',
+      ...(subject.sessionId === undefined ? {} : { sessionId: subject.sessionId }),
+      ...(subject.turnId === undefined ? {} : { turnId: subject.turnId }),
+      ...(jobIds.length === 0 ? {} : { jobIds }),
+    });
+    if (requested === true) {
+      auditRecon({
+        at: new Date().toISOString(), type: 'decision', source: 'host', enabled: false, effectiveEnabled: false, reason: 'opted_out',
+        ...(subject.sessionId === undefined ? {} : { sessionId: subject.sessionId }),
+        ...(subject.turnId === undefined ? {} : { turnId: subject.turnId }),
+      });
+    }
+    return { subject, jobIds };
+  };
+  const auditCallReconOptOut = (requested: boolean | undefined, subject: ReturnType<typeof reconSubject>): void => {
+    if (requested !== false) return;
+    auditRecon({
+      at: new Date().toISOString(), type: 'opt-out', source: 'call', reason: 'recon_false',
+      ...(subject.sessionId === undefined ? {} : { sessionId: subject.sessionId }),
+      ...(subject.turnId === undefined ? {} : { turnId: subject.turnId }),
+    });
+  };
+  const reconControlledModule: MediaToolModule = {
+    async open(input, ctx) {
+      if (await isHostOptedOut(ctx)) {
+        const { subject } = await auditHostOptOut(ctx, input.recon);
+        return mediaModule.open({ ...input, reconOptOut: true }, ctx);
+      }
+      const subject = reconSubject(ctx);
+      auditCallReconOptOut(input.recon, subject);
+      const result = await mediaModule.open(input, ctx);
+      await auditSkippedRecon(result, input.recon, subject);
+      return result;
+    },
+    async overview(input, ctx) {
+      if (await isHostOptedOut(ctx)) {
+        await auditHostOptOut(ctx, input.recon);
+        return mediaModule.overview({ ...input, reconOptOut: true }, ctx);
+      }
+      const subject = reconSubject(ctx);
+      auditCallReconOptOut(input.recon, subject);
+      const result = await mediaModule.overview(input, ctx);
+      await auditSkippedRecon(result, input.recon, subject);
+      return result;
+    },
+    search: (input, ctx) => mediaModule.search(input, ctx),
+    read: (input, ctx) => mediaModule.read(input, ctx),
+    inspect: (input, ctx) => mediaModule.inspect(input, ctx),
+    pullInspectArtifact: (ref, ctx) => mediaModule.pullInspectArtifact(ref, ctx),
+  };
+  const tools = createMediaTools(reconControlledModule, toolHost);
 
   if (host.get('tools') === undefined) service.addDegraded('missing-service:tools');
   if (host.get('attachments') === undefined) service.addDegraded('missing-service:attachments');

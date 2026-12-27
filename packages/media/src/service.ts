@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DomainError } from 'dsh-copilot-contracts';
 import type { Actor, CallCtx } from 'dsh-copilot-contracts';
 import type { MediaAdministration, MediaRuntimeAdminRequest, MediaRuntimeStatus } from 'dsh-copilot-contracts/media';
+import type { MediaReconAuditEvent } from './recon-control.ts';
 import {
   MEDIA_CONTRACT_VERSION,
   MediaError,
@@ -13,6 +14,10 @@ export interface MediaServiceOptions {
   readonly administration: MediaAdministration;
   readonly toolTimeoutMs?: number;
   readonly actor?: Actor;
+  /** Host audit sink for content-free recon preference/opt-out/denial events. */
+  readonly reconAudit?: (event: MediaReconAuditEvent) => void;
+  /** Host-owned persistence for the user preference (not the worker DB). Called after the worker accepted the change. */
+  readonly persistReconEnabled?: (enabled: boolean) => void;
 }
 
 function asMediaError(error: unknown): MediaError {
@@ -46,12 +51,16 @@ export class MediaService {
   readonly #actor: Actor;
   readonly #degraded = new Set<string>();
   readonly #toolTimeoutMs: number;
+  readonly #reconAudit: ((event: MediaReconAuditEvent) => void) | undefined;
+  readonly #persistReconEnabled: ((enabled: boolean) => void) | undefined;
   #last: MediaRuntimeStatus | undefined;
   #toolsRegistered = false;
 
   constructor(options: MediaServiceOptions) {
     this.#administration = options.administration;
     this.#toolTimeoutMs = options.toolTimeoutMs ?? 120_000;
+    this.#reconAudit = options.reconAudit;
+    this.#persistReconEnabled = options.persistReconEnabled;
     this.#actor = options.actor ?? {
       principal: { id: 'dsh-copilot-media-host', kind: 'host' },
       scopes: [], isSubagent: false, roles: ['media-admin'],
@@ -95,6 +104,8 @@ export class MediaService {
         tags: runtime?.tagAvailable === true,
         speakerDiarization: false,
       },
+      /** Live worker reconnaissance projection (preference, gate, effective default and active job counts), or null before the worker reported status. */
+      recon: runtime?.recon ?? null,
       // The worker runtime status does not report asset/stream/evidence counts or a journal mode; do not invent them.
       counts: null,
       storage: { backend: 'rust-worker-sqlite' },
@@ -171,6 +182,49 @@ export class MediaService {
     if (arguments.length !== 0) throw invalid('runSmokeTest does not accept parameters');
     return this.#runtimeAction({ action: 'smoke-test' });
   }
+
+  /**
+   * Persisted user preference for automatic bounded reconnaissance. The host validates the
+   * boolean, asks the worker admin role to apply it immediately (turning it off also cancels
+   * queued/running recon jobs), then persists the host-owned preference and returns fresh status.
+   * The host publication gate remains authoritative: saving true never forces an unavailable build on.
+   */
+  async setReconEnabled(enabled: boolean): Promise<MediaRuntimeStatus> {
+    if (arguments.length !== 1) {
+      this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', reason: 'invalid_input' });
+      throw invalid('setReconEnabled requires exactly enabled');
+    }
+    if (typeof enabled !== 'boolean') {
+      this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', reason: 'invalid_input' });
+      throw invalid('enabled must be boolean');
+    }
+    const previous = this.#last?.recon?.preference;
+    try {
+      const applied = await this.#administration.recon({ action: 'set-preference', enabled }, this.#callCtx());
+      try {
+        this.#persistReconEnabled?.(enabled);
+      } catch {
+        // The host could not persist the preference: restore the previous live worker value when known.
+        if (previous !== undefined && previous !== enabled) {
+          try { await this.#administration.recon({ action: 'set-preference', enabled: previous }, this.#callCtx()); } catch { /* best-effort rollback */ }
+        }
+        this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', enabled, reason: 'persist_failed' });
+        throw new MediaError('MEDIA_WRITE_FAILED', 'media reconnaissance preference could not be persisted');
+      }
+      const status = await this.getRuntimeStatus({});
+      this.#reconAudit?.({
+        at: new Date().toISOString(), type: 'preference', source: 'settings', enabled,
+        effectiveEnabled: status.recon?.effectiveEnabled ?? applied.effectiveEnabled,
+        ...(status.recon?.reason === undefined ? (applied.reason === undefined ? {} : { reason: applied.reason }) : { reason: status.recon.reason }),
+        ...(applied.cancelledJobIds.length === 0 ? {} : { jobIds: applied.cancelledJobIds }),
+      });
+      return status;
+    } catch (error) {
+      if (error instanceof MediaError && error.code === 'MEDIA_WRITE_FAILED') throw error;
+      this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', enabled, reason: 'unavailable' });
+      throw asMediaError(error);
+    }
+  }
 }
 
 // The Typert Gateway reads these versioned markers from the service prototype in source mode.
@@ -190,6 +244,7 @@ Object.defineProperty(MediaService.prototype, '@deepseek-ai/dsh-typert-protocol/
       Object.freeze({ method: 'removeArtifact', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'removeAllArtifacts', invocation: Object.freeze({ kind: 'direct' }) }),
       Object.freeze({ method: 'runSmokeTest', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'setReconEnabled', invocation: Object.freeze({ kind: 'direct' }) }),
     ]),
   }),
 });
