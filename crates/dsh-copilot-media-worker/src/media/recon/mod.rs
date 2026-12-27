@@ -1495,6 +1495,9 @@ impl<'a> Recon<'a> {
                 notice: system_notice(status, &reasons, observations_truncated, tag_fallback_triggered, tag_note.as_deref()),
                 truncated: observations_truncated, reused: reused_evidence, reason,
             };
+            if reconnaissance.semantics_error().is_some() {
+                return Err(MediaError::new(DomainErrorCode::MediaAnalysisFailed, "reconnaissance projection failed its provenance semantics contract"));
+            }
             let mut missing: Vec<String> = Vec::new();
             for item in &reasons {
                 let name = enum_name(item);

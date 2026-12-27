@@ -222,3 +222,40 @@ fn only_an_observed_audio_confirmed_audio_transcript_counts_as_speech_coverage()
     inferred_transcript.basis = MediaReconBasis::Inferred;
     assert!(!inferred_transcript.counts_as_speech_coverage());
 }
+
+#[test]
+fn a_projection_requires_a_system_notice_and_valid_observations() {
+    use dsh_copilot_contracts::media::{
+        MediaReconLimits, MediaReconSampled, MediaReconStatus, MediaReconUsed, MediaReconnaissance,
+    };
+    let valid_observation = sample(MediaReconObservationKind::Transcript);
+    let system_notice = MediaReconText {
+        value: "Bounded reconnaissance sampled only the listed windows.".into(),
+        provenance: MediaReconProvenance::System,
+        truncated: Some(false),
+    };
+    let build = |observation: MediaReconObservation, notice: MediaReconText| MediaReconnaissance {
+        status: MediaReconStatus::Partial,
+        job_id: None,
+        sampled: MediaReconSampled { audio_windows: Vec::new(), frame_times_ms: Vec::new(), sampled_audio_ms: 0, total_duration_ms: 0 },
+        coverage_unknown: true,
+        observations: vec![observation],
+        limits: MediaReconLimits {
+            policy_version: 1, max_audio_ms: 0, max_audio_windows: 0, max_frames: 0, max_frame_pixels: 0,
+            max_total_pixels: 0, max_wall_ms: 0, max_analyzer_calls: 0, max_observation_chars: 0,
+            max_observations: 0, max_total_chars: 0, max_tag_windows: 0, max_retries: 0,
+            used: MediaReconUsed { audio_ms: 0, audio_windows: 0, frames: 0, total_pixels: 0, wall_ms: 0, analyzer_calls: 0, observations: 0, chars: 0 },
+        },
+        notice,
+        truncated: false,
+        reused: false,
+        reason: None,
+    };
+    assert_eq!(build(valid_observation.clone(), system_notice.clone()).semantics_error(), None, "a normal worker projection is valid");
+    let mut media_notice = system_notice.clone();
+    media_notice.provenance = MediaReconProvenance::UntrustedMedia;
+    assert!(build(valid_observation.clone(), media_notice).semantics_error().is_some(), "a media-derived notice must never be accepted as a system notice");
+    let mut invalid_observation = valid_observation;
+    invalid_observation.verification = MediaReconVerification::Unconfirmed;
+    assert!(build(invalid_observation, system_notice).semantics_error().is_some(), "an unconfirmed transcript cannot be a speech observation");
+}

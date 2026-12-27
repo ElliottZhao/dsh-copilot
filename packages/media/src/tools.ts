@@ -485,7 +485,7 @@ function renderOpen(value: Record<string, unknown>): string[] {
 
 function renderOverview(value: Record<string, unknown>): string[] {
   const lines: string[] = [];
-  lines.push('media_overview · media_id ' + text(value.mediaId, '?') + ' · ' + mediaTime(typeof value.durationMs === 'number' ? value.durationMs : 0) + ' (' + numberText(value.durationMs) + 'ms) · range ' + rangeText(value.range));
+  lines.push('media_overview · media_id ' + token(value.mediaId) + ' · ' + mediaTime(typeof value.durationMs === 'number' ? value.durationMs : 0) + ' (' + numberText(value.durationMs) + 'ms) · range ' + rangeText(value.range));
   lines.push(...renderCoverage(value.coverage));
   lines.push('Structural status: ' + token(value.structuralStatus, 'unknown') + ' · semantic status: ' + token(value.semanticStatus, 'unknown') + '.');
   const tasks = Array.isArray(value.tasks) ? value.tasks : [];
@@ -536,7 +536,7 @@ function renderRead(value: Record<string, unknown>): string[] {
     if (!isRecord(raw)) continue;
     const allowed = Math.min(READ_RENDER_MAX_FIELD_CHARS, remaining);
     const rowText = allowed > 0 ? boundMediaText(raw.text, allowed) : { text: '', truncated: (typeof raw.text === 'string' && raw.text.length > 0) };
-    remaining -= Math.min(allowed, Array.from(typeof raw.text === 'string' ? raw.text : '').length);
+    remaining -= Math.min(allowed, Array.from(rowText.text).length);
     if (allowed <= 0 || rowText.truncated) renderTruncated = true;
     lines.push('- [' + token(raw.evidenceId) + '] [' + numberText(raw.startMs) + ',' + numberText(raw.endMs) + ')ms · stream ' + token(raw.streamId) + ' · ' + token(raw.modality) + '/' + token(raw.kind) + ' · ' + rowText.text + (rowText.truncated ? ' [truncated; continue with media_read using the cursor or a narrower range]' : ''));
   }
