@@ -1,0 +1,205 @@
+{
+  "recordVersion": 1,
+  "ticket": 168,
+  "title": "Strategy Lab 券商纸面环境与实时行情外部接入准备",
+  "verifiedAt": "2026-12-27",
+  "timezone": "Asia/Shanghai",
+  "requestedBy": "wayfinder:task (child of map 113)",
+  "upstreamDecision": 140,
+  "codeBaseline": {
+    "mainCommit": "a78883d",
+    "hasPaperExecutionImplementation": false,
+    "note": "origin/main 和本地 integration/spec-55-default-media-recon 均没有 #140 的模拟执行/真实适配器实现；本记录只核验外部条件，不是实现验收。"
+  },
+  "realPaperBrokerAccount": {
+    "available": false,
+    "credentialRefsFound": [],
+    "note": "DSH credentials 仅有 MAGPIE_GATEWAY_KEY、SILICONFLOW_API_KEY、HITHINK_FINANCE_API_KEY；没有券商/paper/交易所凭据。未开户、未注册、未生成任何密钥。"
+  },
+  "existingMarketDataCredential": {
+    "provider": "hithink-finance",
+    "credentialRef": "HITHINK_FINANCE_API_KEY",
+    "alreadyConfiguredInDsh": true,
+    "authType": "api_key",
+    "authHeader": "X-api-key",
+    "baseOrigin": "https://fuyao.aicubes.cn",
+    "dshStatus": {
+      "hithinkCredentialConfigured": true,
+      "source": "file",
+      "readWrite": "writable"
+    },
+    "liveProbeVerified": {
+      "snapshot": {
+        "endpoint": "GET /api/a-share/prices/snapshot?thscodes=600519.SH",
+        "httpStatus": 200,
+        "businessCode": 0,
+        "fields": ["thscode", "ticker", "volume", "turnover", "last_price", "price_change", "price_change_ratio_pct", "open_price", "high_price", "low_price", "prev_price"],
+        "observation": "data.timestamp 随请求时刻刷新，但休市日 last_price/volume 与上一交易日日线相同；不能当作实时成交流。"
+      },
+      "historical": {
+        "endpoint": "GET /api/a-share/prices/historical",
+        "supportedIntervalsVerified": ["1d", "1w", "1mo"],
+        "adjustValuesDocumented": ["none", "forward", "backward"],
+        "fields": ["date_ms", "volume", "turnover", "open_price", "high_price", "low_price", "close_price"]
+      },
+      "tickerSearch": {
+        "endpoint": "GET /api/meta/tickers/search?q=600519&asset_type=a-share&limit=1",
+        "httpStatus": 200,
+        "businessCode": 0
+      },
+      "rejectedIntervals": [
+        { "interval": "1m", "endpoint": "/api/a-share/prices/historical", "httpStatus": 200, "code": 1002, "message": "Invalid parameter format: interval" },
+        { "interval": "5m", "endpoint": "/api/a-share/prices/historical", "httpStatus": 200, "code": 1002, "message": "Invalid parameter format: interval" },
+        { "interval": "tick", "endpoint": "/api/a-share/prices/historical", "httpStatus": 200, "code": 1002, "message": "Invalid parameter format: interval" }
+      ],
+      "clientOnlyCapability": {
+        "endpoint": "/api/a-share/high-frequency/historical?interval=1m",
+        "httpStatus": 200,
+        "code": 2004,
+        "message": "该数据为同花顺AI客户端专用，前往[同花顺AI客户端](https://lumi.10jqka.com.cn/?channel=Hithink-API)即刻体验",
+        "conclusion": "API Key 无权调用端内专用能力；官方文档确认这是设计约束。"
+      },
+      "rateLimitHeadersObserved": [],
+      "rateLimitTriggeredInThisProbe": false
+    },
+    "capabilities": {
+      "aShareDailyBars": { "status": "verified", "scope": "公开 REST，实测成功" },
+      "aShareWeeklyMonthlyBars": { "status": "verified", "scope": "实测成功，公开范围含周/月" },
+      "aShareSnapshotPolling": { "status": "verified_with_limits", "scope": "REST 快照可轮询；非实时推送，休市时可能返回上一交易日收盘值" },
+      "aShareMinuteBars": { "status": "unavailable", "scope": "interval=1m/5m 返回 1002；端内高频返回 2004；官方 README 将分钟 K 排除在公开范围外" },
+      "aShareTickOrOrderBook": { "status": "unavailable", "scope": "interval=tick 返回 1002；公开 README 排除 tick/Level-2" },
+      "realtimePushOrWebsocket": { "status": "unverified", "scope": "本次未见官方推送端点或推送文档；不能声称有实时流" },
+      "numericRateQuota": { "status": "unverified", "scope": "官方只写 429 + code=4001 与 rate_limited/daily_limited，没有具体秒/日额度；未触发 429" },
+      "dataLicenseRedistribution": { "status": "unverified", "scope": "GitHub 仓库 MIT 只覆盖代码；未找到公开的行情数据条款/价格页" }
+    }
+  },
+  "recommendedPaperVenue": {
+    "vendor": "Alpaca",
+    "product": "Paper Only Account / Trading API (US)",
+    "recommendedPlan": "Basic (IEX real-time, free)",
+    "documentedFacts": {
+      "globalEmailSignupStated": true,
+      "paperAndLiveKeysSeparate": true,
+      "paperTradingBaseOrigin": "https://paper-api.alpaca.markets",
+      "marketDataBaseOrigin": "https://data.alpaca.markets",
+      "orderUpdatesWebsocket": "wss://paper-api.alpaca.markets/stream (trade_updates)",
+      "marketDataWebsocket": "wss://stream.data.alpaca.markets/v2/iex",
+      "authHeaders": ["APCA-API-KEY-ID", "APCA-API-SECRET-KEY"],
+      "equityRealtimeCoverageBasic": "IEX only (not full SIP)",
+      "basicHistoricalApiCallsPerMinute": 200,
+      "basicWebsocketSymbols": 30,
+      "basicRecentDataRestriction": "latest 15 minutes",
+      "historicalFromYear": 2016,
+      "paidPlusPriceUsdPerMonth": 99,
+      "idempotencyHeader": "Idempotency-Key",
+      "idempotencyWindowDaysAtLeast": 7,
+      "clientOrderIdDedup": true,
+      "documentedPaperLimitations": ["Market impact", "Information leakage", "Price slippage due to latency", "Order queue position (non-marketable limit)", "Price improvement received", "Regulatory fees", "Dividends"]
+    },
+    "verifiedByLiveProbe": false,
+    "credentialRefs": [],
+    "proposedCredentialRefsNotWritten": ["ALPACA_PAPER_API_KEY_ID", "ALPACA_PAPER_API_SECRET"],
+    "note": "全部为 2026-12-27 官方文档核实；未注册、未登录、未获得真实 Alpaca key，适配器能力全部 unverified。"
+  },
+  "licenseReview": {
+    "accessedDate": "2026-12-27",
+    "isLegalAdvice": false,
+    "alpacaTermsAndConditions": {
+      "sourceUrl": "https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf",
+      "currentPdfMetadataCreated": "2021-08-31",
+      "keyFindings": [
+        "服务与内容限个人非商业用途；向他人提供 User Application 需提前 30 天书面通知。",
+        "未经 Alpaca 明确事先书面同意，不得复制、再发布、上传、公开显示、编码、翻译、传送或分发内容（含行情数据）。",
+        "Basic 免费；Pro/Paid 订阅涉及付费与附加市场数据协议。",
+        "Alpaca 可随时更新条款。"
+      ]
+    },
+    "alpacaCustomerAgreement": {
+      "sourceUrl": "https://files.alpaca.markets/disclosures/library/AcctAppMarginAndCustAgmt.pdf",
+      "documentTitle": "AcctAppMarginAndCustAgmt v25 2026.06",
+      "keyFindings": [
+        "§30 Use of Market Data：未经 Alpaca 书面同意，不复制、分发、销售或商业利用市场数据（客户原文 I agree not to reproduce, distribute, sell or commercially exploit the market data in any manner without written consent from Alpaca）。",
+        "Automated Systems 条款是客户对 Alpaca 使用自动化系统的同意与风险披露，不是给用户的自动化交易授权；不引用为许可依据。"
+      ]
+    },
+    "alpacaPaperAutomation": {
+      "status": "documented_allowed_personal_noncommercial",
+      "basis": "官方 Paper Trading 文档称 paper-only 可 fully utilize the Alpaca API and run your algorithm in our paper trading environment only；公开文档对个人非商业的算法/API 使用有直接表述。注册时仍需本人接受届时条款。"
+    },
+    "alpacaStoreResponsesForTests": {
+      "status": "restricted",
+      "conclusion": "个人本地、临时、脱敏的结构/错误样例可谨慎保留用于个人非商业测试；公开仓库全文回报/行情、再分发、商业利用或镜像未获允许，不做。"
+    },
+    "hithink": {
+      "repositoryLicense": "MIT (repository code/docs only)",
+      "publicServiceTermsFound": false,
+      "pricingOrQuotaPageFound": false,
+      "redistributionStatus": "unverified",
+      "conclusion": "未找到公开的一手数据使用条款/价格/配额页；仅做个人本地最小 GET 探针，不外发原始响应，不把 MIT 仓库许可当行情再分发许可。"
+    }
+  },
+  "faultFixtures": {
+    "storagePolicy": "仓库仅提交脱敏后的两个真实鉴权失败 JSON；原始响应仅在本机 .local/wayfinder-168/raw-hithink，未入库。",
+    "categories": [
+      { "id": "submit_and_fill", "required": "成功委托 + 成交回报", "status": "blocked", "source": "none", "reason": "无券商纸面账户/API 凭据；未下单；不伪造。" },
+      { "id": "reject_with_reason", "required": "拒单含原因码", "status": "blocked", "source": "none", "reason": "无券商纸面账户/API 凭据；未下单；不伪造。" },
+      { "id": "partial_fill_then_cancel", "required": "部分成交后撤单", "status": "blocked", "source": "none", "reason": "无券商纸面账户/API 凭据；不伪造。" },
+      { "id": "rate_limited_429", "required": "429 含 Retry-After", "status": "blocked", "source": "documentation_only", "reason": "Hithink 官方只写 429/code=4001，未给数字配额；16 次实测探针未触发，响应无 Retry-After/限流头；不伪造。" },
+      { "id": "auth_failure", "required": "鉴权失败", "status": "verified_partial", "source": "real_live_hithink", "fixtures": "hithink-auth-missing-20261227, hithink-auth-invalid-20261227" },
+      { "id": "ledger_vs_venue_snapshot_mismatch", "required": "持仓/资金快照与本地账本不一致", "status": "blocked", "source": "none", "reason": "需真实 paper 账户快照 + #140 本地账本实现，两者当前不存在。" }
+    ],
+    "verifiedFixtures": [
+      {
+        "fixtureId": "hithink-auth-missing-20261227",
+        "category": "auth_failure",
+        "source": "real-live-provider-response",
+        "provider": "hithink-finance",
+        "baseOrigin": "https://fuyao.aicubes.cn",
+        "request": { "method": "GET", "path": "/api/a-share/prices/snapshot", "auth": "X-api-key omitted intentionally" },
+        "response": { "httpStatus": 200, "body": { "code": 2003, "message": "Missing X-api-key", "data": null } },
+        "retrievedAtUtc": "2026-12-27T09:09:43Z",
+        "sanitization": "provider request_id omitted; no credential was sent; no market data returned; no secret values present"
+      },
+      {
+        "fixtureId": "hithink-auth-invalid-20261227",
+        "category": "auth_failure",
+        "source": "real-live-provider-response",
+        "provider": "hithink-finance",
+        "baseOrigin": "https://fuyao.aicubes.cn",
+        "request": { "method": "GET", "path": "/api/a-share/prices/snapshot", "auth": "X-api-key set to a synthetic non-credential test string" },
+        "response": { "httpStatus": 200, "body": { "code": 2003, "message": "Invalid or revoked API key", "data": null } },
+        "retrievedAtUtc": "2026-12-27T09:09:45Z",
+        "sanitization": "synthetic test value never logged or persisted; provider request_id omitted; no real or third-party credential involved"
+      }
+    ],
+    "notesForAdapterImplementers": [
+      "Hithink 鉴权失败可能是 HTTP 200 + 业务 code=2003；缺 header 实测同为 2003，而文档的未认证码是 2001。必须同时检查 HTTP 状态与业务 code/message。",
+      "Hithink 对不支持 interval 返回 HTTP 200 + code=1002；端内能力返回 code=2004。",
+      "快照 data.timestamp 会随请求时刻变化，但休市时价格/量为上一交易日收盘值；不能把该 timestamp 当成交时刻证明实时性。"
+    ]
+  },
+  "statusSummary": {
+    "hithinkCredentialConfigured": true,
+    "hithinkDailyAndSnapshotRetrievalVerified": true,
+    "hithinkMinuteTickRealtimeUnavailableOrUnverified": true,
+    "realBrokerPaperAccountVerified": false,
+    "alpacaCredentialRefsConfigured": false,
+    "faultFixturesComplete": false,
+    "verifiedCategoriesCount": 1,
+    "requiredCategoriesCount": 6,
+    "ticketShouldRemainOpen": true
+  },
+  "remainingExternalActions": [
+    "用户本人邮箱注册/开通 Alpaca Paper Only 账户（本票未注册、未代签协议）。",
+    "用户在 DSH 设置页安全存入 Alpaca paper API key（建议 ref 名 ALPACA_PAPER_API_KEY_ID / ALPACA_PAPER_API_SECRET；未写入）。",
+    "有 key 后小规模真实联调：成功委托+成交、拒单原因码、部分成交后撤单、429/Retry-After、持仓/资金快照、对账不一致样本；逐项记录并只把已验证能力标 verified。",
+    "A 股真实券商仿真账户/API 当前无路径：SimNow 是期货仿真且需手机号；A 股券商模拟账号需用户本人开户券商人工开通。",
+    "A 股实时流（分钟/tick/盘口）无已授权通道；Alpaca IEX WebSocket 只能在 paper key 到位后作为美股 live 候选实测。",
+    "Hithink 价格/配额/数据再分发条款未在公开一手文本核实；需账号持有人在管理页/用户协议确认。"
+  ],
+  "references": {
+    "report": "docs/research/wayfinder/strategy-paper-external-168.md",
+    "branch": "research/strategy-paper-168",
+    "researchBranchesAreNeverMerged": true
+  }
+}
