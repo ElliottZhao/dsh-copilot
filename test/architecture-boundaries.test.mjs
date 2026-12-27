@@ -170,6 +170,11 @@ function publicClassMethods(relativeFile, className) {
 
 test('legacy MediaService is still mapped; the removed MemoryService mapping remains historical record only', () => {
   const mapping = JSON.parse(read('docs/architecture/service-method-mapping.json'));
+  // Targets are validated against the language-neutral contract manifest, so a mapping can never
+  // point at a module/administration method that the contracts do not declare (the regex below is
+  // only the coarse shape check that keeps host-adapter entries explicit).
+  const manifest = JSON.parse(read('packages/contracts/golden/v1.json'));
+  const declaredMethods = manifest.methods;
   const validTargets = {
     MediaService: /^(?:MediaModule\.(?:open|overview|search|read|inspect)|MediaAdministration\.(?:runtime|index|analyze|maintain|music|inspectDelivery|access|recon)|host-adapter:[a-z-]+)$/,
   };
@@ -181,7 +186,17 @@ test('legacy MediaService is still mapped; the removed MemoryService mapping rem
     }
     const expected = publicClassMethods(config.source, service);
     const mapped = config.mappings.flatMap((entry) => entry.methods.map((method) => ({ method, target: entry.target })));
-    for (const entry of config.mappings) assert.match(entry.target, validTargets[service], service + ' has invalid target ' + entry.target);
+    for (const entry of config.mappings) {
+      assert.match(entry.target, validTargets[service], service + ' has invalid target ' + entry.target);
+      const domain = /^(MediaModule|MediaAdministration)\.([A-Za-z_]+)$/.exec(entry.target);
+      if (domain !== null) {
+        assert.ok((declaredMethods[domain[1]] ?? []).includes(domain[2]), entry.target + ' is not a declared contract method');
+        if (domain[1] === 'MediaAdministration') {
+          assert.ok(domain[2] !== 'recon' || entry.methods.every((method) => method === 'setReconEnabled'),
+            'the host-only recon administration target carries only the settings switch, never a model tool');
+        }
+      }
+    }
     assert.equal(mapped.length, expected.length, service + ' mapping count drifted');
     assert.equal(new Set(mapped.map((entry) => entry.method)).size, mapped.length, service + ' has duplicate method mappings');
     assert.deepEqual(mapped.map((entry) => entry.method).sort(), [...expected].sort(), service + ' mapping is not total');
