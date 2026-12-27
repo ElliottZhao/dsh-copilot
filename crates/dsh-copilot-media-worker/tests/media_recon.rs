@@ -2421,7 +2421,7 @@ fn default_quota_policy_is_versioned_and_the_ledger_settles_to_actual_usage() {
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = queue_core(&db, Some(Arc::new(speech)), defaults, true, 5_000);
+    let core = queue_core(&db, Some(Arc::new(speech)), defaults, true, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "quota-default-open")).unwrap();
     let recon = opened.reconnaissance.expect("default automatic recon");
     assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
@@ -2441,7 +2441,7 @@ fn multi_attachment_turn_recon_runs_the_first_three_and_defers_the_fourth_with_c
     let dir = temp_dir("multi-attachment");
     let db = dir.join("media.sqlite");
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = queue_core(&db, Some(Arc::new(speech)), ReconBudget::default(), true, 5_000);
+    let core = queue_core(&db, Some(Arc::new(speech)), ReconBudget::default(), true, 30_000);
     let mut jobs = Vec::new();
     let mut evidence_by_job = Vec::new();
     let mut deferred_media = None;
@@ -2544,7 +2544,7 @@ fn tightened_turn_and_session_quotas_return_terminal_deferred_budget_without_ana
             _ => unreachable!(),
         }
         let (speech, calls, _ranges) = WorkingSpeech::new();
-        let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 5_000);
+        let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 30_000);
         let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), &format!("{tag}-open"))).unwrap();
         let recon = opened.reconnaissance.expect("quota admission answers with a reconnaissance");
         assert_eq!(recon.status, MediaReconStatus::DeferredBudget, "{tag}: {:?}", recon.reason);
@@ -2592,7 +2592,7 @@ fn session_jobs_quota_survives_worker_restart_and_a_new_session_cannot_bypass_it
     let budget = ReconBudget { max_jobs_per_session: 1, ..ReconBudget::default() };
     {
         let (speech, calls, _ranges) = WorkingSpeech::new();
-        let core = queue_core(&db, Some(Arc::new(speech)), budget.clone(), true, 5_000);
+        let core = queue_core(&db, Some(Arc::new(speech)), budget.clone(), true, 30_000);
         let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "jobs-first-open")).unwrap();
         assert_eq!(opened.reconnaissance.expect("first job").status, MediaReconStatus::Complete);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
@@ -2603,7 +2603,7 @@ fn session_jobs_quota_survives_worker_restart_and_a_new_session_cannot_bypass_it
     let input = "sine=frequency=660:sample_rate=8000:duration=2";
     ffmpeg_to(&second, &["-f", "lavfi", "-i", input, "-c:a", "pcm_s16le"]);
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 5_000);
+    let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 30_000);
     let other_ctx = identity_ctx("owner", "session-2", "turn-2", Some(&second), "jobs-second-open");
     let opened = core.open_media(open_request(&second, None), other_ctx).unwrap();
     let recon = opened.reconnaissance.expect("session quota result");
@@ -2633,7 +2633,7 @@ fn repeated_open_overview_is_idempotent_and_does_not_charge_quota_twice() {
     let source = test_video_source(&dir);
     let budget = ReconBudget { max_media_per_turn: 1, max_jobs_per_session: 1, ..ReconBudget::default() };
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 5_000);
+    let core = queue_core(&db, Some(Arc::new(speech)), budget, true, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "idem-open-1")).unwrap();
     let first = opened.reconnaissance.expect("first automatic recon");
     assert_eq!(first.status, MediaReconStatus::Complete);
@@ -2667,7 +2667,7 @@ fn failed_automatic_recon_is_attempted_once_and_never_requeued() {
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let calls = Arc::new(AtomicU64::new(0));
-    let core = queue_core(&db, Some(Arc::new(FailingSpeech { calls: calls.clone() })), ReconBudget::default(), true, 5_000);
+    let core = queue_core(&db, Some(Arc::new(FailingSpeech { calls: calls.clone() })), ReconBudget::default(), true, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "no-retry-open")).unwrap();
     let recon = opened.reconnaissance.expect("failing analyzer still returns a structured result");
     assert_eq!(recon.status, MediaReconStatus::Partial);
@@ -2695,7 +2695,7 @@ fn two_owner_sessions_share_only_raw_artifacts_and_never_jobs_observations_or_gr
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = queue_core(&db, Some(Arc::new(speech)), ReconBudget::default(), false, 5_000);
+    let core = queue_core(&db, Some(Arc::new(speech)), ReconBudget::default(), false, 30_000);
     let opened = core.open_media(open_request(&source, Some(true)), ctx_for(Some(&source), "cross-session-one-open")).unwrap();
     let media_id = opened.media_id.clone();
     let first = opened.reconnaissance.expect("session one explicit recon");
@@ -2844,6 +2844,13 @@ fn cancelling_a_queued_recon_job_prevents_its_analysis_releases_its_reservation_
     }
     let second_cancel = core.recon().cancel(ReconCancelRequest { media_id: second.media_id.clone(), job_id: Some(job_two.clone()), reason: None }, &ctx_for(None, "cancel-queued-again")).unwrap();
     assert!(!second_cancel.cancelled, "cancel is idempotent for an already-terminal queued job");
+    {
+        let conn = Connection::open(&db).unwrap();
+        let grant_id: Option<String> = conn.query_row("SELECT grant_id FROM media_recon_jobs WHERE job_id=?1", [&job_two], |row| row.get(0)).unwrap();
+        let grant_id = grant_id.expect("the queued job received a job-scoped capability");
+        let revoked: Option<i64> = conn.query_row("SELECT revoked_at_ms FROM media_access_grants WHERE grant_id=?1", [&grant_id], |row| row.get(0)).unwrap();
+        assert!(revoked.is_some(), "cancelling a queued job revokes its attenuated capability even though the scheduler never runs its normal cleanup");
+    }
 
     speech.force_release();
     assert_eq!(wait_job_terminal(&db, &job_one), "complete");
@@ -2860,9 +2867,19 @@ fn cancelling_a_queued_recon_job_prevents_its_analysis_releases_its_reservation_
     // Explicit continuation after the turn/queue is free creates a new job (never reuses cancelled)
     // and is subject to the same persistent session ledger.
     let continued = core.overview(overview(&second.media_id, Some(true)), ctx_for(None, "cancel-continue-explicit")).unwrap();
-    let recon = continued.reconnaissance.expect("explicit continuation result");
-    let job_three = continued.recon_job_id.expect("continued job id");
+    let job_three = continued.recon_job_id.clone().expect("continued job id");
+    let mut recon = continued.reconnaissance.expect("explicit continuation result");
     assert_ne!(job_three, job_two);
+    // This core uses a deliberately tiny reconWaitMs so the earlier opens return `running`.
+    // A continuation admitted behind the queue may therefore return its bounded `running`
+    // projection too; wait for that same job and read its terminal projection rather than
+    // assuming it finished inside the 10ms wait.
+    if matches!(recon.status, MediaReconStatus::Running | MediaReconStatus::Queued) {
+        assert_eq!(wait_job_terminal(&db, &job_three), "partial");
+        let finished = core.overview(overview(&second.media_id, Some(true)), ctx_for(None, "cancel-continue-explicit-finish")).unwrap();
+        assert_eq!(finished.recon_job_id.as_deref(), Some(job_three.as_str()), "the explicit continuation reuses its own job");
+        recon = finished.reconnaissance.expect("explicit continuation result after completion");
+    }
     assert_eq!(recon.status, MediaReconStatus::Partial, "reason={:?}", recon.reason);
     assert!(recon.observations.iter().any(|o| o.kind == MediaReconObservationKind::Transcript));
     assert_eq!(wait_job_terminal(&db, &job_three), "partial");

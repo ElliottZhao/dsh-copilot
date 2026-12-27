@@ -18,7 +18,7 @@ use dsh_copilot_media_worker::media::{
     MediaCore, MediaCoreConfig, MediaError, MediaResult, SpeechAnalyzerIdentity, SpeechTranscriber, TranscriptResult,
     TranscriptSegment, VramProbe,
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -113,6 +113,16 @@ fn video_source(dir: &Path) -> PathBuf {
 fn count_jobs(db: &Path) -> i64 {
     let conn = Connection::open(db).unwrap();
     conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get(0)).unwrap()
+}
+
+fn ledger_scope_totals(db: &Path, scope_kind: &str, scope_id: &str) -> (i64, i64, i64, i64) {
+    let conn = Connection::open(db).unwrap();
+    conn.query_row(
+        "SELECT COALESCE(SUM(audio_ms),0), COALESCE(SUM(frames),0), COALESCE(SUM(speech_calls),0), COALESCE(SUM(jobs),0) \
+         FROM media_recon_ledger WHERE scope_kind=?1 AND scope_id=?2",
+        params![scope_kind, scope_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ).unwrap()
 }
 
 struct BlockingSpeech {
@@ -213,9 +223,12 @@ fn wait_job_terminal(db: &Path, job_id: &str) -> (String, i64, Option<String>, O
 
 fn insert_queued_job(db: &Path, job_id: &str, media_id: &str, duration_ms: u64, session_id: &str) {
     let conn = Connection::open(db).unwrap();
+    // Synthetic "queued without an in-process worker" row for the #64 cancellation sweeps. It has
+    // no #60 scheduler payload, so max_attempts=0 keeps the real scheduler from leasing it and
+    // marking it failed while the admin-cancel behaviour under test is exercised.
     conn.execute(
-        "INSERT INTO media_recon_jobs(job_id, media_id, status, range_start_ms, range_end_ms, policy, created_at, updated_at, owner_principal_id, owner_session_id, owner_instance_id, origin) \
-         VALUES (?1, ?2, 'queued', 0, ?3, 'default', 't', 't', 'other-owner', ?4, ?5, 'automatic')",
+        "INSERT INTO media_recon_jobs(job_id, media_id, status, range_start_ms, range_end_ms, policy, created_at, updated_at, owner_principal_id, owner_session_id, owner_instance_id, origin, max_attempts) \
+         VALUES (?1, ?2, 'queued', 0, ?3, 'default', 't', 't', 'other-owner', ?4, ?5, 'automatic', 0)",
         rusqlite::params![job_id, media_id, duration_ms as i64, session_id, format!("{session_id}:live")],
     ).unwrap();
 }
@@ -576,6 +589,217 @@ fn explicit_request_remains_bounded_after_preference_off() {
     assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
     assert!(calls.load(Ordering::SeqCst) > 0);
     assert_eq!(count_jobs(&db), 1);
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// #60/#64 reconciliation: a real scheduler-queued job (with an in-memory payload, a job-scoped
+/// grant and a durable ledger reservation) must be finalized by the preference-off sweep, not
+/// merely marked `cancel_requested` behind the scheduler's `cancel_requested=0` lease predicate.
+#[test]
+fn preference_off_finalizes_real_queued_recon_settles_reservations_and_reenable_starts_a_fresh_job() {
+    let dir = temp_dir("pref-off-live-queued");
+    let db = dir.join("media.sqlite");
+    let first_source = video_source(&dir);
+    let second_source = dir.join("second.mkv");
+    fs::copy(crate_fixture("large-2s.mkv"), &second_source).unwrap();
+    let speech = Arc::new(BlockingSpeech::new());
+    let core = Arc::new(core_with_auto(&db, Some(speech.clone()), true, true, 80));
+
+    let first = core.open_media(open_request(&first_source, None), ctx_for(Some(&first_source), "live-queue-open-1")).unwrap();
+    let running_job = first.recon_job_id.clone().expect("running automatic job");
+    assert!(speech.wait_entered(Duration::from_secs(5)), "the first job occupies the single recon slot");
+    let second = core.open_media(open_request(&second_source, None), ctx_for(Some(&second_source), "live-queue-open-2")).unwrap();
+    let queued_job = second.recon_job_id.clone().expect("queued automatic job");
+    assert_ne!(running_job, queued_job);
+
+    let (queued_status, queued_grant): (String, Option<String>) = {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row("SELECT status, grant_id FROM media_recon_jobs WHERE job_id=?1", [&queued_job], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        }).unwrap()
+    };
+    assert_eq!(queued_status, "queued", "the second job waits behind the first in the dedicated queue");
+    let queued_grant = queued_grant.expect("a real queued job owns an attenuated job grant");
+    let queued_reserved: (i64, i64, i64, i64) = {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT audio_ms, frames, speech_calls, jobs FROM media_recon_ledger \
+             WHERE scope_kind='turn' AND scope_id='owner|turn-1' AND media_id=?1",
+            [&second.media_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap()
+    };
+    assert!(queued_reserved.0 > 0 && queued_reserved.1 > 0 && queued_reserved.2 > 0,
+        "the queued job holds its planned audio/frame/speech reservation: {queued_reserved:?}");
+    let session_before = ledger_scope_totals(&db, "session", "owner");
+    let before = core.recon_admin(&admin_request(MediaReconAdminAction::Status, None), &admin_ctx("live-queue-status-before")).unwrap();
+    assert_eq!((before.active_jobs, before.queued_jobs), (2, 1));
+
+    let off = core.recon_admin(&admin_request(MediaReconAdminAction::SetPreference, Some(false)), &admin_ctx("live-queue-off")).unwrap();
+    assert!(off.cancelled_job_ids.contains(&running_job), "running job id is reported cancelled: {:?}", off.cancelled_job_ids);
+    assert!(off.cancelled_job_ids.contains(&queued_job), "queued job id is reported cancelled: {:?}", off.cancelled_job_ids);
+    assert_eq!(off.queued_jobs, 0, "the queued job is terminal before the admin call returns, not left for a lease that can never happen");
+
+    let (queued_terminal, queued_cancel, queued_diagnostic, _) = wait_job_terminal(&db, &queued_job);
+    assert_eq!((queued_terminal.as_str(), queued_cancel, queued_diagnostic.as_deref()), ("cancelled", 1, Some("MEDIA_CANCELLED")));
+    let revoked: Option<i64> = Connection::open(&db).unwrap().query_row(
+        "SELECT revoked_at_ms FROM media_access_grants WHERE grant_id=?1", [&queued_grant], |row| row.get(0),
+    ).unwrap();
+    assert!(revoked.is_some(), "a queued job cancelled before execution never reaches the scheduler cleanup, so its job grant is revoked here");
+
+    let (running_terminal, running_cancel, running_diagnostic, _) = wait_job_terminal(&db, &running_job);
+    assert_eq!((running_terminal.as_str(), running_cancel, running_diagnostic.as_deref()), ("unavailable", 1, Some("MEDIA_CANCELLED")));
+    assert_eq!(speech.calls.load(Ordering::SeqCst), 1, "the cancelled queued job never invokes the analyzer");
+
+    let (queued_audio, queued_frames, queued_speech, queued_jobs): (i64, i64, i64, i64) = {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT audio_ms, frames, speech_calls, jobs FROM media_recon_ledger \
+             WHERE scope_kind='turn' AND scope_id='owner|turn-1' AND media_id=?1",
+            [&second.media_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap()
+    };
+    assert_eq!((queued_audio, queued_frames, queued_speech, queued_jobs), (0, 0, 0, 1),
+        "the queued reservation is settled to zero actual work while the accepted job/media stay charged");
+    let queued_settlements: i64 = Connection::open(&db).unwrap().query_row(
+        "SELECT count(*) FROM media_recon_ledger_settlements WHERE job_id=?1", [&queued_job], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(queued_settlements, 1, "settlement is durable and exactly once");
+
+    let session_after = ledger_scope_totals(&db, "session", "owner");
+    assert_eq!(session_after.3, session_before.3, "accepted jobs remain charged; settlement never refunds job/media attempts");
+    let turn_after = {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT COALESCE(SUM(audio_ms),0), COALESCE(SUM(frames),0), COALESCE(SUM(speech_calls),0), COALESCE(SUM(jobs),0) \
+             FROM media_recon_ledger WHERE scope_kind='turn'",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap()
+    };
+    assert_eq!(session_after, turn_after, "session activity equals the actual settled turn usage");
+    // Both jobs were cancelled: the running one observed a single speech call before its signal
+    // stopped it, and the queued one never started. Their full reservations (2064ms/4frames/3calls
+    // for the running job, and the queued job's own reservation) are settled down to that actual.
+    assert_eq!((session_after.0, session_after.1, session_after.2), (0, 0, 1),
+        "unused audio/frame/speech reservations of both cancelled jobs are released after settlement");
+    assert!(session_before.0 > session_after.0 && session_before.1 > session_after.1 && session_before.2 > session_after.2,
+        "before settlement the uncancelled reservations were still charged");
+    let idle = core.recon_admin(&admin_request(MediaReconAdminAction::Status, None), &admin_ctx("live-queue-status-idle")).unwrap();
+    assert_eq!((idle.active_jobs, idle.queued_jobs), (0, 0));
+
+    // Re-enabling never revives either cancelled job. A later automatic overview creates a fresh
+    // owner-scoped job and runs it under the same persistent session ledger.
+    speech.force_release();
+    let on = core.recon_admin(&admin_request(MediaReconAdminAction::SetPreference, Some(true)), &admin_ctx("live-queue-on")).unwrap();
+    assert_eq!((on.preference, on.effective_enabled), (true, true));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut fresh = None;
+    let mut poll = 0u32;
+    while Instant::now() < deadline {
+        poll += 1;
+        let result = core.overview(overview(&first.media_id, None), ctx_for(None, &format!("live-queue-reenabled-{poll}"))).unwrap();
+        let recon = result.reconnaissance.expect("re-enabled automatic recon result");
+        if !matches!(recon.status, MediaReconStatus::Running | MediaReconStatus::Queued) {
+            fresh = Some((result.recon_job_id.expect("fresh job id"), recon));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (fresh_job, fresh_recon) = fresh.expect("the fresh automatic job completes");
+    assert_ne!(fresh_job, running_job, "the cancelled running job is not resumed or reused");
+    assert_ne!(fresh_job, queued_job, "the cancelled queued job is not resumed or reused");
+    assert_eq!(fresh_recon.status, MediaReconStatus::Complete, "reason={:?}", fresh_recon.reason);
+    assert_eq!(fresh_recon.job_id.as_deref(), Some(fresh_job.as_str()), "the completed projection belongs to the new job, not a cancelled one");
+    let (old_running_status, old_running_cancel, _, _) = wait_job_terminal(&db, &running_job);
+    assert_eq!((old_running_status.as_str(), old_running_cancel), ("unavailable", 1));
+    let (old_queued_status, old_queued_cancel, _, _) = wait_job_terminal(&db, &queued_job);
+    assert_eq!((old_queued_status.as_str(), old_queued_cancel), ("cancelled", 1));
+    assert_eq!(speech.calls.load(Ordering::SeqCst), 4, "only the fresh automatic job starts new analyzer calls");
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// #60/#64 reconciliation: `media.admin.recon cancel` finalizes only matching live queued jobs,
+/// releasing their scheduler payload, grant and ledger reservation while a running job is merely
+/// signalled and stays accounted as active until its worker observes the cancellation.
+#[test]
+fn admin_cancel_finalizes_a_real_queued_job_without_touching_the_running_job_or_its_reservation() {
+    let dir = temp_dir("admin-cancel-live-queued");
+    let db = dir.join("media.sqlite");
+    let first_source = video_source(&dir);
+    let second_source = dir.join("second.mkv");
+    fs::copy(crate_fixture("large-2s.mkv"), &second_source).unwrap();
+    let speech = Arc::new(BlockingSpeech::new());
+    let core = Arc::new(core_with_auto(&db, Some(speech.clone()), true, true, 80));
+
+    let first = core.open_media(open_request(&first_source, None), ctx_for(Some(&first_source), "admin-live-queue-open-1")).unwrap();
+    let running_job = first.recon_job_id.clone().expect("running automatic job");
+    assert!(speech.wait_entered(Duration::from_secs(5)));
+    let second = core.open_media(open_request(&second_source, None), ctx_for(Some(&second_source), "admin-live-queue-open-2")).unwrap();
+    let queued_job = second.recon_job_id.clone().expect("queued automatic job");
+    assert_ne!(running_job, queued_job);
+    let queued_grant: Option<String> = Connection::open(&db).unwrap().query_row(
+        "SELECT grant_id FROM media_recon_jobs WHERE job_id=?1", [&queued_job], |row| row.get(0),
+    ).unwrap();
+    let queued_grant = queued_grant.expect("real queued job owns a job grant");
+    let queued_reserved: (i64, i64, i64, i64) = {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT audio_ms, frames, speech_calls, jobs FROM media_recon_ledger \
+             WHERE scope_kind='turn' AND scope_id='owner|turn-1' AND media_id=?1",
+            [&second.media_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap()
+    };
+    assert!(queued_reserved.0 > 0 && queued_reserved.1 > 0 && queued_reserved.2 > 0);
+    let session_before = ledger_scope_totals(&db, "session", "owner");
+
+    let mut cancel = admin_request(MediaReconAdminAction::Cancel, None);
+    cancel.job_id = Some(queued_job.clone());
+    let result = core.recon_admin(&cancel, &admin_ctx("admin-live-queue-cancel")).unwrap();
+    assert_eq!(result.cancelled_job_ids, vec![queued_job.clone()]);
+    assert_eq!((result.active_jobs, result.queued_jobs), (1, 0),
+        "only the matching queued job becomes terminal; the running job remains active and uncancelled");
+    let (queued_status, queued_cancel, queued_diagnostic, _) = wait_job_terminal(&db, &queued_job);
+    assert_eq!((queued_status.as_str(), queued_cancel, queued_diagnostic.as_deref()), ("cancelled", 1, Some("MEDIA_CANCELLED")));
+    let revoked: Option<i64> = Connection::open(&db).unwrap().query_row(
+        "SELECT revoked_at_ms FROM media_access_grants WHERE grant_id=?1", [&queued_grant], |row| row.get(0),
+    ).unwrap();
+    assert!(revoked.is_some(), "the queued job's revoked capability cannot be used later");
+    {
+        let conn = Connection::open(&db).unwrap();
+        let (status, cancel_requested): (String, i64) = conn.query_row(
+            "SELECT status, cancel_requested FROM media_recon_jobs WHERE job_id=?1", [&running_job], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!((status.as_str(), cancel_requested), ("running", 0), "a job-level admin cancel leaves the running job untouched");
+    }
+    let (queued_audio, queued_frames, queued_speech, queued_jobs): (i64, i64, i64, i64) = {
+        let conn = Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT audio_ms, frames, speech_calls, jobs FROM media_recon_ledger \
+             WHERE scope_kind='turn' AND scope_id='owner|turn-1' AND media_id=?1",
+            [&second.media_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap()
+    };
+    assert_eq!((queued_audio, queued_frames, queued_speech, queued_jobs), (0, 0, 0, 1));
+    let session_after = ledger_scope_totals(&db, "session", "owner");
+    assert_eq!((session_after.0, session_after.1, session_after.2, session_after.3),
+        (session_before.0 - queued_reserved.0, session_before.1 - queued_reserved.1, session_before.2 - queued_reserved.2, session_before.3));
+    assert_eq!(speech.calls.load(Ordering::SeqCst), 1, "the cancelled queued job never started analysis");
+    let again = core.recon_admin(&cancel, &admin_ctx("admin-live-queue-cancel-again")).unwrap();
+    assert!(again.cancelled_job_ids.is_empty(), "repeat cancel is idempotent");
+    let status = core.recon_admin(&admin_request(MediaReconAdminAction::Status, None), &admin_ctx("admin-live-queue-status")).unwrap();
+    assert_eq!((status.active_jobs, status.queued_jobs), (1, 0), "only the untouched running job remains active");
+
+    speech.force_release();
+    let (running_status, running_cancel, _, _) = wait_job_terminal(&db, &running_job);
+    assert!(matches!(running_status.as_str(), "complete" | "partial"), "the untouched running job finishes: {running_status}");
+    assert_eq!(running_cancel, 0, "the running job was never cancellation-requested");
+    let idle = core.recon_admin(&admin_request(MediaReconAdminAction::Status, None), &admin_ctx("admin-live-queue-status-idle")).unwrap();
+    assert_eq!((idle.active_jobs, idle.queued_jobs), (0, 0));
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 }

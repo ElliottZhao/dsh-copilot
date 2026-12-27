@@ -1800,7 +1800,9 @@ impl<'a> Recon<'a> {
             ids
         };
         for id in &queued_cancelled {
-            if let Some(scheduler) = &core.recon_scheduler { scheduler.remove_pending(id); }
+            if let Some(payload) = core.recon_scheduler.as_ref().and_then(|scheduler| scheduler.remove_pending(id)) {
+                let _ = core.revoke_job_grant(&payload.capability.grant_id);
+            }
         }
         if let Ok(mut signals) = core.recon_signals.lock() {
             for id in &job_ids {
@@ -1956,7 +1958,7 @@ impl MediaCore {
         let _create_guard = self.recon_create.lock().map_err(|_| MediaError::storage())?;
         let now = self.now();
         // Short lock: record the persistent cancel intent and collect the matching active jobs.
-        let (rows, newly): (Vec<(String, String)>, Vec<String>) = {
+        let (rows, newly, queued_cancelled): (Vec<(String, String)>, Vec<String>, Vec<String>) = {
             let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
             let mut stmt = conn.prepare(
                 "SELECT job_id, status, cancel_requested FROM media_recon_jobs \
@@ -1967,36 +1969,47 @@ impl MediaCore {
                 .map_err(|_| MediaError::storage())?.filter_map(std::result::Result::ok).collect();
             drop(stmt);
             let mut newly = Vec::new();
-            for (id, _status, cancel_requested) in &rows {
-                let updated = conn.execute(
-                    "UPDATE media_recon_jobs SET cancel_requested=1, cancel_reason=?1, updated_at=?2 WHERE job_id=?3 AND status IN ('queued','running') AND cancel_requested=0",
-                    params![reason, now, id],
-                ).map_err(|_| MediaError::write_failed())?;
-                if updated == 1 && *cancel_requested == 0 { newly.push(id.clone()); }
-            }
-            (rows.iter().map(|(id, status, _)| (id.clone(), status.clone())).collect(), newly)
-        };
-        // Wake live jobs through their own cancel signal (never through the triggering RPC's signal).
-        let mut queued_without_worker = Vec::new();
-        {
-            let signals = self.recon_signals.lock().map_err(|_| MediaError::storage())?;
-            for (id, status) in &rows {
-                match signals.get(id) {
-                    Some(signal) => signal.cancel(),
-                    None if status == "queued" => queued_without_worker.push(id.clone()),
-                    None => {}
+            let mut queued_cancelled = Vec::new();
+            let tx = conn.unchecked_transaction().map_err(|_| MediaError::write_failed())?;
+            for (id, status, cancel_requested) in &rows {
+                if status == "queued" {
+                    // A queued job has not started any analyzer work. Finalize it in the same
+                    // transaction that releases its quota reservation, so a preference-off sweep
+                    // or #64 admin cancel cannot strand it behind the scheduler's
+                    // `status='queued' AND cancel_requested=0` lease predicate.
+                    let changed = tx.execute(
+                        "UPDATE media_recon_jobs SET status='cancelled', diagnostic_code='MEDIA_CANCELLED', reason='cancelled', \
+                         cancel_requested=1, cancel_reason=?1, updated_at=?2, finished_at=?2 WHERE job_id=?3 AND status='queued'",
+                        params![reason, now, id],
+                    ).map_err(|_| MediaError::write_failed())?;
+                    if changed > 0 {
+                        ledger::settle_tx(&tx, id, ledger::ReconActual::default(), &now)?;
+                        queued_cancelled.push(id.clone());
+                        if *cancel_requested == 0 { newly.push(id.clone()); }
+                    }
+                } else {
+                    let updated = tx.execute(
+                        "UPDATE media_recon_jobs SET cancel_requested=1, cancel_reason=?1, updated_at=?2 WHERE job_id=?3 AND status='running' AND cancel_requested=0",
+                        params![reason, now, id],
+                    ).map_err(|_| MediaError::write_failed())?;
+                    if updated == 1 && *cancel_requested == 0 { newly.push(id.clone()); }
                 }
             }
-        }
-        // A queued job with no in-process worker cannot run: finalize it honestly as cancelled.
-        if !queued_without_worker.is_empty() {
-            let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
-            for id in &queued_without_worker {
-                conn.execute(
-                    "UPDATE media_recon_jobs SET status='cancelled', diagnostic_code='MEDIA_CANCELLED', reason='cancelled', finished_at=?1, updated_at=?1 WHERE job_id=?2 AND status='queued' AND cancel_requested=1",
-                    params![now, id],
-                ).map_err(|_| MediaError::write_failed())?;
+            tx.commit().map_err(|_| MediaError::write_failed())?;
+            (rows.iter().map(|(id, status, _)| (id.clone(), status.clone())).collect(), newly, queued_cancelled)
+        };
+        // A queued job removed before it is leased still owns a job-scoped capability. Drop the
+        // scheduler payload and revoke that capability, matching the running-job exit path.
+        for id in &queued_cancelled {
+            if let Some(payload) = self.recon_scheduler.as_ref().and_then(|scheduler| scheduler.remove_pending(id)) {
+                let _ = self.revoke_job_grant(&payload.capability.grant_id);
             }
+        }
+        // Wake live jobs through their own cancel signal (never through the triggering RPC's signal).
+        let mut signals = self.recon_signals.lock().map_err(|_| MediaError::storage())?;
+        for (id, _status) in &rows {
+            if let Some(signal) = signals.get(id) { signal.cancel(); }
+            if queued_cancelled.contains(id) { signals.remove(id); }
         }
         Ok(newly)
     }
