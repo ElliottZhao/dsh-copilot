@@ -656,7 +656,7 @@ export interface MediaAdministration {
  * All eight observation kinds, basis/verification/sourceStream/reason values are reserved here so
  * later tickets only add behavior.
  */
-export type MediaReconStatus = 'complete' | 'partial' | 'running' | 'unavailable' | 'deferred_budget';
+export type MediaReconStatus = 'queued' | 'complete' | 'partial' | 'running' | 'unavailable' | 'deferred_budget';
 export type MediaReconObservationKind = 'transcript' | 'frame' | 'frame_observation' | 'subtitle_text'
   | 'ocr_text' | 'audio_tag' | 'scene' | 'speaker';
 export type MediaReconBasis = 'observed' | 'inferred';
@@ -709,6 +709,11 @@ export interface MediaReconLimits {
   readonly maxTagWindows: number;
   /** Hard retry ceiling for reconnaissance analyzers (default 0: never retry automatically). */
   readonly maxRetries: number;
+  /** Versioned per-turn and per-owner session reconnaissance quotas (Spec #60). */
+  readonly quota?: {
+    readonly turn: { readonly audioMs: number; readonly frames: number; readonly jobs: number; readonly media: number };
+    readonly session: { readonly audioMs: number; readonly frames: number; readonly speechCalls: number; readonly jobs: number };
+  };
   readonly used: {
     readonly audioMs: number;
     readonly audioWindows: number;
@@ -739,6 +744,8 @@ export interface MediaReconnaissance {
   readonly truncated: boolean;
   readonly reused: boolean;
   readonly reason?: MediaReconReason;
+  /** Media whose bounded reconnaissance was deferred in this turn (quota exceeded). */
+  readonly deferredMediaIds?: readonly string[];
 }
 
 export interface ReconEnsureRequest {
@@ -750,7 +757,7 @@ export interface ReconEnsureRequest {
 
 export interface ReconEnsureResult {
   readonly mediaId: string;
-  readonly status: 'ready' | 'queued' | 'running' | 'noop';
+  readonly status: 'ready' | 'queued' | 'running' | 'noop' | 'unavailable' | 'deferred_budget';
   readonly jobId?: string;
   readonly snapshotId?: string;
 }

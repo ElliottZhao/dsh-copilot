@@ -39,7 +39,15 @@ impl Harness {
             .env_remove("DSH_MEDIA_WHISPER_MODEL")
             .env_remove("DSH_MEDIA_RECON_ENABLED")
             .env_remove("DSH_MEDIA_RECON_GATE_PASSED")
-            .env_remove("DSH_MEDIA_RECON_WAIT_MS");
+            .env_remove("DSH_MEDIA_RECON_WAIT_MS")
+            .env_remove("DSH_MEDIA_RECON_MAX_MEDIA_PER_TURN")
+            .env_remove("DSH_MEDIA_RECON_MAX_AUDIO_MS_PER_TURN")
+            .env_remove("DSH_MEDIA_RECON_MAX_FRAMES_PER_TURN")
+            .env_remove("DSH_MEDIA_RECON_MAX_JOBS_PER_TURN")
+            .env_remove("DSH_MEDIA_RECON_MAX_AUDIO_MS_PER_SESSION")
+            .env_remove("DSH_MEDIA_RECON_MAX_FRAMES_PER_SESSION")
+            .env_remove("DSH_MEDIA_RECON_MAX_SPEECH_CALLS_PER_SESSION")
+            .env_remove("DSH_MEDIA_RECON_MAX_JOBS_PER_SESSION");
         for (key, value) in env { command.env(key, value); }
         let mut child = command
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
@@ -433,6 +441,124 @@ fn real_worker_preference_off_disables_automatic_recon_even_when_gate_passed() {
         assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "preference off creates no automatic recon job");
         assert_eq!(conn.query_row("SELECT count(*) FROM media_evidence WHERE modality='speech'", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE policy='recon'", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    }
+    harness.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_worker_turn_quota_defers_the_next_media_reuses_deferred_and_continues_in_a_new_turn() {
+    let dir = temp_dir();
+    let db = dir.join("media.sqlite");
+    let first = dir.join("first.mkv");
+    let second = dir.join("second.mkv");
+    fs::copy(fixture("tiny-2s.mkv"), &first).unwrap();
+    fs::copy(fixture("large-2s.mkv"), &second).unwrap();
+    let mut harness = Harness::spawn_with_env(&db, &[
+        ("DSH_MEDIA_RECON_ENABLED", "1"),
+        ("DSH_MEDIA_RECON_GATE_PASSED", "1"),
+        ("DSH_MEDIA_RECON_WAIT_MS", "5000"),
+        ("DSH_MEDIA_RECON_MAX_MEDIA_PER_TURN", "1"),
+    ]);
+    let first_json = first.to_string_lossy().to_string();
+    let second_json = second.to_string_lossy().to_string();
+    let opened_first = harness.done(req(
+        1,
+        "media.open",
+        media_params(json!({"source": {"kind": "local_path", "locator": first_json}}), ctx(Some(&first), "rpc-quota-open-1")),
+        None,
+        Some("idem-quota-open-1"),
+    ));
+    let first_media = opened_first["mediaId"].as_str().unwrap().to_string();
+    let first_job = opened_first["reconJobId"].as_str().expect("first automatic recon has a durable job id").to_string();
+    assert_eq!(opened_first["reconnaissance"]["status"], "partial", "real frames were extracted without a speech analyzer");
+    assert_eq!(opened_first["reconnaissance"]["status"], "partial");
+    assert_eq!(opened_first["reconnaissance"]["coverageUnknown"], true);
+
+    // The second distinct attachment in the same turn exceeds the tightened per-turn media cap.
+    let opened_second = harness.done(req(
+        2,
+        "media.open",
+        media_params(json!({"source": {"kind": "local_path", "locator": second_json}}), ctx(Some(&second), "rpc-quota-open-2")),
+        None,
+        Some("idem-quota-open-2"),
+    ));
+    let second_media = opened_second["mediaId"].as_str().unwrap().to_string();
+    let deferred_job = opened_second["reconJobId"].as_str().expect("deferred result carries its persistent job id").to_string();
+    assert_ne!(first_job, deferred_job);
+    assert_ne!(first_media, second_media);
+    assert_eq!(opened_second["reconnaissance"]["status"], "deferred_budget");
+    assert_eq!(opened_second["reconnaissance"]["reason"], "turn_quota");
+    assert_eq!(opened_second["reconnaissance"]["coverageUnknown"], true);
+    assert_eq!(opened_second["reconnaissance"]["observations"].as_array().unwrap().len(), 0);
+    assert_eq!(opened_second["indexing"]["state"], "structure_only");
+    assert_eq!(opened_second["reconnaissance"]["notice"]["provenance"], "system");
+    let deferred_notice = opened_second["reconnaissance"]["notice"]["value"].as_str().unwrap().to_lowercase();
+    assert!(deferred_notice.contains("deferred") && deferred_notice.contains("quota") && deferred_notice.contains("continue"), "notice: {deferred_notice}");
+    assert!(!serde_json::to_string(&opened_second).unwrap().contains(&second_json));
+
+    // Same-turn repeated open reuses the same deferred job rather than creating or retrying one.
+    let repeated_second = harness.done(req(
+        3,
+        "media.open",
+        media_params(json!({"source": {"kind": "local_path", "locator": second_json}}), ctx(Some(&second), "rpc-quota-open-2-repeat")),
+        None,
+        Some("idem-quota-open-2-repeat"),
+    ));
+    assert_eq!(repeated_second["reconJobId"], deferred_job.as_str());
+    assert_eq!(repeated_second["reconnaissance"]["status"], "deferred_budget");
+    assert_eq!(repeated_second["reconnaissance"]["reused"], true);
+
+    // The first accepted media still reuses its own completed job and is not charged twice.
+    let first_again = harness.done(req(
+        4,
+        "media.overview",
+        media_params(json!({"mediaId": first_media}), ctx(None, "rpc-quota-overview-1")),
+        None,
+        None,
+    ));
+    assert_eq!(first_again["reconJobId"], first_job.as_str());
+    assert_eq!(first_again["reconnaissance"]["status"], "partial");
+    assert_eq!(first_again["reconnaissance"]["reused"], true);
+
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+        let (status, attempts): (String, i64) = conn.query_row(
+            "SELECT status, attempts FROM media_recon_jobs WHERE job_id=?1", [&deferred_job],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!((status.as_str(), attempts), ("deferred_budget", 0));
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_observations WHERE job_id=?1", [&deferred_job], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM sampling_plans WHERE media_id=?1 AND policy='recon'", [&second_media], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_ledger WHERE scope_kind='turn' AND media_id<>''", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(conn.query_row("SELECT SUM(jobs) FROM media_recon_ledger WHERE scope_kind='session'", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    // A later turn resets only the turn quota; the durable deferred row is not retried
+    // automatically, while this explicit new default-policy trigger is admitted as a new job.
+    let mut next_turn = ctx(None, "rpc-quota-overview-2-next-turn");
+    next_turn["turnId"] = json!("turn-2");
+    let continued = harness.done(req(
+        5,
+        "media.overview",
+        media_params(json!({"mediaId": second_media}), next_turn),
+        None,
+        None,
+    ));
+    let continued_job = continued["reconJobId"].as_str().expect("new turn creates its own job");
+    assert_ne!(continued_job, deferred_job.as_str());
+    assert_eq!(continued["reconnaissance"]["status"], "partial", "real frames were extracted for the continued media");
+    assert_eq!(continued["reconnaissance"]["coverageUnknown"], true);
+    assert!(continued["reconnaissance"]["observations"].as_array().unwrap().iter().any(|observation| observation["kind"] == "frame"));
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_recon_jobs", [], |row| row.get::<_, i64>(0)).unwrap(), 3);
+        let (status, attempts): (String, i64) = conn.query_row(
+            "SELECT status, attempts FROM media_recon_jobs WHERE job_id=?1", [&deferred_job],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!((status.as_str(), attempts), ("deferred_budget", 0), "the deferred row stays terminal");
     }
     harness.close();
     let _ = fs::remove_dir_all(&dir);

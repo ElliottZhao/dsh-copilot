@@ -91,7 +91,7 @@ fn open_hashes_dedupes_and_keeps_raw_paths_out_of_results() {
     assert_eq!(aliased.media_id, opened.media_id);
     assert!(aliased.deduplicated);
     assert!(path.exists() && copy.exists(), "open must not move or copy the original");
-    assert_eq!(core.schema_version().unwrap(), 10);
+    assert_eq!(core.schema_version().unwrap(), 11);
     drop(core);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -215,9 +215,9 @@ fn legacy_v6_database_is_upgraded_in_place_to_v7_without_losing_evidence() {
         conn.execute("INSERT INTO media_coverage(coverage_id,media_id,stream_id,coverage_kind,modality,start_ms,end_ms,strategy,analyzer_id,analyzer_version,evidence_ids_json,updated_at) VALUES ('cov_legacy','med_legacy','str_legacy','analyzed','speech',0,1500,'legacy','legacy-analyzer','1','[\"evd_legacy\"]','2026-01-01T00:00:00.000Z')", []).unwrap();
     }
     let core = MediaCore::open(&db).unwrap();
-    assert_eq!(core.schema_version().unwrap(), 10);
+    assert_eq!(core.schema_version().unwrap(), 11);
     let conn = rusqlite::Connection::open(&db).unwrap();
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap(); assert_eq!(version, 10);
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap(); assert_eq!(version, 11);
     let evidence: i64 = conn.query_row("SELECT count(*) FROM media_evidence WHERE evidence_id='evd_legacy'", [], |row| row.get(0)).unwrap(); assert_eq!(evidence, 1);
     let recon: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('media_recon_jobs','media_recon_snapshots')", [], |row| row.get(0)).unwrap(); assert_eq!(recon, 2);
     let policy_columns: i64 = conn.query_row("SELECT count(*) FROM pragma_table_info('sampling_plans') WHERE name IN ('policy','policy_version','derived_from_json','base_frame_evidence_id')", [], |row| row.get(0)).unwrap(); assert_eq!(policy_columns, 4);

@@ -283,11 +283,11 @@ fn v9_migration_is_additive_and_failed_migration_preserves_v8_atomically() {
     };
     build_v8(&ok_db, false);
     let core = MediaCore::open(&ok_db).expect("v8 upgrades to v9");
-    assert_eq!(core.schema_version().unwrap(), 10);
+    assert_eq!(core.schema_version().unwrap(), 11);
     let conn = rusqlite::Connection::open(&ok_db).unwrap();
     assert_eq!(conn.query_row("SELECT count(*) FROM media_assets WHERE media_id='med_v8'", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
     assert_eq!(conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='media_access_grants'", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
-    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 10);
+    assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 11);
     drop(conn); drop(core);
 
     build_v8(&fail_db, true);

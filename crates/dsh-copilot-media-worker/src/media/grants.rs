@@ -440,19 +440,26 @@ impl MediaCore {
     /// default reconnaissance. Requested operations must be a non-empty subset of the parent
     /// grant's operations; the child expiry never exceeds the parent's.
     pub fn issue_job_capability(&self, ctx: &MediaCallCtx, media_id: &str, job_id: &str, operations: &[MediaGrantOp]) -> MediaResult<MediaJobCapability> {
+        let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
+        self.issue_job_capability_on(&conn, ctx, media_id, job_id, operations)
+    }
+
+    /// Issue a job-scoped capability inside an existing connection/transaction. This lets the
+    /// recon admission transaction reserve quota, issue the attenuated grant and insert the
+    /// queued job atomically; any failure rolls all three back.
+    pub(super) fn issue_job_capability_on(&self, conn: &Connection, ctx: &MediaCallCtx, media_id: &str, job_id: &str, operations: &[MediaGrantOp]) -> MediaResult<MediaJobCapability> {
         let owner = resolve_owner(ctx)?;
         if !bounded(job_id, 128) { return Err(MediaError::invalid("jobId must be a bounded non-empty id")); }
         let operations = dedup_ops(operations);
         if operations.is_empty() { return Err(MediaError::invalid("job capability requires at least one operation")); }
-        let conn = self.conn.lock().map_err(|_| MediaError::storage())?;
         let now = self.grant_now_ms();
         // Locate the parent grant regardless of the narrow operation; validate it is live.
-        let parent_id = self.live_interactive_grant(&conn, &owner, media_id, MediaGrantOp::Overview)?
-            .or(self.live_interactive_grant(&conn, &owner, media_id, MediaGrantOp::Read)?)
-            .or(self.live_interactive_grant(&conn, &owner, media_id, MediaGrantOp::Search)?)
-            .or(self.live_interactive_grant(&conn, &owner, media_id, MediaGrantOp::Inspect)?)
+        let parent_id = self.live_interactive_grant(conn, &owner, media_id, MediaGrantOp::Overview)?
+            .or(self.live_interactive_grant(conn, &owner, media_id, MediaGrantOp::Read)?)
+            .or(self.live_interactive_grant(conn, &owner, media_id, MediaGrantOp::Search)?)
+            .or(self.live_interactive_grant(conn, &owner, media_id, MediaGrantOp::Inspect)?)
             .ok_or_else(unauthorized)?;
-        let parent = self.grant_row(&conn, &parent_id)?.ok_or_else(unauthorized)?;
+        let parent = self.grant_row(conn, &parent_id)?.ok_or_else(unauthorized)?;
         if parent.revoked_at_ms.is_some() || parent.expires_at_ms <= now || parent.scope != MediaGrantScope::Interactive { return Err(unauthorized()); }
         for op in &operations { if !parent.ops.contains(op) { return Err(unauthorized()); } }
         let existing: Option<String> = conn.query_row("SELECT grant_id FROM media_access_grants WHERE scope='job' AND job_id=?1", [job_id], |row| row.get(0)).optional().map_err(|_| MediaError::storage())?;

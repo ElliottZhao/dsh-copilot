@@ -20,6 +20,21 @@ pub const MAX_TOTAL_CHARS: u32 = 4_000;
 pub const MAX_TAG_WINDOWS: u32 = 2;
 /// `reconMaxRetries=0`: a failed or incomplete reconnaissance never retries automatically.
 pub const MAX_RETRIES: u32 = 0;
+/// Version of the per-owner turn/session quota policy below.
+pub const QUOTA_POLICY_VERSION: u32 = 1;
+/// Per-turn hard ceilings (Spec #55 / #60). Defaults may only be tightened.
+pub const MAX_MEDIA_PER_TURN: u32 = 3;
+pub const MAX_AUDIO_MS_PER_TURN: u64 = 60_000;
+pub const MAX_FRAMES_PER_TURN: u32 = 8;
+/// One accepted job per media by default; refresh attempts share this per-turn ceiling.
+pub const MAX_JOBS_PER_TURN: u32 = 3;
+/// Per-owner (principal) hard ceilings persisted in the worker ledger.
+pub const MAX_AUDIO_MS_PER_SESSION: u64 = 180_000;
+pub const MAX_FRAMES_PER_SESSION: u32 = 24;
+pub const MAX_SPEECH_CALLS_PER_SESSION: u32 = 20;
+pub const MAX_JOBS_PER_SESSION: u32 = 10;
+/// Dedicated reconnaissance queue concurrency. Interactive speech reads never share this slot.
+pub const GLOBAL_CONCURRENCY: u32 = 1;
 
 /// Longest single audio window selected by the stratified planner (3 × 8s = 24s ≤ 30s).
 pub const AUDIO_WINDOW_MS: u64 = 8_000;
@@ -41,6 +56,14 @@ pub struct ReconBudget {
     pub max_total_chars: u32,
     pub max_tag_windows: u32,
     pub max_retries: u32,
+    pub max_media_per_turn: u32,
+    pub max_audio_ms_per_turn: u64,
+    pub max_frames_per_turn: u32,
+    pub max_jobs_per_turn: u32,
+    pub max_audio_ms_per_session: u64,
+    pub max_frames_per_session: u32,
+    pub max_speech_calls_per_session: u32,
+    pub max_jobs_per_session: u32,
 }
 
 impl Default for ReconBudget {
@@ -58,6 +81,14 @@ impl Default for ReconBudget {
             max_total_chars: MAX_TOTAL_CHARS,
             max_tag_windows: MAX_TAG_WINDOWS,
             max_retries: MAX_RETRIES,
+            max_media_per_turn: MAX_MEDIA_PER_TURN,
+            max_audio_ms_per_turn: MAX_AUDIO_MS_PER_TURN,
+            max_frames_per_turn: MAX_FRAMES_PER_TURN,
+            max_jobs_per_turn: MAX_JOBS_PER_TURN,
+            max_audio_ms_per_session: MAX_AUDIO_MS_PER_SESSION,
+            max_frames_per_session: MAX_FRAMES_PER_SESSION,
+            max_speech_calls_per_session: MAX_SPEECH_CALLS_PER_SESSION,
+            max_jobs_per_session: MAX_JOBS_PER_SESSION,
         }
     }
 }
@@ -78,6 +109,14 @@ impl ReconBudget {
             max_total_chars: self.max_total_chars.min(MAX_TOTAL_CHARS),
             max_tag_windows: self.max_tag_windows.min(MAX_TAG_WINDOWS),
             max_retries: self.max_retries.min(MAX_RETRIES),
+            max_media_per_turn: self.max_media_per_turn.min(MAX_MEDIA_PER_TURN),
+            max_audio_ms_per_turn: self.max_audio_ms_per_turn.min(MAX_AUDIO_MS_PER_TURN),
+            max_frames_per_turn: self.max_frames_per_turn.min(MAX_FRAMES_PER_TURN),
+            max_jobs_per_turn: self.max_jobs_per_turn.min(MAX_JOBS_PER_TURN),
+            max_audio_ms_per_session: self.max_audio_ms_per_session.min(MAX_AUDIO_MS_PER_SESSION),
+            max_frames_per_session: self.max_frames_per_session.min(MAX_FRAMES_PER_SESSION),
+            max_speech_calls_per_session: self.max_speech_calls_per_session.min(MAX_SPEECH_CALLS_PER_SESSION),
+            max_jobs_per_session: self.max_jobs_per_session.min(MAX_JOBS_PER_SESSION),
         }
     }
 }

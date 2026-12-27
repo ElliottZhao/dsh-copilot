@@ -244,12 +244,14 @@ fn a_projection_requires_a_system_notice_and_valid_observations() {
             policy_version: 1, max_audio_ms: 0, max_audio_windows: 0, max_frames: 0, max_frame_pixels: 0,
             max_total_pixels: 0, max_wall_ms: 0, max_analyzer_calls: 0, max_observation_chars: 0,
             max_observations: 0, max_total_chars: 0, max_tag_windows: 0, max_retries: 0,
+            quota: None,
             used: MediaReconUsed { audio_ms: 0, audio_windows: 0, frames: 0, total_pixels: 0, wall_ms: 0, analyzer_calls: 0, observations: 0, chars: 0 },
         },
         notice,
         truncated: false,
         reused: false,
         reason: None,
+        deferred_media_ids: None,
     };
     assert_eq!(build(valid_observation.clone(), system_notice.clone()).semantics_error(), None, "a normal worker projection is valid");
     let mut media_notice = system_notice.clone();

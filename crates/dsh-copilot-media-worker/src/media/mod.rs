@@ -76,6 +76,7 @@ const NOT_RUN_HEAVY_NOTE: &str = "Full-media indexing and heavy analysis were no
 
 fn recon_status_name(status: MediaReconStatus) -> &'static str {
     match status {
+        MediaReconStatus::Queued => "queued",
         MediaReconStatus::Complete => "complete",
         MediaReconStatus::Partial => "partial",
         MediaReconStatus::Running => "running",
@@ -180,6 +181,31 @@ pub struct MediaCoreConfig {
     pub host_isolated_frame_observation: bool,
 }
 
+fn env_recon_u64(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|value| value.trim().parse::<u64>().ok())
+}
+
+fn env_recon_u32(name: &str) -> Option<u32> {
+    env_recon_u64(name).and_then(|value| u32::try_from(value).ok())
+}
+
+/// Host/operator configuration may only tighten the versioned reconnaissance quotas. Any value
+/// above the hard policy maximum is clamped later; malformed values keep the documented default.
+fn recon_budget_from_env() -> ReconBudget {
+    let defaults = ReconBudget::default();
+    ReconBudget {
+        max_media_per_turn: env_recon_u32("DSH_MEDIA_RECON_MAX_MEDIA_PER_TURN").unwrap_or(defaults.max_media_per_turn),
+        max_audio_ms_per_turn: env_recon_u64("DSH_MEDIA_RECON_MAX_AUDIO_MS_PER_TURN").unwrap_or(defaults.max_audio_ms_per_turn),
+        max_frames_per_turn: env_recon_u32("DSH_MEDIA_RECON_MAX_FRAMES_PER_TURN").unwrap_or(defaults.max_frames_per_turn),
+        max_jobs_per_turn: env_recon_u32("DSH_MEDIA_RECON_MAX_JOBS_PER_TURN").unwrap_or(defaults.max_jobs_per_turn),
+        max_audio_ms_per_session: env_recon_u64("DSH_MEDIA_RECON_MAX_AUDIO_MS_PER_SESSION").unwrap_or(defaults.max_audio_ms_per_session),
+        max_frames_per_session: env_recon_u32("DSH_MEDIA_RECON_MAX_FRAMES_PER_SESSION").unwrap_or(defaults.max_frames_per_session),
+        max_speech_calls_per_session: env_recon_u32("DSH_MEDIA_RECON_MAX_SPEECH_CALLS_PER_SESSION").unwrap_or(defaults.max_speech_calls_per_session),
+        max_jobs_per_session: env_recon_u32("DSH_MEDIA_RECON_MAX_JOBS_PER_SESSION").unwrap_or(defaults.max_jobs_per_session),
+        ..defaults
+    }
+}
+
 impl MediaCoreConfig {
     pub fn new(db_path: impl Into<PathBuf>) -> Self {
         let db_path = db_path.into();
@@ -201,7 +227,7 @@ impl MediaCoreConfig {
             inspect_max_duration_ms: std::env::var("DSH_MEDIA_INSPECT_MAX_DURATION_MS").ok().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0).unwrap_or(30_000),
             speech_min_free_vram_bytes: std::env::var("DSH_MEDIA_SPEECH_MIN_FREE_VRAM_BYTES").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(1024 * 1024 * 1024),
             vram_probe: Some(Arc::new(recon::SystemVramProbe::new(data_dir, 2_000))),
-            recon_budget: ReconBudget::default(),
+            recon_budget: recon_budget_from_env(),
             recon_enabled: std::env::var("DSH_MEDIA_RECON_ENABLED").map(|value| !matches!(value.trim(), "0" | "false" | "off")).unwrap_or(true),
             recon_gate_passed: std::env::var("DSH_MEDIA_RECON_GATE_PASSED").map(|value| matches!(value.trim(), "1" | "true" | "on")).unwrap_or(false),
             recon_wait_ms: std::env::var("DSH_MEDIA_RECON_WAIT_MS").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(15_000),
@@ -242,6 +268,10 @@ pub struct MediaCore {
     /// Reconnaissance administration cancellation sweeps take this same lock so a preference flip
     /// can never be overtaken by an in-flight automatic job creation.
     pub(crate) recon_create: Arc<Mutex<()>>,
+    /// Dedicated single-thread reconnaissance queue (global recon concurrency 1). The scheduler
+    /// thread holds a copy of `MediaCore` with this field cleared, so dropping the last normal
+    /// clone stops and joins the thread without a reference cycle.
+    recon_scheduler: Option<Arc<recon::ReconScheduler>>,
     /// Observation ids already returned for a reconnaissance job in this worker lifetime. A
     /// reused projection never repeats previously delivered observations; it lists none and the
     /// system notice points to media_read/media_search/media_inspect for the same evidence.
@@ -288,16 +318,28 @@ impl MediaCore {
         let speech = config.speech.clone();
         let host_infer = config.host_infer.clone();
         let recon_preference = Arc::new(AtomicBool::new(config.recon_enabled));
-        Ok(Self {
+        let mut core = Self {
             conn: Arc::new(Mutex::new(conn)), config, sidecar: Arc::new(sidecar), speech, host_infer, artifact_dir,
             sequence: Arc::new(AtomicU64::new(1)),
             active_analyses: Arc::new(Mutex::new(HashMap::new())),
             recon_signals: Arc::new(Mutex::new(HashMap::new())),
             recon_preference,
             recon_create: Arc::new(Mutex::new(())),
+            recon_scheduler: None,
             recon_delivered: Arc::new(Mutex::new(HashMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(QueryEmbeddingCache::new())),
-        })
+        };
+        core.recover_interrupted_recon_jobs()?;
+        core.recon_scheduler = Some(recon::ReconScheduler::start(&core)?);
+        Ok(core)
+    }
+
+    /// Clone used by the scheduler thread: it shares every worker-owned resource except the
+    /// scheduler handle itself, avoiding an Arc cycle and keeping the thread joinable on drop.
+    pub(crate) fn recon_scheduler_core(&self) -> Self {
+        let mut core = self.clone();
+        core.recon_scheduler = None;
+        core
     }
 
     pub fn retention_ttl_ms(&self) -> i64 { self.config.retention_ttl_ms }
@@ -584,7 +626,7 @@ impl MediaCore {
             if let Some((reconnaissance, job_id)) = self.recon_preview_for_call(&result.media_id, None, ctx, mode == ReconCallMode::Automatic)? {
                 result.indexing = MediaIndexingState {
                     state: match reconnaissance.status {
-                        MediaReconStatus::Running => "recon_pending",
+                        MediaReconStatus::Running | MediaReconStatus::Queued => "recon_pending",
                         MediaReconStatus::Complete | MediaReconStatus::Partial => "structure_and_recon",
                         MediaReconStatus::Unavailable | MediaReconStatus::DeferredBudget => "structure_only",
                     }.into(),

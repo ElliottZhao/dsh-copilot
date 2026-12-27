@@ -307,7 +307,7 @@ function mediaReconTextValue(value: unknown): MediaReconTextValue | undefined {
 export function projectReconnaissanceForModel(value: unknown): Record<string, unknown> | undefined {
   if (!isRecord(value)) return undefined;
   const out: Record<string, unknown> = {};
-  for (const key of ['status', 'jobId', 'coverageUnknown', 'truncated', 'reused', 'reason'] as const) {
+  for (const key of ['status', 'jobId', 'coverageUnknown', 'truncated', 'reused', 'reason', 'deferredMediaIds'] as const) {
     if (key in value) out[key] = value[key];
   }
   if (isRecord(value.sampled)) {
@@ -336,7 +336,7 @@ export function projectReconnaissanceForModel(value: unknown): Record<string, un
     : [];
   if (isRecord(value.limits)) {
     const limits: Record<string, unknown> = {};
-    for (const key of ['policyVersion', 'maxAudioMs', 'maxAudioWindows', 'maxFrames', 'maxFramePixels', 'maxTotalPixels', 'maxWallMs', 'maxAnalyzerCalls', 'maxObservationChars', 'maxObservations', 'maxTotalChars', 'maxTagWindows', 'maxRetries'] as const) {
+    for (const key of ['policyVersion', 'maxAudioMs', 'maxAudioWindows', 'maxFrames', 'maxFramePixels', 'maxTotalPixels', 'maxWallMs', 'maxAnalyzerCalls', 'maxObservationChars', 'maxObservations', 'maxTotalChars', 'maxTagWindows', 'maxRetries', 'quota'] as const) {
       if (key in value.limits) limits[key] = value.limits[key];
     }
     if (isRecord(value.limits.used)) {
@@ -387,6 +387,14 @@ function renderReconnaissance(value: unknown): string[] {
     + ' · reused ' + (value.reused === true ? 'yes' : 'no')
     + ' · truncated ' + (value.truncated === true ? 'yes' : 'no')
     + ' · coverageUnknown ' + (value.coverageUnknown === true ? 'yes' : 'no') + '.');
+  const deferredMediaIds = Array.isArray(value.deferredMediaIds)
+    ? value.deferredMediaIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  if (deferredMediaIds.length > 0) {
+    lines.push('Recon deferred media (quota reached; no analysis or coverage is claimed for these): '
+      + deferredMediaIds.map((id) => token(id)).join(', ')
+      + ' · continue this media in a later turn once the turn quota resets; the session quota still applies.');
+  }
   const sampled = isRecord(value.sampled) ? value.sampled : undefined;
   if (sampled !== undefined) {
     const windows = Array.isArray(sampled.audioWindows) ? sampled.audioWindows : [];

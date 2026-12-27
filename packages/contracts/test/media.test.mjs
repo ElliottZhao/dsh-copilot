@@ -12,7 +12,7 @@ test('media contract exposes its independent version and bounded media vocabular
 });
 
 test('reconnaissance DTO golden is additive, carries field provenance and reserves all eight observation kinds', () => {
-  assert.deepEqual([...golden.enumValues.MediaReconStatus].sort(), ['complete', 'deferred_budget', 'partial', 'running', 'unavailable']);
+  assert.deepEqual([...golden.enumValues.MediaReconStatus].sort(), ['complete', 'deferred_budget', 'partial', 'queued', 'running', 'unavailable']);
   assert.deepEqual([...golden.enumValues.MediaReconObservationKind].sort(), [
     'audio_tag', 'frame', 'frame_observation', 'ocr_text', 'scene', 'speaker', 'subtitle_text', 'transcript',
   ]);
@@ -44,6 +44,11 @@ test('reconnaissance DTO golden is additive, carries field provenance and reserv
   const limits = golden.samples.MediaReconLimits;
   assert.equal(limits.maxAudioMs, 30000);
   assert.equal(limits.used.observations, 2);
+  assert.deepEqual(limits.quota, {
+    turn: { audioMs: 60000, frames: 8, jobs: 3, media: 3 },
+    session: { audioMs: 180000, frames: 24, speechCalls: 20, jobs: 10 },
+  });
+  assert.deepEqual(golden.samples.MediaReconnaissance.deferredMediaIds, ['media-2']);
   assert.equal(golden.samples.MediaReconSampled.sampledAudioMs, 8000);
   assert.equal(golden.samples.MediaReconObservation.verification, 'audio_confirmed');
   assert.equal('summary' in golden.samples.MediaReconnaissance, false, 'reconnaissance never persists a free-text summary');
