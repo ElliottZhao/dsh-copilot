@@ -470,6 +470,95 @@ fn admin_cancel_for_session_only_cancels_matching_active_jobs_and_is_idempotent(
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// #64 cancellation race: `cancel_recon_jobs` serializes with the automatic "find or create"
+/// section through `recon_create`. A user toggling recon off must never be overtaken by an
+/// automatic open/overview that had already entered `ensure_auto`: either that job existed before
+/// the flip (and is cancelled) or the automatic call observes the new preference and creates no
+/// job at all. A queued job without an in-process worker is still finalized as cancelled.
+#[test]
+fn preference_off_never_leaves_a_freshly_created_automatic_job_running() {
+    let dir = temp_dir("pref-off-race");
+    let db = dir.join("media.sqlite");
+    let source = video_source(&dir);
+    let calls = Arc::new(AtomicU64::new(0));
+    let core = Arc::new(core_with_auto(&db, Some(Arc::new(WorkingSpeech { calls: calls.clone() })), true, true, 80));
+    let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "race-open-1")).unwrap();
+    let media_id = opened.media_id.clone();
+    let blocked = wait_job_terminal(&db, opened.recon_job_id.as_deref().expect("first automatic job"));
+    assert_eq!(blocked.0, "complete", "the first automatic job finished before the preference flip");
+    let baseline_calls = calls.load(Ordering::SeqCst);
+    // A second media opened with the per-call opt-out: it has no reusable reconnaissance job, so an
+    // automatic overview of it would have to create a fresh one.
+    let source_b = dir.join("second.mkv");
+    fs::copy(crate_fixture("large-2s.mkv"), &source_b).unwrap();
+    let second = core.open_media(open_request(&source_b, Some(false)), ctx_for(Some(&source_b), "race-open-2")).unwrap();
+    assert!(second.reconnaissance.is_none());
+    assert_eq!(count_jobs(&db), 1);
+    let second_media = second.media_id.clone();
+
+    // Deterministic race: hold the lock that serializes "find or create" decisions with
+    // administration cancellation sweeps. The automatic overview is already past its
+    // "automatic is effective" decision and blocks on that lock; the settings flip then records the
+    // new preference and also waits for the same lock. Whichever waiter wins after release, the
+    // automatic call must observe the new preference and create no job. Without the in-lock re-check
+    // it would insert a fresh job after the sweep and keep analysing although the user turned
+    // reconnaissance off.
+    let create_lock = core.recon_create_lock();
+    let guard = create_lock.lock().unwrap();
+    let overview_core = core.clone();
+    let overview_media = second_media.clone();
+    let overview_thread = std::thread::spawn(move || {
+        overview_core.overview(overview(&overview_media, None), ctx_for(None, "race-overview")).unwrap()
+    });
+    // Let the automatic overview choose the automatic path and block behind the held lock.
+    std::thread::sleep(Duration::from_millis(250));
+    let admin_core = core.clone();
+    let flip_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flip_flag = flip_done.clone();
+    let admin_thread = std::thread::spawn(move || {
+        let result = admin_core.recon_admin(&admin_request(MediaReconAdminAction::SetPreference, Some(false)), &admin_ctx("race-off")).unwrap();
+        flip_flag.store(true, Ordering::SeqCst);
+        result
+    });
+    // The cancellation sweep must wait for the lock: a flip that returned while an automatic
+    // "find or create" is mid-flight could leave a brand-new running job behind.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(flip_done.load(Ordering::SeqCst), false, "the cancellation sweep is serialized with automatic job creation");
+    // `status` is read-only and never takes the lock: wait until the flip is recorded.
+    let poll_until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = core.recon_admin(&admin_request(MediaReconAdminAction::Status, None), &admin_ctx("race-status")).unwrap();
+        if !state.preference { break; }
+        assert!(Instant::now() < poll_until, "the preference flip is recorded while the sweep waits for the lock");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(guard);
+    let off = admin_thread.join().expect("admin thread completes");
+    assert_eq!(off.effective_enabled, false);
+    let after = overview_thread.join().expect("overview thread completes");
+    assert!(after.reconnaissance.is_none(), "an automatic call that lost the race with 'off' creates no job");
+    assert!(after.recon_job_id.is_none());
+    assert!(after.notice.contains("disabled by the user preference"), "notice: {}", after.notice);
+    assert_eq!(calls.load(Ordering::SeqCst), baseline_calls, "no further analyzer runs after the preference flip");
+    assert_eq!(count_jobs(&db), 1, "no job row is created by the losing automatic call");
+    let orphans: i64 = Connection::open(&db).unwrap().query_row(
+        "SELECT count(*) FROM media_recon_jobs WHERE status IN ('queued','running') AND cancel_requested=0", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(orphans, 0, "no uncancelled active job remains after the flip");
+
+    // The queued-without-worker path still finalizes honestly as cancelled.
+    let queued_id = "recon_race_queued".to_string();
+    insert_queued_job(&db, &queued_id, &media_id, 4_000, "session-race");
+    let mut cancel = admin_request(MediaReconAdminAction::Cancel, None);
+    cancel.session_id = Some("session-race".into());
+    let cancel = core.recon_admin(&cancel, &admin_ctx("race-cancel")).unwrap();
+    assert!(cancel.cancelled_job_ids.contains(&queued_id), "queued job cancelled: {:?}", cancel.cancelled_job_ids);
+    let (status, cancel_requested, _, _) = wait_job_terminal(&db, &queued_id);
+    assert_eq!((status.as_str(), cancel_requested), ("cancelled", 1));
+    drop(core);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn explicit_request_remains_bounded_after_preference_off() {
     let dir = temp_dir("explicit-after-off");

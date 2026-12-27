@@ -239,6 +239,8 @@ pub struct MediaCore {
     pub(crate) recon_preference: Arc<AtomicBool>,
     /// Short-lived serialization of reconnaissance "find or create job" decisions so concurrent
     /// open/overview calls for the same owner/media share one job instead of racing to insert two.
+    /// Reconnaissance administration cancellation sweeps take this same lock so a preference flip
+    /// can never be overtaken by an in-flight automatic job creation.
     pub(crate) recon_create: Arc<Mutex<()>>,
     /// Observation ids already returned for a reconnaissance job in this worker lifetime. A
     /// reused projection never repeats previously delivered observations; it lists none and the
@@ -567,25 +569,37 @@ impl MediaCore {
         self.recon_preference_enabled() && self.config.recon_gate_passed
     }
 
+    /// Deterministic ordering seam for the #64 cancellation race test: the same `Arc<Mutex<()>>`
+    /// that serializes "find or create" decisions with administration cancellation sweeps. Holding
+    /// it lets a test prove that a settings "off" flip always wins over an automatic call that
+    /// already chose the automatic path. Domain behavior never depends on callers of this accessor.
+    #[doc(hidden)]
+    pub fn recon_create_lock(&self) -> Arc<Mutex<()>> {
+        self.recon_create.clone()
+    }
+
     fn attach_open_recon(&self, mut result: MediaOpenResult, requested_recon: Option<bool>, host_opt_out: bool, ctx: &MediaCallCtx) -> Result<MediaOpenResult> {
         let mode = self.recon_call_mode(requested_recon, host_opt_out);
-        if mode == ReconCallMode::Off {
-            result.indexing = MediaIndexingState { state: "structure_only".into(), heavy_analysis: false };
-            result.notice = format!("{OPEN_NOTICE_BASE} {}", recon_not_run_notice(&self.config, self.recon_preference_enabled(), requested_recon, host_opt_out));
-            return Ok(result);
+        if mode != ReconCallMode::Off {
+            if let Some((reconnaissance, job_id)) = self.recon_preview_for_call(&result.media_id, None, ctx, mode == ReconCallMode::Automatic)? {
+                result.indexing = MediaIndexingState {
+                    state: match reconnaissance.status {
+                        MediaReconStatus::Running => "recon_pending",
+                        MediaReconStatus::Complete | MediaReconStatus::Partial => "structure_and_recon",
+                        MediaReconStatus::Unavailable | MediaReconStatus::DeferredBudget => "structure_only",
+                    }.into(),
+                    heavy_analysis: false,
+                };
+                result.notice = open_notice_for_recon(&reconnaissance);
+                result.reconnaissance = Some(reconnaissance);
+                result.recon_job_id = Some(job_id);
+                return Ok(result);
+            }
         }
-        let (reconnaissance, job_id) = self.recon_preview_for_call(&result.media_id, None, ctx, mode == ReconCallMode::Automatic)?;
-        result.indexing = MediaIndexingState {
-            state: match reconnaissance.status {
-                MediaReconStatus::Running => "recon_pending",
-                MediaReconStatus::Complete | MediaReconStatus::Partial => "structure_and_recon",
-                MediaReconStatus::Unavailable | MediaReconStatus::DeferredBudget => "structure_only",
-            }.into(),
-            heavy_analysis: false,
-        };
-        result.notice = open_notice_for_recon(&reconnaissance);
-        result.reconnaissance = Some(reconnaissance);
-        result.recon_job_id = Some(job_id);
+        // Off for this call, or automatic reconnaissance was switched off while this call was
+        // preparing to create a job: report the normal structure-only outcome with the reason.
+        result.indexing = MediaIndexingState { state: "structure_only".into(), heavy_analysis: false };
+        result.notice = format!("{OPEN_NOTICE_BASE} {}", recon_not_run_notice(&self.config, self.recon_preference_enabled(), requested_recon, host_opt_out));
         Ok(result)
     }
 
@@ -739,14 +753,15 @@ impl MediaCore {
         // explicit recon:true always requests bounded reconnaissance and recon:false skips it.
         // `recon` is never an alias of `confirm`.
         let mode = self.recon_call_mode(requested_recon, host_opt_out);
-        if mode == ReconCallMode::Off {
-            result.notice = format!("{OVERVIEW_NOTICE_BASE} {}", recon_not_run_notice(&self.config, self.recon_preference_enabled(), requested_recon, host_opt_out));
-        } else {
-            let (reconnaissance, job_id) = self.recon_preview_for_call(&result.media_id, result.range, &ctx, mode == ReconCallMode::Automatic)?;
-            result.notice = overview_notice_for_recon(&reconnaissance);
-            result.reconnaissance = Some(reconnaissance);
-            result.recon_job_id = Some(job_id);
+        if mode != ReconCallMode::Off {
+            if let Some((reconnaissance, job_id)) = self.recon_preview_for_call(&result.media_id, result.range, &ctx, mode == ReconCallMode::Automatic)? {
+                result.notice = overview_notice_for_recon(&reconnaissance);
+                result.reconnaissance = Some(reconnaissance);
+                result.recon_job_id = Some(job_id);
+                return Ok(result);
+            }
         }
+        result.notice = format!("{OVERVIEW_NOTICE_BASE} {}", recon_not_run_notice(&self.config, self.recon_preference_enabled(), requested_recon, host_opt_out));
         Ok(result)
     }
 

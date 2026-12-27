@@ -387,3 +387,60 @@ test('host opt-out callback failure fails closed; MediaService validates setting
     cleanupDir(workspace);
   }
 });
+
+test('a host preference write failure rolls the live worker value back, audits persist_failed and never silently keeps the new state', async () => {
+  const calls = [];
+  const audit = [];
+  let livePreference = true;
+  let failPersist = true;
+  const administration = {
+    async recon(input) {
+      calls.push(input);
+      if (input.action === 'set-preference') livePreference = input.enabled === true;
+      return { ok: true, preference: livePreference, gatePassed: true, effectiveEnabled: livePreference, activeJobs: 0, queuedJobs: 0, cancelledJobIds: [] };
+    },
+    async runtime() {
+      return {
+        generatedAt: new Date().toISOString(), ready: true, degraded: [], selectedTier: 'light', selectedRuntime: '', installedArtifacts: [],
+        speechAvailable: false, tagAvailable: false, semanticSearchAvailable: false, notice: 'status',
+        recon: { preference: livePreference, gatePassed: true, effectiveEnabled: livePreference, activeJobs: 0, queuedJobs: 0 },
+      };
+    },
+  };
+  const service = new MediaService({
+    administration,
+    reconAudit: (event) => audit.push(event),
+    persistReconEnabled: () => {
+      if (failPersist) throw new Error('disk full at C:\\private\\recon-preference.json');
+    },
+  });
+  // Seed the last known worker state so the rollback has a previous value to restore.
+  await service.status();
+  assert.equal((await service.getStatus()).recon.preference, true);
+  await assert.rejects(service.setReconEnabled(false), (error) => error instanceof MediaError && error.code === 'MEDIA_WRITE_FAILED');
+  assert.deepEqual(calls.map((input) => [input.action, input.enabled]), [['set-preference', false], ['set-preference', true]],
+    'the worker value is restored after the host could not persist the preference');
+  assert.equal(livePreference, true, 'the live worker preference ends at the previous value');
+  const failure = audit.find((event) => event.reason === 'persist_failed');
+  assert.equal(typeof failure, 'object');
+  assert.equal(failure.type, 'decision');
+  assert.equal(failure.source, 'settings');
+  assert.equal(failure.enabled, false);
+  assertContentFreeAudit(audit, ['disk full', 'C:\\private', 'recon-preference.json']);
+
+  // Once persistence works again the same switch applies and is audited as a preference event.
+  failPersist = false;
+  const off = await service.setReconEnabled(false);
+  assert.equal(off.recon.preference, false);
+  assert.equal(off.recon.effectiveEnabled, false);
+  assert.equal(livePreference, false);
+
+  // A throwing audit sink never changes the decision or surfaces to the Settings caller.
+  const silent = new MediaService({
+    administration,
+    reconAudit: () => { throw new Error('audit sink unavailable'); },
+    persistReconEnabled: () => {},
+  });
+  const on = await silent.setReconEnabled(true);
+  assert.equal(on.recon.preference, true, 'an audit failure must not alter the applied preference');
+});

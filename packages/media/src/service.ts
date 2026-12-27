@@ -73,6 +73,14 @@ export class MediaService {
   removeDegraded(reason: string): void { this.#degraded.delete(reason); }
   setToolsRegistered(value: boolean): void { this.#toolsRegistered = value; }
 
+  /**
+   * Emit one content-free audit event. The sink is host-supplied and may throw; an audit/logging
+   * failure must never change the reconnaissance decision or surface to a Settings caller.
+   */
+  #audit(event: MediaReconAuditEvent): void {
+    try { this.#reconAudit?.(event); } catch { /* never change a decision because logging failed */ }
+  }
+
   #callCtx(options: { readonly signal?: AbortSignal; readonly deadline?: string } = {}): CallCtx {
     // Every Settings call is bounded: a worker that is alive but stuck must not leave the UI pending forever.
     const deadline = options.deadline ?? new Date(Date.now() + this.#toolTimeoutMs).toISOString();
@@ -191,11 +199,11 @@ export class MediaService {
    */
   async setReconEnabled(enabled: boolean): Promise<MediaRuntimeStatus> {
     if (arguments.length !== 1) {
-      this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', reason: 'invalid_input' });
+      this.#audit({ at: new Date().toISOString(), type: 'decision', source: 'settings', reason: 'invalid_input' });
       throw invalid('setReconEnabled requires exactly enabled');
     }
     if (typeof enabled !== 'boolean') {
-      this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', reason: 'invalid_input' });
+      this.#audit({ at: new Date().toISOString(), type: 'decision', source: 'settings', reason: 'invalid_input' });
       throw invalid('enabled must be boolean');
     }
     const previous = this.#last?.recon?.preference;
@@ -208,11 +216,11 @@ export class MediaService {
         if (previous !== undefined && previous !== enabled) {
           try { await this.#administration.recon({ action: 'set-preference', enabled: previous }, this.#callCtx()); } catch { /* best-effort rollback */ }
         }
-        this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', enabled, reason: 'persist_failed' });
+        this.#audit({ at: new Date().toISOString(), type: 'decision', source: 'settings', enabled, reason: 'persist_failed' });
         throw new MediaError('MEDIA_WRITE_FAILED', 'media reconnaissance preference could not be persisted');
       }
       const status = await this.getRuntimeStatus({});
-      this.#reconAudit?.({
+      this.#audit({
         at: new Date().toISOString(), type: 'preference', source: 'settings', enabled,
         effectiveEnabled: status.recon?.effectiveEnabled ?? applied.effectiveEnabled,
         ...(status.recon?.reason === undefined ? (applied.reason === undefined ? {} : { reason: applied.reason }) : { reason: status.recon.reason }),
@@ -221,7 +229,7 @@ export class MediaService {
       return status;
     } catch (error) {
       if (error instanceof MediaError && error.code === 'MEDIA_WRITE_FAILED') throw error;
-      this.#reconAudit?.({ at: new Date().toISOString(), type: 'decision', source: 'settings', enabled, reason: 'unavailable' });
+      this.#audit({ at: new Date().toISOString(), type: 'decision', source: 'settings', enabled, reason: 'unavailable' });
       throw asMediaError(error);
     }
   }

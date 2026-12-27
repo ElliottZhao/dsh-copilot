@@ -518,17 +518,20 @@ impl<'a> Recon<'a> {
     /// Explicit `recon:true` request: create or reuse this owner's persistent job and wait for its
     /// bounded terminal result (Spec #55 / #57 semantics preserved).
     pub fn ensure(&self, input: ReconEnsureRequest, ctx: &MediaCallCtx) -> MediaResult<ReconEnsureOutcome> {
-        self.ensure_mode(input, ctx, ReconTrigger::Explicit)
+        self.ensure_mode(input, ctx, ReconTrigger::Explicit)?
+            .ok_or_else(|| MediaError::new(DomainErrorCode::MediaInternalError, "explicit reconnaissance did not produce a job"))
     }
 
     /// Automatic open/overview path (Spec #59). The caller only enters this when automatic
     /// reconnaissance is effective (user preference AND host publication gate both true). Creates
     /// or reuses one persistent background job and waits at most `reconWaitMs`.
-    pub(crate) fn ensure_auto(&self, input: ReconEnsureRequest, ctx: &MediaCallCtx) -> MediaResult<ReconEnsureOutcome> {
+    /// `None` means automatic reconnaissance was switched off (or the gate closed) while the caller
+    /// was preparing its request, before it entered the serialized "find or create" section.
+    pub(crate) fn ensure_auto(&self, input: ReconEnsureRequest, ctx: &MediaCallCtx) -> MediaResult<Option<ReconEnsureOutcome>> {
         self.ensure_mode(input, ctx, ReconTrigger::Automatic)
     }
 
-    fn ensure_mode(&self, input: ReconEnsureRequest, ctx: &MediaCallCtx, trigger: ReconTrigger) -> MediaResult<ReconEnsureOutcome> {
+    fn ensure_mode(&self, input: ReconEnsureRequest, ctx: &MediaCallCtx, trigger: ReconTrigger) -> MediaResult<Option<ReconEnsureOutcome>> {
         let core = self.core;
         core.check_call(ctx)?;
         super::validate_media_id(&input.media_id)?;
@@ -553,6 +556,12 @@ impl<'a> Recon<'a> {
         // Serialize this short "find or create" decision. Waiting for a job and executing it never
         // hold this lock or the SQLite mutex.
         let create_guard = core.recon_create.lock().map_err(|_| MediaError::storage())?;
+        // The automatic path was chosen before this serialization point. Administration flips the
+        // preference and cancels active jobs while holding this same lock, so re-check here: an
+        // automatic call that lost the race with "off" must never create a fresh job afterwards.
+        if trigger == ReconTrigger::Automatic && !core.recon_effective_enabled() {
+            return Ok(None);
+        }
         // One owner's completed job snapshot is reusable for the same media content/range/policy.
         // Automatic and explicit calls share the same persistent job. A refresh policy always
         // creates a new job; no other owner's job is ever read here.
@@ -589,22 +598,22 @@ impl<'a> Recon<'a> {
                         recon.job_id = Some(job_id.clone());
                         mark_delivered_once(core, &job_id, &mut recon);
                         drop(create_guard);
-                        return Ok(ReconEnsureOutcome { job_id, snapshot_id, reconnaissance: recon });
+                        return Ok(Some(ReconEnsureOutcome { job_id, snapshot_id, reconnaissance: recon }));
                     }
                     drop(create_guard);
                     if trigger == ReconTrigger::Explicit {
                         return Err(MediaError::new(DomainErrorCode::MediaInternalError, "reconnaissance snapshot projection is unavailable"));
                     }
-                    return Ok(ReconEnsureOutcome {
+                    return Ok(Some(ReconEnsureOutcome {
                         job_id: job_id.clone(), snapshot_id: None,
                         reconnaissance: unavailable_projection(&job_id, asset.duration_ms as u64, &effective_budget, MediaReconReason::AnalysisFailed, FAILED_SNAPSHOT_NOTICE),
-                    });
+                    }));
                 }
                 if is_active_status(&status) {
                     let live = core.recon_signals.lock().map_err(|_| MediaError::storage())?.contains_key(&job_id);
                     if live {
                         drop(create_guard);
-                        return self.wait_for_result(&job_id, trigger, ctx, &asset, &effective_budget, wait_ms, true);
+                        return self.wait_for_result(&job_id, trigger, ctx, &asset, &effective_budget, wait_ms, true).map(Some);
                     }
                     // A queued/running row with no in-process signal can only be left from a
                     // previous worker lifetime. Mark it failed honestly; this new call may create
@@ -616,10 +625,10 @@ impl<'a> Recon<'a> {
                     // may create another job.
                     let reason = failure_reason(&status, diagnostic_code.as_deref());
                     drop(create_guard);
-                    return Ok(ReconEnsureOutcome {
+                    return Ok(Some(ReconEnsureOutcome {
                         job_id: job_id.clone(), snapshot_id: None,
                         reconnaissance: unavailable_projection(&job_id, asset.duration_ms as u64, &effective_budget, reason, &failure_notice(reason)),
-                    });
+                    }));
                 }
                 // Explicit requests keep their #57 behavior: only terminal reusable/active jobs
                 // are reused; a failed/refresh request may create a new job.
@@ -743,7 +752,7 @@ impl<'a> Recon<'a> {
             return Err(MediaError::new(DomainErrorCode::MediaInternalError, "reconnaissance job could not be scheduled"));
         }
         drop(create_guard);
-        self.wait_for_result(&job_id, trigger, ctx, &asset, &effective_budget, wait_ms, false)
+        self.wait_for_result(&job_id, trigger, ctx, &asset, &effective_budget, wait_ms, false).map(Some)
     }
 
     /// Poll (short DB lock each iteration) the persistent job until it is terminal, the caller's
@@ -1692,10 +1701,12 @@ impl MediaCore {
     /// `automatic` is only true when the caller omitted `recon` and the effective policy (user
     /// preference AND host publication gate) enables it; the explicit `recon:true` path keeps #57's
     /// terminal-result semantics.
-    pub(crate) fn recon_preview_for_call(&self, media_id: &str, range: Option<TimeRange>, ctx: &MediaCallCtx, automatic: bool) -> MediaResult<(MediaReconnaissance, String)> {
+    /// `None` is the race-safe "automatic reconnaissance was switched off before a job could be
+    /// created" outcome; callers report the normal automatic-off notice instead of starting work.
+    pub(crate) fn recon_preview_for_call(&self, media_id: &str, range: Option<TimeRange>, ctx: &MediaCallCtx, automatic: bool) -> MediaResult<Option<(MediaReconnaissance, String)>> {
         let request = ReconEnsureRequest { media_id: media_id.to_string(), range, policy: None, confirm: None };
-        let outcome = if automatic { self.recon().ensure_auto(request, ctx)? } else { self.recon().ensure(request, ctx)? };
-        Ok((outcome.reconnaissance, outcome.job_id))
+        let outcome = if automatic { self.recon().ensure_auto(request, ctx)? } else { Some(self.recon().ensure(request, ctx)?) };
+        Ok(outcome.map(|outcome| (outcome.reconnaissance, outcome.job_id)))
     }
 }
 
@@ -1742,6 +1753,10 @@ impl MediaCore {
     /// Cancel every active job matching the provided (AND-combined) filter. Returns the ids that
     /// were newly marked cancelled by this call (a repeated cancel is idempotent and returns none).
     fn cancel_recon_jobs(&self, session_id: Option<&str>, job_id: Option<&str>, media_id: Option<&str>, reason: &str) -> MediaResult<Vec<String>> {
+        // Serialize a cancellation sweep with the "find or create" decision in `ensure_mode`.
+        // Without this, an automatic call that already checked the preference could insert a new
+        // job right after the sweep and keep analysing after the user turned recon off.
+        let _create_guard = self.recon_create.lock().map_err(|_| MediaError::storage())?;
         let now = self.now();
         // Short lock: record the persistent cancel intent and collect the matching active jobs.
         let (rows, newly): (Vec<(String, String)>, Vec<String>) = {
@@ -1825,8 +1840,10 @@ impl MediaCore {
                     return Err(MediaError::invalid("recon admin set-preference accepts only enabled"));
                 }
                 let enabled = input.enabled.ok_or_else(|| MediaError::invalid("recon admin set-preference requires a boolean enabled"))?;
-                // Persist the policy flip before cancelling so no new automatic job can start
-                // between the cancellation sweep and the response.
+                // Serialize with the "find or create" section in `ensure_mode` (through
+                // `cancel_recon_jobs` taking `recon_create`) and persist the policy flip before
+                // the cancellation sweep, so no new automatic job can start between the flip,
+                // the sweep and the response.
                 self.recon_preference.store(enabled, Ordering::SeqCst);
                 let cancelled = if enabled {
                     Vec::new()

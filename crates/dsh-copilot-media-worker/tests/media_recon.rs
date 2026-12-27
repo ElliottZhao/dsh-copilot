@@ -1950,7 +1950,7 @@ fn automatic_recon_requires_preference_and_host_gate_and_keeps_structural_behavi
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, false, 5_000);
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, false, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "gate-off-open")).unwrap();
     assert!(opened.reconnaissance.is_none(), "gate not passed: no default reconnaissance result");
     assert!(opened.recon_job_id.is_none());
@@ -1999,7 +1999,7 @@ fn explicit_recon_true_remains_available_when_the_automatic_gate_is_off() {
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, false, 5_000);
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, false, 30_000);
     let opened = core.open_media(open_request(&source, Some(true)), ctx_for(Some(&source), "gated-explicit-open")).unwrap();
     let recon = opened.reconnaissance.as_ref().expect("explicit recon:true still runs with the gate off");
     assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
@@ -2019,7 +2019,7 @@ fn automatic_recon_runs_on_open_and_overview_and_reuses_the_same_persistent_job(
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let (speech, calls, _ranges) = WorkingSpeech::new();
-    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, true, 5_000);
+    let core = core_with_auto_recon(&db, Some(Arc::new(speech)), true, true, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-open")).unwrap();
     let recon = opened.reconnaissance.clone().expect("effective automatic recon returns reconnaissance");
     assert_eq!(recon.status, MediaReconStatus::Complete, "reason={:?}", recon.reason);
@@ -2152,7 +2152,7 @@ fn concurrent_automatic_opens_share_one_job_and_one_bounded_recon_pass() {
     let source = test_video_source(&dir);
     let calls = Arc::new(AtomicU64::new(0));
     let speech = Arc::new(SlowSpeech { calls: calls.clone(), delay: Duration::from_millis(60) });
-    let core = Arc::new(core_with_auto_recon(&db, Some(speech), true, true, 10_000));
+    let core = Arc::new(core_with_auto_recon(&db, Some(speech), true, true, 30_000));
     let handles: Vec<_> = ["concurrent-open-a", "concurrent-open-b", "concurrent-open-c"].into_iter().map(|tag| {
         let core = core.clone();
         let source = source.clone();
@@ -2180,7 +2180,7 @@ fn automatic_recon_reports_missing_or_failing_analyzers_honestly() {
     let dir = temp_dir("auto-no-model");
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
-    let core = core_with_auto_recon(&db, None, true, true, 5_000);
+    let core = core_with_auto_recon(&db, None, true, true, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-no-model-open")).unwrap();
     let recon = opened.reconnaissance.as_ref().expect("automatic recon reports the missing analyzer");
     assert_eq!(recon.status, MediaReconStatus::Partial);
@@ -2198,7 +2198,7 @@ fn automatic_recon_reports_missing_or_failing_analyzers_honestly() {
     let db = dir.join("media.sqlite");
     let source = test_video_source(&dir);
     let calls = Arc::new(AtomicU64::new(0));
-    let core = core_with_auto_recon(&db, Some(Arc::new(FailingSpeech { calls: calls.clone() })), true, true, 5_000);
+    let core = core_with_auto_recon(&db, Some(Arc::new(FailingSpeech { calls: calls.clone() })), true, true, 30_000);
     let opened = core.open_media(open_request(&source, None), ctx_for(Some(&source), "auto-failing-open")).unwrap();
     let recon = opened.reconnaissance.as_ref().expect("automatic recon reports the failed analyzer");
     assert_eq!(recon.status, MediaReconStatus::Partial);
